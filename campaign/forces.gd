@@ -624,7 +624,7 @@ func construct(kind: String, point: Vector2) -> bool:
 # health and a heavier gun that penetrates some armor. Rifles and machine guns deal only a
 # fraction of their damage to it (armor, and half again off their target types); anti-armor
 # and explosive weapons are the answer.
-const ARMORED_RAIDER := {"hp":220.0, "armor":0.5, "speed":38.0, "damage_scale":1.6, "armor_pen":0.3}
+const ARMORED_RAIDER := {"hp":180.0, "armor":0.5, "speed":38.0, "damage_scale":1.6, "armor_pen":0.3}
 
 # Starts the standard raid; with `armored` an enemy armored vehicle rides in with the riflemen.
 func raid(armored := false) -> bool:
