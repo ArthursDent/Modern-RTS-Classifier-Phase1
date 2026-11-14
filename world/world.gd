@@ -63,6 +63,9 @@ var diplomacy := Diplomacy.new()
 var forces := Forces.new()
 var supplier := Supplier.new()
 var camera := Camera3D.new()
+var scene_environment: Environment
+const FOG_DENSITY := 0.00014 # Per metre at ground level; thins to zero by FOG_CLEAR_ALTITUDE.
+const FOG_CLEAR_ALTITUDE := 2500.0
 var terrain: Terrain3D
 var buildings: Array[Node3D] = []
 var trees: MultiMeshInstance3D # First tree layer (one per Kenney tree variant in tree_layers).
@@ -178,21 +181,48 @@ func _flat(color: Color) -> StandardMaterial3D:
 func _build_environment() -> void:
 	var world := WorldEnvironment.new()
 	var environment := Environment.new()
-	environment.background_mode = Environment.BG_COLOR
-	environment.background_color = Color("#8599a3")
+	# Procedural sky with a pale haze at the horizon; distance fog shares its colour so far ground
+	# fades into the sky. Fog thins out with altitude (see _update_atmosphere) so the whole-theatre
+	# view stays clear.
+	var sky_material := ProceduralSkyMaterial.new()
+	sky_material.sky_top_color = Color("#4f7fb5")
+	sky_material.sky_horizon_color = Color("#b7c9d3")
+	sky_material.ground_horizon_color = Color("#b7c9d3")
+	sky_material.ground_bottom_color = Color("#8a9aa0")
+	sky_material.sun_angle_max = 30.0
+	var sky := Sky.new()
+	sky.sky_material = sky_material
+	environment.background_mode = Environment.BG_SKY
+	environment.sky = sky
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	environment.ambient_light_color = Color("#c3cdd0")
 	environment.ambient_light_energy = 0.4
+	environment.fog_enabled = true
+	environment.fog_light_color = Color("#b7c9d3")
+	environment.fog_sun_scatter = 0.25
+	environment.fog_density = FOG_DENSITY
+	environment.fog_sky_affect = 0.0
 	environment.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	environment.tonemap_exposure = 1.0
+	environment.adjustment_enabled = true
+	environment.adjustment_contrast = 1.05
+	environment.adjustment_saturation = 1.1
+	scene_environment = environment
 	world.environment = environment
 	add_child(world)
 	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-54,-28,0)
-	sun.light_color = Color("#fff0cf")
-	sun.light_energy = 0.85
+	sun.rotation_degrees = Vector3(-46,-28,0)
+	sun.light_color = Color("#ffe9c4")
+	sun.light_energy = 0.9
 	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 300
+	sun.shadow_blur = 1.6
+	sun.directional_shadow_max_distance = 450
 	add_child(sun)
+
+# Haze belongs to ground-level views: it fades out as the camera climbs to the theatre overview.
+func _update_atmosphere() -> void:
+	if scene_environment != null:
+		scene_environment.fog_density = FOG_DENSITY*clampf(1.0-altitude/FOG_CLEAR_ALTITUDE,0.0,1.0)
 
 # Terrain height in metres at a ground position (x, z metres); 0 outside the baked regions.
 func height_at(metres: Vector2) -> float:
@@ -413,6 +443,7 @@ func _update_camera() -> void:
 	camera.position = Vector3(focus.x,base+altitude,focus.y+back)
 	camera.look_at(Vector3(focus.x,base,focus.y),Vector3.UP)
 	_apply_detail()
+	_update_atmosphere()
 	if is_node_ready():
 		_refresh()
 

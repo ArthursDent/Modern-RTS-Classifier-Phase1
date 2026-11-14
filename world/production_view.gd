@@ -6,6 +6,7 @@ extends Node
 # Bulldozer is selected, and recruitment cards plus the unit queue while a
 # building is selected. All rules live in campaign/production.gd; this script
 # only draws state and forwards clicks.
+const SteelTheme = preload("res://world/steel_theme.gd")
 const Data = preload("res://campaign/production_data.gd")
 const Production = preload("res://campaign/production.gd")
 const Economy = preload("res://campaign/economy.gd")
@@ -68,15 +69,7 @@ func _ready() -> void:
 	panel.offset_right = -8.0
 	panel.offset_bottom = -FOOTER-4.0
 	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color("#182e2bee")
-	style.border_color = Color("#3f8f84")
-	style.border_width_top = 2
-	style.content_margin_left = 8
-	style.content_margin_right = 8
-	style.content_margin_top = 6
-	style.content_margin_bottom = 6
-	panel.add_theme_stylebox_override("panel",style)
+	panel.theme = SteelTheme.build()
 	panel.visible = false
 	panel.add_child(panel_box)
 	panel_box.add_theme_constant_override("separation",12)
