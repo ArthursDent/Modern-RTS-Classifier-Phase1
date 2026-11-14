@@ -1,17 +1,19 @@
 extends RefCounted
 
 # Production buildings and the units they make. Transcribed from the user's
-# design sheets (2026-11-13). Values here are the single place to tune them.
+# design sheets (2026-11-13). These DEFAULT_ values are the fallback: the game
+# overlays the balance workbook (campaign/balance.gd, balance/RTS Buildout.xlsx)
+# onto the live BUILDINGS / PRODUCTS / WORKS below at startup and on F6.
 # "inputs" lists every resource the sheet names; only gold is charged for now.
 # "sheet" keeps the unmodelled columns (range/observation/armor are in the sheet's
 # units, ~4 per map unit) so later rebalancing starts from the source numbers.
-const BUILDINGS := {
+const DEFAULT_BUILDINGS := {
 	"barracks": {"name":"Barracks", "cost":200.0, "seconds":30.0, "health":300.0, "size":Vector3(26,9,16),
 		"color":Color("#7b8a63"), "inputs":["Gold","Personnel"],
 		"products":["infantry","engineer","drone_infantry"]},
 	"vehicle_factory": {"name":"Vehicle Factory", "cost":500.0, "seconds":60.0, "health":500.0, "size":Vector3(32,10,20),
 		"color":Color("#8a7d5f"), "inputs":["Gold","Personnel","Steel"],
-		"products":["technical","anti_armor","bmp2","bradley","abrams","artillery_105","artillery_155"]},
+		"products":["technical","anti_armor","engineer_technical","bmp2","bradley","abrams","artillery_105","artillery_155"]},
 	"mining_facility": {"name":"Mining Facility", "cost":350.0, "seconds":30.0, "health":1000.0, "size":Vector3(28,12,22),
 		"color":Color("#7a6a58"), "inputs":["Gold"],
 		# Mining Unit 1 on the sheet is the Miner Vehicle.
@@ -27,13 +29,19 @@ const BUILDINGS := {
 
 # "sim" maps a product onto simulation kinds: kind, optional flags.
 # members are the sheet's formation size; health the sheet's formation health.
-const PRODUCTS := {
+const DEFAULT_PRODUCTS := {
 	"technical": {"name":"Technical", "cost":100.0, "seconds":30.0, "building":"vehicle_factory", "requires":[],
 		"sim":{"kind":"technical"}, "members":4, "health":100.0, "personnel":8,
 		"sheet":{"weapon":"Machine gun","damage":"Non-armor-piercing","attack":5,"rate":"1.25 per second","shots_per_second":1.25,"armor":"unarmored","range":600,"observation":800,"targets":"Infantry, unarmored","armor_pen":0}},
 	"anti_armor": {"name":"Anti-Armor Technical", "cost":150.0, "seconds":40.0, "building":"vehicle_factory", "requires":[],
 		"sim":{"kind":"technical","anti_armor":true}, "members":4, "health":100.0, "personnel":8,
 		"sheet":{"weapon":"Machine gun","damage":"Armor-piercing","attack":25,"rate":"1 per second","shots_per_second":1.0,"armor":"light armor","range":800,"observation":800,"targets":"Armored vehicles","armor_pen":50}},
+	# Engineer Technical Vehicle sheet (2026-11-13): builds engineer works. Cut-off cells:
+	# movement units ("200 units p..."), firing condition ("Fire while...") and the
+	# "Builds Eng..." column, read as engineer works.
+	"engineer_technical": {"name":"Engineer Technical", "cost":100.0, "seconds":30.0, "building":"vehicle_factory", "requires":[],
+		"sim":{"kind":"technical","engineer":true}, "members":4, "health":100.0, "personnel":8,
+		"sheet":{"weapon":"Machine gun","damage":"Non-armor-piercing","attack":4,"rate":"1 per second","shots_per_second":1.0,"armor":"unarmored","range":600,"observation":800,"targets":"Infantry, unarmored","armor_pen":0,"movement":[200,180,10],"firing":"Fire while moving","builds":"Engineer works"}},
 	# Armored vehicles and artillery (sheets of 2026-11-13). Cut-off cells: movement units
 	# ("180 units ..."), the BMP-2 target list ("Armored V..."), artillery firing condition
 	# ("Must position"/"Must esta...") and area of effect. Target types are recorded, not enforced.
@@ -75,6 +83,33 @@ const PRODUCTS := {
 	"fpv_drone": {"name":"FPV drone", "pending":true, "building":"uav_factory", "requires":[]},
 	"short_range_drone": {"name":"Short-range drone", "pending":true, "building":"uav_factory", "requires":[]},
 }
+
+# Engineer works, built by Engineer Infantry and the Engineer Technical on one
+# battlefield cell (20 map units, about 83 m) of the central district. Rules are
+# the existing field rules: walls block movement, fire and sight; one infantry
+# squad in a bunker takes a quarter of enemy fire; a minefield hits the first
+# enemy to enter it, then is spent. Costs and times are PLACEHOLDERS (user
+# agreed 2026-11-13) until the engineer works sheet arrives.
+const DEFAULT_WORKS := {
+	"wall": {"name":"Wall", "cost":25.0, "seconds":10.0, "placeholder":true,
+		"blurb":"Blocks movement, fire and sight through the cell"},
+	"bunker": {"name":"Bunker", "cost":75.0, "seconds":20.0, "placeholder":true,
+		"blurb":"One infantry squad inside takes 25% of enemy fire"},
+	"minefield": {"name":"Minefield", "cost":50.0, "seconds":15.0, "placeholder":true,
+		"blurb":"Hits the first enemy to enter for 75, then is spent"},
+}
+const WORK_ORDER := ["wall","bunker","minefield"]
+
+# Live values: the defaults, possibly overlaid by the balance workbook.
+static var BUILDINGS: Dictionary = DEFAULT_BUILDINGS.duplicate(true)
+static var PRODUCTS: Dictionary = DEFAULT_PRODUCTS.duplicate(true)
+static var WORKS: Dictionary = DEFAULT_WORKS.duplicate(true)
+
+# Back to the values written in this file.
+static func reset() -> void:
+	BUILDINGS = DEFAULT_BUILDINGS.duplicate(true)
+	PRODUCTS = DEFAULT_PRODUCTS.duplicate(true)
+	WORKS = DEFAULT_WORKS.duplicate(true)
 
 const MAX_QUEUE := 5
 # Sheet range/observation figures are ~4x map units (infantry 400 -> 100).

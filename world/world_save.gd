@@ -6,7 +6,7 @@ extends RefCounted
 # float round-trip exactly (the text format loses the last digit of some doubles).
 # Saves from older versions are rejected, never migrated (development build).
 const PATH := "user://world_save.dat"
-const VERSION := 2 # 2: shell effects (smoke clouds) saved.
+const VERSION := 3 # 2: shell effects (smoke clouds) saved. 3: engineer work sites.
 
 static func snapshot(game) -> Dictionary:
 	var forces = game.forces
@@ -18,6 +18,7 @@ static func snapshot(game) -> Dictionary:
 		"remembered": forces._remembered.duplicate(true),
 		"structures": forces.field.structures.duplicate(true),
 		"shell_effects": forces.shell_effects.duplicate(true),
+		"work_sites": forces.work_sites.duplicate(true),
 		"hostile_buildings": forces.hostile_buildings.duplicate(true),
 		"next_number": forces._next_number,
 		"raiding": forces.raiding,
@@ -36,7 +37,7 @@ static func restore(game, data: Variant) -> String:
 		return "Not a world save"
 	if data.get("version",-1) != VERSION:
 		return "Save version %s is not supported" % data.get("version","?")
-	for key: String in ["units","enemies","remembered","structures","shell_effects","hostile_buildings","next_number","economy","production","camera"]:
+	for key: String in ["units","enemies","remembered","structures","shell_effects","work_sites","hostile_buildings","next_number","economy","production","camera"]:
 		if not data.has(key):
 			return "Save is missing %s" % key
 	var forces = game.forces
@@ -45,6 +46,7 @@ static func restore(game, data: Variant) -> String:
 	forces._remembered = data.remembered.duplicate(true)
 	forces.field.structures = data.structures.duplicate(true)
 	forces.shell_effects.assign(data.shell_effects.duplicate(true))
+	forces.work_sites = data.work_sites.duplicate(true)
 	forces.hostile_buildings = data.hostile_buildings.duplicate(true)
 	forces._next_number = data.next_number
 	forces.raiding = data.get("raiding",false)

@@ -1,3 +1,5 @@
 .godot/
 # Godot's hot-reload copies of locked GDExtension libraries
 addons/*/bin/~*
+# Excel lock files while the balance workbook is open
+balance/~$*

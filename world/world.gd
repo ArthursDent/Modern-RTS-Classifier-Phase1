@@ -19,6 +19,7 @@ const DroneVisual = preload("res://prototype3d/drone_visual.gd")
 const BuildingVisual = preload("res://prototype3d/building_visual.gd")
 const Field = preload("res://campaign/battlefield.gd")
 const Fog = preload("res://prototype3d/fog.gd")
+const Balance = preload("res://campaign/balance.gd")
 const ProjectileVisuals = preload("res://prototype3d/projectile_visuals.gd")
 
 const MIN_ALTITUDE := 35.0
@@ -100,6 +101,13 @@ var status := Label.new()
 func _ready() -> void:
 	name = "World"
 	terrain = $Terrain3D
+	# The balance workbook applies in normal play. Test scripts (a scripted
+	# SceneTree) keep the built-in values so their checks do not move with every
+	# balance edit; test_balance_sheet covers the workbook itself.
+	if get_tree().get_script() == null:
+		Balance.load_workbook()
+		_print_balance()
+		_notify(Balance.summary())
 	forces.theatre = true
 	var first := forces.add_product("infantry",Vector2(196,257))
 	forces.attach_drone(first)
@@ -363,7 +371,7 @@ func _build_hud() -> void:
 	status.position = Vector2(10,694)
 	hud.add_child(status)
 	var help := Label.new()
-	help.text = "Left-click unit · Right-click ground to move · Wheel zoom to cursor · Middle-drag / WASD pan"
+	help.text = "Click or drag to select · Right-click ground to move, enemy to target · Wheel zoom · Middle-drag pan · F6 reload balance"
 	help.position = Vector2(10,720)
 	help.modulate = Color("#b9c6b8")
 	hud.add_child(help)
@@ -862,6 +870,24 @@ func refresh_after_load() -> void:
 func notify(message: String) -> void:
 	_notify(message)
 
+# F6: re-read the balance workbook. New orders and newly produced units use the
+# new numbers; units already on the map keep the stats they were built with.
+func reload_balance() -> bool:
+	var ok: bool = Balance.load_workbook()
+	_print_balance()
+	_notify(Balance.summary()+" (details in the Output log)")
+	production_view.refresh()
+	return ok
+
+func _print_balance() -> void:
+	print(Balance.summary())
+	for line in Balance.changes:
+		print("  changed: ",line)
+	for line in Balance.warnings:
+		print("  warning: ",line)
+	for line in Balance.not_in_game:
+		print("  not in the game yet: ",line)
+
 func _refresh() -> void:
 	var income: float = economy.income_per_minute+economy.mine_rate()
 	treasury.text = "Gold %d  ·  +%.1f/min" % [floori(economy.gold),income]
@@ -885,6 +911,30 @@ func _refresh() -> void:
 		"  |  "+notice if notice_time > 0 else ""]
 
 # ---------------------------------------------------------------- input
+
+# A selection drag that started on the map finishes here, before the HUD, so
+# releasing over the command bar still completes it.
+func _input(event: InputEvent) -> void:
+	if box_from == null:
+		return
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+		var rect := Rect2(box_from,Vector2.ZERO).expand(event.position)
+		box_from = null
+		select_box.visible = false
+		if rect.size.length() > BOX_PIXELS:
+			var chosen := box_select(rect)
+			if chosen.size() > 1:
+				_notify("%d units selected" % chosen.size())
+		else:
+			select_unit(pick_unit(event.position))
+			production_view.selected = production_view.pick(event.position) if selected_id == "" else ""
+			_sync_units(0.0)
+		get_viewport().set_input_as_handled()
+	elif event is InputEventMouseMotion:
+		var rect := Rect2(box_from,Vector2.ZERO).expand(event.position)
+		select_box.visible = rect.size.length() > BOX_PIXELS
+		select_box.position = rect.position
+		select_box.size = rect.size
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed:
@@ -911,25 +961,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				dragging = true
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_MIDDLE:
 		dragging = false
-	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and box_from != null:
-		var rect := Rect2(box_from,Vector2.ZERO).expand(event.position)
-		box_from = null
-		select_box.visible = false
-		if rect.size.length() > BOX_PIXELS:
-			var chosen := box_select(rect)
-			if chosen.size() > 1:
-				_notify("%d units selected" % chosen.size())
-		else:
-			select_unit(pick_unit(event.position))
-			production_view.selected = production_view.pick(event.position) if selected_id == "" else ""
-			_sync_units(0.0)
-	elif event is InputEventMouseMotion and box_from != null:
-		var rect := Rect2(box_from,Vector2.ZERO).expand(event.position)
-		select_box.visible = rect.size.length() > BOX_PIXELS
-		select_box.position = rect.position
-		select_box.size = rect.size
 	elif event is InputEventKey and event.pressed and event.keycode == KEY_F5:
 		save_game()
+	elif event is InputEventKey and event.pressed and event.keycode == KEY_F6:
+		reload_balance()
 	elif event is InputEventKey and event.pressed and event.keycode == KEY_F9:
 		load_game()
 	elif event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:

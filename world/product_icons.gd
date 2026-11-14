@@ -66,6 +66,76 @@ static func _draw(product: String) -> Image:
 			_rect(image,Rect2i(6,10,14,6),Color("#c9a227")) # Ore load.
 			_circle(image,Vector2(10,28),4,Color("#15181a"))
 			_circle(image,Vector2(30,28),4,Color("#15181a"))
+		"engineer_technical":
+			_rect(image,Rect2i(4,20,32,8),Color("#8a7436"))
+			_rect(image,Rect2i(22,13,12,8),Color("#a48d4a"))
+			_circle(image,Vector2(11,29),4,Color("#15181a"))
+			_circle(image,Vector2(29,29),4,Color("#15181a"))
+			_rect(image,Rect2i(5,12,14,8),Color("#6f664f")) # Barrier blocks in the bed.
+			_rect(image,Rect2i(11,12,1,8),Color("#4f4a3a"))
+			_rect(image,Rect2i(30,4,8,8),Color("#d8c27a")) # Engineer mark.
+			_rect(image,Rect2i(32,6,4,4),BG)
+		# Engineer works (engineer build bar).
+		"wall":
+			for row in 3:
+				for col in 4:
+					var shift := 4 if row % 2 == 1 else 0
+					_rect(image,Rect2i(2+col*9+shift,12+row*7,8,6),Color("#8b7f63"))
+			_rect(image,Rect2i(2,33,36,2),Color("#4a463a"))
+		"bunker":
+			_rect(image,Rect2i(3,24,34,8),Color("#8d8461")) # Sandbags.
+			_rect(image,Rect2i(7,14,26,12),Color("#77776f"))
+			_rect(image,Rect2i(5,11,30,4),Color("#66665f"))
+			_rect(image,Rect2i(12,18,16,3),Color("#1d1f1c")) # Slit.
+		"minefield":
+			_rect(image,Rect2i(2,30,36,2),Color("#c0392b")) # Tape.
+			for x in [4,20,35]:
+				_rect(image,Rect2i(x,22,2,12),Color("#d9d2b5"))
+			for i in 7: # Warning triangle.
+				_rect(image,Rect2i(20-i,6+i*2,i*2+1,2),Color("#c0392b"))
+			_rect(image,Rect2i(19,9,3,6),Color("#f6eed4"))
+			_circle(image,Vector2(10,36),2,Color("#3e3a2c"))
+			_circle(image,Vector2(28,37),2,Color("#3e3a2c"))
+		# Buildings (Bulldozer build bar).
+		"barracks":
+			_rect(image,Rect2i(4,18,32,14),Color("#7d7a5c"))
+			_rect(image,Rect2i(2,14,36,5),Color("#5b5a44")) # Roof.
+			for x in [8,16,24]:
+				_rect(image,Rect2i(x,22,4,4),Color("#1d211d"))
+			_rect(image,Rect2i(31,4,2,11),Color("#c9c3a8"))
+			_rect(image,Rect2i(33,4,6,4),Color("#d9573e")) # Flag.
+		"vehicle_factory":
+			_rect(image,Rect2i(3,12,34,20),Color("#6d6e66"))
+			_rect(image,Rect2i(3,9,34,4),Color("#53544e"))
+			_rect(image,Rect2i(11,18,18,14),Color("#2a2c29")) # Bay door.
+			for y in range(20,32,3):
+				_rect(image,Rect2i(11,y,18,1),Color("#45473f"))
+		"uav_factory":
+			_rect(image,Rect2i(3,18,34,14),Color("#5f6f73"))
+			_rect(image,Rect2i(3,15,34,4),Color("#4a585b"))
+			_rect(image,Rect2i(14,24,12,8),Color("#22292b"))
+			_rect(image,Rect2i(10,7,20,2),Color("#c9d6d9")) # Drone above the roof.
+			_rect(image,Rect2i(17,5,6,5),Color("#f2d16b"))
+		"mining_facility":
+			_rect(image,Rect2i(4,24,20,8),Color("#6a5a48"))
+			for i in 14:
+				_rect(image,Rect2i(8+(i>>1),24-i,2,1),Color("#8e8e86")) # Headframe legs.
+				_rect(image,Rect2i(20-(i>>1),24-i,2,1),Color("#8e8e86"))
+			_rect(image,Rect2i(11,9,8,3),Color("#8e8e86"))
+			_circle(image,Vector2(30,30),6,Color("#c9a227")) # Ore heap.
+		"construction_center":
+			_rect(image,Rect2i(3,20,24,12),Color("#8c7a52"))
+			_rect(image,Rect2i(3,17,24,4),Color("#6f603f"))
+			_rect(image,Rect2i(31,6,3,26),Color("#d1a33a")) # Crane mast.
+			_rect(image,Rect2i(14,6,24,3),Color("#d1a33a")) # Jib.
+			_rect(image,Rect2i(16,9,1,7),Color("#c9c3a8"))
+			_rect(image,Rect2i(14,15,5,3),Color("#5a5f5a"))
+		"gold_mine":
+			_rect(image,Rect2i(6,14,28,18),Color("#4a3f33"))
+			_circle(image,Vector2(20,26),8,Color("#15181a")) # Adit.
+			_rect(image,Rect2i(12,26,16,6),Color("#15181a"))
+			_circle(image,Vector2(9,31),3,Color("#f2c84b"))
+			_circle(image,Vector2(31,30),4,Color("#f2c84b"))
 		_:
 			_rect(image,Rect2i(10,10,20,20),Color("#5a5f5a"))
 	return image

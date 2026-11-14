@@ -40,7 +40,7 @@ func _rules() -> void:
 	for product in units:
 		var spec: Dictionary = Data.PRODUCTS[product]
 		check(spec.cost == units[product][0] and spec.seconds == units[product][1] and spec.members == units[product][2] and spec.health == units[product][3],"%s matches the design sheet" % product)
-	check(Data.BUILDINGS.barracks.products == ["infantry","engineer","drone_infantry"] and Data.BUILDINGS.vehicle_factory.products == ["technical","anti_armor","bmp2","bradley","abrams","artillery_105","artillery_155"],"Each building lists its sheet products")
+	check(Data.BUILDINGS.barracks.products == ["infantry","engineer","drone_infantry"] and Data.BUILDINGS.vehicle_factory.products == ["technical","anti_armor","engineer_technical","bmp2","bradley","abrams","artillery_105","artillery_155"],"Each building lists its sheet products")
 	check(Data.BUILDINGS.mining_facility.inputs == ["Gold"] and Data.BUILDINGS.mining_facility.products == ["miner"] and Data.PRODUCTS.miner.cost == 75.0 and Data.PRODUCTS.miner.health == 150.0 and Data.PRODUCTS.bulldozer.cost == 150.0 and Data.PRODUCTS.bulldozer.health == 250.0 and Data.PRODUCTS.bulldozer.requires == ["vehicle_factory"],"Bulldozer and Miner Vehicle match the sheet")
 	# Placement rules.
 	var economy := Economy.new()
@@ -145,39 +145,50 @@ func _world() -> void:
 	check(game.get("production_menu") == null,"The old Produce menu is gone")
 	check(production.buildings.size() == 3 and production.has_operational("barracks") and production.has_operational("vehicle_factory"),"Outpost starts with a Barracks, Vehicle Factory and Construction Center")
 	check(view.nodes.size() == 3 and view.nodes.values().all(func(n): return n.body.visible),"Starting buildings are drawn")
-	# Build menu: costs shown, unaffordable entries disabled.
-	var menu: PopupMenu = view.build_menu.get_popup()
-	check(menu.get_item_text(0) == "Barracks · 200g · 30s" and menu.get_item_text(1) == "Vehicle Factory · 500g · 60s" and menu.get_item_text(2) == "UAV Factory · 250g · 30s","Build menu lists names, costs and build times: %s" % menu.get_item_text(2))
-	check(not menu.is_item_disabled(0) and menu.is_item_disabled(1) and not menu.is_item_disabled(2),"With 300g the Vehicle Factory (500g) is unaffordable and the others are available")
-	check(menu.get_item_text(3) == "Mining Facility · 350g · 30s" and menu.get_item_text(5).begins_with("Gold mine · 200g"),"Mining Facility and the legacy gold mine are in the Build menu")
+	check(game.get("build_menu") == null and view.get("build_menu") == null and not view.panel.visible,"No top Build menu; the command bar is hidden with nothing selected")
 	# Ghost placement through the viewport. Invalid ground refuses without charge.
 	look_at_outpost(260.0)
 	var gold: float = game.economy.gold
-	menu.id_pressed.emit(0)
+	view.choose_building("barracks")
 	check(view.placing == "" and game.notice.contains("Bulldozer"),"Without a Bulldozer a building cannot be placed: %s" % game.notice)
 	var spot := open_spot(production)
 	var early_dozer: String = game.forces.add_product("bulldozer",spot+Vector2(0,12))
 	check(early_dozer != "" and game.forces._units[early_dozer].builder,"A Bulldozer is available")
-	menu.id_pressed.emit(0)
-	check(view.placing == "barracks","Choosing Barracks starts placement")
+	# Clicking the Bulldozer opens the build bar along the bottom.
+	game._sync_units(0.0)
+	mouse(game.screen_position(game.forces._units[early_dozer].position),MOUSE_BUTTON_LEFT)
+	await process_frame
+	await process_frame
+	check(game.selected_id == early_dozer and view.mode() == "dozer" and view.panel.visible,"Clicking a Bulldozer opens the build bar")
+	var bar: Rect2 = view.panel.get_global_rect()
+	check(bar.end.y <= root.get_visible_rect().size.y-60.0 and bar.position.y > root.get_visible_rect().size.y*0.6 and bar.size.x > root.get_visible_rect().size.x*0.9,"Bar spans the bottom, above the status footer: %s" % bar)
+	var cards: Dictionary = view.build_buttons
+	check(cards.keys() == ["barracks","vehicle_factory","uav_factory","mining_facility","construction_center","gold_mine"] and cards.values().all(func(c): return c.icon != null),"Build bar has a card with an icon for every building and the gold mine")
+	check(cards.barracks.text == "Barracks\n200g · 30s" and cards.uav_factory.text == "UAV Factory\n250g · 30s" and cards.mining_facility.text.begins_with("Mining Facility\n350g · 30s"),"Cards show names, costs and build times: %s" % [cards.values().map(func(c): return c.text.replace("\n"," / "))])
+	check(not cards.barracks.disabled and cards.vehicle_factory.disabled and cards.vehicle_factory.text.contains("Needs 500g") and not cards.uav_factory.disabled,"With 300g the Vehicle Factory (500g) card is locked and the others are available")
+	check(cards.gold_mine.text.begins_with("Gold mine\n200g"),"The legacy gold mine has a card: %s" % cards.gold_mine.text)
+	await press(cards.barracks)
+	check(view.placing == "barracks","Clicking the Barracks card starts placement")
 	var road := Vector2(184,260)
 	view.hover(game.screen_position(road))
-	check(view.ghost.visible and view.ghost.material_override.albedo_color.r > 0.9,"Ghost is red over a road")
+	var body: Color = view.ghost_body.material_override.albedo_color
+	check(view.ghost_body.mesh.size == Data.BUILDINGS.barracks.size and body.s < 0.1 and body.a < 0.8 and view.ghost_label.text == "Barracks · 200g","The Bulldozer carries a greyed-out Barracks of the real size")
+	check(view.ghost.visible and view.ghost_footprint.material_override.albedo_color.r > 0.9 and view.ghost.position.distance_to(game.ground(road)) < 0.5,"Ghost follows the cursor; its footprint is red over a road")
 	mouse(game.screen_position(road),MOUSE_BUTTON_LEFT)
 	check(view.placing == "barracks" and production.buildings.size() == 3 and game.economy.gold == gold,"Clicking a road places nothing and charges nothing")
 	check(game.notice == "Needs open ground","Player is told why: %s" % game.notice)
 	view.hover(game.screen_position(spot))
-	check(view.ghost.visible and view.ghost.material_override.albedo_color.g > 0.8,"Ghost is green over open ground")
+	check(view.ghost.visible and view.ghost_footprint.material_override.albedo_color.g > 0.8 and view.ghost_body.material_override.albedo_color == body,"Footprint turns green over open ground; the building stays grey")
 	await snap("world-placement.png")
 	mouse(game.screen_position(spot),MOUSE_BUTTON_RIGHT)
 	check(view.placing == "" and not view.ghost.visible and production.buildings.size() == 3,"Right-click cancels placement")
-	menu.id_pressed.emit(0)
+	view.choose_building("barracks")
 	var escape := InputEventKey.new()
 	escape.keycode = KEY_ESCAPE
 	escape.pressed = true
 	game._unhandled_input(escape)
 	check(view.placing == "","Escape cancels placement")
-	menu.id_pressed.emit(0)
+	view.choose_building("barracks")
 	mouse(game.screen_position(spot),MOUSE_BUTTON_LEFT)
 	var new_id := ""
 	for id: String in production.buildings:
@@ -197,13 +208,13 @@ func _world() -> void:
 	var barracks: Dictionary = production.buildings.values().filter(func(b): return b.kind == "barracks")[0]
 	look_at_outpost(180.0)
 	mouse(game.screen_position(barracks.position),MOUSE_BUTTON_LEFT)
-	check(view.selected == barracks.id and game.selected_id == "","Clicking a building selects it")
+	check(view.selected == barracks.id and game.selected_id == "" and view.mode() == "building" and view.build_buttons.is_empty(),"Clicking a building selects it and swaps the bar to recruitment")
 	game.economy.gold = 400.0
 	game._refresh()
 	view.refresh()
 	var buttons: Dictionary = view.product_buttons
-	check(buttons.keys() == ["infantry","engineer","drone_infantry"],"Panel lists the Barracks products")
-	check(buttons.infantry.text == "Infantry · 50g · 20s" and buttons.engineer.text == "Engineer Infantry · 50g · 20s","Buttons show costs and times: %s" % buttons.infantry.text)
+	check(buttons.keys() == ["infantry","engineer","drone_infantry"],"Bar lists the Barracks products")
+	check(buttons.infantry.text == "Infantry\n50g · 20s" and buttons.engineer.text == "Engineer Infantry\n50g · 20s","Cards show costs and times: %s" % buttons.infantry.text.replace("\n"," / "))
 	check(buttons.drone_infantry.disabled and buttons.drone_infantry.text.contains("Needs UAV Factory"),"Drone Infantry is locked without a UAV Factory: %s" % buttons.drone_infantry.text)
 	var before: int = game.forces.snapshot_for("blue").size()
 	await press(buttons.infantry)
@@ -211,11 +222,12 @@ func _world() -> void:
 	await press(view.product_buttons.engineer)
 	await press(view.product_buttons.infantry)
 	check(game.economy.gold == 250.0 and barracks.queue.map(func(i): return i.product) == ["infantry","engineer","infantry"],"Orders queue in sequence")
-	var rows: Array = view.panel_box.get_children().filter(func(c): return c.name.begins_with("Queue_") and c.visible)
-	check(rows.size() == 3 and rows[0].get_child(1).text.contains("1. Infantry · 20s ▶") and rows[1].get_child(1).text.contains("2. Engineer Infantry · 20s"),"Panel shows the queue: %s" % rows[0].get_child(1).text)
+	var slots: Array[Button] = view.queue_slots
+	check(slots.size() == 5 and slots.slice(0,3).all(func(s): return not s.disabled and s.icon != null) and slots[3].disabled and slots[3].icon == null,"Queue shows three filled slots and two empty ones")
+	check(slots[0].icon.get_width() == 40 and slots[1].tooltip_text.begins_with("Engineer Infantry") and view.queue_labels[0].text == "20s","Queue slots show the unit icon, name and time: %s" % view.queue_labels[0].text)
 	check(view.queue_title.text == "Queue (3/5)","Queue counter shown")
-	check(rows[0].get_child(0).texture != null and rows[0].get_child(0).texture.get_width() == 40 and view.product_buttons.infantry.icon != null,"Product buttons and queue rows show unit icons")
-	check(is_equal_approx(view.queue_bars[0].value,0.0) and view.queue_bars[0].modulate.a > 0.9 and view.queue_bars[1].modulate.a < 0.5,"Front queue row shows a progress bar")
+	check(view.product_buttons.infantry.icon != null,"Recruitment cards show unit icons")
+	check(is_equal_approx(view.queue_bars[0].value,0.0) and view.queue_bars[0].modulate.a > 0.9 and view.queue_bars[1].modulate.a < 0.5,"Front queue slot shows a progress bar")
 	view.sync(0.0)
 	var bay: Node3D = view.nodes[barracks.id].bay
 	check(bay.visible and bay.get_children().filter(func(c): return not c is MeshInstance3D).size() == 12,"Barracks bay shows the 12-soldier infantry squad in production")
@@ -229,14 +241,14 @@ func _world() -> void:
 	game.focus = keep_focus
 	game.altitude = keep_altitude
 	game._update_camera()
-	var cancel_button: Button = rows[1].get_node("Cancel")
+	var cancel_button: Button = slots[1]
 	await process_frame
 	await process_frame
 	check(Rect2(Vector2.ZERO,root.get_visible_rect().size).encloses(view.panel.get_global_rect()),"Queue panel stays inside the window: %s" % view.panel.get_global_rect())
 	await press(cancel_button)
 	check(game.economy.gold == 300.0 and barracks.queue.map(func(i): return i.product) == ["infantry","infantry"],"Cancel button removes the second order and refunds 50g")
 	step(10.0)
-	check(view.queue_labels[0].text.contains("1. Infantry · 10s"),"Queue timer counts down: %s" % view.queue_labels[0].text)
+	check(view.queue_labels[0].text == "10s","Queue timer counts down: %s" % view.queue_labels[0].text)
 	check(absf(view.queue_bars[0].value-0.5) < 0.02 and bay.get_child(1).scale.x > 0.6 and bay.get_child(1).scale.x < 0.75,"Progress bar and bay unit advance with production: %.2f" % view.queue_bars[0].value)
 	step(10.5)
 	var roster: Array = game.forces.snapshot_for("blue")

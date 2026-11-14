@@ -1,0 +1,164 @@
+extends SceneTree
+
+# Balance workbook (2026-11-13): the game reads the user's Excel workbook
+# (balance/RTS Buildout.xlsx) directly and overlays it on the built-in values.
+# Part 1 builds a small workbook with Godot's ZIPPacker and checks the parsing
+# rules exactly. Part 2 loads the real workbook and checks it is fully usable,
+# without pinning its numbers (they are the user's to change). Part 3 checks the
+# in-game F6 reload.
+const Reader = preload("res://campaign/xlsx_reader.gd")
+const Balance = preload("res://campaign/balance.gd")
+const Data = preload("res://campaign/production_data.gd")
+const Forces = preload("res://campaign/forces.gd")
+const FIXTURE := "user://test_balance_fixture.xlsx"
+var failures := 0
+
+func check(ok: bool, message: String) -> void:
+	if not ok:
+		failures += 1
+		printerr(message)
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+# One worksheet part from {row: {column: text}}: numbers as numbers, text inline.
+func sheet_xml(rows: Dictionary) -> String:
+	var xml := '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+	for r: int in rows:
+		xml += '<row r="%d">' % r
+		for c: String in rows[r]:
+			var text: String = rows[r][c]
+			if text.is_valid_float():
+				xml += '<c r="%s%d"><v>%s</v></c>' % [c,r,text]
+			elif text.begins_with("s:"):
+				xml += '<c r="%s%d" t="s"><v>%s</v></c>' % [c,r,text.substr(2)]
+			else:
+				xml += '<c r="%s%d" t="inlineStr"><is><t>%s</t></is></c>' % [c,r,text.xml_escape()]
+		xml += '</row>'
+	return xml+'</sheetData></worksheet>'
+
+func write_fixture() -> void:
+	var header := {"A":"Health for entire unit","B":"Number of Units","D":"Weapon Type","F":"Attack ","G":"Attack Speed","H":"Armor","I":"Range ",
+		"J":"Movement Speed-Road","K":"Movement Speed Open Plain","L":"Movement Speed Forest","M":"Target Type","N":"Observation Range",
+		"P":"Production Cost","Q":"Production Cost (Population)","R":"Production Time","T":"Armor Penetration %","U":"Second Weapon: MG","V":"Target","W":"Range"}
+	var units := {
+		1:{"A":"Infantry"},
+		2:header,
+		3:{"A":"160","B":"10","D":"Rifle","F":"5","G":"1.5 per second","H":"unarmored","I":"420 Units","J":"66 units per second","K":"60","L":"40","M":"Infantry, unarmored targets, armored with upgrades","N":"640","P":"55g","Q":"20","R":"25s","T":"0"},
+		4:{"A":"Abrams Tank"},
+		5:header,
+		6:{"A":"300","B":"4","F":"55","G":".5 per second","H":"Heayv Armor","I":"1,100","M":"Infantry, Armor, Buildings","N":"1000","P":"360","R":"45s","T":"0.6","U":"Attack 30","V":"Infantry","W":"640"},
+		7:{"A":"Drone Infantry"},
+		8:header,
+		9:{"A":"80","B":"4","F":"25","G":"1 in air at a time","H":"plywood","I":"1200 units","N":"1500 with observer drone","P":"75","R":"40s","T":"50%"},
+		10:{"A":"Laser Tank"},
+		11:header,
+		12:{"A":"999","P":"1"},
+	}
+	var buildings := {
+		1:{"B":"Cost","C":"Build Time","D":"Health"},
+		2:{"A":"s:0","B":"220g","C":"35s","D":"320"},
+		3:{"A":"Vehicle Factory Upgrade 1","B":"300g","C":"60s","D":"500"},
+		4:{"A":"Defensive Buildings"},
+		5:{"A":"Dug in Bunkers","B":"30g","C":"twelve","D":"500"},
+		6:{"A":"Mine field","B":"12g","C":"9s","D":"100"},
+	}
+	var parts := {
+		"xl/workbook.xml":'<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Buildings" sheetId="1" r:id="rId1"/><sheet name="Units &amp; Vehicles" sheetId="2" r:id="rId2"/></sheets></workbook>',
+		"xl/_rels/workbook.xml.rels":'<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="/xl/worksheets/sheet2.xml"/></Relationships>',
+		"xl/sharedStrings.xml":'<?xml version="1.0"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><r><t>Barr</t></r><r><t>acks</t></r><rPh><t>ignored</t></rPh></si></sst>',
+		"xl/worksheets/sheet1.xml":sheet_xml(buildings),
+		"xl/worksheets/sheet2.xml":sheet_xml(units),
+	}
+	var zip := ZIPPacker.new()
+	zip.open(ProjectSettings.globalize_path(FIXTURE))
+	for part: String in parts:
+		zip.start_file(part)
+		zip.write_file((parts[part] as String).to_utf8_buffer())
+		zip.close_file()
+	zip.close()
+
+func _fixture() -> void:
+	write_fixture()
+	var book := Reader.read(FIXTURE)
+	check(book.error == "" and book.order == ["Buildings","Units & Vehicles"],"Reader lists the tabs: %s %s" % [book.error,book.order])
+	check(book.sheets.Buildings[2].A == "Barracks","Shared rich-text strings are joined, phonetic runs skipped: %s" % book.sheets.Buildings[2].A)
+	check(Reader.read("user://missing.xlsx").error.contains("not found"),"A missing workbook is reported")
+
+	check(Balance.number("60s") == 60.0 and is_equal_approx(Balance.number(".15 per second"),0.15) and Balance.number("1,200 units") == 1200.0 and Balance.number("None") == null,"Numbers are taken from text with units")
+	check(Balance.rate("1.25 per second") == 1.25 and Balance.rate("1") == 1.0 and Balance.rate("None") == 0.0 and Balance.rate("1 in air at a time") == null,"Rates need a plain number or 'per second'")
+	check(Balance.armor("Heayv Armor") == "heavy armor" and Balance.armor("Light armor") == "light armor" and Balance.armor("Medium Armor") == "medium armor" and Balance.armor("unarmored") == "unarmored","Armor classes, typos included")
+	check(Balance.penetration("0.5") == 50.0 and Balance.penetration("50%") == 50.0 and Balance.penetration("20") == 20.0 and Balance.penetration("0") == 0.0,"Armor penetration as a fraction or a percent")
+	check(Forces.parse_targets("Infantry, unarmored targets, armored with upgrades") == ["infantry","unarmored"] and Forces.parse_targets("Infantry, Armor, Buildings") == ["infantry","armored"] and Forces.parse_targets("Armored Vehicles, buildings") == ["armored"] and Forces.parse_targets("Infantry, Stationary Targets") == ["infantry"] and Forces.parse_targets("All Types") == ["all"],"Workbook target wording parses into classes")
+
+	check(Balance.load_workbook(FIXTURE) and Balance.loaded,"Fixture workbook loads")
+	var infantry: Dictionary = Data.PRODUCTS.infantry
+	check(infantry.health == 160.0 and infantry.members == 10 and infantry.sheet.attack == 5.0 and infantry.sheet.shots_per_second == 1.5 and infantry.sheet.range == 420.0 and infantry.sheet.observation == 640.0 and infantry.cost == 55.0 and infantry.personnel == 20 and infantry.seconds == 25.0,"Infantry block applied: %s" % infantry)
+	check(infantry.sheet.movement == [66.0,60.0,40.0],"Movement recorded (not modelled yet)")
+	var abrams: Dictionary = Data.PRODUCTS.abrams
+	check(abrams.health == 300.0 and abrams.sheet.armor == "heavy armor" and is_equal_approx(abrams.sheet.shots_per_second,0.5) and abrams.sheet.range == 1100.0 and abrams.sheet.armor_pen == 60.0 and abrams.seconds == 45.0,"Abrams block applied, 'Heayv Armor' and '1,100' included")
+	check(abrams.sheet.secondary.attack == 30.0 and abrams.sheet.secondary.range == 640.0 and abrams.sheet.secondary.targets == "Infantry","Abrams second weapon applied")
+	var drones: Dictionary = Data.PRODUCTS.drone_infantry
+	check(drones.sheet.shots_per_second == 1.0 and drones.sheet.armor == "unarmored" and drones.sheet.observation == 1500.0 and drones.sheet.armor_pen == 50.0,"Unusable cells keep their built-in values")
+	check(Balance.warnings.any(func(w): return w.begins_with("Units & Vehicles!G9") and w.contains("1 in air at a time")) and Balance.warnings.any(func(w): return w.begins_with("Units & Vehicles!H9") and w.contains("plywood")),"Unusable cells are reported by tab and cell: %s" % [Balance.warnings])
+	check(Data.BUILDINGS.barracks.cost == 220.0 and Data.BUILDINGS.barracks.seconds == 35.0 and Data.BUILDINGS.barracks.health == 320.0,"Barracks row applied")
+	check(Data.WORKS.bunker.cost == 30.0 and Data.WORKS.bunker.seconds == Data.DEFAULT_WORKS.bunker.seconds and not Data.WORKS.bunker.placeholder and Data.WORKS.minefield.cost == 12.0 and Data.WORKS.minefield.seconds == 9.0,"'Dug in Bunkers' and 'Mine field' rows applied to the works")
+	check(Balance.warnings.any(func(w): return w.begins_with("Buildings!C5") and w.contains("twelve")),"Unusable building cells are reported")
+	check(Balance.warnings.any(func(w): return w.contains("Technical is not in the workbook")) and Balance.warnings.any(func(w): return w.contains("Wall is not in the workbook")),"Missing units and works are reported and keep built-in values")
+	check(Balance.not_in_game.has("Laser Tank (Units & Vehicles)") and Balance.not_in_game.has("Vehicle Factory Upgrade 1 (Buildings)") and not Balance.not_in_game.any(func(n): return n.begins_with("Defensive")),"Rows the game lacks are listed; section labels are not")
+	check(Balance.changes.has("Infantry cost: 50 -> 55") and Balance.changes.has("Bunker cost: 75 -> 30"),"Changes are listed old -> new: %s" % [Balance.changes.slice(0,4)])
+	var f := Forces.new()
+	f.theatre = true
+	var id := f.add_product("infantry",Vector2(300,600))
+	check(f._units[id].hp == 160.0 and f._units[id].members == 10 and is_equal_approx(f._units[id].dps,10*5*1.5),"New units spawn with workbook values")
+	Data.reset()
+	check(Data.PRODUCTS.infantry.cost == 50.0 and Data.WORKS.bunker.cost == 75.0,"Reset restores the built-in values")
+	check(not Balance.load_workbook("user://missing.xlsx") and not Balance.loaded and Data.PRODUCTS.infantry.cost == 50.0,"A missing workbook leaves built-in values in place")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(FIXTURE))
+
+func _real_workbook() -> void:
+	check(FileAccess.file_exists(Balance.PATH),"Balance workbook is in the project: %s" % Balance.PATH)
+	check(Balance.load_workbook(),"Real workbook loads: %s" % [Balance.warnings])
+	print(Balance.summary())
+	for line in Balance.changes:
+		print("  changed: ",line)
+	for line in Balance.warnings:
+		print("  warning: ",line)
+	for line in Balance.not_in_game:
+		print("  not in the game yet: ",line)
+	# Every unit and building the game has should be found, with numbers that make sense.
+	for id: String in Data.PRODUCTS:
+		var spec: Dictionary = Data.PRODUCTS[id]
+		if spec.get("pending",false):
+			continue
+		check(not Balance.warnings.any(func(w): return w.begins_with(spec.name+" is not in the workbook")) or id == "engineer_technical","%s is in the workbook" % spec.name)
+		check(spec.cost > 0 and spec.seconds > 0 and spec.health > 0 and spec.members > 0 and spec.sheet.range >= 0 and spec.sheet.observation > 0 and spec.sheet.armor in Forces.ARMOR_BLOCK,"%s has usable numbers" % spec.name)
+	for id: String in Data.BUILDINGS:
+		var building: Dictionary = Data.BUILDINGS[id]
+		check(building.cost > 0 and building.seconds > 0 and building.health > 0,"%s has usable numbers" % building.name)
+	Data.reset()
+
+func _world_reload() -> void:
+	var game = load(ProjectSettings.get_setting("application/run/main_scene")).instantiate()
+	root.add_child(game)
+	current_scene = game
+	game.set_physics_process(false)
+	await process_frame
+	check(Data.PRODUCTS.infantry.cost == Data.DEFAULT_PRODUCTS.infantry.cost,"Test runs keep built-in values")
+	var key := InputEventKey.new()
+	key.keycode = KEY_F6
+	key.pressed = true
+	game._unhandled_input(key)
+	check(Balance.loaded and game.notice.begins_with("Balance workbook loaded"),"F6 reloads the workbook in game: %s" % game.notice)
+	game.free()
+	current_scene = null
+	Data.reset()
+	await process_frame
+
+func _run() -> void:
+	_fixture()
+	_real_workbook()
+	await _world_reload()
+	if failures == 0:
+		print("PASS: xlsx reader, workbook parsing rules, change and warning reports, fallback, the real workbook, F6 reload")
+	quit(1 if failures else 0)

@@ -19,14 +19,16 @@ Double-click **Play.cmd**, or run `godot --path .` from this folder. To edit, im
 | Save / load | **Save (F5)** / **Load (F9)** |
 | Test the defenses | **Test raid** |
 | Fog of war | **Fog** toggle |
+| Reload balance numbers | **F6** after saving `balance/RTS Buildout.xlsx` |
 
 ### How it plays
 
-- **Base:** the outpost starts with a Barracks, a Vehicle Factory and a Construction Center. Click a building to open its panel. It lists products with cost and time, and a five-order queue with progress and ✕ to cancel (full refund).
+- **Base:** the outpost starts with a Barracks, a Vehicle Factory and a Construction Center. A command bar along the bottom follows the selection. Click a Bulldozer for building cards; click a building for its recruitment cards (cost and time) and its five-order queue, where clicking a queued unit cancels it (full refund).
 - **Units:** Infantry, Engineer Infantry and Drone Infantry come from the Barracks. Technicals and Anti-Armor Technicals come from the Vehicle Factory. The Construction Bulldozer comes from the Construction Center, and the Miner Vehicle comes from the Mining Facility. The UAV Factory unlocks Drone Infantry.
-- **Building:** every new building needs a Bulldozer. Placing a site sends the nearest one, and construction only advances while it is there.
+- **Engineer works:** select Engineer Infantry or an Engineer Technical for wall, bunker and minefield cards (Stonecross district, placeholder costs). The engineers build only while they stay beside the site.
+- **Building:** every new building needs a Bulldozer. Select one, click a building card, then click open ground. The selected Bulldozer drives to the site, and construction only advances while it is there.
 - **Combat:** units fire at enemies in range in 0.8 s volleys. Damage is per surviving member. Enemies show only while observed, and their last-seen spot is marked.
-- **Economy:** gold income grows every two minutes. The **Build** menu also offers the home gold mine.
+- **Economy:** gold income grows every two minutes. The Bulldozer's build bar also offers the home gold mine.
 
 Values come from the design sheets in [planning/production.md](planning/production.md). Art is placeholder or free CC0 trial art.
 
@@ -43,7 +45,7 @@ Values come from the design sheets in [planning/production.md](planning/producti
 
 | Folder | Contents |
 | --- | --- |
-| `world/` | Main scene, camera, HUD, production panel, save, baked Terrain3D data |
+| `world/` | Main scene, camera, HUD, command bar, save, baked Terrain3D data |
 | `campaign/` | Simulation rules: forces and combat, production, economy, supplier, obstacle field |
 | `shared/` | World frame and district atlas (terrain lookup, routes, towns) |
 | `prototype3d/` | Render-only visuals used by the world: soldiers, vehicles, drones, buildings, fog, projectiles |

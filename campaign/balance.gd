@@ -1,0 +1,359 @@
+extends RefCounted
+
+# Balance workbook: overlays the user's Excel design sheets onto the live
+# production data (ProductionData.BUILDINGS / PRODUCTS / WORKS). The game loads
+# it at startup and again on F6; the values written in production_data.gd stay
+# as the fallback for anything missing or unreadable.
+#
+# Layout it understands (the layout of "RTS Buildout.xlsx"):
+# - A tab with a "Build Time" header is a buildings tab: one row per building
+#   or engineer work, columns found by header name (Cost, Build Time, Health).
+# - Any other tab holds unit blocks: a title row (the unit's name), a header row
+#   starting "Health for entire unit", then one row of values. Columns are found
+#   by header name, so inserting or reordering columns is safe.
+# Cells may carry units or notes ("60s", "500g", "1.25 per second", "400 Units");
+# the first number is used. Every change from the built-in values and every
+# cell that could not be used is reported, with its tab and cell.
+const Reader = preload("res://campaign/xlsx_reader.gd")
+const Data = preload("res://campaign/production_data.gd")
+const Forces = preload("res://campaign/forces.gd")
+const PATH := "res://balance/RTS Buildout.xlsx"
+
+# Block titles and row names, normalised by key(), mapped to game ids.
+const UNIT_TITLES := {
+	"infantry":"infantry", "droneinfantry":"drone_infantry", "engineerinfantry":"engineer",
+	"technical":"technical", "technicalvehicle":"technical", "unarmoredtechnical":"technical",
+	"engineertechnical":"engineer_technical", "engineertechnicalvehicle":"engineer_technical",
+	"antiarmortechnical":"anti_armor", "antiarmortechnicals":"anti_armor",
+	"bmp2":"bmp2", "bradley":"bradley", "bradleyfightingvehicle":"bradley",
+	"abrams":"abrams", "abramstank":"abrams",
+	"bulldozer":"bulldozer", "constructionbulldozer":"bulldozer",
+	"miner":"miner", "minervehicle":"miner", "miningunit1":"miner",
+	"105mmartillery":"artillery_105", "155mmartillery":"artillery_155",
+}
+const BUILDING_NAMES := {"barracks":"barracks", "vehiclefactory":"vehicle_factory", "miningfacility":"mining_facility",
+	"constructioncenter":"construction_center", "uavfactory":"uav_factory"}
+const WORK_NAMES := {"wall":"wall", "walls":"wall", "bunker":"bunker", "bunkers":"bunker", "duginbunker":"bunker",
+	"duginbunkers":"bunker", "minefield":"minefield", "minefields":"minefield"}
+
+static var loaded := false # True when the last load read a workbook.
+static var source := "" # Path of the workbook last loaded.
+static var changes: Array[String] = [] # "Bunker cost: 75 -> 25"
+static var warnings: Array[String] = [] # Cells or rows that could not be used.
+static var not_in_game: Array[String] = [] # Workbook rows the game does not have yet.
+
+# Lower-case letters and digits only, without "information sheet".
+static func key(text: String) -> String:
+	var out := ""
+	for c in text.to_lower():
+		if (c >= "a" and c <= "z") or (c >= "0" and c <= "9"):
+			out += c
+	return out.replace("informationsheet","")
+
+# One line for a notice: what loaded and what to look at.
+static func summary() -> String:
+	if not loaded:
+		return "Balance workbook not loaded: built-in values (%s)" % ("; ".join(warnings) if not warnings.is_empty() else "none")
+	return "Balance workbook loaded: %d changes from built-in values, %d warnings, %d rows not in the game yet" % [changes.size(),warnings.size(),not_in_game.size()]
+
+# Reset to the built-in values, then overlay the workbook. False if it could not be read.
+static func load_workbook(path := PATH) -> bool:
+	Data.reset()
+	loaded = false
+	source = ""
+	changes.clear()
+	warnings.clear()
+	not_in_game.clear()
+	var book := Reader.read(path)
+	if book.error != "":
+		warnings.append(book.error)
+		return false
+	var seen := {}
+	for tab: String in book.order:
+		var rows: Dictionary = book.sheets[tab]
+		if _header_row(rows,"buildtime") > 0:
+			_read_buildings(tab,rows,seen)
+		else:
+			_read_units(tab,rows,seen)
+	for id: String in Data.PRODUCTS:
+		if not Data.PRODUCTS[id].get("pending",false) and not seen.has(id):
+			warnings.append("%s is not in the workbook: built-in values kept" % Data.PRODUCTS[id].name)
+	for id: String in Data.BUILDINGS:
+		if not seen.has(id):
+			warnings.append("%s is not in the workbook: built-in values kept" % Data.BUILDINGS[id].name)
+	for id: String in Data.WORKS:
+		if not seen.has(id):
+			warnings.append("%s is not in the workbook: built-in values kept" % Data.WORKS[id].name)
+	loaded = true
+	source = path
+	return true
+
+# ---------------------------------------------------------------- parsing helpers
+
+static var _number_pattern := RegEx.create_from_string("\\d*\\.?\\d+")
+
+# First number in the text ("60s" -> 60, ".15 per second" -> 0.15, "1,200" -> 1200), or null.
+static func number(text: String) -> Variant:
+	var match := _number_pattern.search(RegEx.create_from_string("(\\d),(\\d{3})").sub(text,"$1$2",true))
+	if match == null:
+		return null
+	return match.get_string().to_float()
+
+static func _is_none(text: String) -> bool:
+	return key(text) in ["none","na","no",""]
+
+# Shots per second: a plain number or "N per second"; "1 in air at a time" is not a rate.
+static func rate(text: String) -> Variant:
+	if _is_none(text):
+		return 0.0
+	var value: Variant = number(text)
+	var plain := key(text).is_valid_float() or text.strip_edges().is_valid_float()
+	if value == null or not (plain or text.to_lower().contains("per second") or text.to_lower().contains("/s") or text.to_lower().contains("per sec")):
+		return null
+	return value
+
+static func armor(text: String) -> String:
+	var lower := text.to_lower()
+	if lower.contains("unarm") or _is_none(text):
+		return "unarmored"
+	if lower.contains("light"):
+		return "light armor"
+	if lower.contains("med"):
+		return "medium armor"
+	if lower.contains("hea") or lower.contains("hev"): # Also "Heayv Armor".
+		return "heavy armor"
+	return ""
+
+# Armor penetration as a percent: "0.5" and "50%" both mean 50.
+static func penetration(text: String) -> Variant:
+	var value: Variant = number(text)
+	if value == null:
+		return 0.0 if _is_none(text) else null
+	if text.contains("%") or float(value) > 1.0:
+		return value
+	return float(value)*100.0
+
+static func _column_order(a: String, b: String) -> bool:
+	return a.length() < b.length() or (a.length() == b.length() and a < b)
+
+# [[column, key], ...] for one row, left to right.
+static func _headers(row: Dictionary) -> Array:
+	var columns: Array = row.keys()
+	columns.sort_custom(_column_order)
+	return columns.map(func(c): return [c,key(row[c])])
+
+static func _header_row(rows: Dictionary, wanted: String) -> int:
+	for r: int in rows:
+		for c: String in rows[r]:
+			if key(rows[r][c]) == wanted:
+				return r
+	return 0
+
+static func _assign(target: Dictionary, field: String, value: Variant, label: String) -> void:
+	var old: Variant = target.get(field)
+	var same: bool = old == value or (typeof(old) in [TYPE_INT,TYPE_FLOAT] and typeof(value) in [TYPE_INT,TYPE_FLOAT] and is_equal_approx(float(old),float(value)))
+	if not same:
+		changes.append("%s %s: %s -> %s" % [label,field.replace("_"," "),_show(old),_show(value)])
+	target[field] = value
+
+# Target wording only counts as a change when it changes the target classes.
+static func _assign_targets(target: Dictionary, text: String, label: String) -> void:
+	var before: Array = Forces.parse_targets(String(target.get("targets","")))
+	var after: Array = Forces.parse_targets(text)
+	if before != after:
+		changes.append("%s targets: %s -> %s (\"%s\")" % [label,", ".join(before),", ".join(after),text])
+	target["targets"] = text
+
+static func _show(value: Variant) -> String:
+	if value == null:
+		return "-"
+	if typeof(value) == TYPE_FLOAT and is_equal_approx(value,roundf(value)):
+		return str(int(value))
+	return str(value)
+
+static func _warn(tab: String, column: String, row: int, header: String, text: String, kept: Variant) -> void:
+	warnings.append("%s!%s%d (%s): \"%s\" is not usable - kept %s" % [tab,column,row,header,text,_show(kept)])
+
+# ---------------------------------------------------------------- buildings tab
+
+static func _read_buildings(tab: String, rows: Dictionary, seen: Dictionary) -> void:
+	var header_row := _header_row(rows,"buildtime")
+	var columns := {}
+	for pair: Array in _headers(rows[header_row]):
+		if not columns.has(pair[1]):
+			columns[pair[1]] = pair[0]
+	var numbered: Array = rows.keys()
+	numbered.sort()
+	for r: int in numbered:
+		if r <= header_row:
+			continue
+		var row: Dictionary = rows[r]
+		var name: String = row.get("A","")
+		var cost_text: String = row.get(columns.get("cost","B"),"")
+		if name == "" or cost_text == "":
+			continue # Section labels such as "Defensive Buildings".
+		var id: String = BUILDING_NAMES.get(key(name),"")
+		var target: Dictionary = {}
+		if id != "":
+			target = Data.BUILDINGS[id]
+		else:
+			id = WORK_NAMES.get(key(name),"")
+			if id == "":
+				not_in_game.append("%s (%s)" % [name,tab])
+				continue
+			target = Data.WORKS[id]
+			target["placeholder"] = false
+		seen[id] = true
+		for field: Array in [["cost","cost"],["buildtime","seconds"],["health","health"]]:
+			if not columns.has(field[0]):
+				continue
+			var column: String = columns[field[0]]
+			var text: String = row.get(column,"")
+			if text == "":
+				continue
+			var value: Variant = number(text)
+			if value == null:
+				_warn(tab,column,r,field[0],text,target.get(field[1]))
+			else:
+				_assign(target,field[1],value,target.name)
+
+# ---------------------------------------------------------------- unit blocks
+
+static func _read_units(tab: String, rows: Dictionary, seen: Dictionary) -> void:
+	var numbered: Array = rows.keys()
+	numbered.sort()
+	var title := ""
+	var values_rows := {} # Rows already read as a block's values.
+	for r: int in numbered:
+		var first: String = rows[r].get("A","")
+		if values_rows.has(r) or first == "":
+			continue
+		if not key(first).begins_with("healthforentireunit"):
+			title = first # A block title.
+			continue
+		values_rows[r+1] = true
+		if title == "":
+			warnings.append("%s!A%d: headers without a unit name above them" % [tab,r])
+			continue
+		var id: String = UNIT_TITLES.get(key(title),"")
+		if id == "" or not Data.PRODUCTS.has(id):
+			not_in_game.append("%s (%s)" % [title,tab])
+		elif not rows.has(r+1):
+			warnings.append("%s!A%d: %s has headers but no values row" % [tab,r+1,title])
+		else:
+			seen[id] = true
+			_apply_unit(tab,id,_headers(rows[r]),rows[r+1],r+1)
+		title = ""
+
+static func _apply_unit(tab: String, id: String, headers: Array, values: Dictionary, r: int) -> void:
+	var spec: Dictionary = Data.PRODUCTS[id]
+	var sheet: Dictionary = spec.sheet
+	var label: String = spec.name
+	var movement := []
+	var second := -1 # Index in headers of a "Second Weapon" column.
+	var done := {}
+	for i in headers.size():
+		var column: String = headers[i][0]
+		var header: String = headers[i][1]
+		var text: String = values.get(column,"")
+		if header.begins_with("secondweapon"):
+			second = i
+			break
+		if header.begins_with("movementspeed"):
+			movement.append(number(text))
+			continue
+		if done.has(header) or text == "":
+			continue
+		done[header] = true
+		var value: Variant = null
+		match header:
+			"healthforentireunit":
+				value = number(text)
+				if value == null: _warn(tab,column,r,header,text,spec.health)
+				else: _assign(spec,"health",value,label)
+			"numberofunits":
+				value = number(text)
+				if value == null: _warn(tab,column,r,header,text,spec.members)
+				else: _assign(spec,"members",int(value),label)
+			"weapontype":
+				sheet["weapon"] = text # Descriptive text: recorded, not listed as a change.
+			"damagetype":
+				sheet["damage"] = text
+			"attack":
+				value = 0.0 if _is_none(text) else number(text)
+				if value == null: _warn(tab,column,r,header,text,sheet.attack)
+				else: _assign(sheet,"attack",value,label)
+			"attackspeed":
+				sheet["rate"] = text
+				value = rate(text)
+				if value == null: _warn(tab,column,r,"attack speed",text,sheet.shots_per_second)
+				else: _assign(sheet,"shots_per_second",value,label)
+			"armor":
+				value = armor(text)
+				if value == "": _warn(tab,column,r,header,text,sheet.armor)
+				else: _assign(sheet,"armor",value,label)
+			"range":
+				value = 0.0 if _is_none(text) else number(text)
+				if value == null: _warn(tab,column,r,header,text,sheet.range)
+				else: _assign(sheet,"range",value,label)
+			"targettype":
+				_assign_targets(sheet,text,label)
+			"observationrange":
+				value = number(text)
+				if value == null: _warn(tab,column,r,header,text,sheet.observation)
+				else: _assign(sheet,"observation",value,label)
+			"firingconditions":
+				sheet["firing"] = text
+			"productioncost":
+				value = number(text)
+				if value == null: _warn(tab,column,r,"production cost",text,spec.cost)
+				else: _assign(spec,"cost",value,label)
+			"productioncostpopulation":
+				value = number(text)
+				if value == null: _warn(tab,column,r,"population",text,spec.personnel)
+				else: _assign(spec,"personnel",int(value),label)
+			"productiontime":
+				value = number(text)
+				if value == null: _warn(tab,column,r,"production time",text,spec.seconds)
+				else: _assign(spec,"seconds",value,label)
+			"requiredfacility":
+				sheet["required_facility"] = text # Recorded only: buildings and requirements stay as in code.
+			"armorpenetration":
+				value = penetration(text)
+				if value == null: _warn(tab,column,r,"armor penetration",text,sheet.armor_pen)
+				else: _assign(sheet,"armor_pen",value,label)
+			"miningspeed":
+				sheet["mining"] = text
+	if movement.size() == 3 and not movement.has(null):
+		sheet["movement"] = movement # Recorded only: movement speeds are not modelled yet.
+	if second >= 0:
+		_apply_second_weapon(tab,spec,headers,values,second,r)
+
+# "Second Weapon: MG" with following "Target" and "Range" columns. Applied to the
+# Abrams' machine gun; other second weapons (artillery smoke) are recorded only.
+static func _apply_second_weapon(tab: String, spec: Dictionary, headers: Array, values: Dictionary, start: int, r: int) -> void:
+	var sheet: Dictionary = spec.sheet
+	var text: String = values.get(headers[start][0],"")
+	if not sheet.has("secondary"):
+		sheet["second_weapon"] = text
+		return
+	var weapon: Dictionary = sheet.secondary
+	var label: String = spec.name+" second weapon"
+	var attack: Variant = number(text)
+	if attack == null and text != "":
+		_warn(tab,headers[start][0],r,"second weapon",text,weapon.attack)
+	elif attack != null:
+		_assign(weapon,"attack",attack,label)
+	for i in range(start+1,headers.size()):
+		var column: String = headers[i][0]
+		var cell: String = values.get(column,"")
+		match headers[i][1]:
+			"target", "targets", "targettype":
+				if cell != "":
+					_assign_targets(weapon,cell,label)
+			"range":
+				var reach: Variant = number(cell)
+				if reach == null and cell != "":
+					_warn(tab,column,r,"second weapon range",cell,weapon.range)
+				elif reach != null:
+					_assign(weapon,"range",reach,label)

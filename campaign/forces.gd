@@ -65,17 +65,27 @@ const OFF_TARGET := 0.5
 const ENEMY_TARGETS := ["infantry","unarmored"] # Enemy rifles, as the infantry sheet.
 
 
+# Sheet wording, one comma-separated item at a time: "Infantry, unarmored targets,
+# armored with upgrades" -> infantry and unarmored (items needing upgrades do not
+# count yet); "Armor" or "Armored vehicles" -> armored; "All types" -> all.
+# Buildings and stationary targets have no class yet.
 static func parse_targets(text: String) -> Array:
-	var lower := text.to_lower()
-	if lower.contains("all"):
-		return ["all"]
 	var classes := []
-	if lower.contains("infantry"):
-		classes.append("infantry")
-	if lower.contains("unarmored") or lower.contains("soft"):
-		classes.append("unarmored")
-	if lower.replace("unarmored","").contains("armored"):
-		classes.append("armored")
+	for item: String in text.to_lower().replace(";",",").replace(" and ",",").split(","):
+		if item.contains("with upgrade"):
+			continue
+		if item.contains("all type") or item.strip_edges() == "all":
+			return ["all"]
+		var found := []
+		if item.contains("infantry"):
+			found.append("infantry")
+		if item.contains("unarmored") or item.contains("soft"):
+			found.append("unarmored")
+		elif item.contains("armor"):
+			found.append("armored")
+		for c in found:
+			if not classes.has(c):
+				classes.append(c)
 	return classes
 
 
@@ -491,6 +501,100 @@ func raid() -> bool:
 	return true
 
 
+# ---------------------------------------------------------------- engineer works (theatre)
+# An engineer (Engineer Infantry or Engineer Technical) orders a wall, bunker or
+# minefield on one field cell of the central district. The site builds only while
+# an engineer stands within WORK_REACH of it and is not moving, like a building
+# with its Bulldozer. Gold is the caller's business (charged per new site).
+const WORK_REACH := Battlefield.CELL_SIZE*0.5+6.0
+var work_sites := {} # Vector2i cell -> {"kind","remaining","attended","blocked"}
+
+
+# Empty string when a new site of `kind` may go at `point`, otherwise why not.
+func work_error(kind: String, point: Vector2) -> String:
+	if not ProductionData.WORKS.has(kind):
+		return "Unknown work"
+	if not point.is_finite() or not Battlefield.BOUNDS.has_point(point):
+		return "Engineer works are limited to the Stonecross district"
+	var cell := field.cell_at(point)
+	var center := field.center_of(cell)
+	if field.structures.has(cell):
+		return "This ground already has a %s" % field.structures[cell]
+	if work_sites.has(cell):
+		return "A %s is already under way here" % ProductionData.WORKS[work_sites[cell].kind].name.to_lower()
+	if not _passable(center,"rifle"):
+		return "Needs passable ground"
+	if _enemies.values().any(func(e): return field.cell_at(e.position) == cell):
+		return "Enemy in the way"
+	if kind == "wall":
+		# Keep the raid lane open: the wall may not seal the outpost.
+		field.structures[cell] = "wall"
+		var sealed: bool = RAID_SPAWNS.any(func(origin): return field.route(origin,RAID_GOAL).is_empty())
+		field.structures.erase(cell)
+		if sealed:
+			return "A wall here would seal the outpost"
+	return ""
+
+
+# The engineer `id` starts (or rejoins) a site. Empty string on success.
+func order_work(id: String, kind: String, point: Vector2) -> String:
+	var unit: Dictionary = _units.get(id,{})
+	if unit.is_empty() or not unit.get("engineer",false):
+		return "Only engineers build works"
+	var cell := field.cell_at(point)
+	var site: Dictionary = work_sites.get(cell,{})
+	if site.is_empty() or site.kind != kind:
+		var error := work_error(kind,point)
+		if error != "":
+			return error
+	# Work from just outside the cell, on the engineer's side, so a finished wall
+	# never closes over its builder.
+	var center := field.center_of(cell)
+	var side: Vector2 = center.direction_to(unit.position) if unit.position != center else Vector2.LEFT
+	var stand := center+side*(Battlefield.CELL_SIZE*0.5+3.0)
+	if not submit_move(id,stand) and not submit_move(id,center):
+		return "No route to the site"
+	if site.is_empty():
+		work_sites[cell] = {"kind":kind,"remaining":float(ProductionData.WORKS[kind].seconds),"attended":false,"blocked":false}
+	unit["work_cell"] = cell
+	return ""
+
+
+func work_site_at(point: Vector2) -> Dictionary:
+	return work_sites.get(field.cell_at(point),{})
+
+
+func _engineers_at(cell: Vector2i) -> bool:
+	var center := field.center_of(cell)
+	return _units.values().any(func(u): return u.get("engineer",false) and u.destination == null and u.position.distance_to(center) <= WORK_REACH)
+
+
+func _step_works(delta: float) -> void:
+	for cell: Vector2i in work_sites.keys():
+		var site: Dictionary = work_sites[cell]
+		site.attended = _engineers_at(cell)
+		if site.attended:
+			site.remaining = maxf(0.0,site.remaining-delta)
+		if site.remaining > 0.000001:
+			continue
+		# A wall waits until nobody stands inside its cell.
+		site.blocked = site.kind == "wall" and (_units.values()+_enemies.values()).any(func(u): return u.kind != "large_drone" and field.cell_at(u.position) == cell)
+		if site.blocked:
+			continue
+		work_sites.erase(cell)
+		field.structures[cell] = site.kind
+		for unit: Dictionary in _units.values():
+			if unit.get("work_cell") == cell:
+				unit.erase("work_cell")
+		if site.kind == "wall":
+			for unit: Dictionary in _units.values()+_enemies.values():
+				if unit.destination != null and not _assign_route(unit, unit.destination):
+					unit.destination = null
+					unit.route = PackedVector2Array()
+		_update_cover()
+		_update_observations()
+
+
 func step(delta: float) -> void:
 	if not is_finite(delta) or delta <= 0:
 		return
@@ -519,6 +623,7 @@ func _step_once(delta: float) -> void:
 				unit.dug_in = true
 	_update_cover()
 	if theatre:
+		_step_works(delta)
 		_theatre_combat(delta)
 		return
 	if not raiding:
@@ -789,7 +894,7 @@ func _theatre_combat(delta: float) -> void:
 		elif enemy.reload <= 0.000001:
 			# Enemy rifles have no armor penetration. Imported armored cars keep their old immunity.
 			var multiplier := armor_factor(target.get("armor",1.0 if target.kind == "armored_car" else 0.0),0.0) * type_factor(ENEMY_TARGETS,target)
-			if target.kind == "technical" and target.engineer:
+			if target.kind == "technical" and target.engineer and not target.has("armor"): # Old imported engineer technicals only; sheet units use their armor.
 				multiplier = 0.5
 			if target.cover == "Bunker":
 				multiplier *= BUNKER_FACTOR
