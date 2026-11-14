@@ -80,7 +80,7 @@ static func layer(parent: Node3D, name: String, mesh: Mesh, transforms: Array, r
 # Trees for the given ground spots (origin on the terrain, yaw and a 0.8-1.35 size factor in the
 # basis); spot i goes to variant i % TREES.size(). Placement is chunked: each chunk draws the full mesh
 # up to TREE_NEAR_RANGE and a light one beyond it. Returns the near layers (they hold every spot once).
-static func trees(parent: Node3D, spots: Array[Transform3D]) -> Array[MultiMeshInstance3D]:
+static func trees(parent: Node3D, spots: Array[Transform3D], prefix := "Woods") -> Array[MultiMeshInstance3D]:
 	var chunks := {} # Vector2i -> Array of per-variant transform arrays
 	for i in spots.size():
 		var origin := spots[i].origin
@@ -100,10 +100,10 @@ static func trees(parent: Node3D, spots: Array[Transform3D]) -> Array[MultiMeshI
 			var placed: Array = chunks[key][v]
 			if placed.is_empty():
 				continue
-			var near := layer(parent,"Woods_%d_%d_%d_near" % [key.x,key.y,v],meshes[v][0],placed,TREE_NEAR_RANGE)
+			var near := layer(parent,"%s_%d_%d_%d_near" % [prefix,key.x,key.y,v],meshes[v][0],placed,TREE_NEAR_RANGE)
 			near.visibility_range_end_margin = 60.0
 			layers.append(near)
-			var far := layer(parent,"Woods_%d_%d_%d_far" % [key.x,key.y,v],meshes[v][1],placed,TREE_RANGE)
+			var far := layer(parent,"%s_%d_%d_%d_far" % [prefix,key.x,key.y,v],meshes[v][1],placed,TREE_RANGE)
 			far.visibility_range_begin = TREE_NEAR_RANGE
 			far.visibility_range_begin_margin = 60.0
 	return layers

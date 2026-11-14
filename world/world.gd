@@ -75,6 +75,7 @@ var rock_count := 0
 var cover_count := 0
 var tree_spots: Array[Transform3D] = [] # Ground transforms; headless renderers keep no multimesh data.
 const TREE_SPACING := 16.0
+const EDGE_REACH := 0.3 # Fraction of a wood's radius that lone trees may stray beyond it.
 const TREE_CULL := 3000.0
 const TOWN_HOUSES := 5
 const DRAPE_STEP := 3.0 # map units between samples when draping lines on terrain
@@ -277,23 +278,37 @@ func _build_scenery() -> void:
 			buildings.append(house)
 			placed += 1
 	var spots: Array[Transform3D] = []
+	var edge_spots: Array[Transform3D] = [] # Render-only stragglers beyond the wood; not simulation woods.
 	for district: String in Atlas.DISTRICTS:
 		for grove: Vector2 in Atlas.woods(district):
 			var centre := World.to_theatre(district,grove)
 			var radius := Field.WOODS_RADIUS*World.METRES_PER_UNIT
 			var middle := World.to_metres(centre)
-			var steps := int(radius*2.0/TREE_SPACING)
+			var reach := radius*(1.0+EDGE_REACH)
+			var steps := int(reach*2.0/TREE_SPACING)
 			for gx in steps:
 				for gz in steps:
-					var m := middle+Vector2(-radius+(gx+rng.randf())*TREE_SPACING,-radius+(gz+rng.randf())*TREE_SPACING)
-					if m.distance_to(middle) > radius or World.terrain_at(World.from_metres(m)) != "Woods":
+					var m := middle+Vector2(-reach+(gx+rng.randf())*TREE_SPACING,-reach+(gz+rng.randf())*TREE_SPACING)
+					var d := m.distance_to(middle)
+					if d > reach:
 						continue
-					var size := rng.randf_range(0.8,1.35)
-					spots.append(Transform3D(Basis.from_euler(Vector3(0,rng.randf()*TAU,0)).scaled(Vector3.ONE*size),Vector3(m.x,height_at(m),m.y)))
+					if d <= radius and World.terrain_at(World.from_metres(m)) == "Woods":
+						# Thinner toward the rim so the wood has no hard wall of trees.
+						if rng.randf() > lerpf(1.0,0.25,smoothstep(0.6,1.0,d/radius)):
+							continue
+						var size := rng.randf_range(0.8,1.35)
+						spots.append(Transform3D(Basis.from_euler(Vector3(0,rng.randf()*TAU,0)).scaled(Vector3.ONE*size),Vector3(m.x,height_at(m),m.y)))
+					elif d > radius and World.terrain_at(World.from_metres(m)) == "Open":
+						# A few lone trees fading out beyond the rim.
+						if rng.randf() > 0.3*(1.0-smoothstep(radius,reach,d)):
+							continue
+						var size := rng.randf_range(0.7,1.1)
+						edge_spots.append(Transform3D(Basis.from_euler(Vector3(0,rng.randf()*TAU,0)).scaled(Vector3.ONE*size),Vector3(m.x,height_at(m),m.y)))
 	tree_spots = spots.duplicate()
 	# Kenney Nature Kit trees, rocks and ground cover (world/scenery.gd).
 	tree_layers = Scenery.trees(self,spots)
 	trees = tree_layers[0]
+	Scenery.trees(self,edge_spots,"Edge")
 	rock_count = Scenery.rocks(self,height_at,rng)
 	cover_count = Scenery.ground_cover(self,height_at,rng)
 

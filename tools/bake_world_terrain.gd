@@ -81,7 +81,7 @@ func bake() -> void:
 	var soft_water := blur(water.duplicate(),size,3,2)
 	var wide_rock := blur(rock.duplicate(),size,14,3)
 	var soft_rock := blur(rock.duplicate(),size,3,2)
-	var soft_wood := blur(wood.duplicate(),size,3,2)
+	var soft_wood := blur(wood.duplicate(),size,7,3)
 	print("blurred in ",Time.get_ticks_msec()-started," ms")
 	var noise := FastNoiseLite.new()
 	noise.seed = 1996
