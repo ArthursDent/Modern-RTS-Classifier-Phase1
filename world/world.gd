@@ -37,7 +37,7 @@ const PICK_PIXELS := 22.0
 const DRONE_HEIGHT := 40.0 # Metres a drone model flies above the ground.
 const MEMBERS := {"rifle":12, "technical":4, "armored_car":4, "large_drone":1, "105mm":4, "M777":4}
 # Buildings the outpost starts with, already operational.
-const STARTING_BUILDINGS := [["barracks",Vector2(176,222)],["vehicle_factory",Vector2(262,306)],["construction_center",Vector2(214,336)]]
+const STARTING_BUILDINGS := [["barracks",Vector2(202,315)],["vehicle_factory",Vector2(222,315)],["construction_center",Vector2(212,333)]]
 const VARIANT_COATS := {"engineer":Color("#8a7436"),"drone_infantry":Color("#46707c")}
 const SPAWN_OFFSET := Vector2(0,26) # Produced units appear just south of their building.
 const BLUE := Color("#3f8f84")
@@ -137,13 +137,13 @@ func _ready() -> void:
 	_build_environment()
 	_build_map_symbols()
 	_build_deposits()
-	_build_trade_depot()
 	_build_scenery()
 	_build_hud()
 	production_view.world = self
 	add_child(production_view)
 	for spec: Array in STARTING_BUILDINGS:
 		production_view.production.add_building(spec[0],spec[1],true)
+	forces.set_world_buildings(production_view.production.buildings)
 	add_child(camera)
 	camera.near = 0.5
 	camera.far = 40000.0
@@ -319,28 +319,6 @@ func _build_deposits() -> void:
 		slab.position = ground(deposit.position,1.5)
 		add_child(slab)
 		map_symbols.append(_label("◆ Gold deposit",ground(deposit.position,12),26,Color("#f2d16b")))
-
-func _build_trade_depot() -> void:
-	var depot := Node3D.new()
-	depot.name = "TradeDepot"
-	depot.position = ground(Diplomacy.DEPOT)
-	add_child(depot)
-	var platform := MeshInstance3D.new()
-	var platform_mesh := BoxMesh.new()
-	platform_mesh.size = Vector3(26,0.6,18)
-	platform.mesh = platform_mesh
-	platform.position.y = 0.3
-	platform.material_override = _flat(Color("#5a574d"))
-	depot.add_child(platform)
-	for index in 3:
-		var crate := MeshInstance3D.new()
-		var crate_mesh := BoxMesh.new()
-		crate_mesh.size = Vector3(4,3,4)
-		crate.mesh = crate_mesh
-		crate.position = Vector3(-7.0+index*6.0,2.1,-4.0)
-		crate.material_override = _flat(Color("#8a7652"))
-		depot.add_child(crate)
-	map_symbols.append(_label("◆ Trade depot",ground(Diplomacy.DEPOT,12),26,Color("#f2d16b")))
 
 func _build_hud() -> void:
 	add_child(hud)
@@ -706,6 +684,11 @@ func revealers() -> Dictionary:
 		if unit.get("drone_role","") != "":
 			sight = unit.sight
 		result[unit.id] = {"at":World.to_metres(unit.position),"sight":sight*World.METRES_PER_UNIT}
+	for id: String in production_view.production.buildings:
+		var building: Dictionary = production_view.production.buildings[id]
+		if building.hp > 0.0:
+			result[id] = {"at":World.to_metres(building.position),
+				"sight":Forces.BUILDING_SIGHT*World.METRES_PER_UNIT}
 	return result
 
 func alive_members(unit: Dictionary) -> int:
@@ -860,7 +843,7 @@ func pick_unit(screen: Vector2) -> String:
 
 # Observed enemy under a screen point, or "".
 func pick_enemy(screen: Vector2) -> String:
-	return _pick(screen,forces._visible.values())
+	return _pick(screen,forces.visible_targets())
 
 func _pick(screen: Vector2, roster: Array) -> String:
 	var best := ""
@@ -900,6 +883,8 @@ func _physics_process(delta: float) -> void:
 		else:
 			_notify("%s ready: %s" % [ProductionView.Data.PRODUCTS[done.product].name,id])
 	forces.step(delta)
+	for kind: String in forces.destroyed_buildings:
+		_notify("%s destroyed" % ProductionView.Data.BUILDINGS.get(kind,{}).get("name","Building"))
 	var pan := Vector2(float(Input.is_physical_key_pressed(KEY_D))-float(Input.is_physical_key_pressed(KEY_A)),float(Input.is_physical_key_pressed(KEY_S))-float(Input.is_physical_key_pressed(KEY_W)))
 	if pan != Vector2.ZERO:
 		focus += pan*delta*altitude*0.9
@@ -990,6 +975,7 @@ func load_game(path := WorldSave.PATH) -> bool:
 
 # Rebuild every unit view from the restored simulation state.
 func refresh_after_load() -> void:
+	forces.set_world_buildings(production_view.production.buildings)
 	for views: Dictionary in [unit_nodes,enemy_nodes,neutral_nodes]:
 		for id: String in views:
 			_free_view(views[id])
@@ -1116,7 +1102,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			focus += before-after
 			_update_camera()
 
-# Right-click on an observed enemy: every selected armed unit makes it its target.
+# Right-click on an observed target: every selected armed unit makes it its target.
 func attack_at_screen(screen: Vector2) -> bool:
 	var enemy := pick_enemy(screen)
 	var units := selected_units()

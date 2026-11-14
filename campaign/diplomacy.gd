@@ -3,8 +3,8 @@ extends RefCounted
 const Data = preload("res://campaign/production_data.gd")
 const World = preload("res://shared/world.gd")
 
-const DEPOT := Vector2(92,336)
-const TRUCK_OFFSETS := [Vector2(-3,-5),Vector2(3,-5),Vector2(-3,5),Vector2(3,5)]
+const ROAD_ENTRY := Vector2(0,303)
+const TRUCK_STAGING := [Vector2(-16,306.7),Vector2(-32,310.4),Vector2(-48,314.1),Vector2(-64,317.8)]
 const DEFAULT_SUPPLIERS := {
 	"steel": {"name":"Steel Supplier","resource":"Steel","unit":"ton","meeting_fee":300.0,"unit_price":1.0},
 	"advanced_munitions": {"name":"Munitions Supplier","resource":"Advanced Munitions","unit":"munition","meeting_fee":500.0,"unit_price":1.0},
@@ -24,7 +24,7 @@ static func reset_balance() -> void:
 	TRUCK_HEALTH = 25.0
 
 static func apply_settings(settings: Dictionary) -> void:
-	TRUCK_COUNT = clampi(int(settings.get("diplomacy_truck_count",4)),0,TRUCK_OFFSETS.size())
+	TRUCK_COUNT = clampi(int(settings.get("diplomacy_truck_count",4)),0,TRUCK_STAGING.size())
 	TRUCK_HEALTH = maxf(1.0,float(settings.get("diplomacy_truck_health",25.0)))
 
 static func resource_id(value: String) -> String:
@@ -65,7 +65,7 @@ func import_state(state: Dictionary) -> void:
 func initialize_trucks(forces) -> void:
 	for index in TRUCK_COUNT:
 		var id := "TRK-%02d" % (index+1)
-		forces.add_neutral_truck(id,DEPOT+TRUCK_OFFSETS[index],TRUCK_HEALTH)
+		forces.add_neutral_truck(id,TRUCK_STAGING[index],TRUCK_HEALTH)
 
 func negotiate(supplier: String, economy) -> String:
 	if not SUPPLIERS.has(supplier):
@@ -133,11 +133,11 @@ func step(delta: float, forces, economy, production) -> Array[String]:
 					notices.append("%d %s delivered to the Construction Center" % [order.quantity,terms.resource])
 					orders.remove_at(order_index)
 					truck.order_id = ""
-					if _route_truck(forces,truck,DEPOT):
+					if _route_truck(forces,truck,truck.home_position):
 						truck.delivery_state = "returning" if truck.destination != null else "idle"
 					else:
 						truck.delivery_state = "stranded"
-						notices.append("%s cannot return to the trade depot" % truck.id)
+						notices.append("%s cannot return to the west-edge road" % truck.id)
 			"returning":
 				forces._advance(truck,delta)
 				if truck.destination == null:
@@ -162,7 +162,7 @@ func _dispatch(forces, production, notices: Array[String]) -> void:
 			break
 		if not _route_truck(forces,available,center.position):
 			if not order.route_error:
-				notices.append("No route from the trade depot to the Construction Center")
+				notices.append("No route from the west-edge road to the Construction Center")
 				order.route_error = true
 			continue
 		order.truck = available.id
@@ -170,7 +170,17 @@ func _dispatch(forces, production, notices: Array[String]) -> void:
 		available.order_id = order.id
 
 func _route_truck(forces, truck: Dictionary, target: Vector2) -> bool:
-	var points := World.route(truck.position,target,"technical",forces.field)
+	var start: Vector2 = truck.position if World.BOUNDS.has_point(truck.position) else ROAD_ENTRY
+	var finish: Vector2 = target if World.BOUNDS.has_point(target) else ROAD_ENTRY
+	var route := World.route(start,finish,"technical",forces.field)
+	if route.is_empty() and start != finish:
+		return false
+	var points := PackedVector2Array()
+	if truck.position != start:
+		points.append(start)
+	points.append_array(route)
+	if target != finish:
+		points.append(target)
 	if points.is_empty() and truck.position != target:
 		return false
 	truck.route = points

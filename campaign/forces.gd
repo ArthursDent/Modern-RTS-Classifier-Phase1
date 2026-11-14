@@ -12,6 +12,7 @@ const BURST_RADIUS := 40.0
 const JAM_RADIUS := 95.0
 var shell_effects: Array[Dictionary] = []
 const ATTACHED_SIGHT := 180.0
+const BUILDING_SIGHT := 200.0
 const FIRE_RANGE := {"rifle": 100.0, "technical": 125.0, "armored_car": 136.0}
 const FIRE_DAMAGE := {"rifle": 12.0, "technical": 19.0, "armored_car": 24.0}
 const SQUAD_HP := 100.0
@@ -41,7 +42,10 @@ var raid_status := "Ready"
 var _enemies: Dictionary = {}
 var _neutrals: Dictionary = {}
 var _visible: Dictionary = {}
+var _visible_buildings: Dictionary = {}
 var _remembered: Dictionary = {}
+var _world_buildings: Dictionary = {}
+var destroyed_buildings: Array[String] = []
 var _next_number := 1
 var hostile_buildings := {}
 const SABOTAGE_SECONDS := 6.0
@@ -69,7 +73,7 @@ const ENEMY_TARGETS := ["infantry","unarmored"] # Enemy rifles, as the infantry 
 # Sheet wording, one comma-separated item at a time: "Infantry, unarmored targets,
 # armored with upgrades" -> infantry and unarmored (items needing upgrades do not
 # count yet); "Armor" or "Armored vehicles" -> armored; "All types" -> all.
-# Buildings and stationary targets have no class yet.
+# Buildings use their armor value to determine their target class.
 static func parse_targets(text: String) -> Array:
 	var classes := []
 	for item: String in text.to_lower().replace(";",",").replace(" and ",",").split(","):
@@ -121,6 +125,9 @@ func _unit(id: String, kind: String, at: Vector2) -> Dictionary:
 		"watch_direction":Vector2.LEFT, "drones":{}, "drone_role":""
 	}
 
+func set_world_buildings(buildings: Dictionary) -> void:
+	_world_buildings = buildings
+	_update_observations()
 
 func add_unit(kind: String, at: Vector2) -> String:
 	var special := kind == "special_forces"
@@ -145,11 +152,14 @@ func add_unit(kind: String, at: Vector2) -> String:
 
 
 func add_neutral_truck(id: String, at: Vector2, health: float) -> bool:
-	if id == "" or _neutrals.has(id) or _units.has(id) or _enemies.has(id) or not _in_bounds(at) or health <= 0.0:
+	var staged_off_map := theatre and at.x >= -70.0 and at.x < 0.0 \
+		and absf((at.y-303.0)+0.232*at.x) <= 3.0
+	if id == "" or _neutrals.has(id) or _units.has(id) or _enemies.has(id) \
+			or (not _in_bounds(at) and not staged_off_map) or health <= 0.0:
 		return false
 	_neutrals[id] = {"id":id,"kind":"delivery_truck","move_kind":"technical","position":at,
 		"destination":null,"route":PackedVector2Array(),"speed":UNIT_SPEED.technical,
-		"hp":health,"max_hp":health,"armor":0.0,"reload":0.0,"watch_direction":Vector2.LEFT,
+		"home_position":at,"hp":health,"max_hp":health,"armor":0.0,"reload":0.0,"watch_direction":Vector2.LEFT,
 		"delivery_state":"idle","order_id":""}
 	_update_observations()
 	return true
@@ -299,7 +309,8 @@ func _step_drones(delta: float) -> void:
 			else:
 				_assign_route(drone,squad.position)
 			continue
-		var target: Dictionary = _enemies.get(drone.get("target",""),_neutrals.get(drone.get("target",""),{}))
+		var target: Dictionary = _enemies.get(drone.get("target",""),
+			_neutrals.get(drone.get("target",""),_world_buildings.get(drone.get("target",""),{})))
 		if drone.has("target") and target.is_empty():
 			drone.erase("target") # Destroyed by someone else: the drone holds where it is.
 			drone.destination = null
@@ -315,12 +326,19 @@ func _strike(drone: Dictionary, target: Dictionary) -> void:
 	var amount := float(ProductionData.PRODUCTS.drone_infantry.sheet.attack)*armor_factor(target.get("armor",0.0),FPV_PENETRATION)
 	target.hp = maxf(0.0,target.hp-amount)
 	if target.hp <= 0.0:
-		if _neutrals.has(target.id):
+		if _world_buildings.has(target.id):
+			_remove_world_building(target.id)
+		elif _neutrals.has(target.id):
 			_neutrals.erase(target.id)
 		else:
 			_enemies.erase(target.id)
 			_remembered.erase(target.id)
 	_land(drone)
+
+func visible_targets() -> Array:
+	var result: Array = _visible.values().duplicate(true)
+	result.append_array(_visible_buildings.values().duplicate(true))
+	return result
 
 func contacts() -> Array:
 	return _visible.values().duplicate(true)
@@ -430,20 +448,40 @@ func _observed(subject: Dictionary) -> bool:
 	for observer: Dictionary in _units.values():
 		if _can_see(observer, subject):
 			return true
+	for building: Dictionary in _world_buildings.values():
+		if building.hp <= 0.0 or _screened(building.position,subject.position):
+			continue
+		var distance: float = building.position.distance_squared_to(subject.position)
+		if distance > BUILDING_SIGHT*BUILDING_SIGHT:
+			continue
+		if subject.get("special_forces",false) and distance > 12.0*12.0:
+			continue
+		var from := World.locate(building.position)
+		var to := World.locate(subject.position)
+		if from.district == "central" and to.district == "central" \
+				and not field.clear_segment(from.local,to.local):
+			continue
+		return true
 	return false
 
 
 func _update_observations() -> void:
 	_visible.clear()
+	_visible_buildings.clear()
 	for enemy: Dictionary in _enemies.values():
 		if _observed(enemy):
 			var report := {"id":enemy.id, "kind":enemy.kind, "position":enemy.position}
 			_remembered[enemy.id] = report
 			_visible[enemy.id] = report.merged({"hp":enemy.hp, "max_hp":enemy.max_hp})
 	for neutral: Dictionary in _neutrals.values():
-		if _observed(neutral):
+		if _in_bounds(neutral.position) and _observed(neutral):
 			_visible[neutral.id] = {"id":neutral.id,"kind":neutral.kind,"position":neutral.position,
 				"hp":neutral.hp,"max_hp":neutral.max_hp}
+	for id: String in _world_buildings:
+		var building: Dictionary = _world_buildings[id]
+		if building.hp > 0.0:
+			_visible_buildings[id] = {"id":id,"kind":building.kind,"position":building.position,
+				"hp":building.hp,"max_hp":building.max_hp,"armor":building.armor,"owner":"blue"}
 	for id in _remembered.keys():
 		if _visible.has(id):
 			continue
@@ -758,6 +796,7 @@ func _step_works(delta: float) -> void:
 func step(delta: float) -> void:
 	if not is_finite(delta) or delta <= 0:
 		return
+	destroyed_buildings.clear()
 	var remaining := delta
 	while remaining > 0.0000001:
 		var slice := minf(remaining, MAX_SLICE)
@@ -852,7 +891,8 @@ func _advance(unit: Dictionary, delta: float) -> void:
 		var speed: float = unit.speed
 		var movement_kind: String = unit.get("move_kind",unit.kind)
 		if movement_kind != "large_drone":
-			var factor := _speed_factor(point,movement_kind)
+			var factor := 1.0 if unit.kind == "delivery_truck" and not World.BOUNDS.has_point(point) \
+				else _speed_factor(point,movement_kind)
 			var by_terrain: Dictionary = unit.get("terrain_speed",{})
 			var ground := _terrain(point)
 			if factor > 0.0 and by_terrain.has(ground):
@@ -914,9 +954,10 @@ func submit_attack(id: String, enemy_id: String) -> String:
 	if unit.is_empty():
 		return "No unit selected"
 	if unit.drone_role != "":
-		if not _visible.has(enemy_id):
+		if not _visible.has(enemy_id) and not _visible_buildings.has(enemy_id):
 			return "Target not observed"
-		var target: Dictionary = _enemies.get(enemy_id,_neutrals.get(enemy_id,{}))
+		var target: Dictionary = _enemies.get(enemy_id,
+			_neutrals.get(enemy_id,_world_buildings.get(enemy_id,{})))
 		if target.is_empty():
 			return "Target no longer available"
 		unit.mode = "out"
@@ -928,7 +969,7 @@ func submit_attack(id: String, enemy_id: String) -> String:
 		return ""
 	if unit.get("unarmed",false) or not (FIRE_RANGE.has(unit.kind) or unit.has("artillery")):
 		return "%s has no weapon" % id
-	if not _visible.has(enemy_id):
+	if not _visible.has(enemy_id) and not _visible_buildings.has(enemy_id):
 		return "Target not observed"
 	unit["focus"] = enemy_id
 	return ""
@@ -942,12 +983,15 @@ func _focus(unit: Dictionary) -> Dictionary:
 		return _enemies[unit.focus]
 	if _neutrals.has(unit.focus):
 		return _neutrals[unit.focus]
+	if _world_buildings.has(unit.focus):
+		return _world_buildings[unit.focus]
 	unit.erase("focus")
 	return {}
 
 
 func _artillery_can_hit(battery: Dictionary, enemy: Dictionary) -> bool:
-	if not _visible.has(enemy.id) or battery.position.distance_to(enemy.position) > battery.fire_range:
+	if (not _visible.has(enemy.id) and not _visible_buildings.has(enemy.id)) \
+			or battery.position.distance_to(enemy.position) > battery.fire_range:
 		return false
 	var blast: float = battery.artillery.blast
 	return not _units.values().any(func(u): return u.kind != "large_drone" and u.position.distance_to(enemy.position) <= blast) # Danger close: hold fire.
@@ -984,7 +1028,7 @@ func _he_salvo(battery: Dictionary, target: Vector2, damage: Dictionary) -> void
 	var blast: float = battery.artillery.blast
 	_shell(battery, target, "HE", blast, SHELL_LIFE)
 	var salvo: float = battery.artillery.salvo * battery.hp / battery.max_hp
-	for roster: Dictionary in [_units,_enemies,_neutrals]:
+	for roster: Dictionary in [_units,_enemies,_neutrals,_world_buildings]:
 		for victim: Dictionary in roster.values():
 			var distance: float = victim.position.distance_to(target)
 			if distance > blast or victim.kind == "large_drone":
@@ -1013,6 +1057,14 @@ func fire_smoke(id: String, target: Vector2) -> String:
 
 func _hit(damage: Dictionary, id: String, amount: float) -> void:
 	damage[id] = float(damage.get(id, 0.0)) + amount
+
+func _remove_world_building(id: String) -> void:
+	var building: Dictionary = _world_buildings.get(id,{})
+	if building.is_empty():
+		return
+	destroyed_buildings.append(building.get("kind","building"))
+	_world_buildings.erase(id)
+	_visible_buildings.erase(id)
 
 
 func _in_bounds(point: Vector2) -> bool:
@@ -1057,12 +1109,15 @@ func _theatre_combat(delta: float) -> void:
 		shots[i].remaining -= delta
 		if shots[i].remaining <= 0:
 			shots.remove_at(i)
-	if _enemies.is_empty() and _neutrals.is_empty():
+	if _enemies.is_empty() and _neutrals.is_empty() and _world_buildings.is_empty():
 		return
 	var damage := {}
 	var red_targets := _units.duplicate()
 	for id: String in _neutrals:
-		red_targets[id] = _neutrals[id]
+		if _in_bounds(_neutrals[id].position):
+			red_targets[id] = _neutrals[id]
+	for id: String in _world_buildings:
+		red_targets[id] = _world_buildings[id]
 	for enemy: Dictionary in _enemies.values():
 		enemy.reload = maxf(0.0,enemy.reload-delta)
 		var target := _nearest(enemy, red_targets, ENEMY_REACH)
@@ -1124,15 +1179,29 @@ func _theatre_combat(delta: float) -> void:
 			if not aim.is_empty():
 				_he_salvo(unit, aim.position, damage)
 	for id: String in damage:
-		var roster: Dictionary = _enemies if _enemies.has(id) else (_units if _units.has(id) else _neutrals)
-		if not roster.has(id):
+		var victim: Dictionary = {}
+		if _enemies.has(id):
+			victim = _enemies[id]
+		elif _units.has(id):
+			victim = _units[id]
+		elif _neutrals.has(id):
+			victim = _neutrals[id]
+		else:
+			victim = _world_buildings.get(id,{})
+		if victim.is_empty():
 			continue
-		var victim: Dictionary = roster[id]
 		victim.hp = maxf(0, victim.hp - float(damage[id]))
 		if victim.hp <= 0.0:
-			if _enemies.has(id) and _observed(victim):
-				_remembered.erase(id)
-			roster.erase(id)
+			if _world_buildings.has(id):
+				_remove_world_building(id)
+			elif _enemies.has(id):
+				if _observed(victim):
+					_remembered.erase(id)
+				_enemies.erase(id)
+			elif _units.has(id):
+				_units.erase(id)
+			else:
+				_neutrals.erase(id)
 	if raiding:
 		var raiders := _enemies.values().filter(func(e): return e.get("raider",false))
 		var breached := raiders.any(func(e): return e.position.distance_to(RAID_GOAL) <= 1.0)

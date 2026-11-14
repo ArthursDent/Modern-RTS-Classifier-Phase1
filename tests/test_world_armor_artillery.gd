@@ -5,6 +5,7 @@ extends SceneTree
 # observed enemies when stationary, manual smoke missions, and the world controls.
 const Forces = preload("res://campaign/forces.gd")
 const Data = preload("res://campaign/production_data.gd")
+const Production = preload("res://campaign/production.gd")
 const World = preload("res://shared/world.gd")
 const VOLLEY_TICKS := 48 # 0.8 s at 60 Hz
 const P := Vector2(300,600) # Open ground in the south-west of the central district.
@@ -51,6 +52,16 @@ func _rules() -> void:
 	# Enemy rifles (Infantry, unarmored; no penetration) against each vehicle: one garrison
 	# volley of 48. Armored vehicles are off-target (x0.5) and then armored.
 	var at := open_point(theatre(),P)
+	var structures := Production.new()
+	var building_id := structures.add_building("barracks",at+Vector2(500,0),true)
+	var building_forces := theatre()
+	building_forces.set_world_buildings(structures.buildings)
+	var building_gun := building_forces.add_product("artillery_105",at)
+	check(building_forces.submit_attack(building_gun,building_id) == "","Artillery accepts a building target")
+	ticks(building_forces,1)
+	check(is_equal_approx(structures.buildings[building_id].hp,250.0),
+		"Artillery splash damages a medium-armored building")
+
 	for case: Array in [["abrams",250.0,0.5*0.25],["bradley",150.0,0.5*0.5],["bmp2",125.0,0.5*0.75],["technical",100.0,1.0]]:
 		var f := theatre()
 		f.add_garrison("G",at+Vector2(80,0),10000.0)

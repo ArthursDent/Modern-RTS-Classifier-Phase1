@@ -25,14 +25,15 @@ func _rules() -> void:
 	forces.theatre = true
 	production.add_building("construction_center",Vector2(214,336),true)
 	diplomacy.initialize_trucks(forces)
-	var observer := forces.add_product("infantry",Diplomacy.DEPOT+Vector2(-20,0))
+	var observer := forces.add_product("infantry",Diplomacy.ROAD_ENTRY+Vector2(30,0))
 	forces._update_observations()
 
 	check(production.requirement_error("embassy") == "Needs Gold Mine","Embassy remains locked without an operational Gold Mine")
 	production.add_building("gold_mine",Vector2(180,270),true)
 	check(production.requirement_error("embassy") == "","Gold Mine unlocks the Embassy")
-	check(forces._neutrals.size() == 4 and forces._neutrals.values().all(func(t): return t.hp == 25.0),"Four neutral trucks start with 25 HP each")
-	check(World.passable(Diplomacy.DEPOT,"technical"),"Trade depot is on passable ground")
+	var trucks_staged_off_map: bool = forces._neutrals.values().all(func(t): return t.hp == 25.0 and t.speed == Forces.UNIT_SPEED.technical and t.move_kind == "technical" and not World.BOUNDS.has_point(t.position))
+	check(forces._neutrals.size() == 4 and trucks_staged_off_map,"Four 25 HP trucks stage off-map along the west-edge road")
+	check(World.passable(Diplomacy.ROAD_ENTRY,"technical"),"The west-edge road entry is passable")
 
 	check(diplomacy.negotiate("steel",economy) == "" and economy.gold == 4700.0,"Steel agreement charges its 300g meeting fee")
 	check(diplomacy.negotiate("steel",economy) == "Already negotiated" and economy.gold == 4700.0,"Meeting fee is charged only once")
@@ -48,14 +49,21 @@ func _rules() -> void:
 	var notices := diplomacy.step(0.1,forces,economy,production)
 	check(notices.is_empty() and forces._neutrals.values().filter(func(t): return t.delivery_state == "outbound").size() == 4,
 		"At most four trucks dispatch concurrently")
+	var initial_truck: Dictionary = forces._neutrals["TRK-01"]
+	check(initial_truck.route.size() > 0 and initial_truck.route[0] == Diplomacy.ROAD_ENTRY,
+		"Outbound routes enter the theatre from the west-edge primary road")
+	diplomacy.step(1.0,forces,economy,production)
+	forces._update_observations()
 	var truck_id: String = diplomacy.orders[0].truck
 	check(truck_id != "" and forces._visible.has(truck_id) and forces.submit_attack(observer,truck_id) == "",
 		"An observed neutral truck can be targeted")
 
 	diplomacy.step(100.0,forces,economy,production)
 	check(economy.stockpiles.steel == 8 and diplomacy.orders.size() == 1,"Four completed deliveries add stock at the Construction Center")
-	check(forces._neutrals.values().filter(func(t): return t.delivery_state == "returning").size() == 4,
-		"Delivered trucks return to the depot for reuse")
+	var returning := forces._neutrals.values().filter(func(t): return t.delivery_state == "returning")
+	var all_returning_home := returning.all(func(t): return t.route.size() > 0 and t.route[t.route.size()-1] == t.home_position)
+	check(returning.size() == 4 and all_returning_home,
+		"Delivered trucks return along the primary road for reuse")
 	diplomacy.step(100.0,forces,economy,production)
 	check(diplomacy.orders[0].truck != "" and forces._neutrals.values().any(func(t): return t.delivery_state == "outbound"),
 		"A returned truck takes the next queued shipment")
@@ -84,15 +92,15 @@ func _targeting_and_loss() -> void:
 	var forces := Forces.new()
 	forces.theatre = true
 	diplomacy.initialize_trucks(forces)
-	var truck: Dictionary = forces._neutrals["TRK-01"]
-	var squad := forces.add_product("drone_infantry",truck.position+Vector2(-1,0))
+	forces.add_neutral_truck("TEST-TRUCK",Diplomacy.ROAD_ENTRY+Vector2(30,0),25.0)
+	var squad := forces.add_product("drone_infantry",Diplomacy.ROAD_ENTRY+Vector2(31,0))
 	var drone := forces.launch_drone(squad,"fpv")
 	forces._update_observations()
-	check(forces._visible.has("TRK-01"),"The player observes a nearby neutral delivery truck")
-	check(forces.submit_attack(drone,"TRK-01") == "" and forces._units[drone].get("target","") == "TRK-01",
+	check(forces._visible.has("TEST-TRUCK"),"The player observes a nearby neutral delivery truck")
+	check(forces.submit_attack(drone,"TEST-TRUCK") == "" and forces._units[drone].get("target","") == "TEST-TRUCK",
 		"An explosive drone can target a neutral truck")
 	forces.step(0.1)
-	check(not forces._neutrals.has("TRK-01"),"The explosive drone can strike and destroy its neutral target")
+	check(not forces._neutrals.has("TEST-TRUCK"),"The explosive drone can strike and destroy its neutral target")
 	check(diplomacy.negotiate("steel",economy) == "" and diplomacy.order_import("steel",3,economy,forces) == "",
 		"A paid import is assigned to a delivery truck")
 	diplomacy.step(0.1,forces,economy,production)

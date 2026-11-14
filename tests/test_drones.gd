@@ -3,6 +3,7 @@ extends SceneTree
 # Drone Infantry: a squad stops to launch, cannot move while its drones are up, flies at most
 # one ISR and one explosive drone, and the explosive drone is consumed on impact.
 const Forces = preload("res://campaign/forces.gd")
+const Production = preload("res://campaign/production.gd")
 var failures := 0
 
 func check(ok: bool, message: String) -> void:
@@ -108,6 +109,19 @@ func _run() -> void:
 	timed._units.erase(s3)
 	timed.step(0.25)
 	check(not timed._units.has(d3),"Drones land when their squad is gone")
+
+	var structures := Production.new()
+	var building_id := structures.add_building("barracks",at+Vector2(30,0),true)
+	var building_forces := Forces.new()
+	building_forces.theatre = true
+	building_forces.set_world_buildings(structures.buildings)
+	var building_squad := building_forces.add_product("drone_infantry",at)
+	var building_fpv := building_forces.launch_drone(building_squad,"fpv")
+	check(building_forces.submit_attack(building_fpv,building_id) == "",
+		"An explosive drone can target a building")
+	run(building_forces,2.0)
+	check(not building_forces._units.has(building_fpv) and structures.buildings[building_id].hp < 300.0,
+		"The explosive drone deals medium-armor-adjusted damage to a building")
 
 	if failures == 0:
 		print("PASS: Drone Infantry launch, hold, one ISR and one explosive drone, strike and landing")

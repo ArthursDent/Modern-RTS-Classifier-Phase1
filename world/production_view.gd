@@ -475,6 +475,15 @@ func cancel_item(index: int) -> void:
 # ---------------------------------------------------------------- views
 
 func sync(_delta: float) -> void:
+	for id: String in nodes.keys():
+		if production.buildings.has(id):
+			continue
+		var removed: Dictionary = nodes[id]
+		removed.root.queue_free()
+		removed.label.queue_free()
+		nodes.erase(id)
+		if selected == id:
+			selected = ""
 	for id: String in production.buildings:
 		if not nodes.has(id):
 			_create(production.buildings[id])

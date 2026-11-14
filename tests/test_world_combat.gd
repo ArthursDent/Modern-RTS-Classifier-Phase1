@@ -139,7 +139,8 @@ func _world() -> void:
 	check(f._enemies.size() == 3 and f._enemies.values().all(func(e): return e.garrison),"World posts three garrisons as forces enemies")
 	check(f.contacts().filter(func(c): return c.kind != "delivery_truck").is_empty(),"No garrison is observed at the start (neutral trucks may be)")
 	check(game.enemy_nodes.values().all(func(v): return not v.group.visible and not v.symbol.visible),"Unobserved garrisons are not drawn")
-	check(game.fog.circles.size() == f.snapshot_for("blue").size(),"Every produced unit reveals fog")
+	check(game.fog.circles.size() == f.snapshot_for("blue").size()+game.production_view.production.buildings.size(),
+		"Every produced unit and building reveals fog")
 	var technical: String = f.snapshot_for("blue").filter(func(u): return u.kind == "technical")[0].id
 	# Order the technical, through the viewport, to a firing point outside garrison reach.
 	game.focus = World.to_metres(f._units[technical].position)

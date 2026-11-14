@@ -81,9 +81,16 @@ Rules agreed with the user:
 
 - The Embassy appears in the Bulldozer build bar and is placeable only after a Gold Mine is operational.
 - The Steel Supplier costs 300g to meet; steel is 1g/ton. The Munitions Supplier costs 500g; Advanced Munitions are 1g each. The Chip Supplier costs 1000g; Semiconductor Chips are 1g each. Each fee is paid once.
-- Imports are quantity-based and paid up front. Four reusable neutral delivery trucks (25 HP each) travel from the trade depot to the Construction Center; up to four deliveries run at once and later orders wait in the queue. Drones and other armed forces can target the trucks. Destroyed trucks lose their paid cargo; stock is credited only on arrival.
+- Imports are quantity-based and paid up front. Four reusable neutral delivery trucks (25 HP each) stage off-map on the west-edge primary-road extension, enter at `(0,303)`, and travel to the Construction Center at Technical speed; they return along the same road. Up to four deliveries run at once and later orders wait in the queue. Drones and other armed forces can target the trucks. Destroyed trucks lose their paid cargo; stock is credited only on arrival.
 - The Vehicle Factory consumes one Steel per queued order. Materials are refunded when a queued order is canceled or a finished unit cannot deploy. Advanced Munitions and chips will be charged by future facilities when they list those inputs.
 - Check: `tests/test_diplomacy.gd`, `tests/test_world_targeting.gd`, `tests/test_world_save.gd`, and `tests/test_balance_sheet.gd`.
+
+## Building armor and vision (2026-11-14)
+
+- Production buildings are medium-armored (50% damage reduction without penetration) and can be damaged by direct fire, artillery HE and FPV strikes. Friendly units may target observed buildings; enemy fire can target reachable buildings. Destroyed buildings are removed from simulation and presentation, and the world reports their destruction.
+- Buildings reveal 200 map units to both simulation contacts and fog. Only the starting Barracks, Vehicle Factory and Construction Center are clustered; the 14-unit placement spacing for later buildings is unchanged.
+- Building health and armor are included in world saves (version 8).
+- Check: `tests/test_world_targeting.gd`, `tests/test_world_armor_artillery.gd`, `tests/test_drones.gd`, `tests/test_world_combat.gd`, `tests/test_world_save.gd`.
 
 ## Open items
 
@@ -93,7 +100,7 @@ Rules agreed with the user:
 - Miner Vehicles do not mine yet (sheet: 5g per second; needs ore deposits).
 - Personnel and Rare Earth remain uncharged; Advanced Munitions and Semiconductor Chips have stockpiles but no active production facility consumes them yet.
 - Stats for FPV and Short-range drone.
-- Buildings have Health but nothing damages them yet; decide whether raiders attack buildings.
+- Hand-check building destruction, 200-unit vision, the clustered starting base, and the west-edge delivery route in-game.
 - The gold mine is still an economy-only item (no building on the terrain).
 - Whether queued gold should be taken when a job starts instead of when it is queued.
 - Building art is placeholder boxes.

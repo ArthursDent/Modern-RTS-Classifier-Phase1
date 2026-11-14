@@ -5,6 +5,7 @@ extends SceneTree
 # engage it, falls back to the nearest enemy otherwise, and lapses when the
 # target dies or the unit is given a move order.
 const Forces = preload("res://campaign/forces.gd")
+const Production = preload("res://campaign/production.gd")
 const World = preload("res://shared/world.gd")
 const VOLLEY_TICKS := 48 # 0.8 s at 60 Hz
 const P := Vector2(300,600) # Open ground in the south-west of the central district.
@@ -37,6 +38,30 @@ func open_point(f: Forces, near: Vector2) -> Vector2:
 	return Vector2.INF
 
 func _rules() -> void:
+	var structures := Production.new()
+	var building_id := structures.add_building("barracks",P,true)
+	var building_forces := theatre()
+	building_forces.set_world_buildings(structures.buildings)
+	building_forces.add_garrison("near-building",P+Vector2(190,0),10000.0)
+	building_forces.add_garrison("outside-building-sight",P+Vector2(201,0),10000.0)
+	check(building_forces.contacts().any(func(contact): return contact.id == "near-building")
+		and not building_forces._visible.has("outside-building-sight"),
+		"A building observes enemies within 200 map units")
+	var shooter := building_forces.add_product("infantry",P+Vector2(-70,0))
+	check(building_forces.submit_attack(shooter,building_id) == "","An observed building can be directly targeted")
+	building_forces.step(1.0/60)
+	check(is_equal_approx(structures.buildings[building_id].hp,288.0),
+		"Infantry fire damages a medium-armored building after type and armor modifiers")
+	var enemy_fire := theatre()
+	var attacked_buildings := Production.new()
+	var attacked_id := attacked_buildings.add_building("barracks",P,true)
+	enemy_fire.set_world_buildings(attacked_buildings.buildings)
+	enemy_fire.add_garrison("building-attacker",P+Vector2(80,0),10000.0)
+	enemy_fire.step(1.0/60)
+	check(is_equal_approx(attacked_buildings.buildings[attacked_id].hp,
+		300.0-Forces.ENEMY_DAMAGE*0.8*0.25),
+		"Enemy rifle fire also damages medium-armored buildings")
+
 	var f := theatre()
 	var at := open_point(f,P)
 	var tank := f.add_product("abrams",at) # Main gun to 250 map units.
@@ -107,6 +132,15 @@ func _world() -> void:
 	game.set_physics_process(false)
 	await process_frame
 	var forces: Forces = game.forces
+	var barracks: Dictionary = game.production_view.production.buildings.values().filter(func(b): return b.kind == "barracks")[0]
+	var factory: Dictionary = game.production_view.production.buildings.values().filter(func(b): return b.kind == "vehicle_factory")[0]
+	var center: Dictionary = game.production_view.production.buildings.values().filter(func(b): return b.kind == "construction_center")[0]
+	check(barracks.position.distance_to(factory.position) < 30.0
+		and barracks.position.distance_to(center.position) < 30.0
+		and factory.position.distance_to(center.position) < 30.0 and Production.SPACING == 14.0,
+		"Only starting buildings are clustered; future placement spacing remains 14 units")
+	check(is_equal_approx(game.revealers()[barracks.id].sight,Forces.BUILDING_SIGHT*World.METRES_PER_UNIT),
+		"World buildings reveal 200 map units")
 	var at := open_point(forces,Vector2(240,280))
 	var tank: String = forces.add_product("abrams",at)
 	var enemy_at := open_point(forces,at+Vector2(70,-40))
@@ -130,6 +164,15 @@ func _world() -> void:
 		"Right-click on an observed neutral truck targets it")
 	mouse(game.screen_position(at+Vector2(-30,30)),MOUSE_BUTTON_RIGHT)
 	check(not forces._units[tank].has("focus") and forces._units[tank].destination != null,"Right-click on ground moves and clears the target")
+	barracks = game.production_view.production.buildings[barracks.id]
+	check(game.pick_enemy(game.screen_position(barracks.position)) == barracks.id
+		and game.attack_at_screen(game.screen_position(barracks.position))
+		and forces._units[tank].get("focus","") == barracks.id,
+		"An observed building can be picked and targeted in the world")
+	barracks.hp = 1.0
+	game._physics_process(1.0/60)
+	check(not game.production_view.production.buildings.has(barracks.id) and not game.production_view.nodes.has(barracks.id),
+		"A destroyed building is removed from simulation and presentation")
 	game.free()
 	current_scene = null
 	await process_frame
@@ -138,5 +181,5 @@ func _run() -> void:
 	_rules()
 	await _world()
 	if failures == 0:
-		print("PASS: nearest-enemy fire, chosen targets with fallback and lapse, artillery chosen targets, right-click targeting in the world")
+		print("PASS: nearest-enemy fire, chosen targets with fallback and lapse, building damage, artillery targets, world picking")
 	quit(1 if failures else 0)

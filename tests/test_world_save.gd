@@ -38,6 +38,7 @@ func _run() -> void:
 	var view = game.production_view
 	var barracks: Dictionary = view.production.buildings.values().filter(func(b): return b.kind == "barracks")[0]
 	var factory: Dictionary = view.production.buildings.values().filter(func(b): return b.kind == "vehicle_factory")[0]
+	barracks.hp = 277.0
 	game.economy.gold = 900.0
 	game.economy.stockpiles.steel = 1
 	view.select(barracks.id)
@@ -74,6 +75,8 @@ func _run() -> void:
 	check(game.unit_nodes.keys().size() == roster_ids.size() and roster_ids.all(func(id): return game.unit_nodes.has(id)),"Every unit has a rebuilt view")
 	check(view.nodes.size() == view.production.buildings.size(),"Every building has a rebuilt view")
 	check(view.production.buildings[barracks.id].queue.size() == 2 and view.production.buildings[factory.id].queue.size() == 1,"Queues restored with their timers")
+	check(view.production.buildings[barracks.id].hp == 277.0 and view.production.buildings[barracks.id].armor == 0.5,
+		"Building damage and medium armor restore exactly")
 	check(game.forces.field.structures.has(game.forces.field.cell_at(Vector2(300,330))),"Bunker restored")
 	check(game.forces.raiding and game.forces._enemies.size() == enemies_alive,"Raid restored")
 	check(game.forces._neutrals.size() == 4 and game.economy.stockpiles.steel == 7

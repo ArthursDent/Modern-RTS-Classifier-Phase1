@@ -6,7 +6,7 @@ extends RefCounted
 # float round-trip exactly (the text format loses the last digit of some doubles).
 # Saves from older versions are rejected, never migrated (development build).
 const PATH := "user://world_save.dat"
-const VERSION := 7 # 5: launched drones. 6: diplomacy, resource stockpiles and neutral delivery trucks. 7: control groups.
+const VERSION := 8 # 5: launched drones. 6: diplomacy, resource stockpiles and neutral delivery trucks. 7: control groups. 8: building armor and west-edge truck staging.
 
 static func snapshot(game) -> Dictionary:
 	var forces = game.forces

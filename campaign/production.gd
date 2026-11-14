@@ -2,7 +2,7 @@ extends RefCounted
 
 # Production buildings with construction and a per-building unit queue.
 # Gold is charged when a building is placed or a unit is queued and refunded in
-# full on cancel (provisional). Other sheet inputs are not charged yet.
+# full on cancel (provisional). Imported building inputs are charged per order.
 const Data = preload("res://campaign/production_data.gd")
 const World = preload("res://shared/world.gd")
 const Diplomacy = preload("res://campaign/diplomacy.gd")
@@ -29,7 +29,7 @@ func add_building(kind: String, at: Vector2, built := false) -> String:
 	var id := "%s-%02d" % [kind.substr(0,3).to_upper(),_next_number]
 	_next_number += 1
 	buildings[id] = {"id":id,"kind":kind,"position":at,"hp":spec.health,"max_hp":spec.health,
-		"build_remaining":0.0 if built else spec.seconds,"queue":[]}
+		"armor":0.5,"build_remaining":0.0 if built else spec.seconds,"queue":[]}
 	return id
 
 # Empty string when `kind` may be placed at `at`, otherwise the reason.
