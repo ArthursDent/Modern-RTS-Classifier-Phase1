@@ -102,6 +102,9 @@ var symbol_alpha := 0.0
 var map_symbols: Array[Label3D] = []
 var route_line := MeshInstance3D.new()
 var dragging := false
+var tilt := 0.0 # Degrees the view is lowered toward the horizon (Ctrl+middle-drag; Home resets).
+const MAX_TILT := 42.0
+const MIN_PITCH_DEGREES := 10.0
 var notice := ""
 var notice_time := 0.0
 
@@ -423,7 +426,7 @@ func _build_hud() -> void:
 	status.position = Vector2(10,694)
 	hud.add_child(status)
 	var help := Label.new()
-	help.text = "Click or drag to select · Right-click ground to move, enemy or neutral to target · Wheel zoom · Middle-drag pan · F6 reload balance"
+	help.text = "Click or drag to select · Right-click to move or target · Wheel zoom · Middle-drag pan · Ctrl+middle-drag tilt (Home resets) · F6 balance"
 	help.position = Vector2(10,720)
 	help.modulate = Color("#b9c6b8")
 	hud.add_child(help)
@@ -432,7 +435,13 @@ func _build_hud() -> void:
 
 func pitch() -> float:
 	# Lower, more oblique view near the ground; nearly top-down at theatre scale.
-	return deg_to_rad(lerpf(52.0,82.0,smoothstep(150.0,5000.0,altitude)))
+	var base := lerpf(52.0,82.0,smoothstep(150.0,5000.0,altitude))
+	# The tilt fades out toward the theatre overview, where a low angle would only show a sliver.
+	return deg_to_rad(maxf(MIN_PITCH_DEGREES,base-tilt*(1.0-smoothstep(1500.0,5000.0,altitude))))
+
+func tilt_camera(degrees: float) -> void:
+	tilt = clampf(tilt+degrees,0.0,MAX_TILT)
+	_update_camera()
 
 func _update_camera() -> void:
 	altitude = clampf(altitude,MIN_ALTITUDE,MAX_ALTITUDE)
@@ -1116,6 +1125,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			set_control_group(event.keycode-KEY_0)
 		else:
 			recall_control_group(event.keycode-KEY_0)
+	elif event is InputEventKey and event.pressed and event.keycode == KEY_HOME:
+		tilt_camera(-tilt)
 	elif event is InputEventKey and event.pressed and event.keycode == KEY_F5:
 		save_game()
 	elif event is InputEventKey and event.pressed and event.keycode == KEY_F6:
@@ -1127,6 +1138,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		targeting_smoke = false
 	elif event is InputEventMouseMotion and production_view.placing != "" and not dragging:
 		production_view.hover(event.position)
+	elif event is InputEventMouseMotion and dragging and event.ctrl_pressed:
+		tilt_camera(-event.relative.y*0.25)
 	elif event is InputEventMouseMotion and dragging:
 		var before: Variant = screen_to_ground(event.position-event.relative)
 		var after: Variant = screen_to_ground(event.position)

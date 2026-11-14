@@ -110,6 +110,22 @@ func _run() -> void:
 	drag(empty,empty+Vector2(30,30))
 	check(game.selected_units().is_empty(),"An empty box clears the selection")
 
+	# Camera tilt lowers the view angle at ground level, fades out at overview height, and resets.
+	var altitude_before: float = game.altitude
+	game.altitude = 180.0
+	game.tilt = 0.0
+	var flat: float = game.pitch()
+	game.tilt_camera(30.0)
+	check(game.pitch() < flat-deg_to_rad(25.0) and game.pitch() >= deg_to_rad(game.MIN_PITCH_DEGREES),"Tilt lowers the view angle")
+	check(game.screen_to_ground(get_root().get_visible_rect().size/2.0) != null,"The screen centre still hits the ground when tilted")
+	game.altitude = 6000.0
+	check(is_equal_approx(game.pitch(),deg_to_rad(82.0)),"Tilt has no effect at theatre overview height")
+	game.altitude = 180.0
+	game.tilt_camera(-100.0)
+	check(is_equal_approx(game.tilt,0.0) and is_equal_approx(game.pitch(),flat),"Tilt resets and never goes below zero")
+	game.altitude = altitude_before
+	game._update_camera()
+
 	# Shift adds to and toggles the selection; control groups store and recall it.
 	game.select_unit(ids[0])
 	game.toggle_unit(outsider)

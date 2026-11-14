@@ -53,6 +53,7 @@ func _run() -> void:
 	step(12.0)
 	game.focus = Vector2(1000,2000)
 	game.altitude = 640.0
+	game.tilt = 20.0
 	game.selected_id = tech
 	var enemies_alive: int = game.forces._enemies.size()
 	check(game.forces.raiding and enemies_alive >= 3,"A raid is in progress when saving")
@@ -71,7 +72,7 @@ func _run() -> void:
 	# Rewind to the save and compare, view by view.
 	check(game.load_game(PATH),"Loading succeeds")
 	check(state() == saved,"Loaded state equals the saved state")
-	check(game.focus == Vector2(1000,2000) and is_equal_approx(game.altitude,640.0) and game.selected_id == tech,"Camera and selection restored")
+	check(game.focus == Vector2(1000,2000) and is_equal_approx(game.altitude,640.0) and is_equal_approx(game.tilt,20.0) and game.selected_id == tech,"Camera and selection restored")
 	check(game.unit_nodes.keys().size() == roster_ids.size() and roster_ids.all(func(id): return game.unit_nodes.has(id)),"Every unit has a rebuilt view")
 	check(view.nodes.size() == view.production.buildings.size(),"Every building has a rebuilt view")
 	check(view.production.buildings[barracks.id].queue.size() == 2 and view.production.buildings[factory.id].queue.size() == 1,"Queues restored with their timers")

@@ -6,7 +6,7 @@ extends RefCounted
 # float round-trip exactly (the text format loses the last digit of some doubles).
 # Saves from older versions are rejected, never migrated (development build).
 const PATH := "user://world_save.dat"
-const VERSION := 8 # 5: launched drones. 6: diplomacy, resource stockpiles and neutral delivery trucks. 7: control groups. 8: building armor and west-edge truck staging.
+const VERSION := 9 # 5: launched drones. 6: diplomacy, resource stockpiles and neutral delivery trucks. 7: control groups. 8: building armor and west-edge truck staging. 9: camera tilt.
 
 static func snapshot(game) -> Dictionary:
 	var forces = game.forces
@@ -28,7 +28,7 @@ static func snapshot(game) -> Dictionary:
 			"stockpiles":economy.stockpiles.duplicate(true)},
 		"production": game.production_view.production.export_state(),
 		"diplomacy": game.diplomacy.export_state(),
-		"camera": {"focus":game.focus,"altitude":game.altitude},
+		"camera": {"focus":game.focus,"altitude":game.altitude,"tilt":game.tilt},
 		"selected": game.selected_id,
 		"group": game.selected_group.duplicate(),
 		"control_groups": game.control_groups.duplicate(true),
@@ -67,6 +67,7 @@ static func restore(game, data: Variant) -> String:
 	game.diplomacy.import_state(data.diplomacy)
 	game.focus = data.camera.focus
 	game.altitude = data.camera.altitude
+	game.tilt = data.camera.get("tilt",0.0)
 	game.selected_id = data.get("selected","")
 	game.selected_group.assign(data.get("group",[]))
 	game.control_groups = data.get("control_groups",{}).duplicate(true)
