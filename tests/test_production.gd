@@ -40,7 +40,7 @@ func _rules() -> void:
 	for product in units:
 		var spec: Dictionary = Data.PRODUCTS[product]
 		check(spec.cost == units[product][0] and spec.seconds == units[product][1] and spec.members == units[product][2] and spec.health == units[product][3],"%s matches the design sheet" % product)
-	check(Data.BUILDINGS.barracks.products == ["infantry","engineer","drone_infantry"] and Data.BUILDINGS.vehicle_factory.products == ["technical","anti_armor"],"Each building lists its sheet products")
+	check(Data.BUILDINGS.barracks.products == ["infantry","engineer","drone_infantry"] and Data.BUILDINGS.vehicle_factory.products == ["technical","anti_armor","bmp2","bradley","abrams","artillery_105","artillery_155"],"Each building lists its sheet products")
 	check(Data.BUILDINGS.mining_facility.inputs == ["Gold"] and Data.BUILDINGS.mining_facility.products == ["miner"] and Data.PRODUCTS.miner.cost == 75.0 and Data.PRODUCTS.miner.health == 150.0 and Data.PRODUCTS.bulldozer.cost == 150.0 and Data.PRODUCTS.bulldozer.health == 250.0 and Data.PRODUCTS.bulldozer.requires == ["vehicle_factory"],"Bulldozer and Miner Vehicle match the sheet")
 	# Placement rules.
 	var economy := Economy.new()

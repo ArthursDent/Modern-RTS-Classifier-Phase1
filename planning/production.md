@@ -36,9 +36,31 @@ Each unit's sheet columns are stored in `campaign/production_data.gd`. Modelled:
 - **Rules as built:** gold is charged when a building is placed or a unit is queued; cancelling refunds in full; five orders per queue, one running at a time; units appear just south of their building. Buildings go within 220 map units (about 900 m) of the outpost on open ground, 14 units apart. The outpost starts with an operational Barracks, Vehicle Factory and Construction Center so the 300 starting gold buys units. New buildings need a Construction Bulldozer at the site (see below).
 - **Verification:** `tests/test_production.gd`: sheet values, placement rules, exact queue timing, refunds, requirements and the world controls through the viewport. Headless and rendered ([placement](media/world-placement.png), [queue panel](media/world-production.png)). Full headless regression 40/40, no errors or warnings. The rendered run used the AMD integrated GPU, not the GTX 1650.
 
+## Armored vehicles and artillery (2026-11-13)
+
+From the user's sheets, all built at the Vehicle Factory (4 members each):
+
+| Unit | Cost / time | HP | Armor | Weapon | Range (map units) | AP |
+| --- | --- | --- | --- | --- | --- | --- |
+| BMP-2 | 200g / 40 s | 125 | light | machine cannon, 20 x 1/s | 200 | 50% |
+| Bradley Fighting Vehicle | 225g / 40 s | 150 | medium | rocket, 25 x 1/s | 200 | 50% |
+| Abrams Tank | 350g / 40 s | 250 | heavy | rocket 50 x 1/s, plus machine gun 25 x 1/s vs infantry to 150 | 250 | 50% |
+| 105 mm Artillery | 100g / 30 s | 100 | none | HE 4 x 50 per salvo, 0.15/s; smoke | 900 (3.6 km) | 0% |
+| 155 mm Artillery | 150g / 45 s | 150 | none | HE 4 x 75 per salvo, 0.2/s; smoke | 1125 (4.5 km) | 20% |
+
+Rules agreed with the user:
+
+- **Armor:** light blocks 25%, medium 50% and heavy 75% of incoming damage. Penetration ignores that share of the armor, so damage is multiplied by `1 - armor x (1 - AP)`. Enemy rifles have no AP, so an Abrams takes a quarter of their damage. The Anti-Armor Technical, Bulldozer and Miner now carry their sheet armor too. Imported armored cars (from supplier contracts) keep their old immunity.
+- **Artillery:** fires HE by itself at the nearest *observed* enemy in range while stationary. It holds fire if a friendly unit is inside the blast ("danger close"). Smoke is a manual mission: select the battery, press **Fire smoke**, right-click a point (Esc cancels). Smoke shares the reload, lasts 8 s, is 60 m wide and blocks sight and direct fire. Blasts are 25 m for 105 mm and 35 m for 155 mm, with damage falling to 40% at the edge. HE hits friendly units too.
+- **Target types (user rule):** a weapon has 100% effect against its listed target types and 50% against anything else, multiplied with armor. Infantry (0% AP) against an Abrams does 50% x 25% = 12.5%. Classes: infantry, unarmored (soft vehicles and guns) and armored (any vehicle with armor). Sheet lists parse as follows. "Infantry, unarmored" and "Infantry, soft" mean infantry and unarmored. "Armored vehicles" means armored, and "All types" means everything. The BMP-2 cell is cut off at "Armored V..." and read as armored only. Enemy rifles use the infantry sheet's "Infantry, unarmored". The Abrams' machine gun is infantry only. Target type changes damage, not target choice.
+- **Targeting (user rule):** units shoot the nearest enemy, or the enemy the player chose. Right-click an observed enemy with units selected to choose it. The choice holds while the unit can engage it (in range, clear line, not behind smoke) and falls back to the nearest enemy otherwise. It lapses when the target dies or the unit gets a move order. Artillery shells a chosen target if it is observed, in range and not danger close. Check: `tests/test_world_targeting.gd`.
+- **Group selection:** left-click and drag draws a box that selects every friendly unit inside it; a drag under 6 px is a plain click. The first unit is the lead (status line, route, smoke button). Right-click ground sends the group to a grid around the point, 12 map units (50 m) apart; right-click an enemy targets it with every armed unit. Check: `tests/test_world_selection.gd`.
+- Not modelled: sheet movement (180/180/10, Abrams 180/140/10, artillery 100/100/10), a deploy delay for "Must position", and shell flight time (HE lands instantly). Armored vehicles use the pickup model and artillery a placeholder gun.
+- Check: `tests/test_world_armor_artillery.gd`, headless and rendered ([artillery and smoke](media/world-artillery.png)).
+
 ## Open items
 
-- Model armor and armor penetration (no armored enemies yet) and sheet movement speeds. Damage per member, rate, range and observation are modelled.
+- Armored enemies. Until they exist, anti-armor units (BMP-2, Anti-Armor Technical) do half damage to every enemy. Sheet movement speeds (a group moves at each unit's own speed, not together).
 - Miner Vehicles do not mine yet (sheet: 5g per second; needs ore deposits).
 - Charge Personnel, Steel, Rare Earth and Advanced Munitions once they exist as stockpiles.
 - Stats for FPV and Short-range drone.

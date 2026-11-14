@@ -1,0 +1,116 @@
+extends SceneTree
+
+# Group selection (user request, 2026-11-13): left-click and drag draws a box that
+# selects every friendly unit inside it. Group orders: right-click ground moves the
+# group to a grid around the point; right-click an enemy makes it every armed
+# unit's target. A plain click still selects one unit.
+const Forces = preload("res://campaign/forces.gd")
+const World = preload("res://shared/world.gd")
+var failures := 0
+var game
+
+func check(ok: bool, message: String) -> void:
+	if not ok:
+		failures += 1
+		printerr(message)
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+func open_point(near: Vector2) -> Vector2:
+	for r in range(0,200,4):
+		for a in 16:
+			var at := near+Vector2.RIGHT.rotated(a*TAU/16)*r
+			if World.passable(at,"technical") and World.passable(at,"rifle"):
+				return at
+	return Vector2.INF
+
+func button(at: Vector2, index: MouseButton, pressed: bool) -> void:
+	var event := InputEventMouseButton.new()
+	event.position = at
+	event.button_index = index
+	event.pressed = pressed
+	root.push_input(event,true)
+
+func move_mouse(at: Vector2) -> void:
+	var event := InputEventMouseMotion.new()
+	event.position = at
+	root.push_input(event,true)
+
+func click(at: Vector2, index: MouseButton) -> void:
+	button(at,index,true)
+	button(at,index,false)
+
+func drag(from: Vector2, to: Vector2) -> void:
+	button(from,MOUSE_BUTTON_LEFT,true)
+	move_mouse(from.lerp(to,0.5))
+	check(game.select_box.visible,"Selection box drawn while dragging")
+	move_mouse(to)
+	button(to,MOUSE_BUTTON_LEFT,false)
+
+func _run() -> void:
+	game = load(ProjectSettings.get_setting("application/run/main_scene")).instantiate()
+	root.add_child(game)
+	current_scene = game
+	game.set_physics_process(false)
+	await process_frame
+	var forces: Forces = game.forces
+	var base := open_point(Vector2(240,280))
+	var ids: Array[String] = []
+	for offset: Vector2 in [Vector2(0,0),Vector2(14,6),Vector2(-10,12)]:
+		ids.append(forces.add_product("technical",open_point(base+offset)))
+	var outsider: String = forces.add_product("technical",open_point(base+Vector2(120,0)))
+	game.focus = World.to_metres(base+Vector2(30,0))
+	game.altitude = 500.0
+	game._update_camera()
+	game._sync_units(0.0)
+	var corners := ids.map(func(id): return game.screen_position(forces._units[id].position))
+	var low: Vector2 = corners[0]
+	var high: Vector2 = corners[0]
+	for corner: Vector2 in corners:
+		low = low.min(corner)
+		high = high.max(corner)
+	check(not Rect2(low,high-low).grow(20).has_point(game.screen_position(forces._units[outsider].position)),"Outsider lies outside the drag box")
+
+	drag(low-Vector2(20,20),high+Vector2(20,20))
+	var chosen: Array[String] = game.selected_units()
+	chosen.sort()
+	var expected := ids.duplicate()
+	expected.sort()
+	check(chosen == expected and not game.select_box.visible,"Drag selects the three units in the box: %s" % [chosen])
+	check(ids.all(func(id): return game.unit_nodes[id].ring.visible) and not game.unit_nodes[outsider].ring.visible,"Every selected unit shows its ring")
+	check(game.status.text.begins_with("3 units selected"),"Status counts the group: %s" % game.status.text)
+
+	# Group move: everyone goes, to separate spots around the point.
+	var goal := open_point(base+Vector2(0,90))
+	click(game.screen_position(goal),MOUSE_BUTTON_RIGHT)
+	var ends := ids.map(func(id): return forces._units[id].destination)
+	check(ends.all(func(e): return e != null and (e as Vector2).distance_to(goal) < 30.0),"Every selected unit moves to the point: %s" % [ends])
+	check(ends[0] != ends[1] and ends[1] != ends[2] and ends[0] != ends[2],"Group members get separate spots")
+	check(forces._units[outsider].destination == null,"Unselected units stay")
+
+	# Group attack.
+	var enemy_at := open_point(base+Vector2(60,-50))
+	forces.add_garrison("T",enemy_at,1000000.0)
+	forces._update_observations()
+	game._sync_units(0.0)
+	click(game.screen_position(enemy_at),MOUSE_BUTTON_RIGHT)
+	check(ids.all(func(id): return forces._units[id].get("focus","") == "T"),"Right-click on an enemy targets it with the whole group")
+
+	# A short drag is a click; a click selects one unit.
+	var single: Vector2 = game.screen_position(forces._units[outsider].position)
+	button(single,MOUSE_BUTTON_LEFT,true)
+	move_mouse(single+Vector2(3,2))
+	button(single+Vector2(3,2),MOUSE_BUTTON_LEFT,false)
+	check(game.selected_units() == [outsider] and not game.unit_nodes[ids[0]].ring.visible,"A click selects one unit and drops the group")
+
+	# A box over empty ground clears the selection.
+	var empty: Vector2 = game.screen_position(base+Vector2(0,-150))
+	drag(empty,empty+Vector2(30,30))
+	check(game.selected_units().is_empty(),"An empty box clears the selection")
+	game.free()
+	current_scene = null
+	await process_frame
+	if failures == 0:
+		print("PASS: drag box selection, group rings and status, group moves to separate spots, group targeting, click still selects one")
+	quit(1 if failures else 0)

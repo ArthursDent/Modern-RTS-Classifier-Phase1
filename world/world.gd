@@ -28,7 +28,7 @@ const ZOOM_STEP := 1.18
 const SYMBOL_FADE := Vector2(450.0,1100.0)
 const MODEL_CUTOFF := 1400.0
 const PICK_PIXELS := 22.0
-const MEMBERS := {"rifle":12, "technical":4, "armored_car":4, "large_drone":1}
+const MEMBERS := {"rifle":12, "technical":4, "armored_car":4, "large_drone":1, "105mm":4, "M777":4}
 # Buildings the outpost starts with, already operational.
 const STARTING_BUILDINGS := [["barracks",Vector2(176,222)],["vehicle_factory",Vector2(262,306)],["construction_center",Vector2(214,336)]]
 const VARIANT_COATS := {"engineer":Color("#8a7436"),"drone_infantry":Color("#46707c")}
@@ -64,7 +64,12 @@ const TOWN_HOUSES := 5
 const DRAPE_STEP := 3.0 # map units between samples when draping lines on terrain
 var focus := Vector2.ZERO # metres on the ground plane (x, z)
 var altitude := 1600.0
-var selected_id := ""
+var selected_id := "" # Lead unit: status line, route and smoke button.
+var selected_group: Array[String] = [] # Every selected unit (box select); includes the lead.
+var box_from: Variant = null # Screen point where a left press started, until release.
+var select_box := ColorRect.new()
+const BOX_PIXELS := 6.0 # A left drag farther than this selects by box instead of clicking.
+const GROUP_SPACING := 12.0 # Map units between units in a group move.
 var unit_nodes := {} # id -> {"group","members","symbol","ring"}
 var enemy_nodes := {} # same shape; shown only while observed
 var stale_symbols := {} # id -> Label3D at the last observed position
@@ -86,6 +91,9 @@ var treasury := Label.new()
 var production_view := ProductionView.new()
 var fit_button := Button.new()
 var save_button := Button.new()
+var smoke_button := Button.new()
+var targeting_smoke := false # Next right-click fires the selected battery's smoke.
+var shell_nodes: Array[MeshInstance3D] = [] # Pool: one per live smoke cloud or HE burst.
 var load_button := Button.new()
 var status := Label.new()
 
@@ -325,6 +333,22 @@ func _build_hud() -> void:
 	load_button.size = Vector2(86,30)
 	load_button.pressed.connect(load_game)
 	hud.add_child(load_button)
+	smoke_button.text = "Fire smoke"
+	smoke_button.position = Vector2(192,48)
+	smoke_button.size = Vector2(110,30)
+	smoke_button.visible = false
+	smoke_button.pressed.connect(begin_smoke)
+	hud.add_child(smoke_button)
+	select_box.color = Color(SELECTED,0.15)
+	select_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	select_box.visible = false
+	var outline := ReferenceRect.new()
+	outline.border_color = SELECTED
+	outline.editor_only = false
+	outline.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	outline.set_anchors_preset(Control.PRESET_FULL_RECT)
+	select_box.add_child(outline)
+	hud.add_child(select_box)
 	fog_button.text = "Fog"
 	fog_button.button_pressed = true
 	fog_button.position = Vector2(1020,3)
@@ -427,7 +451,7 @@ func _apply_detail() -> void:
 	for id: String in unit_nodes:
 		var view: Dictionary = unit_nodes[id]
 		view.group.visible = show_models
-		view.symbol.modulate.a = lerpf(0.0,1.0,symbol_alpha) if id != selected_id else maxf(0.8,symbol_alpha)
+		view.symbol.modulate.a = lerpf(0.0,1.0,symbol_alpha) if not is_selected(id) else maxf(0.8,symbol_alpha)
 		view.symbol.outline_modulate.a = view.symbol.modulate.a
 	for id: String in enemy_nodes:
 		var view: Dictionary = enemy_nodes[id]
@@ -449,6 +473,8 @@ func _make_member(kind: String, index: int, hostile := false, variant := "") -> 
 			member.add_child(visual)
 		"technical", "armored_car":
 			member.add_child(TechnicalVisual.new())
+		"105mm", "M777":
+			member.add_child(_gun_model(kind == "M777"))
 		"large_drone":
 			var drone := DroneVisual.new()
 			drone.role = "scout"
@@ -463,8 +489,45 @@ func _make_member(kind: String, index: int, hostile := false, variant := "") -> 
 			member.add_child(box)
 	return member
 
+# Placeholder towed gun: carriage, shield, wheels and a raised barrel facing -z.
+func _gun_model(heavy: bool) -> Node3D:
+	var gun := Node3D.new()
+	var length := 6.0 if heavy else 4.6
+	for part: Array in [[Vector3(2.2,0.5,3.2),Vector3(0,0.35,0.6),Color("#4f5a43")],[Vector3(2.4,1.3,0.15),Vector3(0,1.0,-0.4),Color("#5d6a4f")]]:
+		var box := MeshInstance3D.new()
+		var mesh := BoxMesh.new()
+		mesh.size = part[0]
+		box.mesh = mesh
+		box.position = part[1]
+		box.material_override = _flat(part[2])
+		gun.add_child(box)
+	var barrel := MeshInstance3D.new()
+	var tube := CylinderMesh.new()
+	tube.top_radius = 0.19 if heavy else 0.14
+	tube.bottom_radius = tube.top_radius
+	tube.height = length
+	barrel.mesh = tube
+	barrel.material_override = _flat(Color("#2f342c"))
+	barrel.rotation_degrees.x = -70.0 # About 20 degrees above horizontal, muzzle toward -z.
+	barrel.position = Vector3(0,1.2+length*0.5*cos(deg_to_rad(70.0)),-length*0.5*sin(deg_to_rad(70.0)))
+	gun.add_child(barrel)
+	for side in [-1.0,1.0]:
+		var wheel := MeshInstance3D.new()
+		var disc := CylinderMesh.new()
+		disc.top_radius = 0.55
+		disc.bottom_radius = 0.55
+		disc.height = 0.3
+		wheel.mesh = disc
+		wheel.rotation_degrees.z = 90.0
+		wheel.position = Vector3(side*1.25,0.55,-0.3)
+		wheel.material_override = _flat(Color("#1d1f1c"))
+		gun.add_child(wheel)
+	return gun
+
 func _offset(kind: String, index: int) -> Vector2:
 	match kind:
+		"105mm", "M777":
+			return Vector2((index%2-0.5)*9.0,(floori(index/2.0)-0.5)*9.0)
 		"rifle":
 			return Vector2((index%4-1.5)*1.7,(floori(index/4.0)-1)*1.9)
 		"technical", "armored_car":
@@ -482,7 +545,7 @@ func _create_view(unit: Dictionary, hostile := false) -> Dictionary:
 		members.append(member)
 	var ring := MeshInstance3D.new()
 	var torus := TorusMesh.new()
-	torus.inner_radius = 8.2 if unit.kind in ["technical","armored_car"] else 4.8
+	torus.inner_radius = 8.2 if unit.kind in ["technical","armored_car","105mm","M777"] else 4.8
 	torus.outer_radius = torus.inner_radius+0.25
 	torus.rings = 32
 	torus.ring_segments = 6
@@ -578,15 +641,23 @@ func _sync_units(delta: float) -> void:
 			_create_view(unit)
 		var view: Dictionary = unit_nodes[unit.id]
 		_pose(view,unit,delta)
-		view.ring.visible = unit.id == selected_id
-		view.symbol.modulate = Color(SELECTED if unit.id == selected_id else BLUE,view.symbol.modulate.a)
+		var chosen := is_selected(unit.id)
+		view.ring.visible = chosen
+		view.symbol.modulate = Color(SELECTED if chosen else BLUE,view.symbol.modulate.a)
 	for id: String in unit_nodes.keys():
 		if not present.has(id):
 			_free_view(unit_nodes[id])
 			unit_nodes.erase(id)
+			selected_group.erase(id)
 			if selected_id == id:
-				selected_id = ""
+				selected_id = selected_group[0] if not selected_group.is_empty() else ""
 	_sync_enemies(delta)
+	_sync_shells()
+	var battery: Dictionary = forces._units.get(selected_id,{})
+	smoke_button.visible = battery.has("artillery")
+	if not smoke_button.visible:
+		targeting_smoke = false
+	smoke_button.text = "Pick target..." if targeting_smoke else "Fire smoke"
 	production_view.sync(delta)
 	if fog_enabled:
 		fog.sync(revealers())
@@ -612,11 +683,55 @@ func _draw_route() -> void:
 		lines.surface_add_vertex(vertex)
 	lines.surface_end()
 
+# Selected units, lead first. A lead set directly (no box) is a group of one.
+func selected_units() -> Array[String]:
+	if selected_id == "":
+		return []
+	if not selected_group.has(selected_id):
+		return [selected_id]
+	var alive: Array[String] = []
+	for id in selected_group:
+		if forces._units.has(id):
+			alive.append(id)
+	alive.erase(selected_id)
+	alive.push_front(selected_id)
+	return alive
+
+func is_selected(id: String) -> bool:
+	return id != "" and (id == selected_id or (selected_group.has(selected_id) and selected_group.has(id)))
+
+func select_unit(id: String) -> void:
+	selected_id = id
+	selected_group.clear()
+	if id != "":
+		selected_group.append(id)
+
+# Every friendly unit whose map position projects inside a screen rectangle.
+func box_select(rect: Rect2) -> Array[String]:
+	var chosen: Array[String] = []
+	for unit: Dictionary in forces.snapshot_for("blue"):
+		var world3 := ground(unit.position)
+		if not camera.is_position_behind(world3) and rect.has_point(camera.unproject_position(world3)):
+			chosen.append(unit.id)
+	selected_group = chosen
+	selected_id = chosen[0] if not chosen.is_empty() else ""
+	if not chosen.is_empty():
+		production_view.selected = ""
+	_sync_units(0.0)
+	return chosen
+
 # Nearest unit to a screen point, measured on screen so it works at any zoom.
 func pick_unit(screen: Vector2) -> String:
+	return _pick(screen,forces.snapshot_for("blue"))
+
+# Observed enemy under a screen point, or "".
+func pick_enemy(screen: Vector2) -> String:
+	return _pick(screen,forces._visible.values())
+
+func _pick(screen: Vector2, roster: Array) -> String:
 	var best := ""
 	var best_distance := INF
-	for unit: Dictionary in forces.snapshot_for("blue"):
+	for unit: Dictionary in roster:
 		var world3 := ground(unit.position)
 		if camera.is_position_behind(world3):
 			continue
@@ -674,6 +789,54 @@ func _notify(message: String) -> void:
 func builder_positions() -> Array:
 	return forces.snapshot_for("blue").filter(func(u): return u.get("builder",false)).map(func(u): return u.position)
 
+# Smoke clouds and HE bursts from the simulation's shell effects (render-only).
+func _sync_shells() -> void:
+	var effects: Array = forces.shell_effects.filter(func(e): return e.has("radius"))
+	while shell_nodes.size() < effects.size():
+		var node := MeshInstance3D.new()
+		var sphere := SphereMesh.new()
+		sphere.radius = 1.0
+		sphere.height = 2.0
+		sphere.radial_segments = 16
+		sphere.rings = 8
+		node.mesh = sphere
+		var material := StandardMaterial3D.new()
+		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		node.material_override = material
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(node)
+		shell_nodes.append(node)
+	for i in shell_nodes.size():
+		var node := shell_nodes[i]
+		node.visible = i < effects.size()
+		if not node.visible:
+			continue
+		var effect: Dictionary = effects[i]
+		var radius_m: float = effect.radius*World.METRES_PER_UNIT
+		var smoke: bool = effect.type == "smoke"
+		node.position = ground(effect.position,radius_m*(0.25 if smoke else 0.1))
+		node.scale = Vector3(radius_m,radius_m*(0.45 if smoke else 0.35),radius_m)
+		var fade: float = clampf(effect.remaining/(1.5 if smoke else Forces.SHELL_LIFE),0.0,1.0)
+		var material: StandardMaterial3D = node.material_override
+		material.albedo_color = Color(0.82,0.83,0.80,0.7*fade) if smoke else Color(1.0,0.55,0.2,0.55*fade)
+
+func begin_smoke() -> void:
+	if not forces._units.get(selected_id,{}).has("artillery"):
+		return
+	targeting_smoke = true
+	notify("Right-click a point within %d m for smoke · Esc cancels" % roundi(forces._units[selected_id].fire_range*World.METRES_PER_UNIT))
+
+func smoke_at_screen(screen: Vector2) -> bool:
+	targeting_smoke = false
+	var target: Variant = screen_to_theatre(screen)
+	if target == null:
+		return false
+	var error: String = forces.fire_smoke(selected_id,target)
+	notify("Smoke on the way" if error == "" else error)
+	_sync_units(0.0)
+	return error == ""
+
 func save_game(path := WorldSave.PATH) -> bool:
 	var ok := WorldSave.save(self,path)
 	_notify("Game saved" if ok else "Could not write the save")
@@ -707,8 +870,15 @@ func _refresh() -> void:
 	var unit: Dictionary = forces._units.get(selected_id,{})
 	if not unit.is_empty():
 		var where := World.locate(unit.position)
-		selection = "%s · %s · %d/%d · %s district%s" % [unit.id,unit.get("variant",unit.kind).replace("_"," "),alive_members(unit),unit.get("members",MEMBERS.get(unit.kind,1)),
+		selection = "%s · %s · %d/%d · %s district%s" % [unit.id,ProductionView.Data.PRODUCTS.get(unit.get("variant",""),{}).get("name",unit.kind.replace("_"," ")),alive_members(unit),unit.get("members",MEMBERS.get(unit.kind,1)),
 			Atlas.NAMES.get(where.get("district",""),"?"),"  ·  moving" if unit.destination != null else ""]
+		if unit.has("artillery"):
+			selection += "  ·  %s" % ("HE reloading %ds" % ceili(unit.reload) if unit.reload > 0.000001 else ("HE on observed targets" if unit.destination == null else "must stop to fire"))
+		if unit.has("focus"):
+			selection += "  ·  target %s" % unit.focus
+		var count := selected_units().size()
+		if count > 1:
+			selection = "%d units selected  ·  lead %s" % [count,selection]
 	elif production_view.selected != "":
 		selection = "%s selected" % production_view.selected
 	status.text = "%s  |  Camera %s  |  %d units%s" % [selection,scale_text,forces.snapshot_for("blue").size(),
@@ -727,24 +897,44 @@ func _unhandled_input(event: InputEvent) -> void:
 				if production_view.placing != "":
 					production_view.try_place(event.position)
 				else:
-					selected_id = pick_unit(event.position)
-					production_view.selected = production_view.pick(event.position) if selected_id == "" else ""
-					_sync_units(0.0)
+					box_from = event.position # Click or box: decided on release.
 			MOUSE_BUTTON_RIGHT:
 				if production_view.placing != "":
 					production_view.cancel_placing()
+				elif targeting_smoke:
+					smoke_at_screen(event.position)
+				elif selected_id != "" and pick_enemy(event.position) != "":
+					attack_at_screen(event.position)
 				else:
 					order_to_screen(event.position)
 			MOUSE_BUTTON_MIDDLE:
 				dragging = true
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_MIDDLE:
 		dragging = false
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and box_from != null:
+		var rect := Rect2(box_from,Vector2.ZERO).expand(event.position)
+		box_from = null
+		select_box.visible = false
+		if rect.size.length() > BOX_PIXELS:
+			var chosen := box_select(rect)
+			if chosen.size() > 1:
+				_notify("%d units selected" % chosen.size())
+		else:
+			select_unit(pick_unit(event.position))
+			production_view.selected = production_view.pick(event.position) if selected_id == "" else ""
+			_sync_units(0.0)
+	elif event is InputEventMouseMotion and box_from != null:
+		var rect := Rect2(box_from,Vector2.ZERO).expand(event.position)
+		select_box.visible = rect.size.length() > BOX_PIXELS
+		select_box.position = rect.position
+		select_box.size = rect.size
 	elif event is InputEventKey and event.pressed and event.keycode == KEY_F5:
 		save_game()
 	elif event is InputEventKey and event.pressed and event.keycode == KEY_F9:
 		load_game()
 	elif event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
 		production_view.cancel_placing()
+		targeting_smoke = false
 	elif event is InputEventMouseMotion and production_view.placing != "" and not dragging:
 		production_view.hover(event.position)
 	elif event is InputEventMouseMotion and dragging:
@@ -754,13 +944,45 @@ func _unhandled_input(event: InputEvent) -> void:
 			focus += before-after
 			_update_camera()
 
+# Right-click on an observed enemy: every selected armed unit makes it its target.
+func attack_at_screen(screen: Vector2) -> bool:
+	var enemy := pick_enemy(screen)
+	var units := selected_units()
+	if units.is_empty() or enemy == "":
+		return false
+	var armed := 0
+	var error := ""
+	for id in units:
+		var result: String = forces.submit_attack(id,enemy)
+		if result == "":
+			armed += 1
+		elif error == "":
+			error = result
+	if armed == 0:
+		_notify(error)
+	else:
+		_notify("%s targeting %s" % [units[0] if units.size() == 1 else "%d units" % armed,enemy])
+	_sync_units(0.0)
+	return armed > 0
+
+# Right-click on ground: the lead goes to the point, the rest to a grid around it.
 func order_to_screen(screen: Vector2) -> bool:
-	if selected_id == "":
+	var units := selected_units()
+	if units.is_empty():
 		return false
 	var target: Variant = screen_to_theatre(screen)
-	if target == null or not forces.submit_move(selected_id,target):
+	if target == null:
 		_notify("No route to that point")
 		return false
-	_notify("%s moving" % selected_id)
+	var columns := ceili(sqrt(units.size()))
+	var moved := 0
+	for i in units.size():
+		var slot := Vector2(i%columns-(columns-1)*0.5,floori(i/float(columns))-(ceili(units.size()/float(columns))-1)*0.5)*GROUP_SPACING
+		if forces.submit_move(units[i],target+slot) or forces.submit_move(units[i],target):
+			moved += 1
+	if moved == 0:
+		_notify("No route to that point")
+		return false
+	_notify("%s moving" % (units[0] if units.size() == 1 else "%d units" % moved))
 	_sync_units(0.0)
 	return true

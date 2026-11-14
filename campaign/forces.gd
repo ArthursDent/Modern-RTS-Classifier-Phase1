@@ -44,6 +44,54 @@ var _remembered: Dictionary = {}
 var _next_number := 1
 var hostile_buildings := {}
 const SABOTAGE_SECONDS := 6.0
+# Armor classes from the design sheets: the share of incoming damage each blocks.
+# A weapon's armor penetration ignores that share of the armor (50% AP halves it).
+const ARMOR_BLOCK := {"unarmored":0.0, "light armor":0.25, "medium armor":0.5, "heavy armor":0.75}
+const SMOKE_RADIUS := 14.4 # map units (60 m)
+const SMOKE_SECONDS := 8.0
+const SHELL_LIFE := 0.55
+const HE_EDGE := 0.4 # Share of full damage at the edge of the blast.
+
+
+static func armor_factor(armor: float, penetration: float) -> float:
+	return 1.0 - armor * (1.0 - clampf(penetration, 0.0, 1.0))
+
+
+# Target types (user rule, 2026-11-13): a weapon is fully effective against its
+# listed target types and half as effective against anything else. This
+# multiplies with armor. Classes: "infantry", "unarmored" (soft vehicles and
+# guns) and "armored" (any vehicle with armor).
+const OFF_TARGET := 0.5
+const ENEMY_TARGETS := ["infantry","unarmored"] # Enemy rifles, as the infantry sheet.
+
+
+static func parse_targets(text: String) -> Array:
+	var lower := text.to_lower()
+	if lower.contains("all"):
+		return ["all"]
+	var classes := []
+	if lower.contains("infantry"):
+		classes.append("infantry")
+	if lower.contains("unarmored") or lower.contains("soft"):
+		classes.append("unarmored")
+	if lower.replace("unarmored","").contains("armored"):
+		classes.append("armored")
+	return classes
+
+
+static func target_class(unit: Dictionary) -> String:
+	if unit.kind == "rifle":
+		return "infantry"
+	if unit.get("armor",1.0 if unit.kind == "armored_car" else 0.0) > 0.0:
+		return "armored"
+	return "unarmored"
+
+
+# Empty `targets` means a unit without sheet data: no target-type modifier.
+static func type_factor(targets: Array, victim: Dictionary) -> float:
+	if targets.is_empty() or targets.has("all") or targets.has(target_class(victim)):
+		return 1.0
+	return OFF_TARGET
 
 
 func _init() -> void:
@@ -105,6 +153,17 @@ func add_product(product: String, at: Vector2) -> String:
 	# Sheet attack is per member: damage per second = members x attack x shots per second.
 	unit["dps"] = spec.members*float(spec.sheet.attack)*float(spec.sheet.shots_per_second)
 	unit["sight"] = float(spec.sheet.observation)/ProductionData.SHEET_UNITS_PER_MAP_UNIT
+	unit["armor"] = float(ARMOR_BLOCK.get(spec.sheet.armor,0.0))
+	unit["armor_pen"] = float(spec.sheet.armor_pen)/100.0
+	unit["targets"] = parse_targets(spec.sheet.targets)
+	if spec.sheet.has("secondary"):
+		var second: Dictionary = spec.sheet.secondary
+		unit["secondary"] = {"dps":spec.members*float(second.attack)*float(second.shots_per_second),
+			"range":float(second.range)/ProductionData.SHEET_UNITS_PER_MAP_UNIT,"targets":parse_targets(second.targets)}
+	if sim.get("artillery",false):
+		# One HE salvo from every surviving gun per reload; smoke uses the same reload.
+		unit["artillery"] = {"salvo":spec.members*float(spec.sheet.attack),"reload":1.0/float(spec.sheet.shots_per_second),
+			"blast":float(sim.blast_m)/World.METRES_PER_UNIT}
 	if sim.get("builder",false):
 		unit["builder"] = true
 	if sim.get("miner",false):
@@ -117,6 +176,7 @@ func add_product(product: String, at: Vector2) -> String:
 		specialize_engineer(id)
 	if sim.get("drone",false):
 		attach_drone(id)
+	_update_observations() # The sheet's sight applies from the first tick.
 	return id
 
 
@@ -169,7 +229,8 @@ func _screened(start: Vector2, end: Vector2) -> bool:
 		if effect.type != "smoke":
 			continue
 		var closest := start if start == end else Geometry2D.get_closest_point_to_segment(effect.position,start,end)
-		if closest.distance_squared_to(effect.position) <= BURST_RADIUS * BURST_RADIUS:
+		var radius: float = effect.get("radius",BURST_RADIUS)
+		if closest.distance_squared_to(effect.position) <= radius * radius:
 			return true
 	return false
 
@@ -274,6 +335,7 @@ func submit_move(id: String, target: Vector2) -> bool:
 	unit.sabotage_cell = null
 	unit.sabotage_left = 0.0
 	unit.breach_remaining = 0.0
+	unit.erase("focus") # A move order cancels the player's chosen target.
 	if unit.destination != null:
 		unit.dug_in = false
 		unit.dig_remaining = 0.0
@@ -551,19 +613,114 @@ func _update_cover() -> void:
 			unit.dig_remaining = 0.0
 
 
+func _can_engage(unit: Dictionary, other: Dictionary, reach: float) -> bool:
+	if other.kind == "large_drone":
+		return false
+	if other.get("special_forces",false) and not _can_see(unit,other):
+		return false
+	return unit.position.distance_squared_to(other.position) <= reach * reach \
+		and field.clear_segment(unit.position,other.position) and not _screened(unit.position,other.position)
+
+
 func _nearest(unit: Dictionary, candidates: Dictionary, reach: float) -> Dictionary:
 	var closest := {}
-	var best := reach * reach
+	var best := INF
 	for other: Dictionary in candidates.values():
-		if other.kind == "large_drone":
-			continue
-		if other.get("special_forces",false) and not _can_see(unit,other):
-			continue
 		var squared: float = unit.position.distance_squared_to(other.position)
-		if squared <= best and field.clear_segment(unit.position,other.position) and not _screened(unit.position,other.position):
+		if squared < best and _can_engage(unit, other, reach):
 			best = squared
 			closest = other
 	return closest
+
+
+# Targeting (user rule, 2026-11-13): units shoot the enemy the player chose,
+# whenever they can, and otherwise the nearest enemy they can engage.
+# Empty string on success, otherwise why not.
+func submit_attack(id: String, enemy_id: String) -> String:
+	var unit: Dictionary = _units.get(id,{})
+	if unit.is_empty():
+		return "No unit selected"
+	if unit.get("unarmed",false) or not (FIRE_RANGE.has(unit.kind) or unit.has("artillery")):
+		return "%s has no weapon" % id
+	if not _visible.has(enemy_id):
+		return "Target not observed"
+	unit["focus"] = enemy_id
+	return ""
+
+
+# The player's chosen target, or {} once it is destroyed (the order then lapses).
+func _focus(unit: Dictionary) -> Dictionary:
+	if not unit.has("focus"):
+		return {}
+	if not _enemies.has(unit.focus):
+		unit.erase("focus")
+		return {}
+	return _enemies[unit.focus]
+
+
+func _artillery_can_hit(battery: Dictionary, enemy: Dictionary) -> bool:
+	if not _visible.has(enemy.id) or battery.position.distance_to(enemy.position) > battery.fire_range:
+		return false
+	var blast: float = battery.artillery.blast
+	return not _units.values().any(func(u): return u.kind != "large_drone" and u.position.distance_to(enemy.position) <= blast) # Danger close: hold fire.
+
+
+# The chosen target if the battery can shell it, else the nearest observed enemy
+# in range whose blast would not reach a friendly unit.
+func _artillery_target(battery: Dictionary) -> Dictionary:
+	var focus := _focus(battery)
+	if not focus.is_empty() and _artillery_can_hit(battery, focus):
+		return focus
+	var best := {}
+	var best_distance := INF
+	for id: String in _visible:
+		var enemy: Dictionary = _enemies.get(id,{})
+		if enemy.is_empty():
+			continue
+		var distance: float = battery.position.distance_to(enemy.position)
+		if distance < best_distance and _artillery_can_hit(battery, enemy):
+			best = enemy
+			best_distance = distance
+	return best
+
+
+func _shell(battery: Dictionary, target: Vector2, type: String, radius: float, life: float) -> void:
+	battery.reload = battery.artillery.reload
+	battery["volleys"] = int(battery.get("volleys",0))+1
+	battery["aim"] = target
+	shots.append({"id":battery.id,"from":battery.position,"to":target,"side":"blue","remaining":0.16,"shell":type})
+	shell_effects.append({"type":type,"position":target,"remaining":life,"radius":radius})
+
+
+func _he_salvo(battery: Dictionary, target: Vector2, damage: Dictionary) -> void:
+	var blast: float = battery.artillery.blast
+	_shell(battery, target, "HE", blast, SHELL_LIFE)
+	var salvo: float = battery.artillery.salvo * battery.hp / battery.max_hp
+	for roster: Dictionary in [_units,_enemies]:
+		for victim: Dictionary in roster.values():
+			var distance: float = victim.position.distance_to(target)
+			if distance > blast or victim.kind == "large_drone":
+				continue
+			var falloff := 1.0 - (1.0-HE_EDGE) * distance / blast
+			_hit(damage, victim.id, salvo * falloff * armor_factor(victim.get("armor",0.0),battery.get("armor_pen",0.0)) * type_factor(battery.get("targets",[]),victim))
+
+
+# Manual smoke mission (theatre mode). Empty string on success, otherwise why not.
+func fire_smoke(id: String, target: Vector2) -> String:
+	var battery: Dictionary = _units.get(id,{})
+	if not battery.has("artillery"):
+		return "Not an artillery battery"
+	if not _in_bounds(target):
+		return "Outside the theatre"
+	if battery.destination != null:
+		return "Battery must be stationary"
+	if battery.reload > 0.000001:
+		return "Reloading (%ds)" % ceili(battery.reload)
+	if battery.position.distance_to(target) > battery.fire_range:
+		return "Out of range (%d m)" % roundi(battery.fire_range*World.METRES_PER_UNIT)
+	_shell(battery, target, "smoke", SMOKE_RADIUS, SMOKE_SECONDS)
+	_update_observations()
+	return ""
 
 
 func _hit(damage: Dictionary, id: String, amount: float) -> void:
@@ -629,16 +786,18 @@ func _theatre_combat(delta: float) -> void:
 			_advance(enemy, delta)
 			if enemy.get("pursues_reports",false) and enemy.destination == null and enemy.position.distance_to(RAID_GOAL) > 1.0:
 				_assign_route(enemy,RAID_GOAL)
-		elif target.kind != "armored_car" and enemy.reload <= 0.000001:
-			var multiplier := 1.0
+		elif enemy.reload <= 0.000001:
+			# Enemy rifles have no armor penetration. Imported armored cars keep their old immunity.
+			var multiplier := armor_factor(target.get("armor",1.0 if target.kind == "armored_car" else 0.0),0.0) * type_factor(ENEMY_TARGETS,target)
 			if target.kind == "technical" and target.engineer:
 				multiplier = 0.5
 			if target.cover == "Bunker":
-				multiplier = BUNKER_FACTOR
+				multiplier *= BUNKER_FACTOR
 			elif target.dug_in:
-				multiplier = 0.5
-			_hit(damage, target.id, ENEMY_DAMAGE * multiplier * FIRE_INTERVAL)
-			_volley(enemy, target, "red")
+				multiplier *= 0.5
+			if multiplier > 0.0: # Immune targets draw no fire (the minefield check below still runs).
+				_hit(damage, target.id, ENEMY_DAMAGE * multiplier * FIRE_INTERVAL)
+				_volley(enemy, target, "red")
 		var cell := field.cell_at(enemy.position)
 		if field.structures.get(cell, "") == "minefield":
 			field.structures.erase(cell)
@@ -648,16 +807,31 @@ func _theatre_combat(delta: float) -> void:
 			continue
 		if not FIRE_RANGE.has(unit.kind) or unit.reload > 0.000001 or unit.get("unarmed",false):
 			continue
-		var target := _nearest(unit, _enemies, unit.get("fire_range",FIRE_RANGE[unit.kind]))
+		var primary: float = unit.get("fire_range",FIRE_RANGE[unit.kind])
+		var second: Dictionary = unit.get("secondary",{})
+		var reach := maxf(primary,second.get("range",0.0))
+		var target := _focus(unit)
+		if target.is_empty() or not _can_engage(unit, target, reach):
+			target = _nearest(unit, _enemies, reach)
 		if target.is_empty():
 			continue
 		var amount: float = FIRE_DAMAGE[unit.kind] * FIRE_INTERVAL
 		if unit.has("dps"):
-			amount = unit.dps * unit.hp / unit.max_hp * FIRE_INTERVAL # Casualties thin the volley.
+			var distance: float = unit.position.distance_to(target.position)
+			var rate: float = (unit.dps * type_factor(unit.get("targets",[]),target) if distance <= primary else 0.0)
+			if not second.is_empty() and distance <= second.range:
+				rate += second.dps * type_factor(second.targets,target)
+			amount = rate * unit.hp / unit.max_hp * FIRE_INTERVAL # Casualties thin the volley.
+			amount *= armor_factor(target.get("armor",0.0),unit.get("armor_pen",0.0))
 		if target.get("garrison",false) and field.structures.get(field.cell_at(target.position)) == "bunker":
 			amount *= BUNKER_FACTOR
 		_hit(damage, target.id, amount)
 		_volley(unit, target, "blue")
+	for unit: Dictionary in _units.values():
+		if unit.has("artillery") and unit.destination == null and unit.reload <= 0.000001:
+			var aim := _artillery_target(unit)
+			if not aim.is_empty():
+				_he_salvo(unit, aim.position, damage)
 	for id: String in damage:
 		var roster := _enemies if _enemies.has(id) else _units
 		if not roster.has(id):
