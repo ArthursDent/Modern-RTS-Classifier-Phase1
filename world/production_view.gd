@@ -18,7 +18,7 @@ const Field = preload("res://campaign/battlefield.gd")
 const CELL_METRES := Field.CELL_SIZE*World.METRES_PER_UNIT # One engineer work fills one field cell.
 const BUILD_ORDER := ["barracks","vehicle_factory","uav_factory","gold_mine","embassy","construction_center"]
 const SELECT := Color("#f2d16b")
-const CARD := Vector2(80,112) # One card per building or product (eight fit beside the queue).
+const CARD := Vector2(68,112) # One card per building or product (eight fit beside the queue and the minimap).
 const SLOT := Vector2(44,44) # One queue slot.
 const FOOTER := 62.0 # The world's status footer below the bar.
 
@@ -68,21 +68,21 @@ func _ready() -> void:
 	panel.anchor_top = 1.0
 	panel.anchor_bottom = 1.0
 	panel.offset_left = 8.0
-	panel.offset_right = -8.0
+	panel.offset_right = -world.MINIMAP_RESERVE # Ends where the minimap square begins.
 	panel.offset_bottom = -FOOTER-4.0
 	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	panel.theme = SteelTheme.build()
 	panel.visible = false
 	panel.add_child(panel_box)
 	panel_box.add_theme_constant_override("separation",12)
-	info.custom_minimum_size = Vector2(160,0)
+	info.custom_minimum_size = Vector2(132,0)
 	panel_box.add_child(info)
 	title.add_theme_color_override("font_color",SELECT)
 	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	title.custom_minimum_size = Vector2(160,0)
+	title.custom_minimum_size = Vector2(132,0)
 	info.add_child(title)
 	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	detail.custom_minimum_size = Vector2(160,0)
+	detail.custom_minimum_size = Vector2(132,0)
 	detail.add_theme_font_size_override("font_size",13)
 	info.add_child(detail)
 	# Repair sits under the building's details (not a card) so a full product row still fits.

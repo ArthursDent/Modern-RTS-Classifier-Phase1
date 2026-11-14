@@ -185,7 +185,7 @@ func _world() -> void:
 	await process_frame
 	check(game.selected_id == early_dozer and view.mode() == "dozer" and view.panel.visible,"Clicking a Bulldozer opens the build bar")
 	var bar: Rect2 = view.panel.get_global_rect()
-	check(bar.end.y <= root.get_visible_rect().size.y-60.0 and bar.position.y > root.get_visible_rect().size.y*0.6 and bar.size.x > root.get_visible_rect().size.x*0.9,"Bar spans the bottom, above the status footer: %s" % bar)
+	check(bar.end.y <= root.get_visible_rect().size.y-60.0 and bar.position.y > root.get_visible_rect().size.y*0.6 and bar.position.x <= 10.0 and absf(bar.end.x-(root.get_visible_rect().size.x-game.MINIMAP_RESERVE)) < 1.0,"Bar spans the bottom from the left edge to the minimap, above the status footer: %s" % bar)
 	var cards: Dictionary = view.build_buttons
 	check(cards.keys() == ["barracks","vehicle_factory","uav_factory","gold_mine","embassy","construction_center"] and cards.values().all(func(c): return c.icon != null),"Build bar has a card with an icon for every building, including the Embassy")
 	check(cards.embassy.disabled and cards.embassy.text.contains("Needs Gold Mine"),"The Embassy card is locked until a Gold Mine is operational")

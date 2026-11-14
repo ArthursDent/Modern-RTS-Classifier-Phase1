@@ -21,14 +21,20 @@ var terrain_texture: ImageTexture
 var _view_outline := PackedVector2Array()
 var _refresh_elapsed := 0.0
 
+# A square in the bottom-right corner of the HUD, at the right end of the bottom bar
+# (user, 2026-11-14); the command bar and status footer stop short of it. The theatre
+# keeps its true 4:6.75 aspect inside the square.
+const SIZE := 168.0
+const MARGIN := 8.0 # From the window's right and bottom edges.
+
 func configure(owner: Node) -> Control:
 	world = owner
 	name = "WorldMinimap"
-	set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	offset_left = -214.0
-	offset_top = 90.0
-	offset_right = -10.0
-	offset_bottom = 416.0
+	set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	offset_left = -MARGIN-SIZE
+	offset_top = -MARGIN-SIZE
+	offset_right = -MARGIN
+	offset_bottom = -MARGIN
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	focus_mode = Control.FOCUS_NONE
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
@@ -73,7 +79,7 @@ func _bake_terrain_texture() -> void:
 
 func _map_rect() -> Rect2:
 	var aspect := World.BOUNDS.size.x/World.BOUNDS.size.y
-	var available := size-Vector2(24.0,26.0)
+	var available := size-Vector2(12.0,12.0)
 	var map_size := Vector2(minf(available.x,available.y*aspect),0.0)
 	map_size.y = map_size.x/aspect
 	return Rect2((size-map_size)*0.5,map_size)

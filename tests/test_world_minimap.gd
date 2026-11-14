@@ -42,6 +42,21 @@ func _run() -> void:
 		game.free()
 		quit(1)
 		return
+	# Square, in the bottom-right corner of the bottom bar; the command bar and footer stop short of it.
+	var box: Rect2 = minimap.get_global_rect()
+	var window: Vector2 = root.get_visible_rect().size
+	check(is_equal_approx(box.size.x,box.size.y) and box.size.x >= 150.0,"The minimap is a square: %s" % box)
+	check(box.end.x <= window.x and box.end.y <= window.y and box.end.x > window.x-20.0 and box.end.y > window.y-20.0,"It sits in the bottom-right corner: %s" % box)
+	var map_area: Rect2 = minimap.call("_map_rect")
+	check(is_equal_approx(map_area.size.x/map_area.size.y,4.0/6.75),"The theatre keeps its 4:6.75 aspect inside the square")
+	game.select_unit(game.forces.snapshot_for("blue")[0].id)
+	game.production_view.refresh()
+	for i in 2:
+		await process_frame
+	var bar: Rect2 = game.production_view.panel.get_global_rect()
+	check(game.production_view.panel.visible and bar.end.x < box.position.x,"The command bar ends left of the minimap: bar %s, map %s" % [bar,box])
+	game.select_unit("")
+	game.production_view.refresh()
 	var terrain_texture: ImageTexture = minimap.get("terrain_texture")
 	check(terrain_texture != null,"The minimap uses the baked terrain maps")
 	if terrain_texture != null:

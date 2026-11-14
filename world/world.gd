@@ -115,6 +115,7 @@ var fit_button := Button.new()
 var save_button := Button.new()
 var smoke_button := Button.new()
 var targeting_smoke := false # Next right-click fires the selected battery's smoke.
+const MINIMAP_RESERVE := 168.0+8.0+14.0 # Minimap square + window margin + frame and gap, kept clear at the bottom right.
 var pending_order := "" # "move", "attack", "suppress" or "capture": the next left-click on the map carries it out.
 var deposit_labels := {} # deposit id -> Label3D
 const ORDER_KEYS := {KEY_M:"move", KEY_T:"attack", KEY_F:"suppress", KEY_C:"capture"} # A and S pan the camera.
@@ -459,17 +460,34 @@ func _build_hud() -> void:
 	hud.add_child(fog_button)
 	var footer := Panel.new()
 	footer.theme = SteelTheme.build()
+	# The footer and the command bar stop short of the minimap square at the bottom right.
+	var footer_width := 1184.0-MINIMAP_RESERVE
 	footer.position = Vector2(0,690)
-	footer.size = Vector2(1184,62)
+	footer.size = Vector2(footer_width,62)
 	hud.add_child(footer)
 	status.position = Vector2(10,694)
+	status.size = Vector2(footer_width-20,22)
+	status.clip_text = true
 	hud.add_child(status)
 	var help := Label.new()
-	help.text = "Click or drag to select · Right-click to move or target · Wheel zoom · Middle-drag pan · Ctrl+middle-drag tilt (Home resets) · F6 balance"
+	help.text = "Click or drag to select · Right-click move/target · M T F C orders · Wheel zoom · Middle-drag pan · Ctrl+middle-drag tilt · F6 balance"
 	help.position = Vector2(10,720)
+	help.size = Vector2(footer_width-20,22)
+	help.clip_text = true
 	help.modulate = Color("#b9c6b8")
 	hud.add_child(help)
-	hud.add_child(load("res://world/minimap.gd").new().configure(self))
+	var Minimap = load("res://world/minimap.gd")
+	var frame := Panel.new() # Steel surround, part of the bottom bar.
+	frame.name = "MinimapFrame"
+	frame.theme = SteelTheme.build()
+	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	frame.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	frame.offset_left = -Minimap.MARGIN-Minimap.SIZE-6.0
+	frame.offset_top = -Minimap.MARGIN-Minimap.SIZE-6.0
+	frame.offset_right = -Minimap.MARGIN+6.0
+	frame.offset_bottom = -Minimap.MARGIN+6.0
+	hud.add_child(frame)
+	hud.add_child(Minimap.new().configure(self))
 
 # ---------------------------------------------------------------- camera
 
