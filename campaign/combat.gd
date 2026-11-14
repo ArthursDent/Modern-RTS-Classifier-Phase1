@@ -1,0 +1,142 @@
+extends RefCounted
+
+# Direct-fire accuracy, suppression, cover and experience (design agreed with the
+# user 2026-11-14; tuning answers the same day). Pure rules: the theatre combat in
+# `campaign/forces.gd` rolls the dice and keeps the state on each formation.
+#
+# - One simulated projectile per living member per volley, aimed at the target's
+#   current position (no lead). A hit does damage on arrival; a miss scatters up to
+#   MISS_SCATTER_M from the aim point and is a near miss within NEAR_MISS_M.
+# - Per-hit damage is scaled so a Level 1 company firing at a stationary target in
+#   the open keeps the sheet's damage per second (user choice "keep current DPS").
+# - Suppression: hits and near misses are events. When the events of the last
+#   EFFECTIVE_WINDOW seconds reach half the target's living members, the meter
+#   rises at the profile's build rate to its cap; once no event has arrived for
+#   FIRE_STOPPED seconds, or fire is too thin, it recovers. The meter
+#   maps 1:1 to the accuracy and movement-speed penalty (meter 30 = -30%).
+#   Player companies use the Level 1/2/3 profiles; formations without experience
+#   (town garrisons, raiders) use the sheet's general infantry baseline.
+#   Only infantry formations are suppressed for now.
+# - Cover cuts both hit chance and suppression received. Engineer works (bunker,
+#   dug-in, wall) are always used; woods, mountains and buildings are used with a
+#   chance that grows with experience. Buildings also hard-block sight and fire.
+
+const NEAR_MISS_M := 5.0
+const MISS_SCATTER_M := 15.0
+const HIT_SPREAD_M := 4.0 # Visual only: where a hit lands among the target's members.
+const MOVING_TARGET := 0.7
+const EFFECTIVE_WINDOW := 5.0
+const FIRE_STOPPED := 1.0 # No event for this long means the fire has stopped: recovery starts.
+# (The theatre passes 1.25 volley intervals instead, so a slower fire rate does not read as stopped.)
+const PROJECTILE_SPEED_M := 600.0 # Matches the world's tracer speed, so tracers land when the hit does.
+const MAX_HIT_CHANCE := 0.98
+
+const XP_LEVELS := [0.0, 100.0, 300.0] # Total XP to reach Level 1, 2, 3.
+const ACCURACY_BY_LEVEL := [1.0, 1.15, 1.3]
+const COVER_USE_BY_LEVEL := [0.6, 0.8, 0.95]
+const BASELINE := {"build":5.0, "cap":50.0, "recover":5.0}
+const PROFILES := [
+	{"build":2.5, "cap":50.0, "recover":5.0},
+	{"build":2.5, "cap":37.5, "recover":7.5},
+	{"build":2.0, "cap":30.0, "recover":10.0},
+]
+# Share of hit chance and suppression removed when the cover is used.
+const COVER := {"Woods":0.3, "Mountain":0.4, "Building":0.5, "Wall":0.5, "Dug in":0.5, "Bunker":0.75}
+const BUILT_COVER := ["Wall", "Dug in", "Bunker"] # Always used.
+const BUILDING_COVER_REACH := 6.0 # map units (25 m) from a building's footprint.
+const KILL_XP := {"infantry":10.0, "unarmored":20.0, "armored":30.0, "building":20.0}
+
+# Defaults where a formation has no sheet value.
+const DEFAULT_ACCURACY := {"rifle":0.5, "technical":0.6, "armored_car":0.6}
+const MEMBERS := {"rifle":12, "technical":4, "armored_car":4, "large_drone":1, "mortar":4, "105mm":4, "M777":4}
+
+
+static func level(xp: float) -> int:
+	var result := 1
+	for i in XP_LEVELS.size():
+		if xp >= XP_LEVELS[i]:
+			result = i+1
+	return result
+
+
+# Player companies carry "xp"; anything without it has no experience level.
+static func has_level(unit: Dictionary) -> bool:
+	return unit.has("xp")
+
+
+static func unit_level(unit: Dictionary) -> int:
+	return level(float(unit.xp)) if has_level(unit) else 1
+
+
+static func profile(unit: Dictionary) -> Dictionary:
+	return PROFILES[unit_level(unit)-1] if has_level(unit) else BASELINE
+
+
+static func members(unit: Dictionary) -> int:
+	return int(unit.get("members",MEMBERS.get(unit.get("kind",""),1)))
+
+
+static func alive_members(unit: Dictionary) -> int:
+	var count := members(unit)
+	return clampi(ceili(count*float(unit.hp)/maxf(float(unit.max_hp),0.001)),0,count)
+
+
+static func accuracy(unit: Dictionary) -> float:
+	return clampf(float(unit.get("accuracy",DEFAULT_ACCURACY.get(unit.get("kind",""),0.5))),0.01,1.0)
+
+
+static func suppressible(unit: Dictionary) -> bool:
+	return unit.get("kind","") == "rifle"
+
+
+static func penalty(unit: Dictionary) -> float:
+	return clampf(float(unit.get("suppression",0.0))/100.0,0.0,0.5)
+
+
+static func cover_use(unit: Dictionary) -> float:
+	return COVER_USE_BY_LEVEL[unit_level(unit)-1]
+
+
+static func hit_chance(shooter: Dictionary, moving_target: bool, cover: float) -> float:
+	var chance: float = accuracy(shooter) * ACCURACY_BY_LEVEL[unit_level(shooter)-1] \
+		* (1.0+float(shooter.get("training",0.0))) * (1.0-penalty(shooter)) * (1.0-cover)
+	if moving_target:
+		chance *= MOVING_TARGET
+	return clampf(chance,0.0,MAX_HIT_CHANCE)
+
+
+# Damage of one hit so that `rate` (damage per second for the whole formation)
+# is delivered at the shooter's base accuracy with every member firing.
+static func damage_per_hit(shooter: Dictionary, rate: float, interval: float) -> float:
+	return rate*interval/(maxf(members(shooter),1)*accuracy(shooter))
+
+
+# Advance the meter by `delta` seconds; prunes events older than the window.
+static func step_suppression(unit: Dictionary, clock: float, delta: float, stopped := FIRE_STOPPED) -> void:
+	if not suppressible(unit):
+		return
+	var events: Array = unit.get("fire_events",[])
+	var total := 0.0
+	var latest := -INF
+	for i in range(events.size()-1,-1,-1):
+		if clock-float(events[i][0]) > EFFECTIVE_WINDOW:
+			events.remove_at(i)
+		else:
+			total += float(events[i][1])
+			latest = maxf(latest,float(events[i][0]))
+	unit["fire_events"] = events
+	var rules: Dictionary = profile(unit)
+	var meter := float(unit.get("suppression",0.0))
+	if total > 0.0 and total >= alive_members(unit)*0.5 and clock-latest <= stopped:
+		meter = minf(meter+rules.build*delta,maxf(rules.cap,meter))
+	else:
+		meter -= rules.recover*delta
+	unit["suppression"] = clampf(meter,0.0,rules.cap)
+
+
+static func add_event(unit: Dictionary, clock: float, weight: float) -> void:
+	if not suppressible(unit) or weight <= 0.0:
+		return
+	var events: Array = unit.get("fire_events",[])
+	events.append([clock,weight])
+	unit["fire_events"] = events

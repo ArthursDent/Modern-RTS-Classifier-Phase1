@@ -20,6 +20,17 @@ func check(ok: bool, message: String) -> void:
 func _initialize() -> void:
 	call_deferred("_run")
 
+# Expected damage of the projectiles in flight at `id` (accuracy model, campaign/combat.gd):
+# every round at a building hits; other rounds count at the shooter's base accuracy,
+# which a Level 1 company at a stationary target in the open delivers on average.
+func volley_at(f, id: String) -> float:
+	var total := 0.0
+	for r: Dictionary in f.rounds:
+		if r.target == id:
+			var shooter: Dictionary = f._units.get(r.shooter,f._enemies.get(r.shooter,{}))
+			total += r.per_hit*(1.0 if f._world_buildings.has(id) else Forces.Combat.accuracy(shooter))
+	return total
+
 func ticks(f: Forces, n: int) -> void:
 	for i in n:
 		f.step(1.0/60)
@@ -64,10 +75,10 @@ func _rules() -> void:
 
 	for case: Array in [["abrams",250.0,0.5*0.25],["bradley",150.0,0.5*0.5],["bmp2",125.0,0.5*0.75],["technical",100.0,1.0]]:
 		var f := theatre()
-		f.add_garrison("G",at+Vector2(80,0),10000.0)
+		f.add_garrison("G",at+Vector2(40,0),10000.0)
 		var id := f.add_product(case[0],at)
 		ticks(f,1)
-		check(is_equal_approx(f._units[id].hp,case[1]-Forces.ENEMY_DAMAGE*0.8*case[2]),"%s takes %.1f%% of a rifle volley: %.2f" % [case[0],case[2]*100,f._units[id].hp])
+		check(is_equal_approx(volley_at(f,id),Forces.ENEMY_DAMAGE*0.8*case[2]),"%s takes %.1f%% of a rifle volley: %.2f" % [case[0],case[2]*100,volley_at(f,id)])
 
 	# Friendly fire on an armored target (a friendly Abrams standing in for armored enemies):
 	# an infantry squad does 50% x 25% = 12.5%; an Anti-Armor Technical (armored targets, 50% AP)
@@ -79,19 +90,19 @@ func _rules() -> void:
 	check(Forces.type_factor(["all"],abrams) == 1.0 and Forces.type_factor([],abrams) == 1.0,"All types, and units without sheet data, are never off-target")
 	var af := theatre()
 	var aa := af.add_product("anti_armor",at)
-	af.add_garrison("G",at+Vector2(150,0),10000.0)
+	af.add_garrison("G",at+Vector2(75,0),10000.0)
 	af._units[aa].sight = 400.0
 	ticks(af,1)
-	check(is_equal_approx(af._enemies.G.hp,10000.0-100.0*0.8*0.5),"Anti-Armor Technical does half damage to an infantry garrison: %.1f" % (10000.0-af._enemies.G.hp))
+	check(is_equal_approx(volley_at(af,"G"),100.0*0.8*0.5),"Anti-Armor Technical does half damage to an infantry garrison: %.1f" % volley_at(af,"G"))
 
-	# Abrams: main gun to 250 map units, machine gun to 150; both fire inside 150.
-	for case: Array in [[200.0,200.0],[120.0,300.0]]:
+	# Abrams (ranges halved): main gun to 125 map units, machine gun to 75; both fire inside 75.
+	for case: Array in [[100.0,200.0],[60.0,300.0]]:
 		var f := theatre()
 		var id := f.add_product("abrams",at)
 		f.add_garrison("G",at+Vector2(case[0],0),10000.0)
 		f._units[id].sight = 400.0
 		ticks(f,1)
-		check(is_equal_approx(f._enemies.G.hp,10000.0-case[1]*0.8),"Abrams at %d units deals %d dps: %.1f" % [case[0],case[1],10000.0-f._enemies.G.hp])
+		check(is_equal_approx(volley_at(f,"G"),case[1]*0.8),"Abrams at %d units deals %d dps: %.1f" % [case[0],case[1],volley_at(f,"G")])
 
 	# Artillery: auto HE only at observed enemies, only when stationary, never danger close.
 	var f := theatre()
@@ -103,7 +114,7 @@ func _rules() -> void:
 	check(is_equal_approx(battery.fire_range,900.0) and is_equal_approx(battery.artillery.reload,1.0/0.15) and is_equal_approx(battery.artillery.salvo,200.0),"105 mm: 3.6 km range, 6.7 s reload, 4 x 50 salvo")
 	ticks(f,60)
 	check(f._enemies.G.hp == 1000.0 and battery.get("volleys",0) == 0,"No HE at an unobserved enemy")
-	var spotter := f.add_product("infantry",open_point(f,target+Vector2(-130,0)))
+	var spotter := f.add_product("infantry",open_point(f,target+Vector2(-60,0)))
 	ticks(f,1)
 	check(battery.get("volleys",0) == 1,"HE fires once the enemy is observed")
 	check(is_equal_approx(f._enemies.G.hp,800.0),"Full salvo at the centre: %.1f" % f._enemies.G.hp)
@@ -131,7 +142,7 @@ func _rules() -> void:
 	check(f.fire_smoke(gun,at+Vector2(500,-1100)).begins_with("Out of range"),"Smoke beyond 4.5 km is refused")
 	var enemy_at := open_point(f,at+Vector2(260,0))
 	f.add_garrison("G",enemy_at,500.0)
-	f._units[rifle].position = open_point(f,enemy_at+Vector2(-140,0))
+	f._units[rifle].position = open_point(f,enemy_at+Vector2(-60,0))
 	f._update_observations()
 	check(f.contacts().size() == 1,"Spotter sees the garrison before smoke")
 	var cloud: Vector2 = (f._units[rifle].position+enemy_at)*0.5

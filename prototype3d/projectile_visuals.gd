@@ -1,7 +1,9 @@
 extends Node3D
 
-# Render-only gunfire. The simulation has already applied each volley's damage
-# when its shot event appears; these effects only show it. Nothing here is read
+# Render-only gunfire. A shot event with "rounds" (theatre direct fire) draws one
+# tracer per simulated projectile, landing where that projectile lands after the
+# simulated flight time; the simulation applies its damage on arrival. Older shot
+# events without rounds draw TRACERS_PER_VOLLEY tracers with a random spread. Nothing here is read
 # back by the model, so hits, timers and AI are unchanged.
 const DIR := "res://assets/third_party/kenney_particle_pack/"
 const MUZZLE := preload(DIR + "muzzle_02.png")
@@ -15,7 +17,8 @@ const STAGGER := 0.045
 const FLASH_LIFE := 0.07
 const DIRT_LIFE := 0.35
 const SMOKE_LIFE := 1.0
-const MAX_EFFECTS := 240
+const MAX_EFFECTS := 900
+const ROUND_STAGGER := 0.012 # Members of one volley fire a few milliseconds apart.
 const MUZZLE_LIFT := 1.3
 
 var effects: Array[Dictionary] = []
@@ -28,6 +31,8 @@ var size_scale := 1.0
 var _seen: Array = []
 var _rng := RandomNumberGenerator.new()
 var _materials := {}
+var _billboards := {} # Base material -> its shared billboard copy.
+var _quad_mesh := QuadMesh.new()
 
 func _ready() -> void:
 	name = "ProjectileVisuals"
@@ -66,11 +71,22 @@ func _spawn_volley(shot: Dictionary, ground: Callable) -> void:
 	var to: Vector2 = shot.to
 	var across := (to-from).orthogonal().normalized()
 	_add("flash",_quad(_materials.flash,true),{"at":ground.call(from,MUZZLE_LIFT),"life":FLASH_LIFE})
+	var material: StandardMaterial3D = _materials.tracer_blue if shot.side == "blue" else _materials.tracer_red
+	var rounds: Array = shot.get("rounds",[])
+	for i in rounds.size():
+		var start: Vector3 = ground.call(from+across*_rng.randf_range(-1.6,1.6)*spread,MUZZLE_LIFT)
+		var land: Vector2 = rounds[i].to
+		var finish: Vector3 = ground.call(land,0.4)
+		var flight := maxf(float(shot.get("flight",0.0)),0.05)
+		var lag := ROUND_STAGGER*i
+		# Each tracer starts late by its stagger and flies shorter, so it still lands on time.
+		_add("tracer",_quad(material,false),{"from":start,"to":finish,"land":land,"life":maxf(flight-lag,0.05),"age":-lag,"hit":rounds[i].hit})
+	if not rounds.is_empty():
+		return
 	for i in TRACERS_PER_VOLLEY:
 		var start: Vector3 = ground.call(from+across*_rng.randf_range(-1.6,1.6)*spread,MUZZLE_LIFT)
 		var land := to+Vector2(_rng.randf_range(-2.5,2.5),_rng.randf_range(-2.5,2.5))*spread
 		var finish: Vector3 = ground.call(land,0.4)
-		var material: StandardMaterial3D = _materials.tracer_blue if shot.side == "blue" else _materials.tracer_red
 		var flight := maxf(start.distance_to(finish)/tracer_speed,0.05)
 		_add("tracer",_quad(material,false),{"from":start,"to":finish,"land":land,"life":flight,"age":-STAGGER*i})
 
@@ -89,16 +105,16 @@ func _add(kind: String, node: MeshInstance3D, data: Dictionary) -> void:
 
 func _quad(material: StandardMaterial3D, billboard: bool) -> MeshInstance3D:
 	var node := MeshInstance3D.new()
-	var quad := QuadMesh.new()
-	quad.size = Vector2.ONE
-	node.mesh = quad
+	node.mesh = _quad_mesh
 	node.material_override = material
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if billboard:
-		var own: StandardMaterial3D = material.duplicate()
-		own.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-		own.billboard_keep_scale = true
-		node.material_override = own
+		if not _billboards.has(material):
+			var own: StandardMaterial3D = material.duplicate()
+			own.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+			own.billboard_keep_scale = true
+			_billboards[material] = own
+		node.material_override = _billboards[material]
 	return node
 
 func _advance(delta: float, ground: Callable, camera: Camera3D) -> void:

@@ -742,9 +742,9 @@ func _sync_neutrals(delta: float) -> void:
 func revealers() -> Dictionary:
 	var result := {}
 	for unit: Dictionary in forces.snapshot_for("blue"):
-		var sight: float = Forces.SIGHT.get(unit.kind,100.0)
+		var sight: float = unit.get("sight",forces.base_sight(unit.kind))
 		if unit.get("drone_active",false):
-			sight = maxf(sight,Forces.ATTACHED_SIGHT)
+			sight = maxf(sight,forces.attached_sight())
 		if unit.get("drone_role","") != "":
 			sight = unit.sight
 		result[unit.id] = {"at":World.to_metres(unit.position),"sight":sight*World.METRES_PER_UNIT}
@@ -752,8 +752,22 @@ func revealers() -> Dictionary:
 		var building: Dictionary = production_view.production.buildings[id]
 		if building.hp > 0.0:
 			result[id] = {"at":World.to_metres(building.position),
-				"sight":Forces.BUILDING_SIGHT*World.METRES_PER_UNIT}
+				"sight":forces.building_sight()*World.METRES_PER_UNIT}
 	return result
+
+# Experience, cover and suppression for the status line, e.g. "Lv1 0 XP · Woods cover · suppressed 24%".
+func combat_status(unit: Dictionary) -> String:
+	var Combat = Forces.Combat
+	var parts: Array[String] = []
+	if Combat.has_level(unit):
+		parts.append("Lv%d %d XP" % [Combat.unit_level(unit),roundi(float(unit.xp))])
+	var cover: String = forces.cover_of(unit)
+	if cover != "":
+		parts.append("%s cover" % cover)
+	if Combat.suppressible(unit):
+		var meter := float(unit.get("suppression",0.0))
+		parts.append("suppressed %d%%" % roundi(meter) if meter >= 0.5 else "not suppressed")
+	return "  ·  ".join(parts)
 
 func alive_members(unit: Dictionary) -> int:
 	var count: int = unit.get("members",MEMBERS.get(unit.kind,1))
@@ -1078,6 +1092,7 @@ func _refresh() -> void:
 		var where := World.locate(unit.position)
 		selection = "%s · %s · %d/%d · %s district%s" % [unit.id,ProductionView.Data.PRODUCTS.get(unit.get("variant",""),{}).get("name",unit.kind.replace("_"," ")),alive_members(unit),unit.get("members",MEMBERS.get(unit.kind,1)),
 			Atlas.NAMES.get(where.get("district",""),"?"),"  ·  moving" if unit.destination != null else ""]
+		selection += "  ·  " + combat_status(unit)
 		if unit.has("artillery"):
 			selection += "  ·  %s" % ("HE reloading %ds" % ceili(unit.reload) if unit.reload > 0.000001 else ("HE on observed targets" if unit.destination == null else "must stop to fire"))
 		if unit.has("focus"):

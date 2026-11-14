@@ -19,6 +19,17 @@ func check(ok: bool, message: String) -> void:
 func _initialize() -> void:
 	call_deferred("_run")
 
+# Expected damage of the projectiles in flight at `id` (accuracy model, campaign/combat.gd):
+# every round at a building hits; other rounds count at the shooter's base accuracy,
+# which a Level 1 company at a stationary target in the open delivers on average.
+func volley_at(f, id: String) -> float:
+	var total := 0.0
+	for r: Dictionary in f.rounds:
+		if r.target == id:
+			var shooter: Dictionary = f._units.get(r.shooter,f._enemies.get(r.shooter,{}))
+			total += r.per_hit*(1.0 if f._world_buildings.has(id) else Forces.Combat.accuracy(shooter))
+	return total
+
 func ticks(f: Forces, seconds: float) -> void:
 	for i in roundi(seconds*60):
 		f.step(1.0/60)
@@ -61,12 +72,12 @@ func _rules() -> void:
 	var at := open_point(Vector2(330,400))
 	var et := f.add_product("engineer_technical",at)
 	var unit: Dictionary = f._units[et]
-	check(unit.engineer and is_equal_approx(unit.dps,16.0) and is_equal_approx(unit.fire_range,150.0) and unit.armor == 0.0,"Engineer Technical: engineer, 4 x 4 dps, 600 range, unarmored")
+	check(unit.engineer and is_equal_approx(unit.dps,16.0) and is_equal_approx(unit.fire_range,75.0) and unit.armor == 0.0,"Engineer Technical: engineer, 4 x 4 dps, 600 range (75 map units after halving), unarmored")
 	var rifle_hit := theatre()
 	var target := rifle_hit.add_product("engineer_technical",at)
-	rifle_hit.add_garrison("G",at+Vector2(80,0),10000.0)
+	rifle_hit.add_garrison("G",at+Vector2(40,0),10000.0)
 	ticks(rifle_hit,1.0/60)
-	check(is_equal_approx(rifle_hit._units[target].hp,100.0-Forces.ENEMY_DAMAGE*0.8),"Unarmored on its sheet: takes a full rifle volley (%.1f)" % rifle_hit._units[target].hp)
+	check(is_equal_approx(volley_at(rifle_hit,target),Forces.ENEMY_DAMAGE*0.8),"Unarmored on its sheet: takes a full rifle volley (%.1f)" % volley_at(rifle_hit,target))
 
 	check(f.work_error("wall",Vector2(300,-200)).contains("Stonecross"),"Works are limited to the Stonecross district")
 	var plain := f.add_product("technical",open_point(at+Vector2(0,40)))

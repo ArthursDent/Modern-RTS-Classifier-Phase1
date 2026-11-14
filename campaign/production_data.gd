@@ -35,28 +35,28 @@ const DEFAULT_BUILDINGS := {
 const DEFAULT_PRODUCTS := {
 	"technical": {"name":"Technical", "cost":100.0, "seconds":30.0, "building":"vehicle_factory", "requires":[],
 		"sim":{"kind":"technical"}, "members":4, "health":100.0, "personnel":8,
-		"sheet":{"weapon":"Machine gun","damage":"Non-armor-piercing","attack":5,"rate":"1.25 per second","shots_per_second":1.25,"armor":"unarmored","range":600,"observation":800,"targets":"Infantry, unarmored","armor_pen":0}},
+		"sheet":{"weapon":"Machine gun","damage":"Non-armor-piercing","attack":5,"rate":"1.25 per second","shots_per_second":1.25,"armor":"unarmored","range":600,"observation":800,"targets":"Infantry, unarmored","armor_pen":0,"accuracy":60,"suppression":1}},
 	"anti_armor": {"name":"Anti-Armor Technical", "cost":150.0, "seconds":40.0, "building":"vehicle_factory", "requires":[],
 		"sim":{"kind":"technical","anti_armor":true}, "members":4, "health":100.0, "personnel":8,
-		"sheet":{"weapon":"Machine gun","damage":"Armor-piercing","attack":25,"rate":"1 per second","shots_per_second":1.0,"armor":"light armor","range":800,"observation":800,"targets":"Armored vehicles","armor_pen":50}},
+		"sheet":{"weapon":"Machine gun","damage":"Armor-piercing","attack":25,"rate":"1 per second","shots_per_second":1.0,"armor":"light armor","range":800,"observation":800,"targets":"Armored vehicles","armor_pen":50,"accuracy":60,"suppression":2}},
 	# Engineer Technical Vehicle sheet (2026-11-13): builds engineer works. Cut-off cells:
 	# movement units ("200 units p..."), firing condition ("Fire while...") and the
 	# "Builds Eng..." column, read as engineer works.
 	"engineer_technical": {"name":"Engineer Technical", "cost":100.0, "seconds":30.0, "building":"vehicle_factory", "requires":[],
 		"sim":{"kind":"technical","engineer":true}, "members":4, "health":100.0, "personnel":8,
-		"sheet":{"weapon":"Machine gun","damage":"Non-armor-piercing","attack":4,"rate":"1 per second","shots_per_second":1.0,"armor":"unarmored","range":600,"observation":800,"targets":"Infantry, unarmored","armor_pen":0,"movement":[200,180,10],"firing":"Fire while moving","builds":"Engineer works"}},
+		"sheet":{"weapon":"Machine gun","damage":"Non-armor-piercing","attack":4,"rate":"1 per second","shots_per_second":1.0,"armor":"unarmored","range":600,"observation":800,"targets":"Infantry, unarmored","armor_pen":0,"accuracy":60,"suppression":1,"movement":[200,180,10],"firing":"Fire while moving","builds":"Engineer works"}},
 	# Armored vehicles and artillery (sheets of 2026-11-13). Cut-off cells: movement units
 	# ("180 units ..."), the BMP-2 target list ("Armored V..."), artillery firing condition
 	# ("Must position"/"Must esta...") and area of effect. Target types are recorded, not enforced.
 	"bmp2": {"name":"BMP-2", "cost":200.0, "seconds":40.0, "building":"vehicle_factory", "requires":[],
 		"sim":{"kind":"armored_car"}, "members":4, "health":125.0, "personnel":12,
-		"sheet":{"weapon":"Machine cannon","damage":"Armor-piercing","attack":20,"rate":"1 per second","shots_per_second":1.0,"armor":"light armor","range":800,"observation":800,"targets":"Armored vehicles","armor_pen":50,"movement":[180,180,10],"firing":"Fire while moving"}},
+		"sheet":{"weapon":"Machine cannon","damage":"Armor-piercing","attack":20,"rate":"1 per second","shots_per_second":1.0,"armor":"light armor","range":800,"observation":800,"targets":"Armored vehicles","armor_pen":50,"accuracy":60,"suppression":2,"movement":[180,180,10],"firing":"Fire while moving"}},
 	"bradley": {"name":"Bradley Fighting Vehicle", "cost":225.0, "seconds":40.0, "building":"vehicle_factory", "requires":[],
 		"sim":{"kind":"armored_car"}, "members":4, "health":150.0, "personnel":12,
-		"sheet":{"weapon":"Rocket","damage":"Armor-piercing","attack":25,"rate":"1 per second","shots_per_second":1.0,"armor":"medium armor","range":800,"observation":800,"targets":"Infantry, armored","armor_pen":50,"movement":[180,180,10],"firing":"Fire while moving"}},
+		"sheet":{"weapon":"Rocket","damage":"Armor-piercing","attack":25,"rate":"1 per second","shots_per_second":1.0,"armor":"medium armor","range":800,"observation":800,"targets":"Infantry, armored","armor_pen":50,"accuracy":60,"suppression":2,"movement":[180,180,10],"firing":"Fire while moving"}},
 	"abrams": {"name":"Abrams Tank", "cost":350.0, "seconds":40.0, "building":"vehicle_factory", "requires":[],
 		"sim":{"kind":"armored_car"}, "members":4, "health":250.0, "personnel":12,
-		"sheet":{"weapon":"Rocket + machine gun","damage":"Armor-piercing","attack":50,"rate":"1 per second","shots_per_second":1.0,"armor":"heavy armor","range":1000,"observation":1000,"targets":"Infantry, armored","armor_pen":50,"movement":[180,140,10],"firing":"Fire while moving",
+		"sheet":{"weapon":"Rocket + machine gun","damage":"Armor-piercing","attack":50,"rate":"1 per second","shots_per_second":1.0,"armor":"heavy armor","range":1000,"observation":1000,"targets":"Infantry, armored","armor_pen":50,"accuracy":60,"suppression":3,"movement":[180,140,10],"firing":"Fire while moving",
 			"secondary":{"attack":25,"shots_per_second":1.0,"targets":"Infantry","range":600}}},
 	"artillery_105": {"name":"105 mm Artillery", "cost":100.0, "seconds":30.0, "building":"vehicle_factory", "requires":[],
 		"sim":{"kind":"105mm","artillery":true,"blast_m":25.0}, "members":4, "health":100.0, "personnel":8,
@@ -66,13 +66,13 @@ const DEFAULT_PRODUCTS := {
 		"sheet":{"weapon":"155 mm cannon","damage":"Explosive","attack":75,"rate":"0.2 per second","shots_per_second":0.2,"armor":"unarmored","range":4500,"observation":800,"targets":"Infantry, soft","armor_pen":20,"movement":[100,100,10],"firing":"Must be stationary","second_weapon":"Smoke (terrain), range 4500"}},
 	"infantry": {"name":"Infantry", "cost":50.0, "seconds":20.0, "building":"barracks", "requires":[],
 		"sim":{"kind":"rifle"}, "members":12, "health":150.0, "personnel":24,
-		"sheet":{"weapon":"Rifle","damage":"Non-armor-piercing","attack":4,"rate":"1.25 per second","shots_per_second":1.25,"armor":"unarmored","range":400,"observation":600,"targets":"Infantry, unarmored","armor_pen":0}},
+		"sheet":{"weapon":"Rifle","damage":"Non-armor-piercing","attack":4,"rate":"1.25 per second","shots_per_second":1.25,"armor":"unarmored","range":400,"observation":600,"targets":"Infantry, unarmored","armor_pen":0,"accuracy":50,"suppression":1}},
 	"drone_infantry": {"name":"Drone Infantry", "cost":75.0, "seconds":40.0, "building":"barracks", "requires":["uav_factory"],
 		"sim":{"kind":"rifle","drone":true}, "members":4, "health":80.0, "personnel":12,
 		"sheet":{"weapon":"FPV drone","damage":"Armor-piercing","attack":25,"rate":"1 in air at a time","shots_per_second":1.0,"armor":"unarmored","range":1200,"observation":1500,"targets":"All types","armor_pen":50}},
 	"engineer": {"name":"Engineer Infantry", "cost":50.0, "seconds":20.0, "building":"barracks", "requires":[],
 		"sim":{"kind":"rifle","engineer":true}, "members":6, "health":100.0, "personnel":24,
-		"sheet":{"weapon":"Rifle","damage":"Non-armor-piercing","attack":3,"rate":"1.25 per second","shots_per_second":1.25,"armor":"unarmored","range":400,"observation":600,"targets":"Infantry, unarmored","armor_pen":0}},
+		"sheet":{"weapon":"Rifle","damage":"Non-armor-piercing","attack":3,"rate":"1.25 per second","shots_per_second":1.25,"armor":"unarmored","range":400,"observation":600,"targets":"Infantry, unarmored","armor_pen":0,"accuracy":50,"suppression":1}},
 	# Awaiting stats from the design sheet: listed in the UAV Factory menu but not orderable.
 	# Unarmed heavy-armor support vehicles. The sheet's "required building" is the Vehicle Factory,
 	# so each is made at its own facility but needs an operational Vehicle Factory. Sheet movement
@@ -114,6 +114,9 @@ const DEFAULT_SETTINGS := {
 	"isr_seconds":90.0, "isr_cost":30.0, "isr_speed":12.0,
 	"fpv_seconds":45.0, "fpv_cost":50.0, "fpv_speed":20.0,
 	"diplomacy_truck_count":4.0, "diplomacy_truck_health":25.0,
+	"range_scale":0.5, # Theatre engagement ranges and sight radii (user, 2026-11-14: halved).
+	"move_scale":0.5, # Theatre movement speed (user, 2026-11-14: halved).
+	"attack_scale":0.5, # Theatre direct-fire rate: volley every 0.8 s / scale (user, 2026-11-14: halved).
 }
 static var SETTINGS: Dictionary = DEFAULT_SETTINGS.duplicate()
 

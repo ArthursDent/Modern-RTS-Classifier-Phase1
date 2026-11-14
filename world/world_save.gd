@@ -6,7 +6,7 @@ extends RefCounted
 # float round-trip exactly (the text format loses the last digit of some doubles).
 # Saves from older versions are rejected, never migrated (development build).
 const PATH := "user://world_save.dat"
-const VERSION := 9 # 5: launched drones. 6: diplomacy, resource stockpiles and neutral delivery trucks. 7: control groups. 8: building armor and west-edge truck staging. 9: camera tilt.
+const VERSION := 10 # 10: projectiles in flight, combat clock and dice, suppression and experience. 5: launched drones. 6: diplomacy, resource stockpiles and neutral delivery trucks. 7: control groups. 8: building armor and west-edge truck staging. 9: camera tilt.
 
 static func snapshot(game) -> Dictionary:
 	var forces = game.forces
@@ -19,6 +19,9 @@ static func snapshot(game) -> Dictionary:
 		"remembered": forces._remembered.duplicate(true),
 		"structures": forces.field.structures.duplicate(true),
 		"shell_effects": forces.shell_effects.duplicate(true),
+		"rounds": forces.rounds.duplicate(true),
+		"combat_clock": forces.combat_clock,
+		"combat_rng": forces.combat_rng.state,
 		"work_sites": forces.work_sites.duplicate(true),
 		"hostile_buildings": forces.hostile_buildings.duplicate(true),
 		"next_number": forces._next_number,
@@ -40,7 +43,7 @@ static func restore(game, data: Variant) -> String:
 		return "Not a world save"
 	if data.get("version",-1) != VERSION:
 		return "Save version %s is not supported" % data.get("version","?")
-	for key: String in ["units","enemies","neutrals","remembered","structures","shell_effects","work_sites","hostile_buildings","next_number","economy","production","diplomacy","camera"]:
+	for key: String in ["units","enemies","neutrals","remembered","structures","shell_effects","rounds","combat_clock","combat_rng","work_sites","hostile_buildings","next_number","economy","production","diplomacy","camera"]:
 		if not data.has(key):
 			return "Save is missing %s" % key
 	var forces = game.forces
@@ -50,6 +53,9 @@ static func restore(game, data: Variant) -> String:
 	forces._remembered = data.remembered.duplicate(true)
 	forces.field.structures = data.structures.duplicate(true)
 	forces.shell_effects.assign(data.shell_effects.duplicate(true))
+	forces.rounds.assign(data.rounds.duplicate(true))
+	forces.combat_clock = data.combat_clock
+	forces.combat_rng.state = data.combat_rng
 	forces.work_sites = data.work_sites.duplicate(true)
 	forces.hostile_buildings = data.hostile_buildings.duplicate(true)
 	forces._next_number = data.next_number

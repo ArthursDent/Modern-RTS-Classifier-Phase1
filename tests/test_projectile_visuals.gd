@@ -22,7 +22,7 @@ func _open(show: bool) -> Node:
 	current_scene = game
 	game.set_physics_process(false)
 	await process_frame
-	game.forces.add_product("infantry",STONE+Vector2(-80,0))
+	game.forces.add_product("infantry",STONE+Vector2(-40,0))
 	return game
 
 var ticks := 0
@@ -67,7 +67,10 @@ func _run() -> void:
 	var opening := volleys(game)
 	check(opening == 2,"Opening tick has one volley per side: %d" % opening)
 	check(fx.spawned_volleys == opening,"One visual volley per simulation shot event")
-	check(fx.count("flash") == opening and fx.count("tracer") == opening*fx.TRACERS_PER_VOLLEY,"Each volley shows a muzzle flash and %d tracers" % fx.TRACERS_PER_VOLLEY)
+	var fired := 0
+	for shot: Dictionary in game.forces.shots:
+		fired += shot.rounds.size()
+	check(fx.count("flash") == opening and fx.count("tracer") == fired and fired > 0,"Each volley shows a muzzle flash and one tracer per projectile: %d of %d" % [fx.count("tracer"),fired])
 	check(fx.count("dirt") == 0,"No impact before the tracer arrives")
 	var lead: Dictionary = fx.effects.filter(func(e): return e.kind == "tracer")[0]
 	var start: Vector3 = lead.node.position
@@ -75,8 +78,13 @@ func _run() -> void:
 	check(lead.node.position.distance_to(lead.to) < start.distance_to(lead.to),"Tracer flies toward the target")
 	var basis_y: Vector3 = lead.node.transform.basis.y.normalized()
 	check(basis_y.dot((lead.to-lead.from).normalized()) > 0.99,"Tracer streak is aligned with its flight path")
-	advance(game,0.9)
-	check(fx.count("dirt") > 0 and fx.count("smoke") > 0,"Arriving tracers raise dirt and smoke")
+	var dirt := 0
+	var smoke := 0
+	for i in 54: # 0.9 s: every opening round lands within its flight time.
+		advance(game,1.0/60)
+		dirt = maxi(dirt,fx.count("dirt"))
+		smoke = maxi(smoke,fx.count("smoke"))
+	check(dirt > 0 and smoke > 0,"Arriving tracers raise dirt and smoke (%d, %d)" % [dirt,smoke])
 	check(fx.spawned_volleys == volleys(game),"Frame updates never replay a volley")
 	if "render" in OS.get_cmdline_user_args():
 		game.fog_enabled = false

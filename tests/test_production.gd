@@ -104,9 +104,10 @@ func _rules() -> void:
 		var sheet: Dictionary = Data.PRODUCTS[product].sheet
 		if product == "drone_infantry":
 			# The squad is unarmed and sees like rifle infantry; its range and reach belong to its drones.
-			check(unit.unarmed and is_equal_approx(unit.sight,Data.PRODUCTS.infantry.sheet.observation/4.0),"Drone Infantry sees like infantry and carries no weapon")
+			check(unit.unarmed and is_equal_approx(unit.sight,Data.PRODUCTS.infantry.sheet.observation/4.0*f.range_scale()),"Drone Infantry sees like infantry and carries no weapon")
 			continue
-		check(is_equal_approx(unit.fire_range,sheet.range/4.0) and is_equal_approx(unit.sight,sheet.observation/4.0),"%s uses sheet range %d and observation %d" % [product,sheet.range,sheet.observation])
+		var scale: float = 1.0 if product.begins_with("artillery") else f.range_scale() # Ranges and sight halved (user, 2026-11-14); artillery range kept.
+		check(is_equal_approx(unit.fire_range,sheet.range/4.0*scale) and is_equal_approx(unit.sight,sheet.observation/4.0*f.range_scale()),"%s uses sheet range %d and observation %d, scaled by %.2f" % [product,sheet.range,sheet.observation,f.range_scale()])
 	check(f.add_product("fpv_drone",at) == "" and f.add_product("nonsense",at) == "","Pending and unknown products do not spawn")
 	check(f._units.values().filter(func(u): return u.get("anti_armor",false)).size() == 1,"Anti-Armor Technical is flagged")
 

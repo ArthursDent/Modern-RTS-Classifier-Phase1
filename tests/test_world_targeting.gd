@@ -7,7 +7,7 @@ extends SceneTree
 const Forces = preload("res://campaign/forces.gd")
 const Production = preload("res://campaign/production.gd")
 const World = preload("res://shared/world.gd")
-const VOLLEY_TICKS := 48 # 0.8 s at 60 Hz
+const VOLLEY_TICKS := 96 # 1.6 s at 60 Hz (attack speed halved, user 2026-11-14)
 const P := Vector2(300,600) # Open ground in the south-west of the central district.
 var failures := 0
 var game
@@ -19,6 +19,17 @@ func check(ok: bool, message: String) -> void:
 
 func _initialize() -> void:
 	call_deferred("_run")
+
+# Expected damage of the projectiles in flight at `id` (accuracy model, campaign/combat.gd):
+# every round at a building hits; other rounds count at the shooter's base accuracy,
+# which a Level 1 company at a stationary target in the open delivers on average.
+func volley_at(f, id: String) -> float:
+	var total := 0.0
+	for r: Dictionary in f.rounds:
+		if r.target == id:
+			var shooter: Dictionary = f._units.get(r.shooter,f._enemies.get(r.shooter,{}))
+			total += r.per_hit*(1.0 if f._world_buildings.has(id) else Forces.Combat.accuracy(shooter))
+	return total
 
 func ticks(f: Forces, n: int) -> void:
 	for i in n:
@@ -42,22 +53,25 @@ func _rules() -> void:
 	var building_id := structures.add_building("barracks",P,true)
 	var building_forces := theatre()
 	building_forces.set_world_buildings(structures.buildings)
-	building_forces.add_garrison("near-building",P+Vector2(190,0),10000.0)
-	building_forces.add_garrison("outside-building-sight",P+Vector2(201,0),10000.0)
+	building_forces.add_garrison("near-building",P+Vector2(95,0),10000.0)
+	building_forces.add_garrison("outside-building-sight",P+Vector2(101,0),10000.0)
 	check(building_forces.contacts().any(func(contact): return contact.id == "near-building")
 		and not building_forces._visible.has("outside-building-sight"),
-		"A building observes enemies within 200 map units")
-	var shooter := building_forces.add_product("infantry",P+Vector2(-70,0))
+		"A building observes enemies within 100 map units (halved)")
+	var shooter := building_forces.add_product("infantry",P+Vector2(-35,0))
 	check(building_forces.submit_attack(shooter,building_id) == "","An observed building can be directly targeted")
 	building_forces.step(1.0/60)
+	check(is_equal_approx(volley_at(building_forces,building_id),12.0),"Every round at a building hits: 12 damage in flight (%.2f, %d rounds, hp %.1f)" % [volley_at(building_forces,building_id),building_forces.rounds.size(),structures.buildings[building_id].hp])
+	ticks(building_forces,40) # Rounds land after their flight (under 0.7 s); the next volley is due at 0.8 s.
 	check(is_equal_approx(structures.buildings[building_id].hp,288.0),
-		"Infantry fire damages a medium-armored building after type and armor modifiers")
+		"Infantry fire damages a medium-armored building after type and armor modifiers: %.2f" % structures.buildings[building_id].hp)
 	var enemy_fire := theatre()
 	var attacked_buildings := Production.new()
 	var attacked_id := attacked_buildings.add_building("barracks",P,true)
 	enemy_fire.set_world_buildings(attacked_buildings.buildings)
-	enemy_fire.add_garrison("building-attacker",P+Vector2(80,0),10000.0)
+	enemy_fire.add_garrison("building-attacker",P+Vector2(40,0),10000.0)
 	enemy_fire.step(1.0/60)
+	ticks(enemy_fire,40)
 	check(is_equal_approx(attacked_buildings.buildings[attacked_id].hp,
 		300.0-Forces.ENEMY_DAMAGE*0.8*0.25),
 		"Enemy rifle fire also damages medium-armored buildings")
@@ -66,34 +80,34 @@ func _rules() -> void:
 	var at := open_point(f,P)
 	var tank := f.add_product("abrams",at) # Main gun to 250 map units.
 	f._units[tank].sight = 400.0
-	f.add_garrison("N",at+Vector2(180,0),10000.0)
-	f.add_garrison("F",at+Vector2(0,230),10000.0)
+	f.add_garrison("N",at+Vector2(90,0),10000.0)
+	f.add_garrison("F",at+Vector2(0,115),10000.0)
 	f.add_garrison("X",at+Vector2(2500,0),10000.0) # Far beyond sight.
 	f._update_observations()
 	check(f.contacts().size() == 2,"Two garrisons observed: %d" % f.contacts().size())
 	ticks(f,1)
-	check(f._enemies.N.hp < 10000.0 and f._enemies.F.hp == 10000.0,"Without an order the nearest enemy is shot")
+	check(volley_at(f,"N") > 0.0 and volley_at(f,"F") == 0.0,"Without an order the nearest enemy is shot")
 
 	check(f.submit_attack(tank,"X") == "Target not observed","An unobserved enemy cannot be chosen")
 	check(f.submit_attack(tank,"F") == "","Chosen target accepted")
+	ticks(f,VOLLEY_TICKS*3) # Rounds already fired at N land; then only F is fired at.
 	var near_hp: float = f._enemies.N.hp
+	check(volley_at(f,"F") > 0.0 and volley_at(f,"N") == 0.0,"The chosen target is fired at instead of the nearest")
 	ticks(f,VOLLEY_TICKS)
 	check(f._enemies.F.hp < 10000.0 and f._enemies.N.hp == near_hp,"The chosen target is shot instead of the nearest")
 
 	# Out of reach: fall back to the nearest, then resume once it is back in range.
-	f._enemies.F.position = at+Vector2(0,300)
-	var far_hp: float = f._enemies.F.hp
-	ticks(f,VOLLEY_TICKS)
-	check(f._enemies.N.hp < near_hp and f._enemies.F.hp == far_hp and f._units[tank].focus == "F","Out of range: fires at the nearest and keeps the order")
-	f._enemies.F.position = at+Vector2(0,230)
-	near_hp = f._enemies.N.hp
-	ticks(f,VOLLEY_TICKS)
-	check(f._enemies.F.hp < far_hp and f._enemies.N.hp == near_hp,"Back in range: the chosen target again")
+	f._enemies.F.position = at+Vector2(0,150)
+	ticks(f,VOLLEY_TICKS*3) # Rounds already fired at F land first.
+	check(volley_at(f,"N") > 0.0 and volley_at(f,"F") == 0.0 and f._units[tank].focus == "F","Out of range: fires at the nearest and keeps the order")
+	f._enemies.F.position = at+Vector2(0,115)
+	ticks(f,VOLLEY_TICKS*3)
+	check(volley_at(f,"F") > 0.0 and volley_at(f,"N") == 0.0,"Back in range: the chosen target again")
 
 	f._enemies.erase("F")
 	ticks(f,VOLLEY_TICKS)
-	check(not f._units[tank].has("focus") and f._enemies.N.hp < near_hp,"The order lapses when the target is gone")
-	f.add_garrison("F",at+Vector2(0,230),10000.0)
+	check(not f._units[tank].has("focus") and volley_at(f,"N") > 0.0,"The order lapses when the target is gone")
+	f.add_garrison("F",at+Vector2(0,115),10000.0)
 	f.submit_attack(tank,"F")
 	f.submit_move(tank,at+Vector2(-40,0))
 	check(not f._units[tank].has("focus"),"A move order cancels the chosen target")
@@ -139,11 +153,11 @@ func _world() -> void:
 		and barracks.position.distance_to(center.position) < 30.0
 		and factory.position.distance_to(center.position) < 30.0 and Production.SPACING == 14.0,
 		"Only starting buildings are clustered; future placement spacing remains 14 units")
-	check(is_equal_approx(game.revealers()[barracks.id].sight,Forces.BUILDING_SIGHT*World.METRES_PER_UNIT),
-		"World buildings reveal 200 map units")
+	check(is_equal_approx(game.revealers()[barracks.id].sight,forces.building_sight()*World.METRES_PER_UNIT),
+		"World buildings reveal 100 map units (halved)")
 	var at := open_point(forces,Vector2(240,280))
 	var tank: String = forces.add_product("abrams",at)
-	var enemy_at := open_point(forces,at+Vector2(70,-40))
+	var enemy_at := open_point(forces,at+Vector2(35,-20))
 	forces.add_garrison("T",enemy_at,1000000.0)
 	forces._update_observations()
 	check(forces._visible.has("T"),"Test garrison observed in the world")
@@ -170,6 +184,10 @@ func _world() -> void:
 		and forces._units[tank].get("focus","") == barracks.id,
 		"An observed building can be picked and targeted in the world")
 	barracks.hp = 1.0
+	for i in 120: # The tank's rounds land after their flight.
+		game._physics_process(1.0/60)
+		if not game.production_view.production.buildings.has(barracks.id):
+			break
 	game._physics_process(1.0/60)
 	check(not game.production_view.production.buildings.has(barracks.id) and not game.production_view.nodes.has(barracks.id),
 		"A destroyed building is removed from simulation and presentation")

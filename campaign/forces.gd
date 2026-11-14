@@ -4,6 +4,7 @@ const Battlefield = preload("res://campaign/battlefield.gd")
 const Atlas = preload("res://shared/campaign_atlas.gd")
 const World = preload("res://shared/world.gd")
 const ProductionData = preload("res://campaign/production_data.gd")
+const Combat = preload("res://campaign/combat.gd")
 const BATTERIES := {"mortar":190.0,"105mm":300.0,"M777":460.0}
 const UNIT_SPEED := {"rifle": 48.0, "technical": 92.0, "armored_car": 65.0, "large_drone":120.0, "mortar":35.0,"105mm":28.0,"M777":24.0}
 const UNIT_PREFIX := {"rifle": "R", "technical": "T", "armored_car": "AC", "large_drone":"D","mortar":"MOR","105mm":"105","M777":"777"}
@@ -35,9 +36,13 @@ var theatre := false
 # continuous encounter model, so each volley is a shot event for presentation.
 const FIRE_INTERVAL := 0.8
 const ENEMY_DAMAGE := 60.0 # An enemy squad matches an infantry squad: 12 x 4 x 1.25.
-const ENEMY_REACH := 95.0
+const ENEMY_REACH := 95.0 # Before range_scale().
 const BUNKER_FACTOR := 0.25
 var shots: Array[Dictionary] = []
+# Direct-fire projectiles in flight (theatre): damage and suppression land on arrival.
+var rounds: Array[Dictionary] = []
+var combat_clock := 0.0
+var combat_rng := RandomNumberGenerator.new()
 var raiding := false
 var raid_status := "Ready"
 var _enemies: Dictionary = {}
@@ -112,6 +117,7 @@ static func type_factor(targets: Array, victim: Dictionary) -> float:
 
 func _init() -> void:
 	super(false)
+	combat_rng.seed = 20261114
 
 
 func _unit(id: String, kind: String, at: Vector2) -> Dictionary:
@@ -125,6 +131,33 @@ func _unit(id: String, kind: String, at: Vector2) -> Dictionary:
 		"special_forces":false, "spotted":false, "sabotage_cell":null, "sabotage_left":0.0,
 		"watch_direction":Vector2.LEFT, "drones":{}, "drone_role":""
 	}
+
+# Engagement and observation scale (user, 2026-11-14: "cut all engagement ranges and
+# observation windows in half"). Workbook Game Placeholders "Range and observation scale".
+# Applies in the theatre to every direct-fire range and every sight radius, both sides,
+# buildings and drone sensors. Artillery range and the drone flight leash are unchanged.
+func range_scale() -> float:
+	return float(ProductionData.SETTINGS.get("range_scale",0.5)) if theatre else 1.0
+
+
+# Theatre pace (user, 2026-11-14: "everything is a little too fast"): movement of
+# every formation except ISR/explosive drones, and the direct-fire rate. Per-hit damage is unchanged,
+# so halving the attack speed halves damage per second.
+func move_scale() -> float:
+	return float(ProductionData.SETTINGS.get("move_scale",0.5)) if theatre else 1.0
+
+
+func fire_interval() -> float:
+	return FIRE_INTERVAL/maxf(float(ProductionData.SETTINGS.get("attack_scale",0.5)),0.01) if theatre else FIRE_INTERVAL
+
+func building_sight() -> float:
+	return BUILDING_SIGHT*range_scale()
+
+func attached_sight() -> float:
+	return ATTACHED_SIGHT*range_scale()
+
+func base_sight(kind: String) -> float:
+	return float(SIGHT.get(kind,100.0))*range_scale()
 
 func set_world_buildings(buildings: Dictionary) -> void:
 	_world_buildings = buildings
@@ -143,6 +176,8 @@ func add_unit(kind: String, at: Vector2) -> String:
 	var id := "%s-%02d" % ["SF" if special else UNIT_PREFIX[kind], _next_number]
 	_next_number += 1
 	_units[id] = _unit(id, kind, at)
+	_units[id]["xp"] = 0.0 # Player companies start at Level 1 (`campaign/combat.gd`).
+	_units[id]["training"] = 0.0 # Domestic training accuracy bonus; 0 until Barracks training exists.
 	if special:
 		_units[id].special_forces = true
 		_units[id].max_hp = 40.0
@@ -182,17 +217,20 @@ func add_product(product: String, at: Vector2) -> String:
 	unit["variant"] = product
 	unit["members"] = spec.members
 	# Sheet range and observation use ~4 sheet units per map unit.
-	unit["fire_range"] = float(spec.sheet.range)/ProductionData.SHEET_UNITS_PER_MAP_UNIT
+	unit["fire_range"] = float(spec.sheet.range)/ProductionData.SHEET_UNITS_PER_MAP_UNIT 		* (1.0 if sim.get("artillery",false) or sim.get("drone",false) else range_scale()) # Drone squads: range is the flight leash.
 	# Sheet attack is per member: damage per second = members x attack x shots per second.
 	unit["dps"] = spec.members*float(spec.sheet.attack)*float(spec.sheet.shots_per_second)
-	unit["sight"] = float(spec.sheet.observation)/ProductionData.SHEET_UNITS_PER_MAP_UNIT
+	unit["sight"] = float(spec.sheet.observation)/ProductionData.SHEET_UNITS_PER_MAP_UNIT*range_scale()
 	unit["armor"] = float(ARMOR_BLOCK.get(spec.sheet.armor,0.0))
 	unit["armor_pen"] = float(spec.sheet.armor_pen)/100.0
 	unit["targets"] = parse_targets(spec.sheet.targets)
+	if spec.sheet.has("accuracy"):
+		unit["accuracy"] = float(spec.sheet.accuracy)/100.0
+	unit["suppress_weight"] = float(spec.sheet.get("suppression",1.0))
 	if spec.sheet.has("secondary"):
 		var second: Dictionary = spec.sheet.secondary
 		unit["secondary"] = {"dps":spec.members*float(second.attack)*float(second.shots_per_second),
-			"range":float(second.range)/ProductionData.SHEET_UNITS_PER_MAP_UNIT,"targets":parse_targets(second.targets)}
+			"range":float(second.range)/ProductionData.SHEET_UNITS_PER_MAP_UNIT*range_scale(),"targets":parse_targets(second.targets)}
 	if sim.get("artillery",false):
 		# One HE salvo from every surviving gun per reload; smoke uses the same reload.
 		unit["artillery"] = {"salvo":spec.members*float(spec.sheet.attack),"reload":1.0/float(spec.sheet.shots_per_second),
@@ -220,7 +258,7 @@ func add_product(product: String, at: Vector2) -> String:
 		# weapon or drone sight of its own (the sheet's FPV drone is the explosive drone), only rifle sight.
 		unit.has_drone = true
 		unit["unarmed"] = true
-		unit["sight"] = float(ProductionData.PRODUCTS.infantry.sheet.observation)/ProductionData.SHEET_UNITS_PER_MAP_UNIT
+		unit["sight"] = float(ProductionData.PRODUCTS.infantry.sheet.observation)/ProductionData.SHEET_UNITS_PER_MAP_UNIT*range_scale()
 	_update_observations() # The sheet's sight applies from the first tick.
 	return id
 
@@ -271,7 +309,7 @@ func launch_drone(id: String, role: String) -> String:
 	drone["time_left"] = spec.seconds
 	drone["mode"] = "out"
 	drone["unarmed"] = true
-	drone["sight"] = spec.sight
+	drone["sight"] = spec.sight*range_scale()
 	drone.speed = spec.speed
 	squad.drones[role] = drone_id
 	_update_observations()
@@ -427,10 +465,11 @@ func _can_see(observer: Dictionary, subject: Dictionary) -> bool:
 		return false
 	var distance := point.distance_squared_to(observer.position)
 	var airborne: bool = observer.kind == "large_drone"
-	var radius: float = observer.get("sight",SIGHT[observer.kind])
+	var radius: float = observer.get("sight",base_sight(observer.kind))
 	if not airborne and World.on_hill(observer.position):
 		radius *= HILL_SIGHT_BONUS
-	if not airborne and distance <= radius * radius and field.clear_segment(observer.position,point):
+	if not airborne and distance <= radius * radius and field.clear_segment(observer.position,point) \
+			and not _building_blocks(observer.position,point,subject.get("id","")):
 		if not subject.get("special_forces",false) or distance <= 12.0*12.0:
 			return true
 		var facing: Vector2 = observer.get("watch_direction",Vector2.LEFT)
@@ -442,7 +481,7 @@ func _can_see(observer: Dictionary, subject: Dictionary) -> bool:
 	for jammer: Dictionary in opposing.values():
 		if jammer.get("jamming",false) and point.distance_to(jammer.position) <= JAM_RADIUS:
 			return false
-	var sensor_range := radius if airborne else ATTACHED_SIGHT
+	var sensor_range := radius if airborne else attached_sight()
 	return distance <= sensor_range * sensor_range and (
 		subject.kind != "rifle" or _terrain(point) != "Woods")
 
@@ -455,7 +494,7 @@ func _observed(subject: Dictionary) -> bool:
 		if building.hp <= 0.0 or _screened(building.position,subject.position):
 			continue
 		var distance: float = building.position.distance_squared_to(subject.position)
-		if distance > BUILDING_SIGHT*BUILDING_SIGHT:
+		if distance > building_sight()*building_sight():
 			continue
 		if subject.get("special_forces",false) and distance > 12.0*12.0:
 			continue
@@ -463,6 +502,8 @@ func _observed(subject: Dictionary) -> bool:
 		var to := World.locate(subject.position)
 		if from.district == "central" and to.district == "central" \
 				and not field.clear_segment(from.local,to.local):
+			continue
+		if _building_blocks(building.position,subject.position,subject.get("id",""),building.id):
 			continue
 		return true
 	return false
@@ -902,6 +943,9 @@ func _advance(unit: Dictionary, delta: float) -> void:
 				speed = by_terrain[ground]
 			else:
 				speed *= factor
+		speed *= 1.0-Combat.penalty(unit) # Suppression slows a formation (up to 50%).
+		if unit.get("drone_role","") == "": # ISR/explosive drones keep their own workbook speeds.
+			speed *= move_scale()
 		var distance := point.distance_to(points[0])
 		if distance > 0:
 			unit.watch_direction = point.direction_to(points[0])
@@ -935,7 +979,8 @@ func _can_engage(unit: Dictionary, other: Dictionary, reach: float) -> bool:
 	if other.get("special_forces",false) and not _can_see(unit,other):
 		return false
 	return unit.position.distance_squared_to(other.position) <= reach * reach \
-		and field.clear_segment(unit.position,other.position) and not _screened(unit.position,other.position)
+		and field.clear_segment(unit.position,other.position) and not _screened(unit.position,other.position) \
+		and not _building_blocks(unit.position,other.position,other.id)
 
 
 func _nearest(unit: Dictionary, candidates: Dictionary, reach: float) -> Dictionary:
@@ -1100,11 +1145,103 @@ func add_garrison(id: String, at: Vector2, health: float) -> bool:
 	return true
 
 
-func _volley(shooter: Dictionary, target: Dictionary, side: String) -> void:
-	shooter.reload = FIRE_INTERVAL
+func _volley(shooter: Dictionary, target: Dictionary, side: String, landed: Array = [], flight := 0.0) -> void:
+	shooter.reload = fire_interval()
 	shooter["volleys"] = int(shooter.get("volleys",0))+1
 	shooter["aim"] = target.position
-	shots.append({"id":shooter.id,"from":shooter.position,"to":target.position,"side":side,"remaining":0.16})
+	shots.append({"id":shooter.id,"from":shooter.position,"to":target.position,"side":side,"remaining":0.16,
+		"rounds":landed,"flight":flight})
+
+
+# One direct-fire volley: a projectile per living member, each rolled against the
+# shooter's hit chance (`campaign/combat.gd`). Damage and suppression land when the
+# projectile arrives. Buildings are big enough that every round hits them.
+func _fire(shooter: Dictionary, target: Dictionary, side: String, per_hit: float) -> void:
+	var building := _world_buildings.has(target.id)
+	if building:
+		per_hit *= Combat.accuracy(shooter) # Every round hits, so the volley stays the sheet's damage.
+	var moving: bool = target.get("destination") != null
+	var cover := "" if building else cover_of(target)
+	var strength: float = Combat.COVER.get(cover,0.0)
+	var built: bool = cover in Combat.BUILT_COVER
+	var use := Combat.cover_use(target)
+	var weight: float = shooter.get("suppress_weight",1.0)
+	var flight: float = shooter.position.distance_to(target.position)*World.METRES_PER_UNIT/Combat.PROJECTILE_SPEED_M
+	var landed := []
+	for i in Combat.alive_members(shooter):
+		var covered := strength if built or combat_rng.randf() < use else 0.0
+		var hit := building or combat_rng.randf() < Combat.hit_chance(shooter,moving,covered)
+		var miss_m := 0.0 if hit else combat_rng.randf_range(0.0,Combat.MISS_SCATTER_M)
+		var spread_m := combat_rng.randf_range(0.0,Combat.HIT_SPREAD_M) if hit else miss_m
+		var near := not hit and miss_m <= Combat.NEAR_MISS_M
+		var land: Vector2 = target.position+Vector2.from_angle(combat_rng.randf()*TAU)*spread_m/World.METRES_PER_UNIT
+		rounds.append({"shooter":shooter.id,"target":target.id,"remaining":flight,"per_hit":per_hit,
+			"damage":per_hit if hit else 0.0,"suppress":weight*(1.0-covered) if hit or near else 0.0})
+		landed.append({"to":land,"hit":hit})
+	_volley(shooter,target,side,landed,flight)
+
+
+# The cover a formation gets from where it stands, by name (Combat.COVER), or "".
+func cover_of(unit: Dictionary) -> String:
+	var cell := Battlefield.cell_at(unit.position)
+	var structure: String = field.structures.get(cell,"")
+	if unit.get("cover","") == "Bunker" or (unit.get("garrison",false) and structure == "bunker"):
+		return "Bunker"
+	var best := ""
+	var candidates: Array[String] = []
+	if unit.get("dug_in",false):
+		candidates.append("Dug in")
+	for offset: Vector2i in [Vector2i.ZERO,Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN]:
+		if field.structures.get(cell+offset,"") == "wall":
+			candidates.append("Wall")
+			break
+	var ground := _terrain(unit.position)
+	if ground == "Woods" or ground == "Mountain":
+		candidates.append(ground)
+	for building: Dictionary in _world_buildings.values():
+		var rect := _footprint(building)
+		var nearest := Vector2(clampf(unit.position.x,rect.position.x,rect.end.x),clampf(unit.position.y,rect.position.y,rect.end.y))
+		if nearest.distance_to(unit.position) <= Combat.BUILDING_COVER_REACH:
+			candidates.append("Building")
+			break
+	for name: String in candidates:
+		if best == "" or Combat.COVER[name] > Combat.COVER[best]:
+			best = name
+	return best
+
+
+func _footprint(building: Dictionary) -> Rect2:
+	var size: Vector3 = ProductionData.BUILDINGS.get(building.get("kind",""),{}).get("size",Vector3(20,8,16))
+	var half := Vector2(size.x,size.z)*0.5/World.METRES_PER_UNIT
+	return Rect2(building.position-half,half*2.0)
+
+
+# Buildings are hard blockers to sight and fire (theatre). A building that either
+# end stands on, or that is itself the subject, does not block.
+func _building_blocks(from: Vector2, to: Vector2, subject := "", observer := "") -> bool:
+	if not theatre:
+		return false
+	for id: String in _world_buildings:
+		if id == subject or id == observer:
+			continue
+		var rect := _footprint(_world_buildings[id])
+		if rect.has_point(from) or rect.has_point(to):
+			continue
+		var corners := [rect.position,Vector2(rect.end.x,rect.position.y),rect.end,Vector2(rect.position.x,rect.end.y)]
+		for i in 4:
+			if Geometry2D.segment_intersects_segment(from,to,corners[i],corners[(i+1)%4]) != null:
+				return true
+	return false
+
+
+func _combatant(id: String) -> Dictionary:
+	if _enemies.has(id):
+		return _enemies[id]
+	if _units.has(id):
+		return _units[id]
+	if _neutrals.has(id):
+		return _neutrals[id]
+	return _world_buildings.get(id,{})
 
 
 func _theatre_combat(delta: float) -> void:
@@ -1112,9 +1249,27 @@ func _theatre_combat(delta: float) -> void:
 		shots[i].remaining -= delta
 		if shots[i].remaining <= 0:
 			shots.remove_at(i)
-	if _enemies.is_empty() and _neutrals.is_empty() and _world_buildings.is_empty():
-		return
+	combat_clock += delta
 	var damage := {}
+	var credit := {} # victim id -> the company whose round hit it last (for kill XP)
+	for i in range(rounds.size()-1,-1,-1):
+		var flying: Dictionary = rounds[i]
+		flying.remaining -= delta
+		if flying.remaining > 0.0:
+			continue
+		rounds.remove_at(i)
+		var victim := _combatant(flying.target)
+		if victim.is_empty():
+			continue
+		if flying.damage > 0.0:
+			_hit(damage,flying.target,flying.damage)
+			credit[flying.target] = flying.shooter
+		Combat.add_event(victim,combat_clock,flying.suppress)
+	for roster: Dictionary in [_units,_enemies]:
+		for unit: Dictionary in roster.values():
+			Combat.step_suppression(unit,combat_clock,delta,fire_interval()*1.25)
+	if _enemies.is_empty() and _neutrals.is_empty() and _world_buildings.is_empty() and damage.is_empty():
+		return
 	var red_targets := _units.duplicate()
 	for id: String in _neutrals:
 		if _in_bounds(_neutrals[id].position):
@@ -1123,7 +1278,7 @@ func _theatre_combat(delta: float) -> void:
 		red_targets[id] = _world_buildings[id]
 	for enemy: Dictionary in _enemies.values():
 		enemy.reload = maxf(0.0,enemy.reload-delta)
-		var target := _nearest(enemy, red_targets, ENEMY_REACH)
+		var target := _nearest(enemy, red_targets, ENEMY_REACH*range_scale())
 		if target.is_empty():
 			if enemy.get("garrison",false):
 				continue
@@ -1140,13 +1295,9 @@ func _theatre_combat(delta: float) -> void:
 			var multiplier: float = armor_factor(target.get("armor",1.0 if target.kind == "armored_car" else 0.0),enemy.get("armor_pen",0.0)) * type_factor(ENEMY_TARGETS,target) * enemy.get("damage_scale",1.0)
 			if target.kind == "technical" and target.engineer and not target.has("armor"): # Old imported engineer technicals only; sheet units use their armor.
 				multiplier = 0.5
-			if target.get("cover","") == "Bunker":
-				multiplier *= BUNKER_FACTOR
-			elif target.get("dug_in",false):
-				multiplier *= 0.5
+			# Bunkers and dug-in positions now act through cover (Combat.COVER) on each round.
 			if multiplier > 0.0: # Immune targets draw no fire (the minefield check below still runs).
-				_hit(damage, target.id, ENEMY_DAMAGE * multiplier * FIRE_INTERVAL)
-				_volley(enemy, target, "red")
+				_fire(enemy, target, "red", Combat.damage_per_hit(enemy, ENEMY_DAMAGE * multiplier, FIRE_INTERVAL))
 		var cell := field.cell_at(enemy.position)
 		if field.structures.get(cell, "") == "minefield":
 			field.structures.erase(cell)
@@ -1156,7 +1307,7 @@ func _theatre_combat(delta: float) -> void:
 			continue
 		if not FIRE_RANGE.has(unit.kind) or unit.reload > 0.000001 or unit.get("unarmed",false):
 			continue
-		var primary: float = unit.get("fire_range",FIRE_RANGE[unit.kind])
+		var primary: float = unit.get("fire_range",FIRE_RANGE[unit.kind]*range_scale())
 		var second: Dictionary = unit.get("secondary",{})
 		var reach := maxf(primary,second.get("range",0.0))
 		var target := _focus(unit)
@@ -1164,33 +1315,22 @@ func _theatre_combat(delta: float) -> void:
 			target = _nearest(unit, _enemies, reach)
 		if target.is_empty():
 			continue
-		var amount: float = FIRE_DAMAGE[unit.kind] * FIRE_INTERVAL
+		var rate: float = FIRE_DAMAGE[unit.kind]
 		if unit.has("dps"):
 			var distance: float = unit.position.distance_to(target.position)
-			var rate: float = (unit.dps * type_factor(unit.get("targets",[]),target) if distance <= primary else 0.0)
+			rate = (unit.dps * type_factor(unit.get("targets",[]),target) if distance <= primary else 0.0)
 			if not second.is_empty() and distance <= second.range:
 				rate += second.dps * type_factor(second.targets,target)
-			amount = rate * unit.hp / unit.max_hp * FIRE_INTERVAL # Casualties thin the volley.
-			amount *= armor_factor(target.get("armor",0.0),unit.get("armor_pen",0.0))
-		if target.get("garrison",false) and field.structures.get(field.cell_at(target.position)) == "bunker":
-			amount *= BUNKER_FACTOR
-		_hit(damage, target.id, amount)
-		_volley(unit, target, "blue")
+			rate *= armor_factor(target.get("armor",0.0),unit.get("armor_pen",0.0))
+		# Casualties thin the volley: one round per living member. A garrison bunker is cover.
+		_fire(unit, target, "blue", Combat.damage_per_hit(unit, rate, FIRE_INTERVAL))
 	for unit: Dictionary in _units.values():
 		if unit.has("artillery") and unit.destination == null and unit.reload <= 0.000001:
 			var aim := _artillery_target(unit)
 			if not aim.is_empty():
 				_he_salvo(unit, aim.position, damage)
 	for id: String in damage:
-		var victim: Dictionary = {}
-		if _enemies.has(id):
-			victim = _enemies[id]
-		elif _units.has(id):
-			victim = _units[id]
-		elif _neutrals.has(id):
-			victim = _neutrals[id]
-		else:
-			victim = _world_buildings.get(id,{})
+		var victim := _combatant(id)
 		if victim.is_empty():
 			continue
 		victim.hp = maxf(0, victim.hp - float(damage[id]))
@@ -1198,6 +1338,9 @@ func _theatre_combat(delta: float) -> void:
 			if _world_buildings.has(id):
 				_remove_world_building(id)
 			elif _enemies.has(id):
+				var killer: Dictionary = _units.get(credit.get(id,""),{})
+				if Combat.has_level(killer): # Only enemy kills award combat XP.
+					killer.xp = float(killer.xp)+Combat.KILL_XP[target_class(victim)]
 				if _observed(victim):
 					_remembered.erase(id)
 				_enemies.erase(id)

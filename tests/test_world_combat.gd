@@ -1,13 +1,13 @@
 extends SceneTree
 
 # Merge stage 5: combat and fog in the shared world. Garrisons and raids are
-# forces enemies, volleys are exact, hidden enemies stay hidden, and the world
+# forces enemies, every projectile's damage lands exactly on arrival, hidden enemies stay hidden, and the world
 # draws only observed fire.
 const World = preload("res://shared/world.gd")
 const Forces = preload("res://campaign/forces.gd")
 const STONE := Vector2(588,195)
 const TICK := 1.0/60
-const VOLLEY_TICKS := 48 # 0.8 s at 60 Hz
+const VOLLEY_TICKS := 96 # 1.6 s at 60 Hz (attack speed halved, user 2026-11-14)
 var failures := 0
 var game
 
@@ -31,6 +31,13 @@ func sides(forces) -> Dictionary:
 		count.red += forces._enemies[id].get("volleys",0)
 	return count
 
+# Damage carried by the projectiles in flight, by target id.
+func incoming(forces) -> Dictionary:
+	var due := {}
+	for r: Dictionary in forces.rounds:
+		due[r.target] = float(due.get(r.target,0.0))+r.damage
+	return due
+
 func theatre_forces() -> Forces:
 	var forces := Forces.new()
 	forces.theatre = true
@@ -41,46 +48,60 @@ func _simulation() -> void:
 	var f := theatre_forces()
 	f.field.place("bunker",STONE)
 	check(f.add_garrison("G",STONE,150.0),"Garrison posted at Stonecross")
-	var rifle := f.add_product("infantry",STONE+Vector2(-80,0))
+	var rifle := f.add_product("infantry",STONE+Vector2(-40,0))
 	var guard: Dictionary = f._enemies.G
 	var squad: Dictionary = f._units[rifle]
-	check(is_equal_approx(squad.dps,60.0) and is_equal_approx(squad.fire_range,100.0),"Infantry dps and range come from the sheet")
-	var guard_hp := 150.0
-	var squad_hp := 150.0
+	check(is_equal_approx(squad.dps,60.0) and is_equal_approx(squad.fire_range,50.0),"Infantry dps and range come from the sheet (range halved)")
 	ticks(f,1)
 	check(guard.volleys == 1 and squad.volleys == 1 and f.shots.size() == 2,"Both sides open fire on the first tick")
-	# Volleys are simultaneous; casualties thin the squad's next volley.
-	var enemy_volley: float = Forces.ENEMY_DAMAGE*0.8
-	guard_hp -= 60.0*(squad_hp/150.0)*0.8*0.25
-	squad_hp -= enemy_volley
-	check(absf(guard.hp-guard_hp) < 0.0001,"Bunker quarters the infantry volley: %.3f" % guard.hp)
-	check(absf(squad.hp-squad_hp) < 0.0001,"Garrison volley: %.3f" % squad.hp)
-	for k in range(2,4):
+	check(f.rounds.size() == 24,"One projectile per living member: 12 + 12 (got %d)" % f.rounds.size())
+	check(guard.hp == 150.0 and squad.hp == 150.0,"Damage waits for the projectiles to arrive")
+	# Level 1 at a stationary target in the open keeps the sheet's 60 dps: 8 per hit at 50% accuracy.
+	check(f.rounds.all(func(r): return r.damage == 0.0 or is_equal_approx(r.damage,8.0)),"Each hit does 60 x 0.8 / (12 x 0.5) = 8")
+	var blue_rounds := 0
+	var blue_hits := 0
+	var k := 1
+	while f._units.has(rifle) and k <= 12:
+		var due := incoming(f)
+		var guard_before: float = guard.hp
+		var squad_before: float = squad.hp
+		for shot: Dictionary in f.shots:
+			if shot.side == "blue":
+				blue_rounds += shot.rounds.size()
+				blue_hits += shot.rounds.filter(func(r): return r.hit).size()
 		ticks(f,VOLLEY_TICKS-1)
-		check(squad.volleys == k-1,"No volley before the 0.8 s reload (volley %d)" % k)
-		ticks(f,1)
-		check(squad.volleys == k and guard.volleys == k,"Volley %d lands exactly on the interval" % k)
-		guard_hp -= 60.0*(squad_hp/150.0)*0.8*0.25
-		squad_hp -= enemy_volley
-		check(absf(guard.hp-guard_hp) < 0.0001 and absf(squad.hp-squad_hp) < 0.0001,"Exact damage after %d volleys" % k)
-	ticks(f,VOLLEY_TICKS)
-	check(not f._units.has(rifle),"Infantry squad destroyed by the fourth garrison volley")
-	check(f._enemies.has("G") and guard.hp > 100.0,"Garrison survives with %.2f HP" % guard.hp)
-	check(f.shots.size() <= 2,"Shot events expire")
+		check(f.rounds.is_empty(),"Every projectile of volley %d lands before the next" % k)
+		check(absf(guard.hp-maxf(0.0,guard_before-due.get("G",0.0))) < 0.0001,"Garrison takes exactly the hits fired at it (volley %d)" % k)
+		if f._units.has(rifle):
+			check(absf(squad.hp-maxf(0.0,squad_before-due.get(rifle,0.0))) < 0.0001,"Squad takes exactly the hits fired at it (volley %d)" % k)
+			check(squad.volleys == k,"No volley before the 1.6 s reload (volley %d)" % (k+1))
+			ticks(f,1)
+			k += 1
+			if f._units.has(rifle):
+				check(squad.volleys == k and guard.volleys == k,"Volley %d lands exactly on the interval" % k)
+				check(f.rounds.filter(func(r): return r.shooter == rifle).size() == Forces.Combat.alive_members(squad),"Casualties thin the volley: one round per living member")
+	check(not f._units.has(rifle) and k <= 8,"Open infantry squad loses the exchange with the bunker (volley %d)" % k)
+	check(f._enemies.has("G") and guard.hp > 90.0,"Garrison survives with %.2f HP" % guard.hp)
+	check(blue_rounds > 20 and float(blue_hits)/blue_rounds < 0.3,"Bunker cover cuts the 50%% hit chance: %d of %d hit" % [blue_hits,blue_rounds])
 	ticks(f,VOLLEY_TICKS*3)
-	check(guard.volleys == 4,"Garrison holds fire with nothing in reach")
+	check(f.shots.is_empty() and f.rounds.is_empty(),"Shot events and projectiles expire")
+	var held: int = guard.volleys
+	ticks(f,VOLLEY_TICKS*3)
+	check(guard.volleys == held,"Garrison holds fire with nothing in reach")
 	check(guard.position == STONE,"Garrison holds its post")
 
-	# A technical outranges the garrison (sheet range 600 -> 150 vs reach 95): 25 dps, 5 HP per volley into a bunker.
+	# A technical outranges the garrison (sheet range 600 -> 75 vs reach 47.5, both halved) and wears it down in its bunker.
 	f = theatre_forces()
 	f.field.place("bunker",STONE)
 	f.add_garrison("G",STONE,34.0)
-	var technical := f.add_product("technical",STONE+Vector2(-130,0))
-	ticks(f,1+VOLLEY_TICKS*5)
-	check(f._enemies.has("G") and f._units[technical].volleys == 6,"Garrison survives six technical volleys")
-	ticks(f,VOLLEY_TICKS)
-	check(not f._enemies.has("G"),"Seventh volley destroys it (5 HP per volley in a bunker)")
+	var technical := f.add_product("technical",STONE+Vector2(-65,0))
+	var volleys := 0
+	while f._enemies.has("G") and volleys < 60:
+		ticks(f,VOLLEY_TICKS)
+		volleys += 1
+	check(not f._enemies.has("G"),"Technical destroys the bunkered garrison (%d volleys)" % volleys)
 	check(f._units[technical].hp == 100.0,"Technical beyond the garrison's 95-unit reach takes no fire")
+	check(f._units[technical].xp == 10.0,"Killing an infantry squad earns 10 XP")
 	check(f.contacts().is_empty() and f.contacts_last_seen().is_empty(),"Destroyed garrison leaves no contact or stale report")
 
 	# Hidden enemies stay hidden; observation leaves a frozen last-seen report.
@@ -89,7 +110,7 @@ func _simulation() -> void:
 	f.add_garrison("P",picket,55.0)
 	var scout := f.add_unit("rifle",Vector2(196,257))
 	check(f.contacts().is_empty(),"Distant picket is not observed")
-	f._units[scout].position = picket+Vector2(-115,0)
+	f._units[scout].position = picket+Vector2(-55,0) # Rifle sight 125 halved to 62.5.
 	f._update_observations()
 	check(f.contacts().size() == 1 and f.contacts()[0].id == "P","Picket observed within rifle sight")
 	f._units[scout].position = Vector2(196,257)
@@ -149,7 +170,7 @@ func _world() -> void:
 	mouse(game.screen_position(f._units[technical].position),MOUSE_BUTTON_LEFT)
 	check(game.selected_id == technical,"Technical selected")
 	game.fit_theatre()
-	var firing_point := STONE+Vector2(-110,0)
+	var firing_point := STONE+Vector2(-49,0) # Inside technical sight (50) and range, outside garrison reach (47.5).
 	mouse(game.screen_position(firing_point),MOUSE_BUTTON_RIGHT)
 	check(f._units[technical].destination != null,"Ordered toward Stonecross")
 	var seen := false

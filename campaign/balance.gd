@@ -43,6 +43,7 @@ const SETTING_LABELS := {
 	"isrdroneflighttimes":"isr_seconds", "isrdronelaunchcostg":"isr_cost", "isrdronespeedmapunitss":"isr_speed",
 	"explosivedroneflighttimes":"fpv_seconds", "explosivedronelaunchcostg":"fpv_cost", "explosivedronespeedmapunitss":"fpv_speed",
 	"diplomacytruckcount":"diplomacy_truck_count", "diplomacytruckhealthhp":"diplomacy_truck_health",
+	"rangeandobservationscale":"range_scale", "movementspeedscale":"move_scale", "attackspeedscale":"attack_scale",
 }
 const WORK_NAMES := {"wall":"wall", "walls":"wall", "bunker":"bunker", "bunkers":"bunker", "duginbunker":"bunker",
 	"duginbunkers":"bunker", "minefield":"minefield", "minefields":"minefield"}
@@ -408,6 +409,18 @@ static func _apply_unit(tab: String, id: String, headers: Array, values: Diction
 				else: _assign(sheet,"armor_pen",value,label)
 			"miningspeed":
 				sheet["mining"] = text
+			"accuracy", "accuracypercent":
+				# Base hit chance of one projectile in percent ("50", "50%" or "0.5"); `campaign/combat.gd`.
+				if _is_none(text):
+					continue # Unarmed units.
+				value = penetration(text)
+				if value == null or float(value) <= 0.0 or float(value) > 100.0: _warn(tab,column,r,"accuracy",text,sheet.get("accuracy",50.0))
+				else: _assign(sheet,"accuracy",value,label)
+			"suppressionperprojectile":
+				# Suppression events one hit or near miss counts for (rifle 1).
+				value = 0.0 if _is_none(text) else number(text)
+				if value == null: _warn(tab,column,r,"suppression per projectile",text,sheet.get("suppression",1.0))
+				else: _assign(sheet,"suppression",value,label)
 	if movement.size() == 3 and not movement.has(null):
 		sheet["movement"] = movement # Recorded only: movement speeds are not modelled yet.
 	if second >= 0:
