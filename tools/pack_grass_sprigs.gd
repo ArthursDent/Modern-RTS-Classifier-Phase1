@@ -6,6 +6,7 @@ extends SceneTree
 #   godot --headless --path . --script res://tools/pack_grass_sprigs.gd -- <folder with the unzipped 1K-PNG set>
 const OUT := "res://assets/third_party/ambientcg/grass_sprigs.png"
 const FILL := Color(0.30,0.42,0.17)
+const GROW := 2 # Pixels the opacity is thickened by, so thin blades do not flicker as the camera moves.
 
 func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
@@ -17,10 +18,17 @@ func _initialize() -> void:
 	var opacity := Image.load_from_file(args[0]+"/Foliage007_1K-PNG_Opacity.png")
 	color.convert(Image.FORMAT_RGB8)
 	var image := Image.create(color.get_width(),color.get_height(),false,Image.FORMAT_RGBA8)
-	for y in image.get_height():
-		for x in image.get_width():
+	var w := image.get_width()
+	var h := image.get_height()
+	for y in h:
+		for x in w:
 			var a := opacity.get_pixel(x,y).r
 			var c := color.get_pixel(x,y) if a > 0.04 else FILL
+			if a < 0.5:
+				for dy in range(-GROW,GROW+1):
+					for dx in range(-GROW,GROW+1):
+						if dx*dx+dy*dy <= GROW*GROW and opacity.get_pixel(clampi(x+dx,0,w-1),clampi(y+dy,0,h-1)).r > 0.5:
+							a = 1.0
 			image.set_pixel(x,y,Color(c.r,c.g,c.b,a))
 	image.save_png(OUT)
 	print("packed ",OUT)
