@@ -8,6 +8,7 @@ extends SceneTree
 # Rebaking replaces the saved regions; heights are visual only.
 const World = preload("res://shared/world.gd")
 const Bake = preload("res://tools/bake_world_map.gd")
+const Landforms = preload("res://shared/landforms.gd")
 const SURFACES := "res://world/terrain/surfaces.tres"
 const OUT := "res://world/terrain"
 const REGION := 256
@@ -105,6 +106,8 @@ func bake() -> void:
 			var massif := smoothstep(0.05,0.9,wide_rock[i])
 			h += massif*(MOUNTAIN_HEIGHT*0.55+ridges.get_noise_2d(x,y)*MOUNTAIN_HEIGHT*0.45)
 			h -= soft_water[i]*RIVER_DEPTH
+			# Gameplay hills (Landforms.HILLS): the same polygons the simulation uses for speed and sight.
+			h += Landforms.hill_strength(World.BOUNDS.position+Vector2(x+0.5,y+0.5))*Landforms.HILL_HEIGHT
 			heights[i] = h
 			low = minf(low,h)
 			high = maxf(high,h)

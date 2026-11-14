@@ -12,7 +12,7 @@ const DIR := "res://assets/third_party/kenney_nature/"
 # placed tree's height varies by the 0.8-1.35 size factor of its spot.
 const TREES := [["conifer",1,13.0],["conifer",2,12.0],["conifer",3,15.0],["conifer",4,10.5],
 	["broadleaf",5,10.0],["broadleaf",6,9.0],["broadleaf",7,11.0],["broadleaf",8,8.5]]
-const TREE_NEAR_RANGE := 600.0
+const TREE_NEAR_RANGE := 380.0
 const ROCK_DIR := "res://assets/third_party/polyhaven_rocks/"
 const ROCKS := ["rock_07","rock_09","stone_01","boulder_01"]
 const ROCK_NEAR_RANGE := 700.0
@@ -141,7 +141,7 @@ static func rocks(parent: Node3D, height_at: Callable, rng: RandomNumberGenerato
 			var spot := Vector2(x,y)+Vector2(rng.randf(),rng.randf())*step
 			var ground := World.terrain_at(spot)
 			var near_mountain := ground == "Mountain" or World.terrain_at(spot+Vector2(10,0)) == "Mountain" or World.terrain_at(spot-Vector2(10,0)) == "Mountain"
-			var chance := 0.55 if ground == "Mountain" else (0.25 if near_mountain else (0.012 if ground == "Open" else 0.0))
+			var chance := 0.55 if ground == "Mountain" else (0.25 if near_mountain else (0.012 if ground == "Open" or ground == "Hills" else 0.0))
 			if rng.randf() < chance:
 				var m := World.to_metres(spot)
 				var size := rng.randf_range(8.0,22.0) if near_mountain else rng.randf_range(1.5,3.5)
@@ -230,11 +230,11 @@ static func ground_cover(parent: Node3D, height_at: Callable, rng: RandomNumberG
 					if rng.randf() > 0.8:
 						continue
 					var ground := World.terrain_at(World.from_metres(m))
-					if ground != "Open" and ground != "Woods":
+					if ground != "Open" and ground != "Hills" and ground != "Woods":
 						continue
-					for n in (GRASS_PER_CANDIDATE if ground == "Open" else 1):
+					for n in (GRASS_PER_CANDIDATE if ground != "Woods" else 1):
 						var at := m+Vector2(rng.randf(),rng.randf())*COVER_SPACING*0.8 if n > 0 else m
-						var pick := rng.randi()%2 if ground == "Open" else 2+rng.randi()%2 # Bushes under the trees.
+						var pick := rng.randi()%2 if ground != "Woods" else 2+rng.randi()%2 # Bushes under the trees.
 						var size: float = sources[pick].size*rng.randf_range(0.7,1.4)/sources[pick].height
 						buckets[pick].append(Transform3D(Basis.from_euler(Vector3(0,rng.randf()*TAU,0)).scaled(Vector3.ONE*size),Vector3(at.x,height_at.call(at),at.y)))
 				gy += COVER_SPACING

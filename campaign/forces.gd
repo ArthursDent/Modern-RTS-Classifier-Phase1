@@ -7,6 +7,7 @@ const ProductionData = preload("res://campaign/production_data.gd")
 const BATTERIES := {"mortar":190.0,"105mm":300.0,"M777":460.0}
 const UNIT_SPEED := {"rifle": 48.0, "technical": 92.0, "armored_car": 65.0, "large_drone":120.0, "mortar":35.0,"105mm":28.0,"M777":24.0}
 const UNIT_PREFIX := {"rifle": "R", "technical": "T", "armored_car": "AC", "large_drone":"D","mortar":"MOR","105mm":"105","M777":"777"}
+const HILL_SIGHT_BONUS := 1.3 # Ground observers standing on a hill see this much farther.
 const SIGHT := {"rifle":125.0, "technical":150.0, "armored_car":160.0, "large_drone":230.0,"mortar":100.0,"105mm":100.0,"M777":100.0}
 const BURST_RADIUS := 40.0
 const JAM_RADIUS := 95.0
@@ -427,6 +428,8 @@ func _can_see(observer: Dictionary, subject: Dictionary) -> bool:
 	var distance := point.distance_squared_to(observer.position)
 	var airborne: bool = observer.kind == "large_drone"
 	var radius: float = observer.get("sight",SIGHT[observer.kind])
+	if not airborne and World.on_hill(observer.position):
+		radius *= HILL_SIGHT_BONUS
 	if not airborne and distance <= radius * radius and field.clear_segment(observer.position,point):
 		if not subject.get("special_forces",false) or distance <= 12.0*12.0:
 			return true

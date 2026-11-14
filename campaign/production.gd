@@ -43,7 +43,7 @@ func placement_error(kind: String, at: Vector2) -> String:
 		return "Outside the theatre"
 	if at.distance_to(OUTPOST) > BUILD_RADIUS:
 		return "Too far from the outpost"
-	if World.terrain_at(at) != "Open" or not World.passable(at,"technical"):
+	if World.terrain_at(at) not in ["Open","Hills"] or not World.passable(at,"technical"):
 		return "Needs open ground"
 	for other: Dictionary in buildings.values():
 		if other.position.distance_to(at) < SPACING:

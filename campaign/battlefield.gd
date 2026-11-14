@@ -7,8 +7,19 @@ const WOODS_RADIUS := 38.0
 const ROAD_HALF_WIDTH := 5.0
 const ROAD := [Vector2(-10, 305), Vector2(184, 260), Vector2(403, 274),
 	Vector2(550, 208), Vector2(685, 216), Vector2(980, 90)]
+# The first six are the original groves (tests and the Woodland picket rely on them); the rest chain
+# them into connected forests (user request, 2026-11-14). Overlapping circles form one wood.
 const GROVES := [Vector2(35, 82), Vector2(335, 110), Vector2(480, 147),
-	Vector2(761, 381), Vector2(90, 470), Vector2(660, 302)]
+	Vector2(761, 381), Vector2(90, 470), Vector2(660, 302),
+	# North: a long wood from the north-west ridge across to the north mountain's foot.
+	Vector2(290, 95), Vector2(245, 85), Vector2(205, 95), Vector2(385, 125), Vector2(430, 132),
+	Vector2(525, 160), Vector2(565, 150), Vector2(160, 102), Vector2(105, 85), Vector2(65, 82),
+	# Picket wood, running south-east to the south-eastern grove.
+	Vector2(700, 320), Vector2(735, 345), Vector2(625, 285), Vector2(595, 300),
+	# West: a wood along the edge from the road down to the river.
+	Vector2(60, 435), Vector2(45, 395), Vector2(40, 350), Vector2(125, 440),
+	# East, below Eastgate.
+	Vector2(790, 225), Vector2(830, 255), Vector2(750, 200)]
 const BOUNDS := Rect2(Vector2.ZERO, Sector.WORLD_SIZE)
 
 var structures: Dictionary = {}
@@ -26,6 +37,8 @@ static func terrain_at(point: Vector2) -> String:
 	for grove: Vector2 in GROVES:
 		if point.distance_squared_to(grove) <= WOODS_RADIUS * WOODS_RADIUS:
 			return "Woods"
+	if Landforms.on_hill(point):
+		return "Hills"
 	return "Open"
 
 
@@ -39,6 +52,8 @@ static func speed_factor(point: Vector2, kind: String) -> float:
 			return 1.12 if kind == "rifle" else 1.35
 		"Woods":
 			return 0.80 if kind == "rifle" else 0.55
+		"Hills":
+			return 0.85 if kind == "rifle" else 0.70
 	return 1.0
 
 
@@ -167,6 +182,8 @@ func _travel_clear(start: Vector2, end: Vector2, vehicle: bool) -> bool:
 
 
 func clear_segment(start: Vector2, target: Vector2) -> bool:
+	if Landforms.hill_blocks(start,target):
+		return false
 	for cell: Vector2i in structures:
 		if structures[cell] == "wall" and _segment_touches_cell(start,target,center_of(cell)):
 			return false

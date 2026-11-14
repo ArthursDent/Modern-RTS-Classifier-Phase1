@@ -24,7 +24,7 @@ func _initialize() -> void:
 	check(not rifle.is_empty() and not truck.is_empty() and not reinforcement.is_empty(), "valid spawns")
 	check(rifle != reinforcement and rifle != truck and reinforcement != truck, "unique unit IDs")
 	check(forces.submit_move(rifle, Vector2(210, 10)), "rifle accepts order")
-	check(forces.submit_move(truck, Vector2(210, 20)), "technical accepts order")
+	check(forces.submit_move(truck, Vector2(160, 20)), "technical accepts order")
 	check(not forces.submit_move(truck, Vector2(INF, 0)), "invalid redirect rejected")
 	forces.step(1.0)
 	var roster := forces.snapshot_for(Sector.PLAYER)
@@ -39,7 +39,7 @@ func _initialize() -> void:
 	roster = forces.snapshot_for(Sector.PLAYER)
 	if roster.size() == 3:
 		check(roster[0].position == Vector2(60, 80) and roster[0].destination == null, "rifle redirect arrival")
-		check(roster[1].position == Vector2(210, 20) and roster[1].destination == null, "technical arrival")
+		check(roster[1].position == Vector2(160, 20) and roster[1].destination == null, "technical arrival")
 	check(forces.snapshot_for("red").is_empty(), "other faction cannot access the ground roster")
 	if failures == 0:
 		print("PASS: ground spawns, stable IDs, rifle and technical movement, and visibility")

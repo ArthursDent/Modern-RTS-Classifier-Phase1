@@ -6,6 +6,7 @@ extends RefCounted
 # The 3D world is the same frame scaled to metres (about 10x compressed geography).
 const Atlas := preload("res://shared/campaign_atlas.gd")
 const Field := preload("res://campaign/battlefield.gd")
+const Landforms := preload("res://shared/landforms.gd")
 const DISTRICT := Vector2(960,540)
 const METRES_PER_UNIT := 4000.0/960.0
 const BOUNDS := Rect2(Vector2(0,-540),Vector2(960,1620))
@@ -43,6 +44,11 @@ static func to_world3(point: Vector2, height := 0.0) -> Vector3:
 static func terrain_at(point: Vector2) -> String:
 	var at := locate(point)
 	return "" if at.is_empty() else Atlas.terrain_at(at.district,at.local)
+
+# High ground in the central district (hill polygons are in central coordinates, whose origin is 0).
+static func on_hill(point: Vector2) -> bool:
+	var at := locate(point)
+	return not at.is_empty() and at.district == "central" and Landforms.on_hill(at.local)
 
 static func speed_factor(point: Vector2, kind: String) -> float:
 	var at := locate(point)

@@ -5,7 +5,7 @@ extends SceneTree
 #   godot --headless --path . --script res://tools/bake_world_map.gd
 const World = preload("res://shared/world.gd")
 const COLORS := {"Open":Color("#8b9a5e"),"Road":Color("#b8a47c"),"Woods":Color("#4d6a3c"),
-	"River":Color("#4f7f98"),"Mountain":Color("#8e877a"),"Hill":Color("#9a9a6a"),"Ridge":Color("#8e877a")}
+	"River":Color("#4f7f98"),"Mountain":Color("#8e877a"),"Hills":Color("#8b9a5e"),"Hill":Color("#9a9a6a"),"Ridge":Color("#8e877a")}
 const OUT := "res://world/theatre_map.png"
 
 static func color_for(kind: String) -> Color:

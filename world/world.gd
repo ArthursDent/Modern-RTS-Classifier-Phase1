@@ -269,7 +269,7 @@ func _build_scenery() -> void:
 			tries += 1
 			var spot := centre+Vector2.from_angle(rng.randf()*TAU)*rng.randf_range(14.0,30.0)
 			var yaw := snappedf(rng.randf()*TAU,PI/2)
-			if World.terrain_at(spot) != "Open" or buildings.any(func(b): return b.position.distance_to(Vector3(World.to_metres(spot).x,b.position.y,World.to_metres(spot).y)) < 22.0):
+			if not World.terrain_at(spot) in ["Open","Hills"] or buildings.any(func(b): return b.position.distance_to(Vector3(World.to_metres(spot).x,b.position.y,World.to_metres(spot).y)) < 22.0):
 				continue
 			var house := BuildingVisual.new()
 			var kind: String = ["c","e","i"][rng.randi()%3]
@@ -280,27 +280,35 @@ func _build_scenery() -> void:
 	var spots: Array[Transform3D] = []
 	var edge_spots: Array[Transform3D] = [] # Render-only stragglers beyond the wood; not simulation woods.
 	for district: String in Atlas.DISTRICTS:
-		for grove: Vector2 in Atlas.woods(district):
-			var centre := World.to_theatre(district,grove)
-			var radius := Field.WOODS_RADIUS*World.METRES_PER_UNIT
-			var middle := World.to_metres(centre)
-			var reach := radius*(1.0+EDGE_REACH)
+		var groves: Array = Atlas.woods(district)
+		var radius := Field.WOODS_RADIUS*World.METRES_PER_UNIT
+		var reach := radius*(1.0+EDGE_REACH)
+		for owner in groves.size():
+			# Overlapping groves form one wood: a spot belongs to the grove it is deepest inside, so
+			# it is planted once and thinned only toward the outer rim of the whole wood.
+			var middle := World.to_metres(World.to_theatre(district,groves[owner]))
 			var steps := int(reach*2.0/TREE_SPACING)
 			for gx in steps:
 				for gz in steps:
 					var m := middle+Vector2(-reach+(gx+rng.randf())*TREE_SPACING,-reach+(gz+rng.randf())*TREE_SPACING)
-					var d := m.distance_to(middle)
-					if d > reach:
+					var depth := INF
+					var deepest := -1
+					for g in groves.size():
+						var d := m.distance_to(World.to_metres(World.to_theatre(district,groves[g])))/radius
+						if d < depth:
+							depth = d
+							deepest = g
+					if deepest != owner or depth > 1.0+EDGE_REACH:
 						continue
-					if d <= radius and World.terrain_at(World.from_metres(m)) == "Woods":
+					if depth <= 1.0 and World.terrain_at(World.from_metres(m)) == "Woods":
 						# Thinner toward the rim so the wood has no hard wall of trees.
-						if rng.randf() > lerpf(1.0,0.25,smoothstep(0.6,1.0,d/radius)):
+						if rng.randf() > lerpf(1.0,0.25,smoothstep(0.6,1.0,depth)):
 							continue
 						var size := rng.randf_range(0.8,1.35)
 						spots.append(Transform3D(Basis.from_euler(Vector3(0,rng.randf()*TAU,0)).scaled(Vector3.ONE*size),Vector3(m.x,height_at(m),m.y)))
-					elif d > radius and World.terrain_at(World.from_metres(m)) == "Open":
+					elif depth > 1.0 and World.terrain_at(World.from_metres(m)) in ["Open","Hills"]:
 						# A few lone trees fading out beyond the rim.
-						if rng.randf() > 0.3*(1.0-smoothstep(radius,reach,d)):
+						if rng.randf() > 0.3*(1.0-smoothstep(1.0,1.0+EDGE_REACH,depth)):
 							continue
 						var size := rng.randf_range(0.7,1.1)
 						edge_spots.append(Transform3D(Basis.from_euler(Vector3(0,rng.randf()*TAU,0)).scaled(Vector3.ONE*size),Vector3(m.x,height_at(m),m.y)))
@@ -519,8 +527,8 @@ func zoom_at(screen: Vector2, factor: float) -> void:
 	var before: Variant = screen_to_ground(screen)
 	altitude *= factor
 	_update_camera()
-	# Camera height follows the terrain under the focus, so converge in a few passes.
-	for pass_index in 4:
+	# Camera height follows the terrain under the focus (hills make that matter), so converge in a few passes.
+	for pass_index in 12:
 		var after: Variant = screen_to_ground(screen)
 		if before == null or after == null or (after as Vector2).distance_to(before) < 0.05:
 			break

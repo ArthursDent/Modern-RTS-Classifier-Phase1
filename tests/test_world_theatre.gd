@@ -67,7 +67,9 @@ func _run() -> void:
 		var error_m: float = World.to_metres(hit).distance_to(World.to_metres(stonecross)) if hit != null else INF
 		check(error_m < 0.05*maxf(1.0,altitude/100.0),"Picking at %dm altitude lands within tolerance: %.3f m" % [altitude,error_m])
 
-	# Wheel zoom keeps the ground point under the cursor fixed.
+	# Wheel zoom keeps the ground point under the cursor fixed. Tested on flat ground: beside a hill the
+	# point under a cursor can be hidden by the crest as the camera moves in.
+	game.focus = World.to_metres(Vector2(330,760))
 	game.altitude = 1600.0
 	game._update_camera()
 	var cursor := centre+Vector2(220,-120)
