@@ -26,24 +26,94 @@ static func apply_settings(settings: Dictionary) -> void:
 	LOAD_RATE = settings.miner_load_rate
 	CAPACITY = settings.miner_capacity
 
-var deposits: Array[Dictionary] = [] # {"id","district","position"} in theatre coordinates.
+# Deposit ownership (user, 2026-11-14): Miners load only at deposits the player owns.
+# The central deposits start owned; the rest start neutral. Infantry given a Capture
+# order take a deposit by standing on it, stopped and unopposed, for CAPTURE_SECONDS.
+# Progress resets when no capturer is there. (Enemy recapture: not yet, no enemy does it.)
+const CAPTURE_SECONDS := 20.0
+const CAPTURE_REACH := 10.0 # Map units from a deposit's centre.
+const CONTEST_REACH := 40.0 # An enemy this close stops the capture.
+const START_OWNED := ["central"]
+
+var deposits: Array[Dictionary] = [] # {"id","district","position","owner","capture"} in theatre coordinates.
 var delivered := 0.0 # Gold hauled by miners so far.
 var baseline_earned := 0.0
+var captured: Array[String] = [] # Deposit ids captured during the last step (for notices).
 
 func _init() -> void:
 	for district: String in DEPOSIT_SITES:
 		var number := 1
 		for local: Vector2 in DEPOSIT_SITES[district]:
 			deposits.append({"id":"%s-%d" % [district.substr(0,3).to_upper(),number],
-				"district":district,"position":World.to_theatre(district,local)})
+				"district":district,"position":World.to_theatre(district,local),
+				"owner":"blue" if START_OWNED.has(district) else "","capture":0.0})
 			number += 1
 
-func nearest_deposit(from: Vector2) -> Dictionary:
+func export_state() -> Dictionary:
+	var owners := {}
+	for deposit: Dictionary in deposits:
+		owners[deposit.id] = [deposit.owner,deposit.capture]
+	return {"owners":owners,"delivered":delivered,"baseline":baseline_earned}
+
+func import_state(state: Dictionary) -> void:
+	for deposit: Dictionary in deposits:
+		var saved: Array = state.owners.get(deposit.id,["",0.0])
+		deposit.owner = saved[0]
+		deposit.capture = saved[1]
+	delivered = state.delivered
+	baseline_earned = state.baseline
+
+func deposit_by_id(id: String) -> Dictionary:
+	for deposit: Dictionary in deposits:
+		if deposit.id == id:
+			return deposit
+	return {}
+
+# The nearest deposit to `from`; with `owner`, only deposits that side owns.
+func nearest_deposit(from: Vector2, owner := "*") -> Dictionary:
 	var best := {}
 	for deposit: Dictionary in deposits:
+		if owner != "*" and deposit.owner != owner:
+			continue
 		if best.is_empty() or deposit.position.distance_to(from) < best.position.distance_to(from):
 			best = deposit
 	return best
+
+# Player order: infantry `unit` goes to capture `deposit`. Returns an error text or "".
+func order_capture(unit: Dictionary, deposit: Dictionary, forces) -> String:
+	if unit.get("kind","") != "rifle" or unit.get("drone_role","") != "":
+		return "Only infantry can capture"
+	if deposit.is_empty():
+		return "No gold deposit there"
+	if deposit.owner == "blue":
+		return "That deposit is already yours"
+	if unit.position.distance_to(deposit.position) > CAPTURE_REACH*0.5 and not forces.submit_move(unit.id,deposit.position):
+		return "Cannot reach the deposit"
+	unit["capture"] = deposit.id
+	return ""
+
+func _step_captures(delta: float, forces) -> void:
+	captured.clear()
+	for deposit: Dictionary in deposits:
+		if deposit.owner == "blue":
+			continue
+		var holding := false
+		for unit: Dictionary in forces._units.values():
+			if unit.get("capture","") == deposit.id and unit.destination == null and unit.position.distance_to(deposit.position) <= CAPTURE_REACH:
+				holding = true
+				break
+		var contested: bool = forces._enemies.values().any(func(e): return e.position.distance_to(deposit.position) <= CONTEST_REACH)
+		if not holding:
+			deposit.capture = 0.0
+		elif not contested:
+			deposit.capture += delta
+			if deposit.capture >= CAPTURE_SECONDS:
+				deposit.owner = "blue"
+				deposit.capture = 0.0
+				captured.append(deposit.id)
+				for unit: Dictionary in forces._units.values():
+					if unit.get("capture","") == deposit.id:
+						unit.erase("capture")
 
 # The operational Gold Mine nearest `from`, or an empty dictionary.
 func nearest_gold_mine(production, from: Vector2) -> Dictionary:
@@ -72,6 +142,7 @@ func step(delta: float, forces, production, economy) -> void:
 	var earned := baseline_rate(production)*delta
 	economy.gold += earned
 	baseline_earned += earned
+	_step_captures(delta,forces)
 	for unit: Dictionary in forces._units.values():
 		if unit.get("miner",false):
 			_work(unit,delta,forces,production,economy)
@@ -119,9 +190,9 @@ func deliver_early(unit: Dictionary, forces, production) -> String:
 func _go_to_deposit(unit: Dictionary, job: Dictionary, forces, production) -> void:
 	# Only work if there is a Gold Mine to deliver to; prefer the deposit nearest to it.
 	var mine := nearest_gold_mine(production,unit.position)
-	if mine.is_empty() or deposits.is_empty():
+	var deposit := {} if mine.is_empty() else nearest_deposit(mine.position,"blue")
+	if deposit.is_empty():
 		return
-	var deposit := nearest_deposit(mine.position)
 	_dispatch(unit,job,forces,"to_deposit",deposit.position)
 
 func _haul(unit: Dictionary, job: Dictionary, forces, production) -> void:

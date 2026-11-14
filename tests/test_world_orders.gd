@@ -1,0 +1,178 @@
+extends SceneTree
+
+# Unit action menu (user, 2026-11-14) through the world entry point: Move / Attack /
+# Suppress / Capture cards and hotkeys (M / T / F / C), suppressive area fire, and
+# capturing gold deposits (Miners work only owned deposits). Save keeps ownership.
+const World = preload("res://shared/world.gd")
+const Mining = preload("res://campaign/mining.gd")
+var failures := 0
+var game
+
+func check(ok: bool, message: String) -> void:
+	if not ok:
+		failures += 1
+		printerr(message)
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+func mouse(at: Vector2, button: MouseButton) -> void:
+	for pressed in [true,false]:
+		var event := InputEventMouseButton.new()
+		event.position = at
+		event.button_index = button
+		event.pressed = pressed
+		root.push_input(event,true)
+
+func key(code: Key) -> void:
+	var event := InputEventKey.new()
+	event.keycode = code
+	event.pressed = true
+	root.push_input(event,true)
+
+func step(seconds: float) -> void:
+	for i in roundi(seconds*60):
+		game._physics_process(1.0/60)
+
+func look_at(point: Vector2, altitude := 300.0) -> void:
+	game.focus = World.to_metres(point)
+	game.altitude = altitude
+	game._update_camera()
+	game._sync_units(0.0)
+
+# An open point near `near` that infantry can stand on.
+func open_point(near: Vector2) -> Vector2:
+	for ring in 12:
+		for k in 12:
+			var at: Vector2 = near+Vector2.from_angle(TAU*k/12.0)*ring*6.0
+			if World.passable(at,"rifle") and World.passable(at,"technical") and World.terrain_at(at) == "Open":
+				return at
+	return near
+
+func _run() -> void:
+	game = load(ProjectSettings.get_setting("application/run/main_scene")).instantiate()
+	root.add_child(game)
+	current_scene = game
+	game.set_physics_process(false)
+	await process_frame
+	var forces = game.forces
+	var mining = game.mining
+	var view = game.production_view
+	game.forces._enemies.clear() # Only the enemies this test places.
+
+	# Deposits: the central ones start owned, the others neutral.
+	check(mining.deposits.all(func(d): return (d.owner == "blue") == (d.district == "central")),"Central deposits start owned, north and south neutral")
+	game._sync_deposits()
+	var north: Dictionary = mining.deposits.filter(func(d): return d.district == "north")[0]
+	check(game.deposit_labels[north.id].text.ends_with("neutral"),"A neutral deposit is labelled neutral: %s" % game.deposit_labels[north.id].text)
+
+	# Selecting the rifle squad shows the action cards.
+	var rifle: String = forces.snapshot_for("blue").filter(func(u): return u.kind == "rifle")[0].id
+	game.select_unit(rifle)
+	view.refresh()
+	check(view.mode() == "orders" and view.panel.visible and view.order_buttons.keys() == ["move","attack","suppress","capture"],"An infantry squad's bar shows Move, Attack, Suppress and Capture: %s" % [view.order_buttons.keys()])
+	var technical: String = forces.snapshot_for("blue").filter(func(u): return u.kind == "technical")[0].id
+	game.select_unit(technical)
+	view.refresh()
+	check(view.order_buttons.keys() == ["move","attack","suppress"],"A technical has no Capture card")
+	game.select_unit(rifle)
+	view.refresh()
+
+	# Move through the card: pick Move, click the ground.
+	var at: Vector2 = forces._units[rifle].position
+	look_at(at)
+	view.order_buttons.move.pressed.emit()
+	check(game.pending_order == "move" and view.order_buttons.move.modulate == view.SELECT,"The Move card arms a move order and lights up")
+	var goal := open_point(at+Vector2(30,10))
+	mouse(game.screen_position(goal),MOUSE_BUTTON_LEFT)
+	check(game.pending_order == "" and forces._units[rifle].destination != null and forces._units[rifle].destination.distance_to(goal) < 2.0,"Left-click carries out the move")
+	key(KEY_T)
+	check(game.pending_order == "attack","T arms Attack")
+	key(KEY_ESCAPE)
+	check(game.pending_order == "","Esc cancels a pending order")
+	key(KEY_C)
+	mouse(game.screen_position(goal),MOUSE_BUTTON_RIGHT)
+	check(game.pending_order == "","Right-click cancels a pending order")
+	step(30.0)
+
+	# Suppress: fire at a point near an enemy without targeting it.
+	at = forces._units[rifle].position
+	var post := Vector2.INF
+	for k in 16: # A post in range with a clear line of fire, so aimed and area fire compare fairly.
+		var candidate := open_point(at+Vector2.from_angle(TAU*k/16.0)*40.0)
+		if candidate.distance_to(at) <= 45.0 and forces._can_engage(forces._units[rifle],{"id":"probe","kind":"rifle","position":candidate},50.0):
+			post = candidate
+			break
+	check(post.is_finite() and forces.add_garrison("S",post,400.0),"An enemy post within rifle range with a clear line of fire")
+	forces._enemies.S["damage_scale"] = 0.0 # Harmless: this test is about our fire.
+	var area: Vector2 = post+Vector2(4,3)
+	look_at(at)
+	key(KEY_F)
+	check(game.pending_order == "suppress","F arms Suppress")
+	mouse(game.screen_position(area),MOUSE_BUTTON_LEFT)
+	var squad: Dictionary = forces._units[rifle]
+	check(squad.has("suppress_at") and squad.suppress_at.distance_to(area) < 1.0 and not squad.has("focus"),"The squad fires on the area, with no target chosen")
+	check(forces.submit_suppress(rifle,at+Vector2(400,0)).begins_with("Out of range"),"A point beyond its range is refused")
+	# Same line-of-fire rules as aimed fire: a wall between squad and point blocks it.
+	var wall_cell: Vector2i = forces.field.cell_at(at.lerp(area,0.5))
+	if wall_cell != forces.field.cell_at(at) and wall_cell != forces.field.cell_at(area):
+		forces.field.structures[wall_cell] = "wall"
+		check(forces.submit_suppress(rifle,area) == "No line of fire to that point","A wall between squad and area blocks suppressing fire")
+		forces.field.structures.erase(wall_cell)
+		check(forces.submit_suppress(rifle,area) == "","With the wall gone the order is accepted again")
+	var guard: Dictionary = forces._enemies.S
+	step(12.0)
+	check(float(guard.get("suppression",0.0)) > 5.0,"Area fire suppresses the enemy post: %.1f" % float(guard.get("suppression",0.0)))
+	var area_loss: float = 400.0-guard.hp
+	check(area_loss > 0.0,"Area fire does some damage")
+	# The same squad aimed at the post does more damage in the same time.
+	guard.hp = 400.0
+	squad.erase("suppress_at")
+	squad["focus"] = "S"
+	step(12.0)
+	check(area_loss < (400.0-guard.hp)*0.75,"Area fire does light damage, well under aimed fire: aimed %.1f, area %.1f" % [400.0-guard.hp,area_loss])
+	forces._enemies.erase("S")
+	forces.submit_move(rifle,squad.position)
+	check(not squad.has("suppress_at") and not squad.has("focus"),"A move order ends area fire")
+
+	# Capture: infantry hold a neutral deposit for 20 s, unopposed.
+	var stand := open_point(north.position+Vector2(25,0))
+	squad.position = stand
+	squad.route = PackedVector2Array()
+	squad.destination = null
+	look_at(north.position)
+	game._sync_units(0.0)
+	check(mining.nearest_deposit(north.position,"blue").id != north.id,"Miners skip a neutral deposit")
+	key(KEY_C)
+	check(game.pending_order == "capture","C arms Capture")
+	mouse(game.screen_position(north.position+Vector2(2,1)),MOUSE_BUTTON_LEFT)
+	check(game.pending_order == "" and squad.get("capture","") == north.id,"Clicking the deposit orders the capture")
+	var enemy_at := open_point(north.position+Vector2(-20,15))
+	forces.add_garrison("C",enemy_at,10000.0)
+	forces._enemies.C["damage_scale"] = 0.0 # Harmless: it only contests the deposit.
+	step(15.0)
+	check(north.owner == "" and north.capture == 0.0,"An enemy beside the deposit stops the capture: %.1f s" % north.capture)
+	forces._enemies.erase("C")
+	step(10.0)
+	check(north.owner == "" and north.capture > 5.0,"Unopposed, capture progresses: %.1f s (squad %.1f from it, destination %s, hp %s, capture %s)" % [north.capture,squad.position.distance_to(north.position),squad.destination,squad.hp,squad.get("capture","")])
+	game._sync_deposits()
+	check(game.deposit_labels[north.id].text.contains("capturing"),"The label shows capture progress: %s" % game.deposit_labels[north.id].text)
+	step(Mining.CAPTURE_SECONDS)
+	check(north.owner == "blue" and not squad.has("capture") and game.notice.contains("captured"),"After 20 s the deposit is captured: %s" % game.notice)
+	check(game.deposit_labels[north.id].text.ends_with("yours"),"The label shows it is yours")
+	check(mining.nearest_deposit(north.position,"blue").id == north.id,"Miners can now work it")
+	check(mining.order_capture(squad,north,forces) == "That deposit is already yours","An owned deposit cannot be captured again")
+	check(mining.order_capture(forces._units[technical],mining.deposits.filter(func(d): return d.owner == "")[0],forces) == "Only infantry can capture","Vehicles cannot capture")
+
+	# Ownership survives save and load.
+	check(game.save_game("user://test_orders_save.dat"),"Saved")
+	north.owner = ""
+	check(game.load_game("user://test_orders_save.dat") and game.mining.deposit_by_id(north.id).owner == "blue","Deposit ownership survives save and load")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://test_orders_save.dat"))
+
+	game.free()
+	current_scene = null
+	await process_frame
+	if failures == 0:
+		print("PASS: action menu cards and hotkeys, area suppression with light damage, deposit capture and ownership, save")
+	quit(1 if failures else 0)

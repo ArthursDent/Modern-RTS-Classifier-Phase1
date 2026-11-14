@@ -44,9 +44,11 @@ static func supplier_for_resource(value: String) -> String:
 			return "semiconductor_chips"
 	return ""
 
-static func production_inputs(kind: String) -> Dictionary:
+# Imported materials one order of `product` at building `kind` consumes. Products in
+# Data.NO_MATERIALS (light vehicles and support vehicles) consume none.
+static func production_inputs(kind: String, product := "") -> Dictionary:
 	var result := {}
-	if not Data.BUILDINGS.has(kind):
+	if not Data.BUILDINGS.has(kind) or Data.NO_MATERIALS.has(product):
 		return result
 	for input: String in Data.BUILDINGS[kind].get("inputs",[]):
 		var supplier := supplier_for_resource(input)

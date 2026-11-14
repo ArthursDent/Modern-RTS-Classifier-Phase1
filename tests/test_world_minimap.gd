@@ -1,0 +1,107 @@
+extends SceneTree
+
+const World := preload("res://shared/world.gd")
+const HIDDEN_ENEMY := "Minimap fog check"
+var failures := 0
+var game: Node
+
+func check(ok: bool, message: String) -> void:
+	if not ok:
+		failures += 1
+		printerr(message)
+
+func click(at: Vector2) -> void:
+	var event := InputEventMouseButton.new()
+	event.position = at
+	event.button_index = MOUSE_BUTTON_LEFT
+	event.pressed = true
+	root.push_input(event,true)
+
+func snap_minimap() -> void:
+	if not "render" in OS.get_cmdline_user_args():
+		return
+	for i in 12:
+		await process_frame
+	await RenderingServer.frame_post_draw
+	var image := root.get_texture().get_image()
+	check(image.save_png("res://planning/media/world-minimap.png") == OK,"Rendered planning/media/world-minimap.png")
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+func _run() -> void:
+	game = load(ProjectSettings.get_setting("application/run/main_scene")).instantiate()
+	root.add_child(game)
+	current_scene = game
+	game.set_physics_process(false)
+	for i in 3:
+		await process_frame
+	var minimap: Control = game.hud.get_node_or_null("WorldMinimap")
+	check(minimap != null,"The HUD contains the world minimap")
+	if minimap == null:
+		game.free()
+		quit(1)
+		return
+	var terrain_texture: ImageTexture = minimap.get("terrain_texture")
+	check(terrain_texture != null,"The minimap uses the baked terrain maps")
+	if terrain_texture != null:
+		var terrain_image := terrain_texture.get_image()
+		check(terrain_image.get_size() == Vector2i(144,243),"Terrain overview keeps the theatre's 4:6.75 aspect")
+		var lowest_luminance := INF
+		var highest_luminance := -INF
+		for y in terrain_image.get_height():
+			for x in terrain_image.get_width():
+				var color := terrain_image.get_pixel(x,y)
+				var luminance := color.r*0.3+color.g*0.59+color.b*0.11
+				lowest_luminance = minf(lowest_luminance,luminance)
+				highest_luminance = maxf(highest_luminance,luminance)
+		check(highest_luminance-lowest_luminance > 0.08,"Terrain colors vary across the baked map")
+	check(minimap.call("friendly_positions").size() == game.forces.snapshot_for("blue").size(),
+		"Every friendly unit is shown")
+	check(minimap.call("building_positions").size() == game.forces.get("_world_buildings").size(),
+		"Operational production buildings are shown")
+
+	game.forces.add_garrison(HIDDEN_ENEMY,Vector2(880,900),100.0)
+	game.forces._update_observations()
+	var contacts: Array = minimap.call("visible_enemy_positions")
+	check(not contacts.any(func(contact): return contact.id == HIDDEN_ENEMY),
+		"An unobserved enemy is hidden by fog of war")
+	var scout: String = game.forces.add_product("infantry",Vector2(830,900))
+	game.forces._units[scout].sight = 100.0
+	game.forces._update_observations()
+	contacts = minimap.call("visible_enemy_positions")
+	check(contacts.any(func(contact): return contact.id == HIDDEN_ENEMY),
+		"An enemy appears after a friendly unit observes it")
+
+	game.fit_theatre()
+	for i in 15:
+		await process_frame
+	var outline: PackedVector2Array = minimap.call("camera_outline")
+	check(outline.size() >= 3,"The camera's visible theatre footprint is outlined")
+	var map_rect: Rect2 = minimap.call("_map_rect")
+	check(is_equal_approx(map_rect.size.x/map_rect.size.y,World.BOUNDS.size.x/World.BOUNDS.size.y),
+		"The minimap geometry preserves the theatre aspect")
+
+	var old_focus: Vector2 = game.focus
+	var click_local := map_rect.position+map_rect.size*Vector2(0.72,0.58)
+	var target: Vector2 = minimap.call("local_to_theatre",click_local)
+	var click_screen: Vector2 = minimap.get_global_transform_with_canvas()*click_local
+	click(click_screen)
+	await process_frame
+	var camera_focus: Vector2 = World.from_metres(game.focus)
+	check(camera_focus.distance_to(target) < 0.1,"Clicking the minimap moves the camera to the chosen point")
+	check(not game.focus.is_equal_approx(old_focus),"The minimap click changes camera focus")
+
+	game.focus = World.to_metres(Vector2(480,270))
+	game.altitude = 700.0
+	game._update_camera()
+	await create_timer(0.25).timeout
+	var zoomed_outline: PackedVector2Array = minimap.get("_view_outline")
+	check(zoomed_outline.size() >= 3,"The view outline refreshes after camera movement")
+	await snap_minimap()
+	game.free()
+	current_scene = null
+	await process_frame
+	if failures == 0:
+		print("PASS: terrain minimap, friendly units, fog-aware enemies, buildings, view outline and click-to-pan")
+	quit(1 if failures else 0)

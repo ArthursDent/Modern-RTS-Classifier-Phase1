@@ -131,6 +131,16 @@ func _rules() -> void:
 	ticks(a,1)
 	check(a._enemies.F.hp < 10000.0 and a._enemies.N.hp == 10000.0,"HE falls on the chosen target, not the nearest")
 
+# On screen and not under a HUD control that takes clicks (command bar, minimap).
+func clear_of_hud(point: Vector2) -> bool:
+	if not root.get_visible_rect().has_point(point):
+		return false
+	for node in game.hud.find_children("*","Control",true,false):
+		var control := node as Control
+		if control.is_visible_in_tree() and control.mouse_filter == Control.MOUSE_FILTER_STOP and control.get_global_rect().has_point(point):
+			return false
+	return true
+
 func mouse(at: Vector2, button: MouseButton) -> void:
 	for pressed in [true,false]:
 		var event := InputEventMouseButton.new()
@@ -176,7 +186,13 @@ func _world() -> void:
 	mouse(game.screen_position(neutral_at),MOUSE_BUTTON_RIGHT)
 	check(forces._units[tank].get("focus","") == "TEST-TRUCK" and game.status.text.contains("target TEST-TRUCK"),
 		"Right-click on an observed neutral truck targets it")
-	mouse(game.screen_position(at+Vector2(-30,30)),MOUSE_BUTTON_RIGHT)
+	var ground_at := at+Vector2(-30,30)
+	for k in 12: # Ground whose screen point is clear of the command bar (shown while a unit is selected).
+		var candidate := open_point(forces,at+Vector2.from_angle(TAU*k/12.0)*35.0)
+		if clear_of_hud(game.screen_position(candidate)):
+			ground_at = candidate
+			break
+	mouse(game.screen_position(ground_at),MOUSE_BUTTON_RIGHT)
 	check(not forces._units[tank].has("focus") and forces._units[tank].destination != null,"Right-click on ground moves and clears the target")
 	barracks = game.production_view.production.buildings[barracks.id]
 	check(game.pick_enemy(game.screen_position(barracks.position)) == barracks.id

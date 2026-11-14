@@ -40,7 +40,6 @@ const MEMBERS := {"rifle":12, "technical":4, "armored_car":4, "large_drone":1, "
 # Buildings the outpost starts with, already operational.
 const STARTING_BUILDINGS := [["barracks",Vector2(202,315)],["vehicle_factory",Vector2(222,315)],["construction_center",Vector2(212,333)]]
 const VARIANT_COATS := {"engineer":Color("#8a7436"),"drone_infantry":Color("#46707c")}
-const SPAWN_OFFSET := Vector2(0,26) # Produced units appear just south of their building.
 const BLUE := Color("#3f8f84")
 const SELECTED := Color("#f2d16b")
 const RED := Color("#d0705c")
@@ -116,6 +115,11 @@ var fit_button := Button.new()
 var save_button := Button.new()
 var smoke_button := Button.new()
 var targeting_smoke := false # Next right-click fires the selected battery's smoke.
+var pending_order := "" # "move", "attack", "suppress" or "capture": the next left-click on the map carries it out.
+var deposit_labels := {} # deposit id -> Label3D
+const ORDER_KEYS := {KEY_M:"move", KEY_T:"attack", KEY_F:"suppress", KEY_C:"capture"} # A and S pan the camera.
+const ORDER_HINTS := {"move":"Move: left-click ground","attack":"Attack: left-click an observed enemy",
+	"suppress":"Suppress: left-click a point to fire on, seen or not","capture":"Capture: left-click a gold deposit (infantry only)"}
 var shell_nodes: Array[MeshInstance3D] = [] # Pool: one per live smoke cloud or HE burst.
 var load_button := Button.new()
 var status := Label.new()
@@ -375,7 +379,19 @@ func _build_deposits() -> void:
 		slab.material_override = _flat(Color("#d9ae2e"))
 		slab.position = ground(deposit.position,1.5)
 		add_child(slab)
-		map_symbols.append(_label("◆ Gold deposit",ground(deposit.position,12),26,Color("#f2d16b")))
+		var label: Label3D = _label("◆ Gold deposit",ground(deposit.position,12),26,Color("#f2d16b"))
+		map_symbols.append(label)
+		deposit_labels[deposit.id] = label
+
+# Deposit labels show ownership and capture progress (shown at map altitude with the other symbols).
+func _sync_deposits() -> void:
+	for deposit: Dictionary in mining.deposits:
+		var label: Label3D = deposit_labels.get(deposit.id)
+		if label == null:
+			continue
+		var state := "yours" if deposit.owner == "blue" else ("capturing %d%%" % roundi(deposit.capture/Mining.CAPTURE_SECONDS*100.0) if deposit.capture > 0.0 else "neutral")
+		label.text = "◆ Gold deposit · %s" % state
+		label.modulate = Color("#f2d16b") if deposit.owner == "blue" else Color("#c9c4b4")
 
 func _build_hud() -> void:
 	add_child(hud)
@@ -453,6 +469,7 @@ func _build_hud() -> void:
 	help.position = Vector2(10,720)
 	help.modulate = Color("#b9c6b8")
 	hud.add_child(help)
+	hud.add_child(load("res://world/minimap.gd").new().configure(self))
 
 # ---------------------------------------------------------------- camera
 
@@ -950,16 +967,26 @@ func _physics_process(delta: float) -> void:
 		_notify("Armored car ready at the workshop")
 	economy.step(delta)
 	mining.step(delta,forces,production_view.production,economy)
+	for deposit_id: String in mining.captured:
+		_notify("Gold deposit %s captured: Miners can work it" % deposit_id)
+	_sync_deposits()
 	for message: String in diplomacy.step(delta,forces,economy,production_view.production):
 		_notify(message)
-	for done: Dictionary in production_view.production.step(delta,builder_positions()):
-		var id := forces.add_product(done.product,_free_spawn(done.at+SPAWN_OFFSET))
+	for done: Dictionary in production_view.production.step(delta,builder_positions(),economy):
+		var bay: Vector2 = done.at if World.passable(done.at,"technical") else _free_spawn(done.at)
+		var id := forces.add_product(done.product,bay)
+		# New units leave the bay for the building's rally point. Miners go straight to work
+		# unless the player has set a rally point for their Gold Mine.
+		if id != "" and (done.rally_set or not forces._units[id].get("miner",false)):
+			if not forces.submit_move(id,_rally_slot(done.rally,id)):
+				forces.submit_move(id,done.rally)
 		if id == "":
 			economy.gold += ProductionView.Data.PRODUCTS[done.product].cost
 			economy.refund_stockpile(done.get("inputs",{}))
 			_notify("No room to deploy %s; refunded" % ProductionView.Data.PRODUCTS[done.product].name)
 		else:
 			_notify("%s ready: %s" % [ProductionView.Data.PRODUCTS[done.product].name,id])
+	_advance_build_queues()
 	forces.step(delta)
 	for kind: String in forces.destroyed_buildings:
 		_notify("%s destroyed" % ProductionView.Data.BUILDINGS.get(kind,{}).get("name","Building"))
@@ -968,6 +995,25 @@ func _physics_process(delta: float) -> void:
 		focus += pan*delta*altitude*0.9
 		_update_camera()
 	_sync_units(delta)
+
+# A free spot at a rally point: rings of RALLY_SPACING around it, clear of other units'
+# positions and destinations, so units gathering there do not stack.
+const RALLY_SPACING := 10.0
+func _rally_slot(rally: Vector2, mover: String) -> Vector2:
+	var taken: Array = []
+	for unit: Dictionary in forces._units.values():
+		if unit.id == mover:
+			continue
+		taken.append(unit.position)
+		if unit.destination != null:
+			taken.append(unit.destination)
+	for ring in 6:
+		var count := maxi(1,ring*6)
+		for k in count:
+			var point: Vector2 = rally+Vector2.from_angle(TAU*k/count)*ring*RALLY_SPACING
+			if World.passable(point,"technical") and taken.all(func(p): return p.distance_to(point) >= RALLY_SPACING*0.8):
+				return point
+	return rally
 
 func _free_spawn(origin: Vector2) -> Vector2:
 	var units := forces.snapshot_for("blue")
@@ -986,6 +1032,50 @@ func _free_spawn(origin: Vector2) -> Vector2:
 func _notify(message: String) -> void:
 	notice = message
 	notice_time = 6.0
+
+# Bulldozer build queues (user, 2026-11-14): each Bulldozer keeps the ids of the sites it
+# was given ("build_queue" in its unit record, so it is saved). It drives to the first;
+# when that is finished, cancelled or destroyed, it moves on to the next. A move order
+# keeps the queue (user, 2026-11-14): once the Bulldozer stops, it heads back to the next
+# site, unless a damaged building within its reach is still being repaired.
+func queue_build(builder: String, site: String) -> int:
+	var unit: Dictionary = forces._units.get(builder,{})
+	if unit.is_empty():
+		return 0
+	if not unit.has("build_queue"):
+		unit["build_queue"] = []
+	unit.build_queue.append(site)
+	if unit.build_queue.size() == 1:
+		forces.submit_move(builder,production_view.production.buildings[site].position)
+	return unit.build_queue.size()
+
+# 1-based place of `site` in its Bulldozer's queue, 0 if no Bulldozer has it queued.
+func build_order_of(site: String) -> int:
+	for unit: Dictionary in forces._units.values():
+		var place: int = unit.get("build_queue",[]).find(site)
+		if place >= 0:
+			return place+1
+	return 0
+
+func _advance_build_queues() -> void:
+	var production = production_view.production
+	for unit: Dictionary in forces._units.values():
+		var queue: Array = unit.get("build_queue",[])
+		if queue.is_empty():
+			continue
+		var moved_on := false
+		while not queue.is_empty() and (not production.buildings.has(queue[0]) or production.operational(queue[0])):
+			queue.pop_front()
+			moved_on = true
+		if queue.is_empty():
+			continue
+		var site: Vector2 = production.buildings[queue[0]].position
+		if moved_on:
+			forces.submit_move(unit.id,site)
+		elif unit.destination == null and unit.position.distance_to(site) > ProductionView.Production.BUILD_REACH:
+			var repairing: bool = production.buildings.values().any(func(b): return production.operational(b.id) and b.hp < b.max_hp and b.position.distance_to(unit.position) <= ProductionView.Production.BUILD_REACH)
+			if not repairing:
+				forces.submit_move(unit.id,site)
 
 func builder_positions() -> Array:
 	return forces.snapshot_for("blue").filter(func(u): return u.get("builder",false)).map(func(u): return u.position)
@@ -1097,6 +1187,11 @@ func _refresh() -> void:
 			selection += "  ·  %s" % ("HE reloading %ds" % ceili(unit.reload) if unit.reload > 0.000001 else ("HE on observed targets" if unit.destination == null else "must stop to fire"))
 		if unit.has("focus"):
 			selection += "  ·  target %s" % unit.focus
+		if unit.has("suppress_at"):
+			selection += "  ·  suppressing an area"
+		if unit.has("capture"):
+			var deposit: Dictionary = mining.deposit_by_id(unit.capture)
+			selection += "  ·  capturing deposit %s %d%%" % [unit.capture,roundi(deposit.get("capture",0.0)/Mining.CAPTURE_SECONDS*100.0)]
 		var count := selected_units().size()
 		if count > 1:
 			selection = "%d units selected  ·  lead %s" % [count,selection]
@@ -1142,16 +1237,22 @@ func _unhandled_input(event: InputEvent) -> void:
 				zoom_at(event.position,ZOOM_STEP)
 			MOUSE_BUTTON_LEFT:
 				if production_view.placing != "":
-					production_view.try_place(event.position)
+					production_view.try_place(event.position,event.ctrl_pressed)
+				elif pending_order != "":
+					carry_out_order(event.position)
 				else:
 					box_from = event.position # Click or box: decided on release.
 			MOUSE_BUTTON_RIGHT:
 				if production_view.placing != "":
 					production_view.cancel_placing()
+				elif pending_order != "":
+					cancel_order()
 				elif targeting_smoke:
 					smoke_at_screen(event.position)
 				elif selected_id != "" and pick_enemy(event.position) != "":
 					attack_at_screen(event.position)
+				elif selected_id == "" and production_view.selected != "":
+					production_view.set_rally_at_screen(event.position)
 				else:
 					order_to_screen(event.position)
 			MOUSE_BUTTON_MIDDLE:
@@ -1174,6 +1275,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
 		production_view.cancel_placing()
 		targeting_smoke = false
+		cancel_order()
+	elif event is InputEventKey and event.pressed and not event.echo and not event.ctrl_pressed and ORDER_KEYS.has(event.keycode):
+		begin_order(ORDER_KEYS[event.keycode])
 	elif event is InputEventMouseMotion and production_view.placing != "" and not dragging:
 		production_view.hover(event.position)
 	elif event is InputEventMouseMotion and dragging and event.ctrl_pressed:
@@ -1184,6 +1288,84 @@ func _unhandled_input(event: InputEvent) -> void:
 		if before != null and after != null:
 			focus += before-after
 			_update_camera()
+
+# ---------------------------------------------------------------- action menu
+# Move / Attack / Suppress / Capture (user, 2026-11-14): pick an action from the command
+# bar or with M / T / F / C, then left-click the map. Right-click or Esc cancels.
+
+func begin_order(kind: String) -> bool:
+	var units := selected_units()
+	if units.is_empty() or not ORDER_HINTS.has(kind):
+		return false
+	if kind == "capture" and not units.any(func(id): return forces._units.get(id,{}).get("kind","") == "rifle" and forces._units[id].drone_role == ""):
+		_notify("Only infantry can capture")
+		return false
+	production_view.cancel_placing()
+	targeting_smoke = false
+	pending_order = kind
+	_notify(ORDER_HINTS[kind]+" · right-click or Esc cancels")
+	production_view.refresh()
+	return true
+
+func cancel_order() -> void:
+	if pending_order != "":
+		pending_order = ""
+		production_view.refresh()
+
+# Left-click while an order is pending. The order stays armed if the click missed.
+func carry_out_order(screen: Vector2) -> bool:
+	var done := false
+	match pending_order:
+		"move":
+			done = order_to_screen(screen)
+		"attack":
+			if pick_enemy(screen) == "":
+				_notify("Click an observed enemy to attack")
+			else:
+				done = attack_at_screen(screen)
+		"suppress":
+			done = suppress_at_screen(screen)
+		"capture":
+			done = capture_at_screen(screen)
+	if done:
+		cancel_order()
+	return done
+
+func suppress_at_screen(screen: Vector2) -> bool:
+	var point: Variant = screen_to_theatre(screen)
+	if point == null:
+		return false
+	var firing := 0
+	var error := ""
+	for id in selected_units():
+		var result: String = forces.submit_suppress(id,point)
+		if result == "":
+			forces._units[id].erase("capture")
+			firing += 1
+		elif error == "":
+			error = result
+	_notify("%d unit%s suppressing the area" % [firing,"" if firing == 1 else "s"] if firing > 0 else error)
+	return firing > 0
+
+func capture_at_screen(screen: Vector2) -> bool:
+	var point: Variant = screen_to_theatre(screen)
+	if point == null:
+		return false
+	var deposit: Dictionary = mining.nearest_deposit(point)
+	if deposit.is_empty() or deposit.position.distance_to(point) > Mining.DEPOSIT_SIZE.length()/World.METRES_PER_UNIT+Mining.CAPTURE_REACH:
+		_notify("Click a gold deposit")
+		return false
+	var sent := 0
+	var error := ""
+	for id in selected_units():
+		var result: String = mining.order_capture(forces._units[id],deposit,forces)
+		if result == "":
+			sent += 1
+		elif error == "":
+			error = result
+	_notify("Capturing deposit %s: hold it %ds" % [deposit.id,Mining.CAPTURE_SECONDS] if sent > 0 else error)
+	_sync_units(0.0)
+	return sent > 0
 
 # Right-click on an observed target: every selected armed unit makes it its target.
 func attack_at_screen(screen: Vector2) -> bool:
@@ -1215,10 +1397,23 @@ func order_to_screen(screen: Vector2) -> bool:
 	if target == null:
 		_notify("No route to that point")
 		return false
+	# Right-click on a bunker: the first infantry company in the selection moves into it
+	# (one company per bunker); the rest of the group forms up around it as usual.
+	var cell: Vector2i = Field.cell_at(target)
+	var occupant := ""
+	if forces.field.structures.get(cell,"") == "bunker":
+		for id in units:
+			if forces._units.has(id) and forces._units[id].kind == "rifle":
+				occupant = id
+				break
 	var columns := ceili(sqrt(units.size()))
 	var moved := 0
 	for i in units.size():
 		var slot := Vector2(i%columns-(columns-1)*0.5,floori(i/float(columns))-(ceili(units.size()/float(columns))-1)*0.5)*GROUP_SPACING
+		if forces._units.has(units[i]):
+			forces._units[units[i]].erase("capture") # A move order ends a capture order (a Bulldozer keeps its build queue).
+		if units[i] == occupant:
+			slot = Field.center_of(cell)-target
 		if forces.submit_move(units[i],target+slot) or forces.submit_move(units[i],target):
 			moved += 1
 	if moved == 0:

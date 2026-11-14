@@ -11,6 +11,8 @@ const SPACING := 14.0 # Minimum distance between buildings, in map units.
 const OUTPOST := Vector2(240,285) # Centre of the build area.
 const BUILD_RADIUS := 220.0
 const BUILD_REACH := 30.0 # A builder this close (map units) to a site advances its construction.
+const BAY_GAP_M := 5.0 # Metres between a building's front and its production bay (the bay pad's centre is 4 m further).
+const RALLY_DISTANCE := 16.0 # Map units from the bay to the automatic rally point.
 
 var buildings: Dictionary = {} # id -> {"id","kind","position","hp","max_hp","build_remaining","queue"}
 var _next_number := 1
@@ -29,8 +31,27 @@ func add_building(kind: String, at: Vector2, built := false) -> String:
 	var id := "%s-%02d" % [kind.substr(0,3).to_upper(),_next_number]
 	_next_number += 1
 	buildings[id] = {"id":id,"kind":kind,"position":at,"hp":spec.health,"max_hp":spec.health,
-		"armor":0.5,"build_remaining":0.0 if built else spec.seconds,"queue":[]}
+		"armor":0.5,"build_remaining":0.0 if built else spec.seconds,"queue":[],
+		"rally":default_rally(kind,at),"rally_set":false}
 	return id
+
+# Where a finished unit appears: the production bay in front of the door (fronts face +y).
+static func bay_point(kind: String, at: Vector2) -> Vector2:
+	return at+Vector2(0,(Data.BUILDINGS[kind].size.z*0.5+BAY_GAP_M+4.0)/World.METRES_PER_UNIT)
+
+# The automatic rally point a little beyond the bay, clear of the building.
+static func default_rally(kind: String, at: Vector2) -> Vector2:
+	return bay_point(kind,at)+Vector2(0,RALLY_DISTANCE)
+
+# Player order: new units from building `id` walk to `at`. Returns an error text or "".
+func set_rally(id: String, at: Vector2) -> String:
+	if not buildings.has(id) or Data.BUILDINGS[buildings[id].kind].products.is_empty():
+		return "This building produces no units"
+	if not at.is_finite() or not World.BOUNDS.has_point(at):
+		return "Outside the theatre"
+	buildings[id].rally = at
+	buildings[id].rally_set = true
+	return ""
 
 # Empty string when `kind` may be placed at `at`, otherwise the reason.
 func placement_error(kind: String, at: Vector2) -> String:
@@ -94,7 +115,7 @@ func queue_error(id: String, product: String, gold: float, stockpiles: Dictionar
 		return "Queue full"
 	if gold < spec.cost:
 		return "Needs %dg" % ceili(spec.cost)
-	var material_costs := Diplomacy.production_inputs(building.kind)
+	var material_costs := Diplomacy.production_inputs(building.kind,product)
 	for resource: String in material_costs:
 		var required: int = material_costs[resource]
 		if int(stockpiles.get(resource,0)) < required:
@@ -103,7 +124,7 @@ func queue_error(id: String, product: String, gold: float, stockpiles: Dictionar
 
 func queue(id: String, product: String, economy) -> bool:
 	var building: Dictionary = buildings.get(id,{})
-	var inputs: Dictionary = Diplomacy.production_inputs(building.get("kind",""))
+	var inputs: Dictionary = Diplomacy.production_inputs(building.get("kind",""),product)
 	if queue_error(id,product,economy.gold,economy.stockpiles) != "" or not economy.spend(Data.PRODUCTS[product].cost):
 		return false
 	if not economy.spend_stockpile(inputs):
@@ -121,15 +142,40 @@ func cancel(id: String, index: int, economy) -> bool:
 	economy.refund_stockpile(item.get("inputs",{}))
 	return true
 
-# Advance every building; returns finished units as {"building","product","at"}.
+# Advance every building; returns finished units as {"building","product","at" (the bay),"rally","rally_set","inputs"}.
 # `builders` are positions of Bulldozers; null means construction needs no builder.
-func step(delta: float, builders: Variant = null) -> Array:
+const REPAIR_TIME_SHARE := 0.5 # A full repair takes this share of the build time...
+const REPAIR_COST_SHARE := 0.5 # ...and this share of the build cost.
+
+# Hit points per second and gold per hit point while a Bulldozer repairs `building`.
+static func repair_rates(building: Dictionary) -> Vector2:
+	var spec: Dictionary = Data.BUILDINGS[building.kind]
+	return Vector2(building.max_hp/maxf(0.001,spec.seconds*REPAIR_TIME_SHARE),spec.cost*REPAIR_COST_SHARE/maxf(0.001,building.max_hp))
+
+func _repair(building: Dictionary, delta: float, economy) -> void:
+	var rates := repair_rates(building)
+	var hp: float = minf(building.max_hp-building.hp,rates.x*delta)
+	if rates.y > 0.0:
+		hp = minf(hp,maxf(0.0,economy.gold)/rates.y)
+	if hp <= 0.0:
+		return
+	economy.gold -= hp*rates.y
+	building.hp = minf(building.max_hp,building.hp+hp)
+	building.repairing = true
+
+# With `economy`, a damaged operational building that has a Bulldozer within BUILD_REACH
+# is repaired (user, 2026-11-14): a full repair takes half the build time and costs half
+# the build cost, charged as the HP comes back; it pauses while gold runs out.
+func step(delta: float, builders: Variant = null, economy = null) -> Array:
 	var finished := []
 	if delta <= 0.0 or not is_finite(delta):
 		return finished
 	for building: Dictionary in buildings.values():
 		var left := delta
 		building["attended"] = builders == null or builders.any(func(at: Vector2): return at.distance_to(building.position) <= BUILD_REACH)
+		building["repairing"] = false
+		if economy != null and builders != null and building.attended and building.build_remaining <= EPSILON and building.hp < building.max_hp:
+			_repair(building,delta,economy)
 		if building.build_remaining > EPSILON and not building.attended:
 			continue
 		if building.build_remaining > EPSILON:
@@ -146,5 +192,6 @@ func step(delta: float, builders: Variant = null) -> Array:
 			if item.remaining > EPSILON:
 				break
 			building.queue.pop_front()
-			finished.append({"building":building.id,"product":item.product,"at":building.position,"inputs":item.get("inputs",{})})
+			finished.append({"building":building.id,"product":item.product,"at":bay_point(building.kind,building.position),
+				"rally":building.rally,"rally_set":building.rally_set,"inputs":item.get("inputs",{})})
 	return finished

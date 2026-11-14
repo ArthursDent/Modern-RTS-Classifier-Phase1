@@ -72,12 +72,20 @@ func _rules() -> void:
 
 	var vehicle_factory := production.add_building("vehicle_factory",Vector2(240,260),true)
 	economy.stockpiles.steel = 0
-	check(production.queue_error(vehicle_factory,"technical",economy.gold,economy.stockpiles) == "Needs 1 Steel",
-		"Vehicle Factory orders require one unit of Steel")
-	check(not production.queue(vehicle_factory,"technical",economy),"Missing material prevents production")
-	check(economy.add_stock("steel",1) and production.queue(vehicle_factory,"technical",economy),"A stockpiled material permits production")
+	check(production.queue_error(vehicle_factory,"bmp2",economy.gold,economy.stockpiles) == "Needs 1 Steel",
+		"Armored Vehicle Factory orders require one unit of Steel")
+	check(not production.queue(vehicle_factory,"bmp2",economy),"Missing material prevents production")
+	check(economy.add_stock("steel",1) and production.queue(vehicle_factory,"bmp2",economy),"A stockpiled material permits production")
 	check(economy.stockpiles.steel == 0,"Queueing consumes the input")
 	check(production.cancel(vehicle_factory,0,economy) and economy.stockpiles.steel == 1,"Canceling production refunds its material")
+	# Technicals, the Bulldozer and the Miner Vehicle need no Steel (user, 2026-11-14), even if the workbook lists it.
+	economy.stockpiles.steel = 0
+	var construction := production.add_building("construction_center",Vector2(200,330),true)
+	var gold_mine := production.add_building("gold_mine",Vector2(280,330),true)
+	for order: Array in [[vehicle_factory,"technical"],[vehicle_factory,"anti_armor"],[vehicle_factory,"engineer_technical"],[construction,"bulldozer"],[gold_mine,"miner"]]:
+		var steel_listed: bool = Diplomacy.production_inputs(production.buildings[order[0]].kind).has("steel")
+		check(production.queue_error(order[0],order[1],economy.gold,economy.stockpiles) == "" and Diplomacy.production_inputs(production.buildings[order[0]].kind,order[1]).is_empty(),
+			"%s needs no Steel (building lists Steel: %s)" % [order[1],steel_listed])
 
 	var no_trucks := Forces.new()
 	check(diplomacy.order_import("steel",1,economy,no_trucks) == "No delivery trucks available" and economy.gold == 3191.0,

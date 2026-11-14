@@ -30,6 +30,10 @@ const DEFAULT_BUILDINGS := {
 		"products":["fpv_drone","short_range_drone"]},
 }
 
+# Products that consume no imported materials even when their building lists some
+# (user, 2026-11-14: technicals, the Bulldozer and the Miner Vehicle need no Steel).
+const NO_MATERIALS := ["technical","anti_armor","engineer_technical","bulldozer","miner"]
+
 # "sim" maps a product onto simulation kinds: kind, optional flags.
 # members are the sheet's formation size; health the sheet's formation health.
 const DEFAULT_PRODUCTS := {

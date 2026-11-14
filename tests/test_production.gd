@@ -111,13 +111,22 @@ func _rules() -> void:
 	check(f.add_product("fpv_drone",at) == "" and f.add_product("nonsense",at) == "","Pending and unknown products do not spawn")
 	check(f._units.values().filter(func(u): return u.get("anti_armor",false)).size() == 1,"Anti-Armor Technical is flagged")
 
-func mouse(at: Vector2, button: MouseButton) -> void:
+func mouse(at: Vector2, button: MouseButton, ctrl := false) -> void:
 	for pressed in [true,false]:
 		var event := InputEventMouseButton.new()
 		event.position = at
 		event.button_index = button
 		event.pressed = pressed
+		event.ctrl_pressed = ctrl
 		root.push_input(event,true)
+
+# True when a visible HUD control that takes clicks (minimap, bar, buttons) covers `screen`.
+func on_hud(screen: Vector2) -> bool:
+	for node in game.hud.find_children("*","Control",true,false):
+		var control := node as Control
+		if control.is_visible_in_tree() and control.mouse_filter == Control.MOUSE_FILTER_STOP and control.get_global_rect().has_point(screen):
+			return true
+	return false
 
 func press(button: Button) -> void:
 	await process_frame # Let a freshly built panel lay out before clicking it.
@@ -214,12 +223,104 @@ func _world() -> void:
 	check(view.placing == "" and view.selected == new_id and view.panel.visible,"Site is selected and its panel opens")
 	check(not production.operational(new_id) and view.panel_box.find_child("Produce_infantry",true,false) == null,"Site offers no orders until built")
 	check(view.title.text.contains("Barracks") and view.detail.text.contains("Under construction"),"Panel shows construction: %s" % view.detail.text.replace("\n"," · "))
-	check(view.nodes[new_id].body.scale.y < 0.2,"Site starts low")
-	step(15.0)
+	view.sync(0.0)
+	check(view.nodes[new_id].future and view.nodes[new_id].body.material_override.albedo_color.a < 0.5,"Until the Bulldozer starts it, the site is a translucent future-building ghost")
+	step(0.5)
+	view.sync(0.0)
+	check(not view.nodes[new_id].future and view.nodes[new_id].body.scale.y < 0.2,"Once started, the site rises from low: %.2f" % view.nodes[new_id].body.scale.y)
+	step(14.5)
 	check(view.nodes[new_id].body.scale.y > 0.4 and view.nodes[new_id].body.scale.y < 0.7,"Site grows during construction: %.2f" % view.nodes[new_id].body.scale.y)
 	step(15.5)
 	check(production.operational(new_id) and view.nodes[new_id].body.scale.y == 1.0,"Barracks completes after its 30 s")
 	check(view.panel_box.find_child("Produce_infantry",true,false) != null,"Operational Barracks shows its products")
+	# Build queue: Ctrl+left-click queues sites for the selected Bulldozer, paid on placement.
+	game.economy.gold = 1000.0
+	game.select_unit(early_dozer)
+	view.selected = ""
+	view.choose_building("uav_factory")
+	var first := open_spot(production)
+	var second := open_spot(production,3)
+	mouse(game.screen_position(first),MOUSE_BUTTON_LEFT,true)
+	check(view.placing == "uav_factory" and game.selected_id == early_dozer,"Ctrl+click keeps placing with the Bulldozer selected")
+	mouse(game.screen_position(second),MOUSE_BUTTON_LEFT,true)
+	var queued: Array = game.forces._units[early_dozer].get("build_queue",[]).duplicate()
+	check(queued.size() == 2 and absf(game.economy.gold-500.0) < 0.001,"Two UAV Factory sites queued and paid on placement: %s, %dg" % [queued,game.economy.gold])
+	mouse(game.screen_position(first),MOUSE_BUTTON_RIGHT)
+	check(view.placing == "","Right-click ends queued placement")
+	view.sync(0.0)
+	check(view.nodes[queued[1]].future and view.nodes[queued[1]].label.text.contains("queued #2"),"The second site is a future-building ghost labelled #2: %s" % view.nodes[queued[1]].label.text)
+	var second_site: String = queued[1]
+	# A move order keeps the queue (user, 2026-11-14): the Bulldozer returns to its sites afterwards.
+	var detour := Vector2.INF
+	for k in 16:
+		var candidate: Vector2 = game.forces._units[early_dozer].position+Vector2.from_angle(TAU*k/16.0)*45.0
+		if World.passable(candidate,"technical") and not on_hud(game.screen_position(candidate)) and root.get_visible_rect().has_point(game.screen_position(candidate)):
+			detour = candidate
+			break
+	mouse(game.screen_position(detour),MOUSE_BUTTON_RIGHT)
+	check(game.forces._units[early_dozer].destination != null and game.forces._units[early_dozer].destination.distance_to(detour) < 2.0 and game.forces._units[early_dozer].build_queue.size() == 2,"A move order sends the Bulldozer away and keeps its build queue")
+	for i in 120:
+		step(1.0)
+		if production.operational(second_site):
+			break
+	check(production.operational(queued[0]) and production.operational(second_site),"The Bulldozer builds both sites in order")
+	# Cancelling a site refunds it.
+	view.choose_building("barracks")
+	mouse(game.screen_position(open_spot(production)),MOUSE_BUTTON_LEFT,true)
+	var cancelled_site: String = game.forces._units[early_dozer].build_queue[0]
+	view.cancel_placing()
+	view.select(cancelled_site)
+	var refund_from: float = game.economy.gold
+	view.refresh()
+	check(view.drone_buttons.has("cancel_site"),"A construction site offers a Cancel site card")
+	view.drone_buttons.cancel_site.pressed.emit()
+	check(not production.buildings.has(cancelled_site) and absf(game.economy.gold-refund_from-200.0) < 0.001,"Cancelling a site refunds its cost")
+	step(0.1)
+	check(game.forces._units[early_dozer].build_queue.is_empty(),"The cancelled site leaves the Bulldozer's queue")
+	for built: String in queued: # Later checks expect no UAV Factory.
+		production.buildings.erase(built)
+	view.sync(0.0)
+	# Repair: a damaged building near a Bulldozer regains HP and costs gold in proportion.
+	var damaged: Dictionary = production.buildings[new_id] # The Barracks built above (200g, 30 s, 300 HP).
+	game.forces.submit_move(early_dozer,game.forces._units[early_dozer].position) # Stop, then park it away from the Barracks.
+	var park := Vector2.INF
+	for k in 16:
+		var candidate: Vector2 = damaged.position+Vector2.from_angle(TAU*k/16.0)*Production.BUILD_REACH*3.0
+		if World.passable(candidate,"technical") and not World.route(candidate,damaged.position+Vector2(0,15),"technical",game.forces.field).is_empty():
+			park = candidate
+			break
+	check(park.is_finite(),"A parking spot with a route back to the Barracks exists")
+	game.forces._units[early_dozer].position = park
+	damaged.hp = damaged.max_hp-150.0
+	view.select(new_id)
+	view.refresh()
+	check(view.repair_button.visible and not view.repair_button.disabled and view.repair_button.text == "Repair · 50g · 8s","The Repair button shows the cost and time for 150 missing HP: %s" % view.repair_button.text)
+	step(3.0)
+	check(damaged.hp == damaged.max_hp-150.0,"No repair without a Bulldozer nearby")
+	view.repair_button.pressed.emit()
+	for i in 60:
+		step(1.0)
+		if damaged.hp >= damaged.max_hp:
+			break
+	var dozer_now: Dictionary = game.forces._units[early_dozer]
+	check(damaged.hp == damaged.max_hp,"The Bulldozer drives over and repairs the Barracks: HP %.0f, dozer at %.0f from it, destination %s, gold %.0f, notice %s" % [damaged.hp,dozer_now.position.distance_to(damaged.position),dozer_now.destination,game.economy.gold,game.notice])
+	view.refresh()
+	check(not view.repair_button.visible,"The Repair button hides once the building is whole")
+	# Repair rules on their own (no income): cost in proportion, pauses without gold.
+	var rules := Production.new()
+	var shed: Dictionary = rules.buildings[rules.add_building("barracks",Production.OUTPOST,true)]
+	shed.hp = shed.max_hp-150.0
+	var purse := {"gold":1000.0}
+	rules.step(4.0,[shed.position],purse)
+	check(is_equal_approx(shed.hp,shed.max_hp-150.0+4.0*shed.max_hp/15.0) and is_equal_approx(purse.gold,1000.0-4.0*shed.max_hp/15.0*100.0/shed.max_hp),"Repair runs at max HP per half the build time and costs half the build cost per full repair: %.1f HP, %.2f g" % [shed.hp,purse.gold])
+	rules.step(10.0,[shed.position],purse)
+	check(shed.hp == shed.max_hp and is_equal_approx(purse.gold,950.0),"150 missing HP cost 50g in total: %.2f g" % purse.gold)
+	shed.hp = shed.max_hp-100.0
+	purse.gold = 10.0
+	rules.step(10.0,[shed.position],purse)
+	check(is_equal_approx(shed.hp,shed.max_hp-70.0) and purse.gold <= 0.0001,"Repair stops when the gold runs out: %.1f HP left" % (shed.max_hp-shed.hp))
+	rules.step(10.0,[shed.position+Vector2(Production.BUILD_REACH+1,0)],{"gold":1000.0})
+	check(is_equal_approx(shed.hp,shed.max_hp-70.0),"No repair without a Bulldozer within reach")
 	# Queue controls on the starting Barracks.
 	var barracks: Dictionary = production.buildings.values().filter(func(b): return b.kind == "barracks")[0]
 	look_at_outpost(180.0)
@@ -294,13 +395,13 @@ func _world() -> void:
 	var uav_spot := Vector2.INF
 	for k in 40:
 		var candidate := open_spot(production,k)
-		if candidate.is_finite() and game.builder_positions().all(func(p: Vector2): return p.distance_to(candidate) > 60.0):
+		if candidate.is_finite() and game.builder_positions().all(func(p: Vector2): return p.distance_to(candidate) > 60.0) and not on_hud(game.screen_position(candidate)):
 			uav_spot = candidate
 			break
 	check(uav_spot.is_finite(),"A site far from both Bulldozers exists")
 	mouse(game.screen_position(uav_spot),MOUSE_BUTTON_LEFT)
-	var moving: Array = game.forces._units.values().filter(func(u): return u.get("builder",false) and u.destination != null)
-	check(moving.size() == 1,"One Bulldozer is dispatched to the site")
+	var moving: Array = game.forces._units.values().filter(func(u): return u.get("builder",false) and u.destination != null and u.destination.distance_to(uav_spot) < 1.0)
+	check(moving.size() == 1 and production.buildings.values().any(func(b): return b.kind == "uav_factory"),"One Bulldozer is dispatched to the site: %d moving, notice %s, placing %s, spot %s" % [moving.size(),game.notice,view.placing,uav_spot])
 	var dozer_unit: Dictionary = moving[0]
 	step(0.2)
 	var site: Dictionary = production.buildings.values().filter(func(b): return b.kind == "uav_factory")[0]
@@ -333,6 +434,7 @@ func _world() -> void:
 	game._sync_units(0.0)
 	# A launched drone is picked by clicking its model in the air, not the ground under it.
 	var squad_id: String = drones[0].id
+	game.forces.submit_move(squad_id,game.forces._units[squad_id].position) # New units walk to the rally point; stop to launch.
 	var drone_id: String = game.forces.launch_drone(squad_id,"isr")
 	check(drone_id != "","The squad launches an ISR drone")
 	game._sync_units(0.0)
@@ -341,7 +443,13 @@ func _world() -> void:
 	var ground_px: Vector2 = game.screen_position(drone_pos)
 	check(game.pick_unit(model_px) == drone_id,"Clicking the drone model selects the drone")
 	check(model_px.distance_to(ground_px) < 60.0 or game.pick_unit(ground_px) != drone_id,"Clicking the ground below it does not")
-	game.forces.recall_drone(drone_id)
+	# The squad's ISR card turns into a recall card while the drone is up.
+	game.select_unit(squad_id)
+	view.selected = ""
+	view.refresh()
+	check(view.mode() == "drone_squad" and view.drone_buttons.isr.text.contains("Recall") and not view.drone_buttons.isr.disabled,"The squad's ISR card offers a recall while it is up")
+	view.drone_buttons.isr.pressed.emit()
+	check(game.forces._units[drone_id].mode == "returning" and view.drone_buttons.isr.disabled,"Pressing it sends the drone home from the squad's bar")
 	game.forces._land(game.forces._units[drone_id])
 	game._sync_units(0.0)
 	# Selecting a unit closes the building panel; empty ground clears everything.

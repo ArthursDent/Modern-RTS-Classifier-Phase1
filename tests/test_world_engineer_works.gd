@@ -201,6 +201,38 @@ func _world() -> void:
 		travel += 1.0
 	check(forces.field.structures.get(cell) == "bunker" and view.work_nodes.has(cell) and not view.work_nodes[cell].site,"Bunker built and drawn (%d s)" % travel)
 
+	# Occupy it (user, 2026-11-14): right-click the bunker with an infantry company selected.
+	var occupant: String = forces.add_product("infantry",open_point(Field.center_of(cell)+Vector2(-45,25)))
+	var plain_range: float = forces._units[occupant].fire_range
+	game.select_unit(occupant)
+	game.focus = World.to_metres(Field.center_of(cell))
+	game.altitude = 300.0
+	game._update_camera()
+	game._sync_units(0.0)
+	mouse(game.screen_position(Field.center_of(cell)+Vector2(6,-5)),MOUSE_BUTTON_RIGHT)
+	var walk := 0.0
+	while forces._units[occupant].destination != null and walk < 60.0:
+		step(0.5)
+		walk += 0.5
+	step(0.1)
+	var inside: Dictionary = forces._units[occupant]
+	check(Field.cell_at(inside.position) == cell and forces.in_bunker(inside),"Right-clicking the bunker moves the company into it (%s)" % inside.cover)
+	check(forces.armor_of(inside) == Forces.BUNKER_ARMOR and inside.get("armor",0.0) == 0.0,"Inside, the company takes the bunker's medium armor")
+	check(is_equal_approx(forces.bunker_range_bonus(inside),100.0/Data.SHEET_UNITS_PER_MAP_UNIT*forces.range_scale()) and is_equal_approx(forces.bunker_range_bonus(inside),12.5),"Inside, its range grows by 100 sheet units, halved by the theatre scale (+12.5 map units over %.1f)" % plain_range)
+	check(Forces.Combat.COVER.Bunker == 0.75,"Bunker cover cuts the hit chance and the suppression it receives by 75%")
+	var out_at := Vector2.INF
+	for k in 12: # A spot whose screen point is not under the command bar or minimap.
+		var candidate := open_point(Field.center_of(cell)+Vector2.from_angle(TAU*k/12.0)*40.0)
+		var screen: Vector2 = game.screen_position(candidate)
+		if Field.cell_at(candidate) != cell and get_root().get_visible_rect().has_point(screen) and not game.hud.find_children("*","Control",true,false).any(func(c): return c.is_visible_in_tree() and c.mouse_filter == Control.MOUSE_FILTER_STOP and c.get_global_rect().has_point(screen)):
+			out_at = candidate
+			break
+	mouse(game.screen_position(out_at),MOUSE_BUTTON_RIGHT)
+	step(0.1)
+	check(not forces.in_bunker(forces._units[occupant]) and forces.armor_of(forces._units[occupant]) == 0.0 and forces.bunker_range_bonus(forces._units[occupant]) == 0.0,"A move order takes it out and the bonuses end")
+	forces._units.erase(occupant)
+	game.select_unit("")
+
 	# A second site survives save and load.
 	var wall_spot := work_spot(forces,"wall",forces._units[et].position+Vector2(-40,50),[cell])
 	check(forces.order_work(et,"wall",wall_spot) == "","Wall ordered")

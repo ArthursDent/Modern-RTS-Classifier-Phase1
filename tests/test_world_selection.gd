@@ -98,12 +98,16 @@ func _run() -> void:
 	click(game.screen_position(enemy_at),MOUSE_BUTTON_RIGHT)
 	check(ids.all(func(id): return forces._units[id].get("focus","") == "T"),"Right-click on an enemy targets it with the whole group")
 
-	# A short drag is a click; a click selects one unit.
+	# A short drag is a click; a click selects one unit. Centre the view between the group and
+	# the outsider first so the outsider is not under the minimap (top right).
+	game.focus = World.to_metres(base+Vector2(60,0))
+	game._update_camera()
+	game._sync_units(0.0)
 	var single: Vector2 = game.screen_position(forces._units[outsider].position)
 	button(single,MOUSE_BUTTON_LEFT,true)
 	move_mouse(single+Vector2(3,2))
 	button(single+Vector2(3,2),MOUSE_BUTTON_LEFT,false)
-	check(game.selected_units() == [outsider] and not game.unit_nodes[ids[0]].ring.visible,"A click selects one unit and drops the group")
+	check(game.selected_units() == [outsider] and not game.unit_nodes[ids[0]].ring.visible,"A click selects one unit and drops the group: %s at %s, bar %s" % [game.selected_units(),single,game.production_view.panel.get_global_rect()])
 
 	# A box over empty ground clears the selection.
 	var empty: Vector2 = game.screen_position(base+Vector2(0,-150))
@@ -134,7 +138,7 @@ func _run() -> void:
 	check(game.selected_units() == [ids[0]],"Shift-click on a selected unit removes it")
 	game.select_unit(outsider)
 	game.box_select(Rect2(Vector2.ZERO,get_root().get_visible_rect().size),true)
-	check(game.selected_units().size() == forces.snapshot_for("blue").size() and game.selected_units()[0] == outsider,"Shift-box adds to the selection without duplicates")
+	check(game.selected_units().size() == forces.snapshot_for("blue").size() and game.selected_units()[0] == outsider,"Shift-box adds to the selection without duplicates: %s of %s" % [game.selected_units(),forces.snapshot_for("blue").map(func(u): return [u.id,game.screen_position(u.position)])])
 	game.select_unit(ids[0])
 	game.toggle_unit(outsider)
 	var key := InputEventKey.new()

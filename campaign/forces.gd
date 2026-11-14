@@ -362,7 +362,7 @@ func _step_drones(delta: float) -> void:
 
 # The explosive drone detonates: sheet damage, armor-piercing, and the drone is lost.
 func _strike(drone: Dictionary, target: Dictionary) -> void:
-	var amount := float(ProductionData.PRODUCTS.drone_infantry.sheet.attack)*armor_factor(target.get("armor",0.0),FPV_PENETRATION)
+	var amount := float(ProductionData.PRODUCTS.drone_infantry.sheet.attack)*armor_factor(armor_of(target),FPV_PENETRATION)
 	target.hp = maxf(0.0,target.hp-amount)
 	if target.hp <= 0.0:
 		if _world_buildings.has(target.id):
@@ -569,7 +569,8 @@ func submit_move(id: String, target: Vector2) -> bool:
 	unit.sabotage_cell = null
 	unit.sabotage_left = 0.0
 	unit.breach_remaining = 0.0
-	unit.erase("focus") # A move order cancels the player's chosen target.
+	unit.erase("focus") # A move order cancels the player's chosen target...
+	unit.erase("suppress_at") # ...and a suppress order.
 	if unit.destination != null:
 		unit.dug_in = false
 		unit.dig_remaining = 0.0
@@ -1020,7 +1021,74 @@ func submit_attack(id: String, enemy_id: String) -> String:
 	if not _visible.has(enemy_id) and not _visible_buildings.has(enemy_id):
 		return "Target not observed"
 	unit["focus"] = enemy_id
+	unit.erase("suppress_at")
 	return ""
+
+
+# Suppress order (user, 2026-11-14): fire continuously at a ground point, seen or not,
+# until another order. It follows aimed fire's line-of-fire rules (user, 2026-11-14) but
+# needs no observed target. Rounds land within SUPPRESS_RADIUS_M of the point; each one
+# is a suppression event on a random enemy in that area it has a line of fire to, and
+# hits it at AREA_HIT_SHARE of the normal hit chance (light damage). Fires only while
+# stopped, in range and with a clear line to the point.
+const SUPPRESS_RADIUS_M := 40.0
+const AREA_HIT_SHARE := 0.5
+
+func direct_reach(unit: Dictionary) -> float:
+	return unit.get("fire_range",FIRE_RANGE.get(unit.kind,0.0)*range_scale())+bunker_range_bonus(unit)
+
+
+func submit_suppress(id: String, point: Vector2) -> String:
+	var unit: Dictionary = _units.get(id,{})
+	if unit.is_empty():
+		return "No unit selected"
+	if unit.get("unarmed",false) or not FIRE_RANGE.has(unit.kind) or unit.has("artillery") or unit.drone_role != "":
+		return "%s cannot fire suppression" % id
+	if not _in_bounds(point):
+		return "Outside the theatre"
+	if unit.position.distance_to(point) > direct_reach(unit):
+		return "Out of range (%d m)" % roundi(direct_reach(unit)*World.METRES_PER_UNIT)
+	if not _line_of_fire(unit.position,point):
+		return "No line of fire to that point"
+	if unit.destination != null:
+		submit_move(id,unit.position) # Stop to fire.
+	unit.erase("focus")
+	unit["suppress_at"] = point
+	return ""
+
+
+# The line-of-fire part of `_can_engage`: hills, walls and woods, smoke, and buildings.
+func _line_of_fire(from: Vector2, to: Vector2, subject := "") -> bool:
+	return field.clear_segment(from,to) and not _screened(from,to) and not _building_blocks(from,to,subject)
+
+
+func _fire_area(shooter: Dictionary, point: Vector2) -> void:
+	if not _line_of_fire(shooter.position,point):
+		return # Something now blocks the aim point (smoke, a new wall): hold fire, keep the order.
+	var radius := SUPPRESS_RADIUS_M/World.METRES_PER_UNIT
+	# Same line-of-fire rules as aimed fire (terrain, walls, smoke, buildings); only seeing the enemy is not needed.
+	var inside: Array = _enemies.values().filter(func(e): return e.position.distance_to(point) <= radius and _line_of_fire(shooter.position,e.position,e.id))
+	var base: float = shooter.get("dps",FIRE_DAMAGE.get(shooter.kind,0.0))
+	var per_hit := Combat.damage_per_hit(shooter,base,FIRE_INTERVAL)
+	var weight: float = shooter.get("suppress_weight",1.0)
+	var flight: float = shooter.position.distance_to(point)*World.METRES_PER_UNIT/Combat.PROJECTILE_SPEED_M
+	var landed := []
+	for i in Combat.alive_members(shooter):
+		var land: Vector2 = point+Vector2.from_angle(combat_rng.randf()*TAU)*sqrt(combat_rng.randf())*radius
+		var hit := false
+		if not inside.is_empty():
+			var target: Dictionary = inside[combat_rng.randi()%inside.size()]
+			var cover := cover_of(target)
+			var strength: float = Combat.COVER.get(cover,0.0)
+			var covered := strength if cover in Combat.BUILT_COVER or combat_rng.randf() < Combat.cover_use(target) else 0.0
+			hit = combat_rng.randf() < Combat.hit_chance(shooter,target.get("destination") != null,covered)*AREA_HIT_SHARE
+			var multiplier: float = armor_factor(armor_of(target),shooter.get("armor_pen",0.0))*type_factor(shooter.get("targets",[]),target)
+			rounds.append({"shooter":shooter.id,"target":target.id,"remaining":flight,"per_hit":per_hit*multiplier,
+				"damage":per_hit*multiplier if hit else 0.0,"suppress":weight*(1.0-covered)})
+			if hit:
+				land = target.position
+		landed.append({"to":land,"hit":hit})
+	_volley(shooter,{"position":point},"blue",landed,flight)
 
 
 # The player's chosen target, or {} once it is destroyed (the order then lapses).
@@ -1082,7 +1150,7 @@ func _he_salvo(battery: Dictionary, target: Vector2, damage: Dictionary) -> void
 			if distance > blast or victim.kind == "large_drone":
 				continue
 			var falloff := 1.0 - (1.0-HE_EDGE) * distance / blast
-			_hit(damage, victim.id, salvo * falloff * armor_factor(victim.get("armor",0.0),battery.get("armor_pen",0.0)) * type_factor(battery.get("targets",[]),victim))
+			_hit(damage, victim.id, salvo * falloff * armor_factor(armor_of(victim),battery.get("armor_pen",0.0)) * type_factor(battery.get("targets",[]),victim))
 
 
 # Manual smoke mission (theatre mode). Empty string on success, otherwise why not.
@@ -1179,6 +1247,26 @@ func _fire(shooter: Dictionary, target: Dictionary, side: String, per_hit: float
 			"damage":per_hit if hit else 0.0,"suppress":weight*(1.0-covered) if hit or near else 0.0})
 		landed.append({"to":land,"hit":hit})
 	_volley(shooter,target,side,landed,flight)
+
+
+# Bunker occupancy (user, 2026-11-14): one infantry company standing still in a bunker
+# cell occupies it (`_update_cover`). Inside it takes Bunker cover (hit chance and
+# suppression received cut by Combat.COVER.Bunker), at least the bunker's medium armor,
+# and +100 sheet units of range (scaled by the theatre range scale). A move order leaves.
+const BUNKER_ARMOR := 0.5 # Medium armor, like buildings.
+const BUNKER_RANGE_SHEET := 100.0
+
+func in_bunker(unit: Dictionary) -> bool:
+	return cover_of(unit) == "Bunker"
+
+
+func armor_of(unit: Dictionary, default := 0.0) -> float:
+	var armor: float = unit.get("armor",default)
+	return maxf(armor,BUNKER_ARMOR) if unit.has("kind") and in_bunker(unit) else armor
+
+
+func bunker_range_bonus(unit: Dictionary) -> float:
+	return BUNKER_RANGE_SHEET/ProductionData.SHEET_UNITS_PER_MAP_UNIT*range_scale() if in_bunker(unit) else 0.0
 
 
 # The cover a formation gets from where it stands, by name (Combat.COVER), or "".
@@ -1292,7 +1380,7 @@ func _theatre_combat(delta: float) -> void:
 				_assign_route(enemy,RAID_GOAL)
 		elif enemy.reload <= 0.000001:
 			# Enemy rifles have no armor penetration. Imported armored cars keep their old immunity.
-			var multiplier: float = armor_factor(target.get("armor",1.0 if target.kind == "armored_car" else 0.0),enemy.get("armor_pen",0.0)) * type_factor(ENEMY_TARGETS,target) * enemy.get("damage_scale",1.0)
+			var multiplier: float = armor_factor(armor_of(target,1.0 if target.kind == "armored_car" else 0.0),enemy.get("armor_pen",0.0)) * type_factor(ENEMY_TARGETS,target) * enemy.get("damage_scale",1.0)
 			if target.kind == "technical" and target.engineer and not target.has("armor"): # Old imported engineer technicals only; sheet units use their armor.
 				multiplier = 0.5
 			# Bunkers and dug-in positions now act through cover (Combat.COVER) on each round.
@@ -1307,7 +1395,11 @@ func _theatre_combat(delta: float) -> void:
 			continue
 		if not FIRE_RANGE.has(unit.kind) or unit.reload > 0.000001 or unit.get("unarmed",false):
 			continue
-		var primary: float = unit.get("fire_range",FIRE_RANGE[unit.kind]*range_scale())
+		var primary: float = unit.get("fire_range",FIRE_RANGE[unit.kind]*range_scale())+bunker_range_bonus(unit)
+		if unit.has("suppress_at"):
+			if unit.destination == null and unit.position.distance_to(unit.suppress_at) <= primary:
+				_fire_area(unit,unit.suppress_at)
+			continue
 		var second: Dictionary = unit.get("secondary",{})
 		var reach := maxf(primary,second.get("range",0.0))
 		var target := _focus(unit)
@@ -1321,7 +1413,7 @@ func _theatre_combat(delta: float) -> void:
 			rate = (unit.dps * type_factor(unit.get("targets",[]),target) if distance <= primary else 0.0)
 			if not second.is_empty() and distance <= second.range:
 				rate += second.dps * type_factor(second.targets,target)
-			rate *= armor_factor(target.get("armor",0.0),unit.get("armor_pen",0.0))
+			rate *= armor_factor(armor_of(target),unit.get("armor_pen",0.0))
 		# Casualties thin the volley: one round per living member. A garrison bunker is cover.
 		_fire(unit, target, "blue", Combat.damage_per_hit(unit, rate, FIRE_INTERVAL))
 	for unit: Dictionary in _units.values():

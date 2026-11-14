@@ -56,8 +56,10 @@ var queue_slots: Array[Button] = [] # Click a slot to cancel that order.
 var queue_labels: Array[Label] = []
 var queue_bars: Array[ProgressBar] = []
 var hint := Label.new()
+var repair_button := Button.new() # Shown while a damaged operational building is selected.
 var _shape := ""
-const BAY_GAP := 5.0 # Metres between a building front and its production bay.
+const BAY_GAP := Production.BAY_GAP_M # Metres between a building front and its production bay.
+const RALLY_COLOR := Color("#f2d16b")
 
 func _ready() -> void:
 	# Full width along the bottom, just above the status footer, growing upward.
@@ -83,6 +85,13 @@ func _ready() -> void:
 	detail.custom_minimum_size = Vector2(160,0)
 	detail.add_theme_font_size_override("font_size",13)
 	info.add_child(detail)
+	# Repair sits under the building's details (not a card) so a full product row still fits.
+	repair_button.name = "Repair"
+	repair_button.focus_mode = Control.FOCUS_NONE
+	repair_button.add_theme_font_size_override("font_size",12)
+	repair_button.visible = false
+	repair_button.pressed.connect(send_repair)
+	info.add_child(repair_button)
 	panel_box.add_child(VSeparator.new())
 	cards.add_theme_constant_override("separation",4)
 	panel_box.add_child(cards)
@@ -217,8 +226,10 @@ func hover(screen: Vector2) -> void:
 	(ghost_footprint.material_override as StandardMaterial3D).albedo_color = GHOST_OK if ok else GHOST_BAD
 	ghost.visible = true
 
-# Left click while placing. Returns true if a building was placed.
-func try_place(screen: Vector2) -> bool:
+# Left click while placing. Returns true if a building was placed. With `queued`
+# (Ctrl+left-click) the site joins the end of the Bulldozer's build queue and
+# placement stays active for the next site.
+func try_place(screen: Vector2, queued := false) -> bool:
 	var target: Variant = world.screen_to_theatre(screen)
 	if target == null:
 		return false
@@ -247,8 +258,15 @@ func try_place(screen: Vector2) -> bool:
 			if unit.get("builder",false) and unit.position.distance_to(target) < nearest_distance:
 				builder = unit.id
 				nearest_distance = unit.position.distance_to(target)
+	if builder != "" and queued:
+		var position: int = world.queue_build(builder,id)
+		world.notify("%s queued #%d for Bulldozer %s · Ctrl+click for more, right-click or Esc to stop" % [Data.BUILDINGS[kind].name,position,builder])
+		sync(0.0)
+		hover(screen)
+		return true
 	if builder != "":
-		world.forces.submit_move(builder,target)
+		world.forces._units[builder]["build_queue"] = []
+		world.queue_build(builder,id)
 	world.notify("%s construction started: Bulldozer %s on its way" % [Data.BUILDINGS[kind].name,builder])
 	placing = ""
 	ghost.visible = false
@@ -256,6 +274,69 @@ func try_place(screen: Vector2) -> bool:
 	selected = id
 	sync(0.0)
 	return true
+
+# ---------------------------------------------------------------- unit orders
+
+const ORDER_CARDS := [["move","Move","M"],["attack","Attack","T"],["suppress","Suppress","F"],["capture","Capture","C"]]
+var order_buttons := {} # order kind -> Button
+
+# Move / Attack / Suppress / Capture cards for the selected unit (Suppress only for direct-fire
+# weapons, Capture only for infantry).
+func _order_cards() -> void:
+	order_buttons.clear()
+	var lead := _lead()
+	var armed: bool = world.forces.FIRE_RANGE.has(lead.get("kind","")) and not lead.get("unarmed",false) and not lead.has("artillery")
+	var infantry: bool = lead.get("kind","") == "rifle" and lead.get("drone_role","") == ""
+	for entry: Array in ORDER_CARDS:
+		if entry[0] == "suppress" and not armed or entry[0] == "capture" and not infantry:
+			continue
+		var card := _card("Order_"+entry[0],lead.get("variant",lead.get("kind","")),world.begin_order.bind(entry[0]))
+		card.text = "%s\n(%s)" % [entry[1],entry[2]]
+		card.tooltip_text = world.ORDER_HINTS[entry[0]]
+		order_buttons[entry[0]] = card
+
+func _sync_order_cards() -> void:
+	for kind: String in order_buttons:
+		var card: Button = order_buttons[kind]
+		if is_instance_valid(card):
+			card.modulate = SELECT if world.pending_order == kind else Color.WHITE
+
+func _update_orders() -> void:
+	var lead := _lead()
+	title.text = "%s  (%s)" % [Data.PRODUCTS.get(lead.get("variant",""),{}).get("name",lead.get("kind","").replace("_"," ")),lead.id]
+	detail.text = "Pick an action, then click the map.\nRight-click still moves or attacks directly."
+
+# Repair card: send the nearest Bulldozer to the selected damaged building. Repair runs
+# by itself whenever a Bulldozer is within build reach (campaign/production.gd).
+func send_repair() -> void:
+	var building: Dictionary = production.buildings.get(selected,{})
+	if building.is_empty() or building.hp >= building.max_hp:
+		return
+	var best := ""
+	var best_distance := INF
+	for unit: Dictionary in world.forces.snapshot_for("blue"):
+		if unit.get("builder",false) and unit.position.distance_to(building.position) < best_distance:
+			best = unit.id
+			best_distance = unit.position.distance_to(building.position)
+	if best == "":
+		world.notify("Needs a Bulldozer: produce one at the Construction Center")
+		return
+	for side: Vector2 in [Vector2.DOWN,Vector2.LEFT,Vector2.RIGHT,Vector2.UP]:
+		if world.forces.submit_move(best,building.position+side*Production.BUILD_REACH*0.5):
+			world.notify("Bulldozer %s on its way to repair" % best)
+			return
+	world.notify("Bulldozer %s cannot reach the building" % best)
+
+# Cancel a construction site (selected building not yet operational): full refund (provisional).
+func cancel_site() -> void:
+	if selected == "" or production.operational(selected) or not production.buildings.has(selected):
+		return
+	var kind: String = production.buildings[selected].kind
+	production.buildings.erase(selected)
+	world.economy.gold += Data.BUILDINGS[kind].cost
+	world.notify("%s site cancelled and refunded" % Data.BUILDINGS[kind].name)
+	selected = ""
+	sync(0.0)
 
 # ---------------------------------------------------------------- engineer works
 
@@ -474,6 +555,7 @@ func sync(_delta: float) -> void:
 		var removed: Dictionary = nodes[id]
 		removed.root.queue_free()
 		removed.label.queue_free()
+		removed.rally.queue_free()
 		nodes.erase(id)
 		if selected == id:
 			selected = ""
@@ -484,15 +566,34 @@ func sync(_delta: float) -> void:
 		var view: Dictionary = nodes[id]
 		var spec: Dictionary = Data.BUILDINGS[building.kind]
 		var done := 1.0 if production.operational(id) else maxf(0.12,production.progress(id))
+		# A site not yet started is a future building: a full-height translucent ghost.
+		var future: bool = not production.operational(id) and production.progress(id) <= 0.0
+		if future:
+			done = 1.0
 		view.body.scale.y = done
 		view.body.position.y = spec.size.y*0.5*done
-		view.body.material_override.albedo_color = spec.color.darkened(0.35*(1.0-done))
+		var material: StandardMaterial3D = view.body.material_override
+		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA if future else BaseMaterial3D.TRANSPARENCY_DISABLED
+		material.albedo_color = Color(GHOST_OK,0.35) if future else spec.color.darkened(0.35*(1.0-done))
+		if view.get("future",false) != future:
+			for detail_node in view.body.get_children():
+				if detail_node is Node3D:
+					detail_node.visible = not future
+		view["future"] = future
 		view.ring.visible = id == selected
+		view.rally.visible = id == selected and not spec.products.is_empty() and production.operational(id)
+		if view.rally.visible:
+			var rally_m := World.to_metres(building.rally)
+			view.rally.position = Vector3(rally_m.x,world.height_at(rally_m),rally_m.y)
 		if view.model != null:
 			view.model.scale = Vector3(view.model.scale.x,view.model.scale.x*maxf(done,0.05),view.model.scale.z) # Rises with construction.
 		var state := ""
 		if not production.operational(id):
-			state = " · %d%%" % roundi(production.progress(id)*100) if building.get("attended",true) else " · waiting for Bulldozer"
+			var order: int = world.build_order_of(id)
+			if order > 1 and production.progress(id) <= 0.0:
+				state = " · queued #%d" % order
+			else:
+				state = " · %d%%" % roundi(production.progress(id)*100) if building.get("attended",true) else " · waiting for Bulldozer"
 		elif not building.queue.is_empty():
 			state = " · %d queued" % building.queue.size()
 		view.label.text = spec.name+state
@@ -542,7 +643,39 @@ func _create(building: Dictionary) -> void:
 	bay.position.y = world.height_at(m+Vector2(0,bay.position.z))-root.position.y+0.25
 	bay.visible = false
 	root.add_child(bay)
-	nodes[building.id] = {"root":root,"body":body,"label":label,"ring":ring,"model":model,"bay":bay,"bay_product":"","bay_pad":null}
+	nodes[building.id] = {"root":root,"body":body,"label":label,"ring":ring,"model":model,"bay":bay,"bay_product":"","bay_pad":null,
+		"rally":_rally_marker()}
+
+# Rally flag: a pole, a pennant and a ground ring, shown while its building is selected.
+func _rally_marker() -> Node3D:
+	var marker := Node3D.new()
+	marker.name = "RallyMarker"
+	marker.visible = false
+	world.add_child(marker)
+	_box(marker,Vector3(0.35,9.0,0.35),Vector3(0,4.5,0),Color("#3a3a36"))
+	_box(marker,Vector3(0.15,2.6,4.2),Vector3(0,7.6,2.1),RALLY_COLOR)
+	var ring := MeshInstance3D.new()
+	var torus := TorusMesh.new()
+	torus.inner_radius = 6.0
+	torus.outer_radius = 6.6
+	torus.rings = 24
+	torus.ring_segments = 4
+	ring.mesh = torus
+	ring.position.y = 0.3
+	ring.material_override = world._flat(RALLY_COLOR)
+	marker.add_child(ring)
+	return marker
+
+# Right-click with a building selected: move its rally point. Returns true if it was set.
+func set_rally_at_screen(screen: Vector2) -> bool:
+	var at: Variant = world.screen_to_theatre(screen)
+	var error: String = "No ground there" if at == null else production.set_rally(selected,at)
+	if error != "":
+		world.notify(error)
+		return false
+	world.notify("Rally point set")
+	sync(0.0)
+	return true
 
 # ---------------------------------------------------------------- command bar
 
@@ -564,6 +697,8 @@ func mode() -> String:
 		return "drone_unit"
 	if lead.get("variant","") == "drone_infantry":
 		return "drone_squad"
+	if not lead.is_empty():
+		return "orders"
 	return ""
 
 func _structure() -> String:
@@ -573,7 +708,7 @@ func _structure() -> String:
 			return "building|%s|%s|%s" % [selected,production.operational(selected),building.queue.size() > 0]
 		"embassy":
 			return "embassy|%s|%s" % [selected,production.operational(selected)]
-		"dozer", "engineer", "drone_squad", "drone_unit", "miner":
+		"dozer", "engineer", "drone_squad", "drone_unit", "miner", "orders":
 			return "%s|%s" % [mode(),world.selected_id]
 	return ""
 
@@ -590,6 +725,7 @@ func refresh() -> void:
 	if shape != _shape:
 		_shape = shape
 		_rebuild_bar()
+	repair_button.visible = false # _update_building shows it for a damaged building.
 	match mode():
 		"building":
 			_update_building()
@@ -603,8 +739,11 @@ func refresh() -> void:
 			_update_drone_squad()
 		"drone_unit":
 			_update_drone_unit()
+		"orders":
+			_update_orders()
 		"miner":
 			_update_miner()
+	_sync_order_cards()
 
 func _card(node_name: String, icon: String, on_press: Callable) -> Button:
 	var card := Button.new()
@@ -629,6 +768,7 @@ func _rebuild_bar() -> void:
 		queue_box.queue_free()
 		queue_box = null
 	product_buttons.clear()
+	order_buttons.clear()
 	build_buttons.clear()
 	diplomacy_controls.clear()
 	work_buttons.clear()
@@ -641,17 +781,24 @@ func _rebuild_bar() -> void:
 			for kind: String in BUILD_ORDER:
 				build_buttons[kind] = _card("Build_"+kind,kind,choose_building.bind(kind))
 		"engineer":
+			_order_cards()
 			for kind: String in Data.WORK_ORDER:
 				work_buttons[kind] = _card("Work_"+kind,kind,begin_placing.bind(kind))
 		"drone_squad":
+			_order_cards()
 			for role: String in world.forces.DRONE_ROLES:
 				drone_buttons[role] = _card("Launch_"+role,"drone_infantry",launch_drone.bind(role))
+		"orders":
+			_order_cards()
 		"drone_unit":
 			drone_buttons["return"] = _card("Return","drone_infantry",recall_drone)
 		"miner":
 			drone_buttons["deliver"] = _card("Deliver","miner",deliver_gold)
 		"building":
 			if not production.operational(selected):
+				var cancel := _card("CancelSite",production.buildings[selected].kind,cancel_site)
+				cancel.text = "Cancel site\nrefund %dg" % Data.BUILDINGS[production.buildings[selected].kind].cost
+				drone_buttons["cancel_site"] = cancel
 				return
 			for product: String in Data.BUILDINGS[production.buildings[selected].kind].products:
 				product_buttons[product] = _card("Produce_"+product,product,queue_product.bind(product))
@@ -796,9 +943,16 @@ func _update_dozer() -> void:
 # ---------------------------------------------------------------- drones
 
 # Launch a drone from the selected Drone Infantry; gold is charged only when it takes off.
+# While that drone is up, the same card recalls it instead (user, 2026-11-14).
 func launch_drone(role: String) -> void:
 	var lead := _lead()
 	var spec: Dictionary = world.forces.DRONE_ROLES[role]
+	if lead.get("drones",{}).has(role):
+		var drone: String = lead.drones[role]
+		if world.forces.recall_drone(drone):
+			world.notify("%s returning" % drone)
+		refresh()
+		return
 	var error: String = world.forces.launch_error(lead.get("id",""),role)
 	if error != "":
 		world.notify(error)
@@ -822,19 +976,20 @@ func _update_drone_squad() -> void:
 	var lead := _lead()
 	title.text = "Drone Infantry  (%s)" % lead.id
 	var out: bool = not lead.drones.is_empty()
-	detail.text = "Drones up: the squad holds position until they land.\nSelect a drone to fly it." if out 		else "Stop the squad, then launch. It cannot move while a drone is up. One ISR and one explosive drone at a time."
+	detail.text = "Drones up: the squad holds position until they land.\nSelect a drone to fly it, or click its card to recall it." if out 		else "Stop the squad, then launch. It cannot move while a drone is up. One ISR and one explosive drone at a time."
 	for role: String in drone_buttons:
 		var spec: Dictionary = world.forces.DRONE_ROLES[role]
 		var button: Button = drone_buttons[role]
 		if lead.drones.has(role):
 			var drone: Dictionary = world.forces._units.get(lead.drones[role],{})
-			button.text = "%s up\n%ds left" % [spec.name,ceili(drone.get("time_left",0.0))]
-			button.disabled = true
+			var returning: bool = drone.get("mode","") == "returning"
+			button.text = "%s %s\n%ds left" % [spec.name,"returning" if returning else "up · Recall",ceili(drone.get("time_left",0.0))]
+			button.disabled = returning
 		else:
 			var short: bool = world.economy.gold < spec.cost
 			button.text = "Launch %s\n%dg%s" % [spec.name,spec.cost,"\nNeeds %dg" % ceili(spec.cost) if short else ""]
 			button.disabled = short or lead.destination != null
-		button.tooltip_text = "%s: %ds flight, placeholder cost" % [spec.name,spec.seconds]
+		button.tooltip_text = "%s: %ds flight, placeholder cost. Click again while it is up to recall it." % [spec.name,spec.seconds]
 
 # Miner Vehicle: gold carried out of capacity, and a card that sends it to the Gold Mine early.
 func deliver_gold() -> void:
@@ -895,7 +1050,13 @@ func _update_building() -> void:
 	if not production.operational(selected):
 		detail.text = "Under construction · %d%% · %ds left%s\nHP %d/%d" % [roundi(production.progress(selected)*100),ceili(building.build_remaining),"" if building.get("attended",true) else " - waiting for Bulldozer",building.hp,building.max_hp]
 		return
-	detail.text = "Operational · HP %d/%d\nClick a card to recruit; click a queued unit to cancel it." % [building.hp,building.max_hp]
+	detail.text = "Operational · HP %d/%d%s\nClick a card to recruit; click a queued unit to cancel it." % [building.hp,building.max_hp," · repairing" if building.get("repairing",false) else ""]
+	var rates := Production.repair_rates(building)
+	var missing: float = building.max_hp-building.hp
+	repair_button.visible = missing > 0.0
+	repair_button.disabled = building.get("repairing",false)
+	repair_button.text = "Repairing…" if building.get("repairing",false) else "Repair · %dg · %ds" % [ceili(missing*rates.y-0.001),ceili(missing/rates.x-0.001)]
+	repair_button.tooltip_text = "Sends the nearest Bulldozer. Any Bulldozer within build reach repairs a damaged building, paying gold as the HP comes back."
 	for product: String in product_buttons:
 		var item: Dictionary = Data.PRODUCTS[product]
 		var button: Button = product_buttons[product]

@@ -4,6 +4,8 @@ extends SceneTree
 # soldiers to the whole theatre, and produced units as the only forces.
 const World = preload("res://shared/world.gd")
 const Atlas = preload("res://shared/campaign_atlas.gd")
+const Production = preload("res://campaign/production.gd")
+const ProductionData = preload("res://campaign/production_data.gd")
 var failures := 0
 var game
 
@@ -22,6 +24,16 @@ func mouse(at: Vector2, button: MouseButton) -> void:
 		event.button_index = button
 		event.pressed = pressed
 		root.push_input(event,true)
+
+# On screen and not under a HUD control that takes clicks (command bar, minimap).
+func clear_of_hud(point: Vector2) -> bool:
+	if not root.get_visible_rect().has_point(point):
+		return false
+	for node in game.hud.find_children("*","Control",true,false):
+		var control := node as Control
+		if control.is_visible_in_tree() and control.mouse_filter == Control.MOUSE_FILTER_STOP and control.get_global_rect().has_point(point):
+			return false
+	return true
 
 func wheel(at: Vector2, button: MouseButton, times: int) -> void:
 	for i in times:
@@ -111,14 +123,44 @@ func _run() -> void:
 	check(game.forces.snapshot_for("blue").size() == before+1 and produced.size() == 1,"Exactly one new technical produced")
 	var new_id: String = produced[0].id
 	check(game.unit_nodes.has(new_id) and game.unit_nodes[new_id].members.size() == 4,"New technical has a four-vehicle world view")
-	check(World.locate(produced[0].position).district == "central" and produced[0].position.distance_to(factory.position) < 120,"Spawned beside the Vehicle Factory")
+	var bay: Vector2 = Production.bay_point("vehicle_factory",factory.position)
+	check(bay.y > factory.position.y and bay.distance_to(factory.position) < 8.0,"The production bay is just in front (south) of the Vehicle Factory")
+	check(game.forces._units[new_id].destination != null or produced[0].position.distance_to(factory.rally) < 40.0,"The new technical heads for the rally point")
+	step(20.0)
+	check(game.forces._units[new_id].position.distance_to(factory.rally) < 40.0,"It reaches the automatic rally point in front of the factory")
+	# Right-click with the factory selected moves its rally point; the marker follows.
+	game.production_view.select(factory.id)
+	game.focus = World.to_metres(factory.position)
+	game.altitude = 400.0
+	game._update_camera()
+	var flag_at: Vector2 = factory.position+Vector2(-30,30)
+	mouse(game.screen_position(flag_at),MOUSE_BUTTON_RIGHT)
+	check(factory.rally_set and factory.rally.distance_to(flag_at) < 3.0,"Right-click sets the factory's rally point")
+	var marker: Node3D = game.production_view.nodes[factory.id].rally
+	check(marker.visible and Vector2(marker.position.x,marker.position.z).distance_to(World.to_metres(flag_at)) < 12.0,"The rally marker shows at the new point")
+	game.production_view.select("")
+	game._sync_units(0.0)
+	check(not marker.visible,"The marker hides when the factory is deselected")
+
+	# A Miner Vehicle appears at its Gold Mine's bay, not at the gold deposit, then goes to work.
+	var deposit: Vector2 = game.mining.nearest_deposit(factory.position).position
+	var mine_id: String = game.production_view.production.add_building("gold_mine",deposit+Vector2(0,-40),true)
+	var mine: Dictionary = game.production_view.production.buildings[mine_id]
+	game.economy.gold += 500.0
+	check(game.production_view.production.queue(mine_id,"miner",game.economy),"Miner queued at the Gold Mine (no Steel needed)")
+	var known: Array = game.forces.snapshot_for("blue").map(func(u): return u.id)
+	step(ProductionData.PRODUCTS.miner.seconds+0.1)
+	var miners: Array = game.forces.snapshot_for("blue").filter(func(u): return not known.has(u.id))
+	check(miners.size() == 1 and miners[0].position.distance_to(Production.bay_point("gold_mine",mine.position)) < 6.0,
+		"The Miner Vehicle appears at the Gold Mine's bay (%s, mine %s, deposit %s)" % [miners[0].position if miners.size() == 1 else "none",mine.position,deposit])
 
 	# Select it with a viewport click and order it into the north district.
-	game.focus = World.to_metres(produced[0].position)
+	var here: Vector2 = game.forces._units[new_id].position
+	game.focus = World.to_metres(here)
 	game.altitude = 400.0
 	game._update_camera()
 	game._sync_units(0.0)
-	mouse(game.screen_position(produced[0].position),MOUSE_BUTTON_LEFT)
+	mouse(game.screen_position(here),MOUSE_BUTTON_LEFT)
 	check(game.selected_id == new_id,"Viewport click selects the produced technical")
 	var cairn := World.to_theatre("north",Atlas.CAIRN_PASS)
 	game.fit_theatre()
@@ -136,8 +178,15 @@ func _run() -> void:
 	check(game.unit_nodes[new_id].group.position.distance_to(game.ground(unit.position)) < 0.01,"World view follows the shared position")
 	# Deselect by clicking empty ground.
 	game.fit_theatre()
-	mouse(game.screen_position(Vector2(900,1000)),MOUSE_BUTTON_LEFT)
-	check(game.selected_id == "","Clicking empty ground clears the selection")
+	var empty := Vector2.INF # A screen point clear of the command bar and minimap, with no unit or building under it.
+	var size: Vector2 = root.get_visible_rect().size
+	for gy in range(2,9):
+		for gx in range(1,10):
+			var point := Vector2(size.x*gx/10.0,size.y*gy/10.0)
+			if not empty.is_finite() and clear_of_hud(point) and game.pick_unit(point) == "" and game.production_view.pick(point) == "":
+				empty = point
+	mouse(empty,MOUSE_BUTTON_LEFT)
+	check(game.selected_id == "","Clicking empty ground clears the selection (clicked %s)" % empty)
 	game.free()
 	current_scene = null
 	await process_frame
