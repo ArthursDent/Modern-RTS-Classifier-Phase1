@@ -1,0 +1,57 @@
+{
+  "id": "28244",
+  "slug": "battle-royale-town-and-airfield-technical-pickup-56654094",
+  "title": "Technical Pickup (Battle Royale Town and Airfield)",
+  "url": "https://3dassets.dev/assets/battle-royale-town-and-airfield-technical-pickup-56654094",
+  "cdnUrl": "https://cdn.3dassets.dev/assets/28244/v1/model.glb",
+  "license": {
+    "slug": "cc0-1.0",
+    "name": "CC0 1.0 Universal",
+    "url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "attributionRequired": false
+  },
+  "contributor": {
+    "username": "3dassets",
+    "name": "3D Assets",
+    "url": "https://3dassets.dev/u/3dassets"
+  },
+  "stats": {
+    "fileSize": 331932,
+    "triangles": 27300,
+    "vertices": 21976,
+    "meshes": 27,
+    "materials": 8,
+    "textures": 0,
+    "animations": [
+      "open",
+      "close",
+      "gun-spin",
+      "wheel-roll"
+    ],
+    "boundingBox": {
+      "min": [
+        -1.2198184320392376,
+        -1.2516975400611585E-08,
+        -2.720013691816767
+      ],
+      "max": [
+        1.2198184320392376,
+        2.561967537075679,
+        2.7200000286102295
+      ]
+    },
+    "sizeMeters": [
+      2.44,
+      2.562,
+      5.44
+    ],
+    "hasDraco": false,
+    "hasMeshopt": false,
+    "hasKTX2": false,
+    "extensionsUsed": [
+      "KHR_materials_transmission",
+      "KHR_mesh_quantization"
+    ]
+  },
+  "aiModel": "Claude Fable 5.1"
+}

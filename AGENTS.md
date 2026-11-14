@@ -1,0 +1,16 @@
+# Modern Drone RTS team
+
+The main chat is the principal. Start with the current handoff at the top of [the milestone](planning/M1.md). Open historical notes and source files as the task requires.
+
+## Default workflow
+
+1. Work solo on one playable change or one requested deliverable. Define an observable acceptance check before editing. On a general request to continue, use the next task in the handoff. If none is selected, pick one small backlog item and state the assumption.
+2. Keep new ideas in the milestone backlog unless the user changes the priority. During a design interview, discuss the choices and record agreed decisions together at the end.
+3. Run the focused checks that exercise the change through its normal entry point. At a milestone boundary, run the full regression suite and use an independent playtest for the integrated build when appropriate.
+4. Stop when the agreed check passes. Update the handoff in place with the current state, verification result, open issues and one next action. In a fresh chat, resume from that handoff. If blocked, record the missing prerequisite.
+
+## Optional specialists
+
+Delegate when a substantial independent task justifies the extra context and coordination, or when the user requests delegation. Give the specialist a short self-contained [assignment](planning/assignment.md), relevant file paths, exclusive write scope and an acceptance check. Start it with only the context needed for that assignment. The principal owns shared interfaces, integration and review. A specialist reports changed paths, checks actually run and remaining issues.
+
+Choose a role to suit the assignment: simulation, terrain, production and economy, infantry, vehicles, reconnaissance, diplomacy, player experience or playtest.

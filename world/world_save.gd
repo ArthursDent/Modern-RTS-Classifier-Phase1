@@ -1,0 +1,87 @@
+extends RefCounted
+
+# The single save for the merged world: produced units, enemies, structures,
+# production buildings with their queues, the treasury and the camera. Stored as
+# Godot's binary variant format so vectors, packed arrays and every digit of a
+# float round-trip exactly (the text format loses the last digit of some doubles).
+# Saves from older versions are rejected, never migrated (development build).
+const PATH := "user://world_save.dat"
+const VERSION := 1
+
+static func snapshot(game) -> Dictionary:
+	var forces = game.forces
+	var economy = game.economy
+	return {
+		"version": VERSION,
+		"units": forces._units.duplicate(true),
+		"enemies": forces._enemies.duplicate(true),
+		"remembered": forces._remembered.duplicate(true),
+		"structures": forces.field.structures.duplicate(true),
+		"hostile_buildings": forces.hostile_buildings.duplicate(true),
+		"next_number": forces._next_number,
+		"raiding": forces.raiding,
+		"raid_status": forces.raid_status,
+		"economy": {"gold":economy.gold,"income":economy.income_per_minute,"epoch":economy._epoch_remaining,
+			"mine_remaining":economy.mine_remaining,"mine_operating":economy.mine_operating,"mine_earned":economy.mine_earned},
+		"production": game.production_view.production.export_state(),
+		"camera": {"focus":game.focus,"altitude":game.altitude},
+		"selected": game.selected_id,
+	}
+
+# Empty string on success, otherwise why the data was refused. Nothing changes on failure.
+static func restore(game, data: Variant) -> String:
+	if typeof(data) != TYPE_DICTIONARY:
+		return "Not a world save"
+	if data.get("version",-1) != VERSION:
+		return "Save version %s is not supported" % data.get("version","?")
+	for key: String in ["units","enemies","remembered","structures","hostile_buildings","next_number","economy","production","camera"]:
+		if not data.has(key):
+			return "Save is missing %s" % key
+	var forces = game.forces
+	forces._units = data.units.duplicate(true)
+	forces._enemies = data.enemies.duplicate(true)
+	forces._remembered = data.remembered.duplicate(true)
+	forces.field.structures = data.structures.duplicate(true)
+	forces.hostile_buildings = data.hostile_buildings.duplicate(true)
+	forces._next_number = data.next_number
+	forces.raiding = data.get("raiding",false)
+	forces.raid_status = data.get("raid_status","Ready")
+	forces.shots.clear()
+	var economy = game.economy
+	var saved: Dictionary = data.economy
+	economy.gold = saved.gold
+	economy.income_per_minute = saved.income
+	economy._epoch_remaining = saved.epoch
+	economy.mine_remaining = saved.mine_remaining
+	economy.mine_operating = saved.mine_operating
+	economy.mine_earned = saved.mine_earned
+	game.production_view.reset()
+	game.production_view.production.import_state(data.production)
+	game.focus = data.camera.focus
+	game.altitude = data.camera.altitude
+	game.selected_id = data.get("selected","")
+	forces._update_cover()
+	forces._update_observations()
+	game.refresh_after_load()
+	return ""
+
+const MAGIC := "DRONERTS-WORLD"
+
+static func write(data: Variant, path: String) -> bool:
+	var file := FileAccess.open(path,FileAccess.WRITE)
+	if file == null:
+		return false
+	file.store_buffer(MAGIC.to_ascii_buffer())
+	file.store_var(data)
+	return true
+
+static func save(game, path := PATH) -> bool:
+	return write(snapshot(game),path)
+
+static func load_into(game, path := PATH) -> String:
+	if not FileAccess.file_exists(path):
+		return "No saved game"
+	var file := FileAccess.open(path,FileAccess.READ)
+	if file == null or file.get_length() <= MAGIC.length() or file.get_buffer(MAGIC.length()) != MAGIC.to_ascii_buffer():
+		return "Not a world save"
+	return restore(game,file.get_var(false))

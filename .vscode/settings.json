@@ -1,0 +1,11 @@
+{
+  "godotTools.editorPath.godot4": "C:/Users/Andrew/AppData/Local/Microsoft/WinGet/Packages/GodotEngine.GodotEngine_Microsoft.Winget.Source_8wekyb3d8bbwe/Godot_v4.7.2-stable_win64_console.exe",
+  "godotTools.lsp.headless": true,
+  "godotTools.lsp.serverPort": 6008,
+  "files.exclude": {
+    "**/.godot": true
+  },
+  "search.exclude": {
+    "**/.godot": true
+  }
+}

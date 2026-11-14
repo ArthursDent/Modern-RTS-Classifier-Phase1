@@ -1,0 +1,119 @@
+extends SceneTree
+
+# Visual projectiles in the world: Kenney sprites driven only by simulation shot
+# events. Damage, reloads and volley counts must match a run with effects off.
+const STONE := Vector2(588,195)
+const SMOKE_DRAIN := 2.0
+const World = preload("res://shared/world.gd")
+var failures := 0
+
+func check(ok: bool, message: String) -> void:
+	if not ok:
+		failures += 1
+		printerr(message)
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+func _open(show: bool) -> Node:
+	var game = load(ProjectSettings.get_setting("application/run/main_scene")).instantiate()
+	game.show_projectiles = show
+	root.add_child(game)
+	current_scene = game
+	game.set_physics_process(false)
+	await process_frame
+	game.forces.add_product("infantry",STONE+Vector2(-80,0))
+	return game
+
+var ticks := 0
+var fired := {} # id -> most volleys seen (destroyed units drop out of the rosters)
+
+func advance(game, seconds: float) -> void:
+	for tick in roundi(seconds*60):
+		game._physics_process(1.0/60)
+		ticks += 1
+		for roster: Dictionary in [game.forces._units,game.forces._enemies]:
+			for unit: Dictionary in roster.values():
+				fired[unit.id] = maxi(int(fired.get(unit.id,0)),int(unit.get("volleys",0)))
+
+func volleys(_game) -> int:
+	var total := 0
+	for id: String in fired:
+		total += fired[id]
+	return total
+
+func outcome(game) -> Dictionary:
+	var hp := {}
+	for roster: Dictionary in [game.forces._units,game.forces._enemies]:
+		for id: String in roster:
+			hp[id] = roster[id].hp
+	return {"hp":hp,"volleys":volleys(game)}
+
+func _run() -> void:
+	# Reference: identical world and clock with the effects switched off.
+	var reference = await _open(false)
+	advance(reference,6.0)
+	var expected := outcome(reference)
+	check(reference.projectiles.effects.is_empty(),"Disabled effects spawn nothing")
+	reference.free()
+	fired.clear()
+	ticks = 0
+
+	var game = await _open(true)
+	var fx = game.projectiles
+	for texture in [fx.MUZZLE,fx.TRACE,fx.DIRT,fx.SMOKE]:
+		check(texture.resource_path.begins_with("res://assets/third_party/kenney_particle_pack/"),"Kenney sprite in use: %s" % texture.resource_path)
+	advance(game,1.0/60)
+	var opening := volleys(game)
+	check(opening == 2,"Opening tick has one volley per side: %d" % opening)
+	check(fx.spawned_volleys == opening,"One visual volley per simulation shot event")
+	check(fx.count("flash") == opening and fx.count("tracer") == opening*fx.TRACERS_PER_VOLLEY,"Each volley shows a muzzle flash and %d tracers" % fx.TRACERS_PER_VOLLEY)
+	check(fx.count("dirt") == 0,"No impact before the tracer arrives")
+	var lead: Dictionary = fx.effects.filter(func(e): return e.kind == "tracer")[0]
+	var start: Vector3 = lead.node.position
+	advance(game,2.0/60)
+	check(lead.node.position.distance_to(lead.to) < start.distance_to(lead.to),"Tracer flies toward the target")
+	var basis_y: Vector3 = lead.node.transform.basis.y.normalized()
+	check(basis_y.dot((lead.to-lead.from).normalized()) > 0.99,"Tracer streak is aligned with its flight path")
+	advance(game,0.9)
+	check(fx.count("dirt") > 0 and fx.count("smoke") > 0,"Arriving tracers raise dirt and smoke")
+	check(fx.spawned_volleys == volleys(game),"Frame updates never replay a volley")
+	if "render" in OS.get_cmdline_user_args():
+		game.fog_enabled = false
+		game.fog.set_enabled(false)
+		game.focus = World.to_metres(STONE+Vector2(-40,0))
+		game.altitude = 90.0
+		game._update_camera()
+		var shown: int = fx.spawned_volleys
+		var guard := 0
+		while fx.spawned_volleys == shown and guard < 120:
+			guard += 1
+			advance(game,1.0/60)
+		check(fx.spawned_volleys > shown,"Render setup produced a fresh volley")
+		advance(game,2.0/60)
+		for i in 8:
+			await process_frame
+		await RenderingServer.frame_post_draw
+		check(root.get_texture().get_image().save_png("res://planning/media/projectiles-combat.png") == OK,"Rendered projectile evidence saved")
+	# Finish the same 360 ticks as the reference (render stepping adds time, so only compare when it did not run).
+	if not "render" in OS.get_cmdline_user_args():
+		advance(game,(360-ticks)/60.0)
+		var actual := outcome(game)
+		check(actual == expected,"Effects leave combat unchanged: %s vs %s" % [actual,expected])
+		check(not game.forces._units.values().any(func(u): return u.get("variant","") == "infantry" and u.position.distance_to(STONE) < 200.0),"Six-second exchange ends with the squad destroyed")
+		check(fx.spawned_volleys >= volleys(game)-1 and fx.spawned_volleys <= volleys(game),"Each observed volley shown exactly once: %d vs %d" % [fx.spawned_volleys,volleys(game)])
+	check(fx.effects.size() <= fx.MAX_EFFECTS,"Effect count stays bounded")
+	# A hostile volley from an unobserved shooter stays hidden.
+	var before: int = fx.spawned_volleys
+	game.forces.shots.append({"id":"Unseen shooter","from":Vector2(900,900),"to":Vector2(910,900),"side":"red","remaining":0.16})
+	game._sync_units(0.0)
+	check(fx.spawned_volleys == before,"Unobserved hostile fire shows no effects")
+	game.forces.shots.clear()
+	advance(game,SMOKE_DRAIN+1.0)
+	check(fx.effects.is_empty(),"All effects expire once firing stops: %d left" % fx.effects.size())
+	game.free()
+	current_scene = null
+	await process_frame
+	if failures == 0:
+		print("PASS: Kenney muzzle flash, tracers and impacts from simulation shot events; combat outcome unchanged")
+	quit(1 if failures else 0)

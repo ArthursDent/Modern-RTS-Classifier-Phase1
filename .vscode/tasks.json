@@ -1,0 +1,74 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "RTS: Play world",
+      "type": "process",
+      "command": "${config:godotTools.editorPath.godot4}",
+      "args": [
+        "--path",
+        "${workspaceFolder}",
+        "res://world/world.tscn"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      }
+    },
+    {
+      "label": "RTS: Open Godot editor",
+      "type": "process",
+      "command": "${config:godotTools.editorPath.godot4}",
+      "args": [
+        "--editor",
+        "--path",
+        "${workspaceFolder}"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "RTS: Focused check",
+      "type": "process",
+      "command": "${config:godotTools.editorPath.godot4}",
+      "args": [
+        "--headless",
+        "--path",
+        "${workspaceFolder}",
+        "--log-file",
+        "${workspaceFolder}/.godot/vscode-check.log",
+        "--script",
+        "res://tests/${input:focusedCheck}.gd"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": {
+          "APPDATA": "${workspaceFolder}/.godot/prototype-profile"
+        }
+      },
+      "problemMatcher": [],
+      "group": "test"
+    }
+  ],
+  "inputs": [
+    {
+      "id": "focusedCheck",
+      "type": "pickString",
+      "description": "Choose the gameplay check",
+      "options": [
+        "test_battlefield3d",
+        "test_drone_team",
+        "test_limbo_combat",
+        "test_external_infantry",
+        "test_external_technical"
+      ],
+      "default": "test_battlefield3d"
+    }
+  ]
+}

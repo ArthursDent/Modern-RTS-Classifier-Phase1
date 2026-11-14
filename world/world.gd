@@ -1,0 +1,766 @@
+extends Node3D
+
+# Merged campaign world (stages 1, 3, 4 and 5 of planning/merge.md). One theatre,
+# one continuous camera from soldiers to the whole map, produced units as the
+# only player forces, and town garrisons and raids as forces enemies. Ground is
+# a Terrain3D theatre baked from the simulation's own terrain (tools/bake_world_terrain.gd).
+# Heights are visual only: movement, sight and damage stay horizontal.
+# Development build: no save.
+const World = preload("res://shared/world.gd")
+const Atlas = preload("res://shared/campaign_atlas.gd")
+const Economy = preload("res://campaign/economy.gd")
+const Forces = preload("res://campaign/forces.gd")
+const WorldSave = preload("res://world/world_save.gd")
+const ProductionView = preload("res://world/production_view.gd")
+const Supplier = preload("res://campaign/supplier.gd")
+const RifleVisual = preload("res://prototype3d/rifle_visual.gd")
+const TechnicalVisual = preload("res://prototype3d/technical_visual.gd")
+const DroneVisual = preload("res://prototype3d/drone_visual.gd")
+const BuildingVisual = preload("res://prototype3d/building_visual.gd")
+const Field = preload("res://campaign/battlefield.gd")
+const Fog = preload("res://prototype3d/fog.gd")
+const ProjectileVisuals = preload("res://prototype3d/projectile_visuals.gd")
+
+const MIN_ALTITUDE := 35.0
+const MAX_ALTITUDE := 9000.0
+const ZOOM_STEP := 1.18
+# Unit models fade out and map symbols fade in across this altitude band.
+const SYMBOL_FADE := Vector2(450.0,1100.0)
+const MODEL_CUTOFF := 1400.0
+const PICK_PIXELS := 22.0
+const MEMBERS := {"rifle":12, "technical":4, "armored_car":4, "large_drone":1}
+# Buildings the outpost starts with, already operational.
+const STARTING_BUILDINGS := [["barracks",Vector2(176,222)],["vehicle_factory",Vector2(262,306)],["construction_center",Vector2(214,336)]]
+const VARIANT_COATS := {"engineer":Color("#8a7436"),"drone_infantry":Color("#46707c")}
+const SPAWN_OFFSET := Vector2(0,26) # Produced units appear just south of their building.
+const BLUE := Color("#3f8f84")
+const SELECTED := Color("#f2d16b")
+const RED := Color("#d0705c")
+const STALE := Color("#b9b2a2")
+const HOSTILE_COAT := Color("#6f4a3b")
+# Garrisons hold towns and posts. Values follow the Stonecross encounter's guards.
+const GARRISONS := [
+	{"id":"Stonecross garrison","district":"central","pos":Vector2(588,195),"hp":150.0,"bunker":true},
+	{"id":"Woodland picket","district":"central","pos":Vector2(660,302),"hp":150.0,"bunker":false},
+	{"id":"Cairn Pass garrison","district":"north","pos":Vector2(498,211),"hp":150.0,"bunker":false},
+]
+const FOG_PIXELS_PER_METRE := 0.25
+const CENTRAL_TOWNS := [
+	{"name":"Westhaven","pos":Vector2(128,278)}, {"name":"Birch Ferry","pos":Vector2(487,420)},
+	{"name":"Stonecross","pos":Vector2(588,195)}, {"name":"Eastgate","pos":Vector2(849,141)},
+]
+
+var economy := Economy.new()
+var forces := Forces.new()
+var supplier := Supplier.new()
+var camera := Camera3D.new()
+var terrain: Terrain3D
+var buildings: Array[Node3D] = []
+var trees: MultiMeshInstance3D
+var tree_spots: Array[Transform3D] = [] # Ground transforms; headless renderers keep no multimesh data.
+const TREE_SPACING := 16.0
+const TREE_CULL := 3000.0
+const TOWN_HOUSES := 5
+const DRAPE_STEP := 3.0 # map units between samples when draping lines on terrain
+var focus := Vector2.ZERO # metres on the ground plane (x, z)
+var altitude := 1600.0
+var selected_id := ""
+var unit_nodes := {} # id -> {"group","members","symbol","ring"}
+var enemy_nodes := {} # same shape; shown only while observed
+var stale_symbols := {} # id -> Label3D at the last observed position
+var projectiles := ProjectileVisuals.new()
+var show_projectiles := true # Off only to compare combat with and without effects.
+var fog := Fog.new()
+var fog_enabled := true
+var raid_button := Button.new()
+var fog_button := CheckButton.new()
+var symbol_alpha := 0.0
+var map_symbols: Array[Label3D] = []
+var route_line := MeshInstance3D.new()
+var dragging := false
+var notice := ""
+var notice_time := 0.0
+
+var hud := CanvasLayer.new()
+var treasury := Label.new()
+var production_view := ProductionView.new()
+var fit_button := Button.new()
+var save_button := Button.new()
+var load_button := Button.new()
+var status := Label.new()
+
+func _ready() -> void:
+	name = "World"
+	terrain = $Terrain3D
+	forces.theatre = true
+	var first := forces.add_product("infantry",Vector2(196,257))
+	forces.attach_drone(first)
+	forces.add_product("technical",Vector2(291,302))
+	for post: Dictionary in GARRISONS:
+		var at := World.to_theatre(post.district,post.pos)
+		if post.bunker:
+			forces.field.place("bunker",at)
+		forces.add_garrison(post.id,at,post.hp)
+	_build_environment()
+	_build_map_symbols()
+	_build_scenery()
+	_build_hud()
+	production_view.world = self
+	add_child(production_view)
+	for spec: Array in STARTING_BUILDINGS:
+		production_view.production.add_building(spec[0],spec[1],true)
+	add_child(camera)
+	camera.near = 0.5
+	camera.far = 40000.0
+	camera.fov = 50.0
+	camera.current = true
+	terrain.set_camera(camera)
+	route_line.mesh = ImmediateMesh.new()
+	route_line.material_override = _flat(Color("#f2d16b"))
+	add_child(route_line)
+	projectiles.spread = 1.0/World.METRES_PER_UNIT
+	projectiles.tracer_speed = 600.0 # Theatre ranges are ~500 m; keep flights under a second.
+	add_child(projectiles)
+	fog.pixels_per_meter = FOG_PIXELS_PER_METRE
+	fog.origin_m = World.to_metres(World.BOUNDS.position)
+	fog.size_px = Vector2i((World.to_metres(World.BOUNDS.size)*FOG_PIXELS_PER_METRE).ceil())
+	fog.max_alpha = 0.6
+	fog.fog_outside = false
+	add_child(fog)
+	focus = World.to_metres(Vector2(240,280))
+	_sync_units(0.0)
+	_update_camera()
+	_refresh()
+
+# ---------------------------------------------------------------- scene
+
+func _flat(color: Color) -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.albedo_color = color
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	return material
+
+func _build_environment() -> void:
+	var world := WorldEnvironment.new()
+	var environment := Environment.new()
+	environment.background_mode = Environment.BG_COLOR
+	environment.background_color = Color("#8599a3")
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.ambient_light_color = Color("#c3cdd0")
+	environment.ambient_light_energy = 0.4
+	environment.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	world.environment = environment
+	add_child(world)
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-54,-28,0)
+	sun.light_color = Color("#fff0cf")
+	sun.light_energy = 0.85
+	sun.shadow_enabled = true
+	sun.directional_shadow_max_distance = 300
+	add_child(sun)
+
+# Terrain height in metres at a ground position (x, z metres); 0 outside the baked regions.
+func height_at(metres: Vector2) -> float:
+	var h := terrain.data.get_height(Vector3(metres.x,0,metres.y))
+	return h if is_finite(h) else 0.0
+
+# Point on the terrain above a theatre (map unit) position.
+func ground(point: Vector2, lift := 0.0) -> Vector3:
+	var m := World.to_metres(point)
+	return Vector3(m.x,height_at(m)+lift,m.y)
+
+# Terrain-following polyline through theatre points, one sample every few map units.
+func drape(points: Array, lift: float) -> PackedVector3Array:
+	var result := PackedVector3Array()
+	for i in points.size():
+		if i == 0:
+			result.append(ground(points[0],lift))
+			continue
+		var from: Vector2 = points[i-1]
+		var to: Vector2 = points[i]
+		var steps := maxi(1,ceili(from.distance_to(to)/DRAPE_STEP))
+		for k in range(1,steps+1):
+			result.append(ground(from.lerp(to,float(k)/steps),lift))
+	return result
+
+# Provisional scenery: Kenney houses beside each town and cone trees in the woods.
+func _build_scenery() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1996
+	var towns: Array = []
+	for district: String in Atlas.DISTRICTS:
+		var list: Array = CENTRAL_TOWNS if district == "central" else Atlas.towns(district)
+		for town: Dictionary in list:
+			towns.append(World.to_theatre(district,town.pos))
+	for centre: Vector2 in towns:
+		var placed := 0
+		var tries := 0
+		while placed < TOWN_HOUSES and tries < 60:
+			tries += 1
+			var spot := centre+Vector2.from_angle(rng.randf()*TAU)*rng.randf_range(14.0,30.0)
+			var yaw := snappedf(rng.randf()*TAU,PI/2)
+			if World.terrain_at(spot) != "Open" or buildings.any(func(b): return b.position.distance_to(Vector3(World.to_metres(spot).x,b.position.y,World.to_metres(spot).y)) < 22.0):
+				continue
+			var house := BuildingVisual.new()
+			var kind: String = ["c","e","i"][rng.randi()%3]
+			house.setup(kind,World.to_metres(spot),yaw,height_at)
+			add_child(house)
+			buildings.append(house)
+			placed += 1
+	var spots: Array[Transform3D] = []
+	for district: String in Atlas.DISTRICTS:
+		for grove: Vector2 in Atlas.woods(district):
+			var centre := World.to_theatre(district,grove)
+			var radius := Field.WOODS_RADIUS*World.METRES_PER_UNIT
+			var middle := World.to_metres(centre)
+			var steps := int(radius*2.0/TREE_SPACING)
+			for gx in steps:
+				for gz in steps:
+					var m := middle+Vector2(-radius+(gx+rng.randf())*TREE_SPACING,-radius+(gz+rng.randf())*TREE_SPACING)
+					if m.distance_to(middle) > radius or World.terrain_at(World.from_metres(m)) != "Woods":
+						continue
+					var size := rng.randf_range(0.8,1.35)
+					spots.append(Transform3D(Basis.from_euler(Vector3(0,rng.randf()*TAU,0)).scaled(Vector3.ONE*size),Vector3(m.x,height_at(m),m.y)))
+	tree_spots = spots.duplicate()
+	var cone := CylinderMesh.new()
+	cone.top_radius = 0.0
+	cone.bottom_radius = 2.6
+	cone.height = 9.0
+	cone.radial_segments = 8
+	cone.rings = 1
+	var multi := MultiMesh.new()
+	multi.transform_format = MultiMesh.TRANSFORM_3D
+	multi.mesh = cone
+	multi.instance_count = spots.size()
+	for i in spots.size():
+		var t := spots[i]
+		t.origin.y += 4.5*t.basis.get_scale().y
+		multi.set_instance_transform(i,t)
+	trees = MultiMeshInstance3D.new()
+	trees.name = "Woods"
+	trees.multimesh = multi
+	trees.material_override = _flat(Color("#2f4a2c"))
+	var shaded := StandardMaterial3D.new()
+	shaded.albedo_color = Color("#2f4a2c")
+	shaded.roughness = 1.0
+	trees.material_override = shaded
+	trees.visibility_range_end = TREE_CULL
+	add_child(trees)
+
+func _label(text: String, at: Vector3, font_size: int, color: Color) -> Label3D:
+	var label := Label3D.new()
+	label.text = text
+	label.position = at
+	label.font_size = font_size
+	label.outline_size = maxi(4,font_size/5)
+	label.modulate = color
+	label.outline_modulate = Color("#16211f")
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.fixed_size = true
+	label.pixel_size = 0.0006
+	label.no_depth_test = true
+	label.render_priority = 110 # Above the fog overlay (100).
+	add_child(label)
+	return label
+
+# Paper-map layer: district seams, borders, district and town names.
+func _build_map_symbols() -> void:
+	var lines := ImmediateMesh.new()
+	var strips: Array = []
+	for district: String in Atlas.DISTRICTS:
+		var border: Array = []
+		for vertex: Vector2 in Atlas.border(district):
+			border.append(World.to_theatre(district,vertex))
+		strips.append(border)
+	for y in [0.0,540.0]:
+		strips.append([Vector2(0,y),Vector2(960,y)])
+	for strip: Array in strips:
+		lines.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
+		for vertex: Vector3 in drape(strip,1.5):
+			lines.surface_add_vertex(vertex)
+		lines.surface_end()
+	var overlay := MeshInstance3D.new()
+	overlay.name = "MapLines"
+	overlay.mesh = lines
+	overlay.material_override = _flat(Color("#5a2f2a"))
+	add_child(overlay)
+	for district: String in Atlas.DISTRICTS:
+		var name_label := _label(Atlas.NAMES[district].to_upper()+" DISTRICT",ground(World.to_theatre(district,Vector2(780,40)),12),40,Color("#f1ead2"))
+		map_symbols.append(name_label)
+		var towns: Array = CENTRAL_TOWNS if district == "central" else Atlas.towns(district)
+		for town: Dictionary in towns:
+			map_symbols.append(_label("◆ "+town.name,ground(World.to_theatre(district,town.pos),12),30,Color("#f6eed4")))
+
+func _build_hud() -> void:
+	add_child(hud)
+	var bar := ColorRect.new()
+	bar.color = Color("#182e2b")
+	bar.position = Vector2.ZERO
+	bar.size = Vector2(1184,40)
+	hud.add_child(bar)
+	var title := Label.new()
+	title.text = "THEATRE  ·  produced units"
+	title.position = Vector2(10,8)
+	hud.add_child(title)
+	treasury.position = Vector2(260,8)
+	hud.add_child(treasury)
+	fit_button.text = "Whole theatre"
+	fit_button.position = Vector2(760,3)
+	fit_button.size = Vector2(130,34)
+	fit_button.pressed.connect(fit_theatre)
+	hud.add_child(fit_button)
+	raid_button.text = "Test raid"
+	raid_button.position = Vector2(900,3)
+	raid_button.size = Vector2(110,34)
+	raid_button.pressed.connect(func():
+		_notify("Raid inbound from the east" if forces.raid() else "A raid is already under way"))
+	hud.add_child(raid_button)
+	save_button.text = "Save (F5)"
+	save_button.position = Vector2(8,48)
+	save_button.size = Vector2(86,30)
+	save_button.pressed.connect(save_game)
+	hud.add_child(save_button)
+	load_button.text = "Load (F9)"
+	load_button.position = Vector2(100,48)
+	load_button.size = Vector2(86,30)
+	load_button.pressed.connect(load_game)
+	hud.add_child(load_button)
+	fog_button.text = "Fog"
+	fog_button.button_pressed = true
+	fog_button.position = Vector2(1020,3)
+	fog_button.size = Vector2(100,34)
+	fog_button.toggled.connect(set_fog)
+	hud.add_child(fog_button)
+	var footer := ColorRect.new()
+	footer.color = Color("#182e2b")
+	footer.position = Vector2(0,690)
+	footer.size = Vector2(1184,62)
+	hud.add_child(footer)
+	status.position = Vector2(10,694)
+	hud.add_child(status)
+	var help := Label.new()
+	help.text = "Left-click unit · Right-click ground to move · Wheel zoom to cursor · Middle-drag / WASD pan"
+	help.position = Vector2(10,720)
+	help.modulate = Color("#b9c6b8")
+	hud.add_child(help)
+
+# ---------------------------------------------------------------- camera
+
+func pitch() -> float:
+	# Lower, more oblique view near the ground; nearly top-down at theatre scale.
+	return deg_to_rad(lerpf(52.0,82.0,smoothstep(150.0,5000.0,altitude)))
+
+func _update_camera() -> void:
+	altitude = clampf(altitude,MIN_ALTITUDE,MAX_ALTITUDE)
+	var extent := World.to_metres(World.BOUNDS.size)
+	var start := World.to_metres(World.BOUNDS.position)
+	focus = focus.clamp(start,start+extent)
+	var back := altitude/tan(pitch())
+	var base := height_at(focus)
+	camera.position = Vector3(focus.x,base+altitude,focus.y+back)
+	camera.look_at(Vector3(focus.x,base,focus.y),Vector3.UP)
+	_apply_detail()
+	if is_node_ready():
+		_refresh()
+
+func set_fog(enabled: bool) -> void:
+	fog_enabled = enabled
+	fog.set_enabled(enabled)
+	fog_button.set_pressed_no_signal(enabled)
+
+func fit_theatre() -> void:
+	focus = World.to_metres(World.BOUNDS.get_center())
+	altitude = MAX_ALTITUDE
+	_update_camera()
+
+# Terrain point (metres x/z) under a screen position, or null if the ray misses.
+func screen_to_ground(screen: Vector2) -> Variant:
+	var origin := camera.project_ray_origin(screen)
+	var direction := camera.project_ray_normal(screen)
+	if direction.y > -0.0001:
+		return null
+	var t := 0.0
+	var previous := 0.0
+	var limit := 40000.0
+	while t < limit:
+		var p := origin+direction*t
+		var clearance := p.y-height_at(Vector2(p.x,p.z))
+		if clearance <= 0.0:
+			# Bisect between the last clear sample and this one.
+			var low := previous
+			var high := t
+			for i in 24:
+				var mid := (low+high)*0.5
+				var q := origin+direction*mid
+				if q.y-height_at(Vector2(q.x,q.z)) > 0.0:
+					low = mid
+				else:
+					high = mid
+			var hit := origin+direction*high
+			return Vector2(hit.x,hit.z)
+		previous = t
+		t += clampf(clearance*0.3,1.5,250.0)
+	return null
+
+func screen_to_theatre(screen: Vector2) -> Variant:
+	var ground: Variant = screen_to_ground(screen)
+	return null if ground == null else World.from_metres(ground)
+
+func zoom_at(screen: Vector2, factor: float) -> void:
+	var before: Variant = screen_to_ground(screen)
+	altitude *= factor
+	_update_camera()
+	# Camera height follows the terrain under the focus, so converge in a few passes.
+	for pass_index in 4:
+		var after: Variant = screen_to_ground(screen)
+		if before == null or after == null or (after as Vector2).distance_to(before) < 0.05:
+			break
+		focus += before-after
+		_update_camera()
+
+func _apply_detail() -> void:
+	symbol_alpha = smoothstep(SYMBOL_FADE.x,SYMBOL_FADE.y,altitude)
+	for label in map_symbols:
+		label.modulate.a = lerpf(0.35,1.0,symbol_alpha)
+		label.outline_modulate.a = label.modulate.a
+	var show_models := altitude < MODEL_CUTOFF
+	for id: String in unit_nodes:
+		var view: Dictionary = unit_nodes[id]
+		view.group.visible = show_models
+		view.symbol.modulate.a = lerpf(0.0,1.0,symbol_alpha) if id != selected_id else maxf(0.8,symbol_alpha)
+		view.symbol.outline_modulate.a = view.symbol.modulate.a
+	for id: String in enemy_nodes:
+		var view: Dictionary = enemy_nodes[id]
+		var seen: bool = forces._visible.has(id)
+		view.group.visible = show_models and seen
+		view.symbol.visible = seen
+		view.symbol.modulate.a = lerpf(0.25,1.0,symbol_alpha)
+		view.symbol.outline_modulate.a = view.symbol.modulate.a
+
+# ---------------------------------------------------------------- units
+
+func _make_member(kind: String, index: int, hostile := false, variant := "") -> Node3D:
+	var member := Node3D.new()
+	match kind:
+		"rifle":
+			var visual := RifleVisual.new()
+			visual.uniform = HOSTILE_COAT if hostile else VARIANT_COATS.get(variant,Color("#596748"))
+			visual.phase_offset = index*0.073
+			member.add_child(visual)
+		"technical", "armored_car":
+			member.add_child(TechnicalVisual.new())
+		"large_drone":
+			var drone := DroneVisual.new()
+			drone.role = "scout"
+			member.add_child(drone)
+		_:
+			var box := MeshInstance3D.new()
+			var mesh := BoxMesh.new()
+			mesh.size = Vector3(3,1.6,4)
+			box.mesh = mesh
+			box.material_override = _flat(Color("#6b6f5a"))
+			box.position.y = 0.8
+			member.add_child(box)
+	return member
+
+func _offset(kind: String, index: int) -> Vector2:
+	match kind:
+		"rifle":
+			return Vector2((index%4-1.5)*1.7,(floori(index/4.0)-1)*1.9)
+		"technical", "armored_car":
+			return Vector2((index%2-0.5)*6.8,(floori(index/2.0)-0.5)*7.4)
+	return Vector2.ZERO
+
+func _create_view(unit: Dictionary, hostile := false) -> Dictionary:
+	var group := Node3D.new()
+	group.name = unit.id
+	add_child(group)
+	var members: Array[Node3D] = []
+	for i in unit.get("members",MEMBERS.get(unit.kind,1)):
+		var member := _make_member(unit.kind,i,hostile,unit.get("variant",""))
+		group.add_child(member)
+		members.append(member)
+	var ring := MeshInstance3D.new()
+	var torus := TorusMesh.new()
+	torus.inner_radius = 8.2 if unit.kind in ["technical","armored_car"] else 4.8
+	torus.outer_radius = torus.inner_radius+0.25
+	torus.rings = 32
+	torus.ring_segments = 6
+	ring.mesh = torus
+	ring.material_override = _flat(Color("#b8e18a"))
+	group.add_child(ring)
+	var symbol := _label(("✕ " if hostile else "▮ ")+unit.id,Vector3.ZERO,30,RED if hostile else BLUE)
+	var view := {"group":group,"members":members,"symbol":symbol,"ring":ring}
+	if hostile:
+		ring.visible = false
+		enemy_nodes[unit.id] = view
+	else:
+		unit_nodes[unit.id] = view
+	return view
+
+func _free_view(view: Dictionary) -> void:
+	view.group.queue_free()
+	view.symbol.queue_free()
+
+func _pose(view: Dictionary, unit: Dictionary, delta: float) -> void:
+	var at := World.to_metres(unit.position)
+	var facing: Vector2 = unit.get("watch_direction",Vector2.LEFT)
+	var firing: bool = unit.has("aim") and unit.reload > 0.000001 and unit.aim != unit.position
+	if firing:
+		facing = (unit.aim-unit.position).normalized()
+	var yaw := atan2(facing.x,facing.y)+PI
+	var base := height_at(at)
+	view.group.position = Vector3(at.x,base,at.y)
+	var alive := alive_members(unit)
+	var moving: bool = unit.destination != null
+	var volleys: int = unit.get("volleys",0)
+	var aim: Variant = ground(unit.aim,1.8) if firing else null
+	for i in view.members.size():
+		var member: Node3D = view.members[i]
+		var offset := _offset(unit.kind,i).rotated(-yaw)
+		member.visible = i < alive
+		member.position = Vector3(offset.x,height_at(at+offset)-base,offset.y)
+		member.rotation.y = yaw
+		var visual := member.get_child(0)
+		if visual is RifleVisual and visual.player != null:
+			visual.update_motion(moving,member.visible,volleys,delta)
+		elif visual is TechnicalVisual and visual.player != null:
+			visual.update_motion(at+offset,member.visible,volleys,aim,delta)
+		elif visual is DroneVisual:
+			member.position.y += 40.0
+			visual.animate(delta,true)
+	view.ring.position.y = 0.15
+	view.symbol.position = Vector3(at.x,base+6.0,at.y)
+
+# Enemies are drawn only from observed contacts; unobserved ones leave a
+# last-seen marker at the frozen report position.
+func _sync_enemies(delta: float) -> void:
+	for id: String in forces._enemies:
+		var enemy: Dictionary = forces._enemies[id]
+		if not enemy_nodes.has(id):
+			_create_view(enemy,true)
+		if forces._visible.has(id):
+			_pose(enemy_nodes[id],enemy,delta)
+	for id: String in enemy_nodes.keys():
+		if not forces._enemies.has(id):
+			_free_view(enemy_nodes[id])
+			enemy_nodes.erase(id)
+	var stale := {}
+	for report: Dictionary in forces.contacts_last_seen():
+		stale[report.id] = report
+		if not stale_symbols.has(report.id):
+			stale_symbols[report.id] = _label("? "+report.id,Vector3.ZERO,26,STALE)
+		stale_symbols[report.id].position = ground(report.position,6.0)
+	for id: String in stale_symbols.keys():
+		if not stale.has(id):
+			stale_symbols[id].queue_free()
+			stale_symbols.erase(id)
+
+func revealers() -> Dictionary:
+	var result := {}
+	for unit: Dictionary in forces.snapshot_for("blue"):
+		var sight: float = Forces.SIGHT.get(unit.kind,100.0)
+		if unit.get("drone_active",false):
+			sight = maxf(sight,Forces.ATTACHED_SIGHT)
+		result[unit.id] = {"at":World.to_metres(unit.position),"sight":sight*World.METRES_PER_UNIT}
+	return result
+
+func alive_members(unit: Dictionary) -> int:
+	var count: int = unit.get("members",MEMBERS.get(unit.kind,1))
+	return clampi(ceili(count*unit.hp/maxf(unit.max_hp,0.001)),0,count)
+
+func _sync_units(delta: float) -> void:
+	var roster := forces.snapshot_for("blue")
+	var present := {}
+	for unit: Dictionary in roster:
+		present[unit.id] = true
+		if not unit_nodes.has(unit.id):
+			_create_view(unit)
+		var view: Dictionary = unit_nodes[unit.id]
+		_pose(view,unit,delta)
+		view.ring.visible = unit.id == selected_id
+		view.symbol.modulate = Color(SELECTED if unit.id == selected_id else BLUE,view.symbol.modulate.a)
+	for id: String in unit_nodes.keys():
+		if not present.has(id):
+			_free_view(unit_nodes[id])
+			unit_nodes.erase(id)
+			if selected_id == id:
+				selected_id = ""
+	_sync_enemies(delta)
+	production_view.sync(delta)
+	if fog_enabled:
+		fog.sync(revealers())
+	projectiles.size_scale = clampf(altitude/80.0,1.0,16.0)
+	if show_projectiles:
+		projectiles.update(forces.shots,func(shot): return shot.side == "blue" or forces._visible.has(shot.id),
+			func(point: Vector2, lift: float): return ground(point,lift),camera,delta)
+	_apply_detail()
+	_draw_route()
+	if is_node_ready():
+		_refresh()
+
+func _draw_route() -> void:
+	var lines: ImmediateMesh = route_line.mesh
+	lines.clear_surfaces()
+	var unit: Dictionary = forces._units.get(selected_id,{})
+	if unit.is_empty() or unit.route.is_empty():
+		return
+	var path: Array = [unit.position]
+	path.append_array(unit.route)
+	lines.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
+	for vertex: Vector3 in drape(path,maxf(1.0,altitude*0.003)):
+		lines.surface_add_vertex(vertex)
+	lines.surface_end()
+
+# Nearest unit to a screen point, measured on screen so it works at any zoom.
+func pick_unit(screen: Vector2) -> String:
+	var best := ""
+	var best_distance := INF
+	for unit: Dictionary in forces.snapshot_for("blue"):
+		var world3 := ground(unit.position)
+		if camera.is_position_behind(world3):
+			continue
+		var centre := camera.unproject_position(world3)
+		var reach := maxf(PICK_PIXELS,centre.distance_to(camera.unproject_position(world3+Vector3(9,0,0))))
+		var distance := centre.distance_to(screen)
+		if distance <= reach and distance < best_distance:
+			best = unit.id
+			best_distance = distance
+	return best
+
+func screen_position(theatre_point: Vector2) -> Vector2:
+	return camera.unproject_position(ground(theatre_point))
+
+# ---------------------------------------------------------------- simulation
+
+func _physics_process(delta: float) -> void:
+	notice_time = maxf(0.0,notice_time-delta)
+	for vehicle in economy.advance_imports(delta,forces.raiding):
+		forces.add_unit("armored_car",_free_spawn(Forces.ASSEMBLY_POINTS[1]))
+		_notify("Armored car ready at the workshop")
+	economy.step(delta)
+	for done: Dictionary in production_view.production.step(delta,builder_positions()):
+		var id := forces.add_product(done.product,_free_spawn(done.at+SPAWN_OFFSET))
+		if id == "":
+			economy.gold += ProductionView.Data.PRODUCTS[done.product].cost
+			_notify("No room to deploy %s; refunded" % ProductionView.Data.PRODUCTS[done.product].name)
+		else:
+			_notify("%s ready: %s" % [ProductionView.Data.PRODUCTS[done.product].name,id])
+	forces.step(delta)
+	var pan := Vector2(float(Input.is_physical_key_pressed(KEY_D))-float(Input.is_physical_key_pressed(KEY_A)),float(Input.is_physical_key_pressed(KEY_S))-float(Input.is_physical_key_pressed(KEY_W)))
+	if pan != Vector2.ZERO:
+		focus += pan*delta*altitude*0.9
+		_update_camera()
+	_sync_units(delta)
+
+func _free_spawn(origin: Vector2) -> Vector2:
+	var units := forces.snapshot_for("blue")
+	for row in 7:
+		for column in 14:
+			var point := origin+Vector2(column*34,row*31)
+			var free := true
+			for unit: Dictionary in units:
+				if point.distance_to(unit.position) < 30:
+					free = false
+					break
+			if free and World.passable(point,"technical") and forces.field.structures.get(forces.field.cell_at(point)) != "wall":
+				return point
+	return origin
+
+func _notify(message: String) -> void:
+	notice = message
+	notice_time = 6.0
+
+func builder_positions() -> Array:
+	return forces.snapshot_for("blue").filter(func(u): return u.get("builder",false)).map(func(u): return u.position)
+
+func save_game(path := WorldSave.PATH) -> bool:
+	var ok := WorldSave.save(self,path)
+	_notify("Game saved" if ok else "Could not write the save")
+	return ok
+
+func load_game(path := WorldSave.PATH) -> bool:
+	var error := WorldSave.load_into(self,path)
+	if error != "":
+		_notify("Load failed: "+error)
+		return false
+	_notify("Game loaded")
+	return true
+
+# Rebuild every unit view from the restored simulation state.
+func refresh_after_load() -> void:
+	for views: Dictionary in [unit_nodes,enemy_nodes]:
+		for id: String in views:
+			_free_view(views[id])
+		views.clear()
+	_update_camera()
+	_sync_units(0.0)
+
+func notify(message: String) -> void:
+	_notify(message)
+
+func _refresh() -> void:
+	var income: float = economy.income_per_minute+economy.mine_rate()
+	treasury.text = "Gold %d  ·  +%.1f/min" % [floori(economy.gold),income]
+	var scale_text := "%d m" % roundi(altitude) if altitude < 1000 else "%.1f km" % (altitude/1000.0)
+	var selection := "Nothing selected"
+	var unit: Dictionary = forces._units.get(selected_id,{})
+	if not unit.is_empty():
+		var where := World.locate(unit.position)
+		selection = "%s · %s · %d/%d · %s district%s" % [unit.id,unit.get("variant",unit.kind).replace("_"," "),alive_members(unit),unit.get("members",MEMBERS.get(unit.kind,1)),
+			Atlas.NAMES.get(where.get("district",""),"?"),"  ·  moving" if unit.destination != null else ""]
+	elif production_view.selected != "":
+		selection = "%s selected" % production_view.selected
+	status.text = "%s  |  Camera %s  |  %d units%s" % [selection,scale_text,forces.snapshot_for("blue").size(),
+		"  |  "+notice if notice_time > 0 else ""]
+
+# ---------------------------------------------------------------- input
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed:
+		match event.button_index:
+			MOUSE_BUTTON_WHEEL_UP:
+				zoom_at(event.position,1.0/ZOOM_STEP)
+			MOUSE_BUTTON_WHEEL_DOWN:
+				zoom_at(event.position,ZOOM_STEP)
+			MOUSE_BUTTON_LEFT:
+				if production_view.placing != "":
+					production_view.try_place(event.position)
+				else:
+					selected_id = pick_unit(event.position)
+					production_view.selected = production_view.pick(event.position) if selected_id == "" else ""
+					_sync_units(0.0)
+			MOUSE_BUTTON_RIGHT:
+				if production_view.placing != "":
+					production_view.cancel_placing()
+				else:
+					order_to_screen(event.position)
+			MOUSE_BUTTON_MIDDLE:
+				dragging = true
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_MIDDLE:
+		dragging = false
+	elif event is InputEventKey and event.pressed and event.keycode == KEY_F5:
+		save_game()
+	elif event is InputEventKey and event.pressed and event.keycode == KEY_F9:
+		load_game()
+	elif event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+		production_view.cancel_placing()
+	elif event is InputEventMouseMotion and production_view.placing != "" and not dragging:
+		production_view.hover(event.position)
+	elif event is InputEventMouseMotion and dragging:
+		var before: Variant = screen_to_ground(event.position-event.relative)
+		var after: Variant = screen_to_ground(event.position)
+		if before != null and after != null:
+			focus += before-after
+			_update_camera()
+
+func order_to_screen(screen: Vector2) -> bool:
+	if selected_id == "":
+		return false
+	var target: Variant = screen_to_theatre(screen)
+	if target == null or not forces.submit_move(selected_id,target):
+		_notify("No route to that point")
+		return false
+	_notify("%s moving" % selected_id)
+	_sync_units(0.0)
+	return true

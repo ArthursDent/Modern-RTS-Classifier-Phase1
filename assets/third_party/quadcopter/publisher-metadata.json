@@ -1,0 +1,53 @@
+{
+  "id": "38997",
+  "slug": "robots-and-drones-kit-quadcopter-camera-16e693ab",
+  "title": "Quadcopter Camera (Robots and Drones Kit)",
+  "url": "https://3dassets.dev/assets/robots-and-drones-kit-quadcopter-camera-16e693ab",
+  "cdnUrl": "https://cdn.3dassets.dev/assets/38997/v1/model.glb",
+  "license": {
+    "slug": "cc0-1.0",
+    "name": "CC0 1.0 Universal",
+    "url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "attributionRequired": false
+  },
+  "contributor": {
+    "username": "3dassets",
+    "name": "3D Assets",
+    "url": "https://3dassets.dev/u/3dassets"
+  },
+  "stats": {
+    "fileSize": 25692,
+    "triangles": 508,
+    "vertices": 1128,
+    "meshes": 13,
+    "materials": 7,
+    "textures": 0,
+    "animations": [
+      "rotor-spin"
+    ],
+    "boundingBox": {
+      "min": [
+        -0.4162741675955095,
+        8.06711074102795E-06,
+        -0.28627416491508484
+      ],
+      "max": [
+        0.41627416759550945,
+        0.4600132951822682,
+        0.28627416491508484
+      ]
+    },
+    "sizeMeters": [
+      0.833,
+      0.46,
+      0.573
+    ],
+    "hasDraco": false,
+    "hasMeshopt": false,
+    "hasKTX2": false,
+    "extensionsUsed": [
+      "KHR_mesh_quantization"
+    ]
+  },
+  "aiModel": "Muse Spark via T3 Code"
+}

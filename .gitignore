@@ -1,0 +1,3 @@
+.godot/
+# Godot's hot-reload copies of locked GDExtension libraries
+addons/*/bin/~*

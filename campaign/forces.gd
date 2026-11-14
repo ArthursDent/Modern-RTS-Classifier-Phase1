@@ -1,0 +1,680 @@
+extends "res://simulation/model.gd"
+
+const Battlefield = preload("res://campaign/battlefield.gd")
+const Atlas = preload("res://shared/campaign_atlas.gd")
+const World = preload("res://shared/world.gd")
+const ProductionData = preload("res://campaign/production_data.gd")
+const BATTERIES := {"mortar":190.0,"105mm":300.0,"M777":460.0}
+const UNIT_SPEED := {"rifle": 48.0, "technical": 92.0, "armored_car": 65.0, "large_drone":120.0, "mortar":35.0,"105mm":28.0,"M777":24.0}
+const UNIT_PREFIX := {"rifle": "R", "technical": "T", "armored_car": "AC", "large_drone":"D","mortar":"MOR","105mm":"105","M777":"777"}
+const SIGHT := {"rifle":125.0, "technical":150.0, "armored_car":160.0, "large_drone":230.0,"mortar":100.0,"105mm":100.0,"M777":100.0}
+const BURST_RADIUS := 40.0
+const JAM_RADIUS := 95.0
+var shell_effects: Array[Dictionary] = []
+const ATTACHED_SIGHT := 180.0
+const FIRE_RANGE := {"rifle": 100.0, "technical": 125.0, "armored_car": 136.0}
+const FIRE_DAMAGE := {"rifle": 12.0, "technical": 19.0, "armored_car": 24.0}
+const SQUAD_HP := 100.0
+const DIG_SECONDS := 4.0
+const BREACH_SECONDS := {"minefield": 6.0, "wall": 10.0}
+const MINE_DAMAGE := 75.0
+const RAID_GOAL := Vector2(216, 258)
+const RAID_SPAWNS := [Vector2(900, 250), Vector2(900, 330)]
+const FACILITIES := [Rect2(144, 200, 64, 44), Rect2(228, 278, 64, 44)]
+const ASSEMBLY_POINTS := [Vector2(183, 260), Vector2(295, 310)]
+const MAX_SLICE := 0.125
+
+var field := Battlefield.new()
+var terrain_district := "central"
+# Theatre mode: positions are in the shared World frame spanning all three
+# districts. Encounters keep the default single-district local frame.
+var theatre := false
+# Theatre combat resolves discrete volleys at the same damage per second as the
+# continuous encounter model, so each volley is a shot event for presentation.
+const FIRE_INTERVAL := 0.8
+const ENEMY_DAMAGE := 60.0 # An enemy squad matches an infantry squad: 12 x 4 x 1.25.
+const ENEMY_REACH := 95.0
+const BUNKER_FACTOR := 0.25
+var shots: Array[Dictionary] = []
+var raiding := false
+var raid_status := "Ready"
+var _enemies: Dictionary = {}
+var _visible: Dictionary = {}
+var _remembered: Dictionary = {}
+var _next_number := 1
+var hostile_buildings := {}
+const SABOTAGE_SECONDS := 6.0
+
+
+func _init() -> void:
+	super(false)
+
+
+func _unit(id: String, kind: String, at: Vector2) -> Dictionary:
+	return {
+		"id": id, "kind": kind, "position": at, "destination": null,
+		"route": PackedVector2Array(), "speed": UNIT_SPEED[kind],
+		"hp": SQUAD_HP, "max_hp": SQUAD_HP, "dug_in": false,
+		"dig_remaining": 0.0, "cover": "Open", "has_drone": false, "drone_active": false,
+		"engineer":false, "breach_cell":null, "breach_remaining":0.0,
+		"ew":false, "jamming":false, "reload":0.0,
+		"special_forces":false, "spotted":false, "sabotage_cell":null, "sabotage_left":0.0,
+		"watch_direction":Vector2.LEFT
+	}
+
+
+func add_unit(kind: String, at: Vector2) -> String:
+	var special := kind == "special_forces"
+	if special:
+		kind = "rifle"
+	if kind == "scout":
+		kind = "large_drone"
+	if not UNIT_SPEED.has(kind) or not _in_bounds(at):
+		return ""
+	if kind != "large_drone" and (not _passable(at,kind) or field.structures.get(field.cell_at(at), "") == "wall"):
+		return ""
+	var id := "%s-%02d" % ["SF" if special else UNIT_PREFIX[kind], _next_number]
+	_next_number += 1
+	_units[id] = _unit(id, kind, at)
+	if special:
+		_units[id].special_forces = true
+		_units[id].max_hp = 40.0
+		_units[id].hp = 40.0
+	_update_cover()
+	_update_observations()
+	return id
+
+
+# Spawn a produced unit from the design sheet: simulation kind plus its formation
+# size and health, engineer flag or attached drone.
+func add_product(product: String, at: Vector2) -> String:
+	var spec: Dictionary = ProductionData.PRODUCTS.get(product,{})
+	if spec.is_empty() or spec.get("pending",false):
+		return ""
+	var sim: Dictionary = spec.sim
+	var id := add_unit(sim.kind,at)
+	if id == "":
+		return ""
+	var unit: Dictionary = _units[id]
+	unit.hp = spec.health
+	unit.max_hp = spec.health
+	unit["variant"] = product
+	unit["members"] = spec.members
+	# Sheet range and observation use ~4 sheet units per map unit.
+	unit["fire_range"] = float(spec.sheet.range)/ProductionData.SHEET_UNITS_PER_MAP_UNIT
+	# Sheet attack is per member: damage per second = members x attack x shots per second.
+	unit["dps"] = spec.members*float(spec.sheet.attack)*float(spec.sheet.shots_per_second)
+	unit["sight"] = float(spec.sheet.observation)/ProductionData.SHEET_UNITS_PER_MAP_UNIT
+	if sim.get("builder",false):
+		unit["builder"] = true
+	if sim.get("miner",false):
+		unit["miner"] = true
+	if sim.get("builder",false) or sim.get("miner",false):
+		unit["unarmed"] = true
+	if sim.get("anti_armor",false):
+		unit["anti_armor"] = true
+	if sim.get("engineer",false):
+		specialize_engineer(id)
+	if sim.get("drone",false):
+		attach_drone(id)
+	return id
+
+
+func contacts() -> Array:
+	return _visible.values().duplicate(true)
+
+
+func attach_drone(id: String) -> bool:
+	if not _units.has(id):
+		return false
+	var unit: Dictionary = _units[id]
+	if unit.kind == "large_drone" or unit.has_drone:
+		return false
+	unit.has_drone = true
+	return set_drone_active(id,true)
+
+
+func set_drone_active(id: String, active: bool) -> bool:
+	if not _units.has(id) or not _units[id].has_drone:
+		return false
+	_units[id].drone_active = active
+	_update_observations()
+	return true
+
+
+func contacts_last_seen() -> Array:
+	var stale := []
+	for id in _remembered:
+		if not _visible.has(id):
+			stale.append(_remembered[id].duplicate())
+	return stale
+
+func fit_jammer(id: String) -> bool:
+	var unit: Dictionary = _units.get(id,{})
+	if unit.get("kind","") != "rifle" or unit.ew:
+		return false
+	unit.ew = true
+	return toggle_jammer(id)
+
+func toggle_jammer(id: String) -> bool:
+	var unit: Dictionary = _units.get(id,{})
+	if not unit.get("ew",false):
+		return false
+	unit.jamming = not unit.jamming
+	_update_observations()
+	return true
+
+func _screened(start: Vector2, end: Vector2) -> bool:
+	for effect in shell_effects:
+		if effect.type != "smoke":
+			continue
+		var closest := start if start == end else Geometry2D.get_closest_point_to_segment(effect.position,start,end)
+		if closest.distance_squared_to(effect.position) <= BURST_RADIUS * BURST_RADIUS:
+			return true
+	return false
+
+func fire_shell(id: String, target: Vector2, ammo: String) -> bool:
+	var unit: Dictionary = _units.get(id,{})
+	if unit.get("kind","") not in BATTERIES or ammo not in ["HE","smoke"]:
+		return false
+	if not target.is_finite() or not MAP_BOUNDS.has_point(target) or unit.destination != null or unit.reload > 0:
+		return false
+	if target.distance_to(unit.position) > BATTERIES[unit.kind]:
+		return false
+	unit.reload = 6.0
+	shell_effects.append({"type":ammo,"position":target,"remaining":8.0 if ammo == "smoke" else 0.55})
+	if ammo == "HE":
+		for roster: Dictionary in [_units,_enemies]:
+			for victim: Dictionary in roster.values():
+				var distance := target.distance_to(victim.position)
+				if distance > BURST_RADIUS or victim.kind == "large_drone":
+					continue
+				var damage := 54.0 * (1.0 - 0.6 * distance / BURST_RADIUS) * ceilf(unit.hp/25.0)/4.0
+				if victim.kind == "armored_car" or (victim.kind == "technical" and victim.engineer):
+					damage *= 0.12
+				victim.hp = maxf(0,victim.hp-damage)
+				if victim.hp == 0:
+					roster.erase(victim.id)
+	_update_observations()
+	return true
+
+
+func _can_see(observer: Dictionary, subject: Dictionary) -> bool:
+	var point: Vector2 = subject.position
+	if _screened(observer.position,point):
+		return false
+	var distance := point.distance_squared_to(observer.position)
+	var airborne: bool = observer.kind == "large_drone"
+	var radius: float = observer.get("sight",SIGHT[observer.kind])
+	if not airborne and distance <= radius * radius and field.clear_segment(observer.position,point):
+		if not subject.get("special_forces",false) or distance <= 12.0*12.0:
+			return true
+		var facing: Vector2 = observer.get("watch_direction",Vector2.LEFT)
+		if facing.dot(observer.position.direction_to(point)) >= 0.7:
+			return true
+	if not airborne and not observer.get("drone_active",false):
+		return false
+	var opposing := _units if _enemies.has(observer.get("id","")) else _enemies
+	for jammer: Dictionary in opposing.values():
+		if jammer.get("jamming",false) and point.distance_to(jammer.position) <= JAM_RADIUS:
+			return false
+	var sensor_range := radius if airborne else ATTACHED_SIGHT
+	return distance <= sensor_range * sensor_range and (
+		subject.kind != "rifle" or _terrain(point) != "Woods")
+
+
+func _observed(subject: Dictionary) -> bool:
+	for observer: Dictionary in _units.values():
+		if _can_see(observer, subject):
+			return true
+	return false
+
+
+func _update_observations() -> void:
+	_visible.clear()
+	for enemy: Dictionary in _enemies.values():
+		if _observed(enemy):
+			var report := {"id":enemy.id, "kind":enemy.kind, "position":enemy.position}
+			_remembered[enemy.id] = report
+			_visible[enemy.id] = report.merged({"hp":enemy.hp, "max_hp":enemy.max_hp})
+	for id in _remembered.keys():
+		if _visible.has(id):
+			continue
+		var report: Dictionary = _remembered[id]
+		for observer: Dictionary in _units.values():
+			if observer.kind != "large_drone" and observer.position.distance_to(report.position) <= Sector.PICK_RADIUS and _can_see(observer,report):
+				_remembered.erase(id)
+				break
+
+
+func _assign_route(unit: Dictionary, target: Vector2) -> bool:
+	var points := PackedVector2Array([target])
+	if unit.kind != "large_drone":
+		# Outpost and Stonecross share the battlefield router, including built walls.
+		if theatre:
+			points = World.route(unit.position, target, unit.kind, field)
+		elif terrain_district == "central":
+			points = field.route(unit.position, target, unit.kind)
+		else:
+			points = Atlas.route(terrain_district, unit.position, target, unit.kind)
+	if points.is_empty() and unit.position != target:
+		return false
+	unit.route = points
+	unit.destination = target if unit.position != target else null
+	return true
+
+
+func submit_move(id: String, target: Vector2) -> bool:
+	if not _units.has(id) or not _in_bounds(target):
+		return false
+	var unit: Dictionary = _units[id]
+	if not _assign_route(unit, target):
+		return false
+	unit.breach_cell = null
+	unit.sabotage_cell = null
+	unit.sabotage_left = 0.0
+	unit.breach_remaining = 0.0
+	if unit.destination != null:
+		unit.dug_in = false
+		unit.dig_remaining = 0.0
+		_update_cover()
+	return true
+
+func specialize_engineer(id: String) -> bool:
+	var unit: Dictionary = _units.get(id,{})
+	if unit.is_empty() or unit.kind not in ["rifle","technical"] or unit.engineer:
+		return false
+	unit.engineer = true
+	return true
+
+func ground_order(id: String, point: Vector2) -> bool:
+	if not point.is_finite() or not MAP_BOUNDS.has_point(point):
+		return false
+	var unit: Dictionary = _units.get(id,{})
+	var cell := field.cell_at(point)
+	var obstacle: String = field.structures.get(cell,"")
+	var sabotage: bool = unit.get("special_forces",false) and hostile_buildings.has(cell) and obstacle == "bunker"
+	if not sabotage and (not unit.get("engineer",false) or not BREACH_SECONDS.has(obstacle)):
+		return submit_move(id,point)
+	if unit.breach_cell == cell or unit.sabotage_cell == cell:
+		return true
+	var center := field.center_of(cell)
+	var access: Array[Vector2] = []
+	for direction: Vector2 in [Vector2.LEFT,Vector2.RIGHT,Vector2.UP,Vector2.DOWN]:
+		access.append(center + direction * Battlefield.CELL_SIZE)
+	access.sort_custom(func(a:Vector2,b:Vector2): return a.distance_squared_to(unit.position) < b.distance_squared_to(unit.position))
+	for at in access:
+		if field.structures.has(field.cell_at(at)) or not submit_move(id,at):
+			continue
+		if sabotage:
+			unit.sabotage_cell = cell
+			unit.sabotage_left = SABOTAGE_SECONDS
+		else:
+			unit.breach_cell = cell
+			unit.breach_remaining = BREACH_SECONDS[obstacle]
+		return true
+	return false
+
+func _infiltrate(unit: Dictionary, delta: float) -> void:
+	unit.spotted = false
+	for guard: Dictionary in _enemies.values():
+		if _can_see(guard,unit):
+			unit.spotted = true
+			break
+	if unit.sabotage_cell == null:
+		return
+	var cell: Vector2i = unit.sabotage_cell
+	if not hostile_buildings.has(cell) or field.structures.get(cell) != "bunker":
+		unit.sabotage_cell = null
+		unit.sabotage_left = 0.0
+		return
+	if unit.spotted or unit.destination != null or unit.position.distance_to(field.center_of(cell)) > Battlefield.CELL_SIZE+0.1:
+		return
+	unit.sabotage_left = maxf(0.0,unit.sabotage_left-delta)
+	if unit.sabotage_left <= 0.000001:
+		field.structures.erase(cell)
+		hostile_buildings.erase(cell)
+		unit.sabotage_cell = null
+		unit.sabotage_left = 0.0
+
+func _work_obstacle(unit: Dictionary, delta: float) -> void:
+	if unit.breach_cell == null:
+		return
+	var cell: Vector2i = unit.breach_cell
+	if not BREACH_SECONDS.has(field.structures.get(cell,"")):
+		unit.breach_cell = null
+		unit.breach_remaining = 0.0
+		return
+	if unit.destination != null or unit.position.distance_to(field.center_of(cell)) > Battlefield.CELL_SIZE+0.1:
+		return
+	unit.breach_remaining = maxf(0,unit.breach_remaining-delta)
+	if unit.breach_remaining <= 0.000001:
+		field.structures.erase(cell)
+		unit.breach_cell = null
+		unit.breach_remaining = 0.0
+		_update_observations()
+
+
+func dig_in(id: String) -> bool:
+	if not _units.has(id):
+		return false
+	var unit: Dictionary = _units[id]
+	if unit.kind != "rifle" or unit.destination != null or unit.cover == "Bunker":
+		return false
+	if unit.dug_in or unit.dig_remaining > 0:
+		return false
+	unit.dig_remaining = DIG_SECONDS
+	return true
+
+
+func construct(kind: String, point: Vector2) -> bool:
+	if not point.is_finite() or not MAP_BOUNDS.has_point(point):
+		return false
+	var cell := field.cell_at(point)
+	var center := field.center_of(cell)
+	if preload("res://shared/trade_route.gd").DEPOT_PICK.intersects(Rect2(center - Vector2(10,10),Vector2(20,20))):
+		return false
+	for facility: Rect2 in FACILITIES:
+		if facility.grow(10.0).has_point(center):
+			return false
+	for reserved: Vector2 in ASSEMBLY_POINTS + RAID_SPAWNS + [RAID_GOAL]:
+		if field.cell_at(reserved) == cell:
+			return false
+	var units := _units.values() + _enemies.values()
+	if kind == "wall":
+		for unit: Dictionary in units:
+			if unit.kind != "large_drone" and field.cell_at(unit.position) == cell:
+				return false
+	if not field.place(kind, point):
+		return false
+	if kind == "wall":
+		# Keep an assault lane open and replan orders made before this wall existed.
+		for origin: Vector2 in RAID_SPAWNS:
+			if field.route(origin, RAID_GOAL).is_empty():
+				field.structures.erase(cell)
+				return false
+		for raider: Dictionary in _enemies.values():
+			if field.route(raider.position, RAID_GOAL).is_empty():
+				field.structures.erase(cell)
+				return false
+		for unit: Dictionary in units:
+			if unit.destination != null and not _assign_route(unit, unit.destination):
+				unit.destination = null
+				unit.route = PackedVector2Array()
+	_update_cover()
+	_update_observations()
+	return true
+
+
+func raid() -> bool:
+	if raiding:
+		return false
+	for index in RAID_SPAWNS.size():
+		var id := "E-%02d" % (index + 1)
+		var enemy := _unit(id, "rifle", RAID_SPAWNS[index])
+		enemy["raider"] = true
+		enemy.has_drone = index == 0
+		enemy.drone_active = enemy.has_drone
+		enemy["pursues_reports"] = enemy.has_drone
+		enemy.speed = 32.0
+		if not _assign_route(enemy, RAID_GOAL):
+			for raider: String in _enemies.keys():
+				if _enemies[raider].get("raider",false):
+					_enemies.erase(raider)
+			return false
+		_enemies[id] = enemy
+	raiding = true
+	raid_status = "Raid inbound"
+	_update_observations()
+	return true
+
+
+func step(delta: float) -> void:
+	if not is_finite(delta) or delta <= 0:
+		return
+	var remaining := delta
+	while remaining > 0.0000001:
+		var slice := minf(remaining, MAX_SLICE)
+		_step_once(slice)
+		remaining -= slice
+
+
+func _step_once(delta: float) -> void:
+	for i in range(shell_effects.size()-1,-1,-1):
+		shell_effects[i].remaining -= delta
+		if shell_effects[i].remaining <= 0:
+			shell_effects.remove_at(i)
+	for unit: Dictionary in _units.values():
+		unit.reload = maxf(0.0,unit.reload-delta)
+		_work_obstacle(unit,delta)
+		_advance(unit, delta)
+		if unit.special_forces:
+			_infiltrate(unit,delta)
+		if unit.dig_remaining > 0.0:
+			unit.dig_remaining = maxf(0, unit.dig_remaining - delta)
+			if unit.dig_remaining <= 0.000001:
+				unit.dig_remaining = 0.0
+				unit.dug_in = true
+	_update_cover()
+	if theatre:
+		_theatre_combat(delta)
+		return
+	if not raiding:
+		return
+	var damage := {}
+	var breached := false
+	for enemy: Dictionary in _enemies.values():
+		var target := _nearest(enemy, _units, 95.0)
+		if target.is_empty():
+			if enemy.get("pursues_reports",false) and enemy.drone_active:
+				for candidate: Dictionary in _units.values():
+					if candidate.kind != "large_drone" and _can_see(enemy,candidate):
+						_assign_route(enemy,candidate.position)
+						break
+			_advance(enemy, delta)
+			if enemy.get("pursues_reports",false) and enemy.destination == null and enemy.position.distance_to(RAID_GOAL) > 1.0:
+				_assign_route(enemy,RAID_GOAL)
+		elif target.kind != "armored_car":
+			var multiplier := 1.0
+			if target.kind == "technical" and target.engineer:
+				multiplier = 0.5
+			if target.cover == "Bunker":
+				multiplier = 0.25
+			elif target.dug_in:
+				multiplier = 0.5
+			_hit(damage, target.id, 13.0 * multiplier * delta)
+		var cell := field.cell_at(enemy.position)
+		if field.structures.get(cell, "") == "minefield":
+			field.structures.erase(cell)
+			_hit(damage, enemy.id, MINE_DAMAGE)
+	for unit: Dictionary in _units.values():
+		if unit.special_forces and not unit.spotted:
+			continue
+		if not FIRE_RANGE.has(unit.kind):
+			continue
+		var target := _nearest(unit, _enemies, FIRE_RANGE[unit.kind])
+		if not target.is_empty():
+			_hit(damage, target.id, FIRE_DAMAGE[unit.kind] * delta)
+	for id: String in damage:
+		var roster := _enemies if _enemies.has(id) else _units
+		var victim: Dictionary = roster[id]
+		victim.hp = maxf(0, victim.hp - float(damage[id]))
+		if victim.hp <= 0.0:
+			if _enemies.has(id) and _observed(victim):
+				_remembered.erase(id)
+			roster.erase(id)
+	for enemy: Dictionary in _enemies.values():
+		if enemy.position.distance_to(RAID_GOAL) <= 1.0:
+			breached = true
+	if breached or _enemies.is_empty():
+		raiding = false
+		raid_status = "Outpost breached" if breached else "Raid repelled"
+		_enemies.clear()
+		_remembered.clear()
+	_update_observations()
+
+
+func _advance(unit: Dictionary, delta: float) -> void:
+	if unit.destination == null:
+		return
+	var points: PackedVector2Array = unit.route
+	var remaining := delta
+	while remaining > 0.0 and not points.is_empty():
+		var point: Vector2 = unit.position
+		var speed: float = unit.speed
+		if unit.kind != "large_drone":
+			speed *= _speed_factor(point,unit.kind)
+		var distance := point.distance_to(points[0])
+		if distance > 0:
+			unit.watch_direction = point.direction_to(points[0])
+		if distance > remaining * speed:
+			unit.position = point.move_toward(points[0], remaining * speed)
+			break
+		remaining -= distance / speed
+		unit.position = points[0]
+		points.remove_at(0)
+	unit.route = points
+	if points.is_empty():
+		unit.destination = null
+
+
+func _update_cover() -> void:
+	var occupied := {}
+	for unit: Dictionary in _units.values():
+		unit.cover = "Dug in" if unit.dug_in else "Open"
+		if unit.kind != "rifle" or unit.destination != null:
+			continue
+		var cell := field.cell_at(unit.position)
+		if field.structures.get(cell, "") == "bunker" and not occupied.has(cell):
+			occupied[cell] = unit.id
+			unit.cover = "Bunker"
+			unit.dig_remaining = 0.0
+
+
+func _nearest(unit: Dictionary, candidates: Dictionary, reach: float) -> Dictionary:
+	var closest := {}
+	var best := reach * reach
+	for other: Dictionary in candidates.values():
+		if other.kind == "large_drone":
+			continue
+		if other.get("special_forces",false) and not _can_see(unit,other):
+			continue
+		var squared: float = unit.position.distance_squared_to(other.position)
+		if squared <= best and field.clear_segment(unit.position,other.position) and not _screened(unit.position,other.position):
+			best = squared
+			closest = other
+	return closest
+
+
+func _hit(damage: Dictionary, id: String, amount: float) -> void:
+	damage[id] = float(damage.get(id, 0.0)) + amount
+
+
+func _in_bounds(point: Vector2) -> bool:
+	return point.is_finite() and (World.BOUNDS if theatre else MAP_BOUNDS).has_point(point)
+
+
+func _terrain(point: Vector2) -> String:
+	return World.terrain_at(point) if theatre else Atlas.terrain_at(terrain_district,point)
+
+
+func _speed_factor(point: Vector2, kind: String) -> float:
+	return World.speed_factor(point,kind) if theatre else Atlas.speed_factor(terrain_district,point,kind)
+
+
+func _passable(point: Vector2, kind: String) -> bool:
+	return World.passable(point,kind) if theatre else Atlas.passable(terrain_district,point,kind)
+
+
+# A stationary enemy formation holding a town or post (theatre mode). Inside a
+# bunker cell it takes the same protection as friendly infantry.
+func add_garrison(id: String, at: Vector2, health: float) -> bool:
+	if _enemies.has(id) or _units.has(id) or not _in_bounds(at):
+		return false
+	var guard := _unit(id, "rifle", at)
+	guard.hp = health
+	guard.max_hp = health
+	guard["garrison"] = true
+	_enemies[id] = guard
+	_update_observations()
+	return true
+
+
+func _volley(shooter: Dictionary, target: Dictionary, side: String) -> void:
+	shooter.reload = FIRE_INTERVAL
+	shooter["volleys"] = int(shooter.get("volleys",0))+1
+	shooter["aim"] = target.position
+	shots.append({"id":shooter.id,"from":shooter.position,"to":target.position,"side":side,"remaining":0.16})
+
+
+func _theatre_combat(delta: float) -> void:
+	for i in range(shots.size()-1,-1,-1):
+		shots[i].remaining -= delta
+		if shots[i].remaining <= 0:
+			shots.remove_at(i)
+	if _enemies.is_empty():
+		return
+	var damage := {}
+	for enemy: Dictionary in _enemies.values():
+		enemy.reload = maxf(0.0,enemy.reload-delta)
+		var target := _nearest(enemy, _units, ENEMY_REACH)
+		if target.is_empty():
+			if enemy.get("garrison",false):
+				continue
+			if enemy.get("pursues_reports",false) and enemy.drone_active:
+				for candidate: Dictionary in _units.values():
+					if candidate.kind != "large_drone" and _can_see(enemy,candidate):
+						_assign_route(enemy,candidate.position)
+						break
+			_advance(enemy, delta)
+			if enemy.get("pursues_reports",false) and enemy.destination == null and enemy.position.distance_to(RAID_GOAL) > 1.0:
+				_assign_route(enemy,RAID_GOAL)
+		elif target.kind != "armored_car" and enemy.reload <= 0.000001:
+			var multiplier := 1.0
+			if target.kind == "technical" and target.engineer:
+				multiplier = 0.5
+			if target.cover == "Bunker":
+				multiplier = BUNKER_FACTOR
+			elif target.dug_in:
+				multiplier = 0.5
+			_hit(damage, target.id, ENEMY_DAMAGE * multiplier * FIRE_INTERVAL)
+			_volley(enemy, target, "red")
+		var cell := field.cell_at(enemy.position)
+		if field.structures.get(cell, "") == "minefield":
+			field.structures.erase(cell)
+			_hit(damage, enemy.id, MINE_DAMAGE)
+	for unit: Dictionary in _units.values():
+		if unit.special_forces and not unit.spotted:
+			continue
+		if not FIRE_RANGE.has(unit.kind) or unit.reload > 0.000001 or unit.get("unarmed",false):
+			continue
+		var target := _nearest(unit, _enemies, unit.get("fire_range",FIRE_RANGE[unit.kind]))
+		if target.is_empty():
+			continue
+		var amount: float = FIRE_DAMAGE[unit.kind] * FIRE_INTERVAL
+		if unit.has("dps"):
+			amount = unit.dps * unit.hp / unit.max_hp * FIRE_INTERVAL # Casualties thin the volley.
+		if target.get("garrison",false) and field.structures.get(field.cell_at(target.position)) == "bunker":
+			amount *= BUNKER_FACTOR
+		_hit(damage, target.id, amount)
+		_volley(unit, target, "blue")
+	for id: String in damage:
+		var roster := _enemies if _enemies.has(id) else _units
+		if not roster.has(id):
+			continue
+		var victim: Dictionary = roster[id]
+		victim.hp = maxf(0, victim.hp - float(damage[id]))
+		if victim.hp <= 0.0:
+			if _enemies.has(id) and _observed(victim):
+				_remembered.erase(id)
+			roster.erase(id)
+	if raiding:
+		var raiders := _enemies.values().filter(func(e): return e.get("raider",false))
+		var breached := raiders.any(func(e): return e.position.distance_to(RAID_GOAL) <= 1.0)
+		if breached or raiders.is_empty():
+			raiding = false
+			raid_status = "Outpost breached" if breached else "Raid repelled"
+			for raider: Dictionary in raiders:
+				_enemies.erase(raider.id)
+				_remembered.erase(raider.id)
+	_update_observations()
