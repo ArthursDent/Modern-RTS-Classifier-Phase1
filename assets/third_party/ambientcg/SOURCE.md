@@ -11,3 +11,7 @@
 | Mountain rock | [Rock051](https://ambientcg.com/view?id=Rock051) | `3494755EE283B120A62E1ADF1C46B00AAD1436ED21C48882DFFB9654E7830D64` |
 | Forest floor | [Ground078](https://ambientcg.com/view?id=Ground078) | `F0B7F313A5D504C085E95C5D655914B6CE430DE146AB056DD7CAEEAAEF44ABE2` |
 | Riverbed mud | [Ground054](https://ambientcg.com/view?id=Ground054) | `643E7C8689BAC041F17C660EFF6A5459BFE0535D4466737BEB0E64902B23235A` |
+
+## Grass sprigs
+
+- [Foliage007](https://ambientcg.com/view?id=Foliage007), CC0 1.0, retrieved 2026-11-14 as the 1K-PNG zip (SHA-256 `a36543eb2cf403cb2f799d033c41920faebd03ceba0bd629444bce7219f46823`). `tools/pack_grass_sprigs.gd` packs Color RGB + Opacity A into `grass_sprigs.png` (3x3 atlas of sprigs; empty pixels filled with plain green). Used by `world/scenery.gd` (`grass_tuft`) and `world/grass.gdshader`.

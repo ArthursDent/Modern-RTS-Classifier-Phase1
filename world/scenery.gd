@@ -12,6 +12,16 @@ const TREES := [["tree_pineTallA",13.0],["tree_pineTallB",12.0],["tree_pineTallC
 	["tree_pineRoundC",10.0],["tree_default",11.0],["tree_oak",10.0],["tree_fat",9.0]]
 const ROCKS := ["rock_largeA","rock_largeB","rock_largeC","rock_largeD","rock_tallA","rock_tallB"]
 const COVER := [["grass_large",2.2],["grass",1.8],["plant_bush",2.4],["plant_bushSmall",1.6]]
+# Open-ground grass is built from photo sprigs instead of the first two (Kenney) entries; the entries'
+# second value is the tuft height in metres. Bushes under the trees stay Kenney until the tree swap.
+const GRASS_ATLAS := "res://assets/third_party/ambientcg/grass_sprigs.png"
+const GRASS_SHADER := "res://world/grass.gdshader"
+const GRASS_SIZES := [2.6,1.9]
+const GRASS_PER_CANDIDATE := 3 # Tufts per open-ground candidate (density).
+const GRASS_CARDS := 12
+# Where each sprig's root sits across its atlas cell (0..1), cells in reading order.
+const SPRIG_ROOT := [0.53,0.52,0.49,0.72,0.52,0.52,0.50,0.51,0.49]
+static var _grass_material: ShaderMaterial
 const COVER_SPACING := 9.0 # Metres between ground-cover candidates.
 const COVER_CHUNK := 500.0 # Metres per ground-cover chunk.
 const COVER_RANGE := 420.0 # Metres from the camera at which ground cover disappears.
@@ -110,12 +120,46 @@ static func rocks(parent: Node3D, height_at: Callable, rng: RandomNumberGenerato
 		layer(parent,"Rocks_"+ROCKS[i],source.mesh,placed,ROCK_RANGE)
 	return count
 
+# A clump of crossed photo-sprig cards, one unit tall with its roots at the origin. Variants differ in
+# which sprigs it holds and how they fan out.
+static func grass_tuft(variant: int) -> ArrayMesh:
+	if _grass_material == null:
+		_grass_material = ShaderMaterial.new()
+		_grass_material.shader = load(GRASS_SHADER)
+		_grass_material.set_shader_parameter("sprigs",load(GRASS_ATLAS))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7000+variant
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for card in GRASS_CARDS:
+		var cell := rng.randi()%9
+		var u0 := float(cell%3)/3.0
+		var v0 := float(cell/3)/3.0
+		var root: float = SPRIG_ROOT[cell]
+		var height := rng.randf_range(0.8,1.2)
+		var width := height*rng.randf_range(1.0,1.3)
+		var yaw := (float(card)/GRASS_CARDS)*PI+rng.randf_range(-0.25,0.25)
+		var offset := Vector3(rng.randf_range(-0.45,0.45),0,rng.randf_range(-0.45,0.45))
+		var basis := Basis.from_euler(Vector3(rng.randf_range(-0.12,0.12),yaw,rng.randf_range(-0.12,0.12)))
+		var left := -width*root
+		var right := width*(1.0-root)
+		var corners := [Vector3(left,0,0),Vector3(right,0,0),Vector3(right,height,0),Vector3(left,height,0)]
+		var uvs := [Vector2(u0,v0+1.0/3.0),Vector2(u0+1.0/3.0,v0+1.0/3.0),Vector2(u0+1.0/3.0,v0),Vector2(u0,v0)]
+		for k: int in [0,1,2,0,2,3]:
+			tool.set_color(Color(corners[k].y/height,0,0))
+			tool.set_uv(uvs[k])
+			tool.add_vertex(offset+basis*corners[k])
+	var mesh := tool.commit()
+	mesh.surface_set_material(0,_grass_material)
+	return mesh
+
 # Grass tufts and bushes on open ground, in chunks that only draw near the camera.
 static func ground_cover(parent: Node3D, height_at: Callable, rng: RandomNumberGenerator) -> int:
 	var sources := []
-	for entry: Array in COVER:
-		var source := model(entry[0])
-		source["size"] = entry[1]
+	for index in COVER.size():
+		var entry: Array = COVER[index]
+		var source := model(entry[0]) if index >= GRASS_SIZES.size() else {"mesh":grass_tuft(index),"height":1.0}
+		source["size"] = GRASS_SIZES[index] if index < GRASS_SIZES.size() else entry[1]
 		sources.append(source)
 	var bounds := Rect2(World.to_metres(World.BOUNDS.position),World.to_metres(World.BOUNDS.end)-World.to_metres(World.BOUNDS.position))
 	var total := 0
@@ -137,9 +181,11 @@ static func ground_cover(parent: Node3D, height_at: Callable, rng: RandomNumberG
 					var ground := World.terrain_at(World.from_metres(m))
 					if ground != "Open" and ground != "Woods":
 						continue
-					var pick := rng.randi()%2 if ground == "Open" else 2+rng.randi()%2 # Bushes under the trees.
-					var size: float = sources[pick].size*rng.randf_range(0.7,1.4)/sources[pick].height
-					buckets[pick].append(Transform3D(Basis.from_euler(Vector3(0,rng.randf()*TAU,0)).scaled(Vector3.ONE*size),Vector3(m.x,height_at.call(m),m.y)))
+					for n in (GRASS_PER_CANDIDATE if ground == "Open" else 1):
+						var at := m+Vector2(rng.randf(),rng.randf())*COVER_SPACING*0.8 if n > 0 else m
+						var pick := rng.randi()%2 if ground == "Open" else 2+rng.randi()%2 # Bushes under the trees.
+						var size: float = sources[pick].size*rng.randf_range(0.7,1.4)/sources[pick].height
+						buckets[pick].append(Transform3D(Basis.from_euler(Vector3(0,rng.randf()*TAU,0)).scaled(Vector3.ONE*size),Vector3(at.x,height_at.call(at),at.y)))
 				gy += COVER_SPACING
 			for i in sources.size():
 				if not buckets[i].is_empty():
