@@ -78,6 +78,8 @@ var focus := Vector2.ZERO # metres on the ground plane (x, z)
 var altitude := 1600.0
 var selected_id := "" # Lead unit: status line, route and smoke button.
 var selected_group: Array[String] = [] # Every selected unit (box select); includes the lead.
+var control_groups := {} # 1-9 -> Array[String] of unit ids (Ctrl+n sets, n recalls, n twice centres)
+var _group_tap := {0:0} # last recall: {group, msec}
 var box_from: Variant = null # Screen point where a left press started, until release.
 var select_box := ColorRect.new()
 const BOX_PIXELS := 6.0 # A left drag farther than this selects by box instead of clicking.
@@ -727,6 +729,8 @@ func _sync_units(delta: float) -> void:
 			_free_view(unit_nodes[id])
 			unit_nodes.erase(id)
 			selected_group.erase(id)
+			for number: int in control_groups:
+				control_groups[number].erase(id)
 			if selected_id == id:
 				selected_id = selected_group[0] if not selected_group.is_empty() else ""
 	_sync_enemies(delta)
@@ -785,13 +789,64 @@ func select_unit(id: String) -> void:
 	if id != "":
 		selected_group.append(id)
 
+# Shift-click: toggle one unit in or out of the selection. The lead stays unless it is removed.
+func toggle_unit(id: String) -> void:
+	if id == "":
+		return
+	var current := selected_units()
+	if current.has(id):
+		current.erase(id)
+	else:
+		current.append(id)
+	selected_group.assign(current)
+	selected_id = current[0] if not current.is_empty() else ""
+	if not current.is_empty():
+		production_view.selected = ""
+	_sync_units(0.0)
+
+# Ctrl+n stores the selection, n recalls it, and n again within 0.4 s also centres the camera on it.
+func set_control_group(number: int) -> void:
+	var units := selected_units()
+	if units.is_empty():
+		return
+	control_groups[number] = units.duplicate()
+	_notify("Group %d: %d unit%s" % [number,units.size(),"" if units.size() == 1 else "s"])
+
+func recall_control_group(number: int) -> bool:
+	var alive: Array[String] = []
+	for id: String in control_groups.get(number,[]):
+		if forces._units.has(id):
+			alive.append(id)
+	control_groups[number] = alive
+	if alive.is_empty():
+		return false
+	var again: bool = _group_tap.get("number",0) == number and Time.get_ticks_msec()-int(_group_tap.get("msec",0)) < 400
+	_group_tap = {"number":number,"msec":Time.get_ticks_msec()}
+	selected_group.assign(alive)
+	selected_id = alive[0]
+	production_view.selected = ""
+	if again:
+		var centre := Vector2.ZERO
+		for id in alive:
+			centre += forces._units[id].position
+		focus = World.to_metres(centre/alive.size())
+		_update_camera()
+	_sync_units(0.0)
+	return true
+
 # Every friendly unit whose map position projects inside a screen rectangle.
-func box_select(rect: Rect2) -> Array[String]:
+func box_select(rect: Rect2, additive := false) -> Array[String]:
 	var chosen: Array[String] = []
 	for unit: Dictionary in forces.snapshot_for("blue"):
 		var world3 := ground(unit.position,DRONE_HEIGHT if unit.kind == "large_drone" else 0.0)
 		if not camera.is_position_behind(world3) and rect.has_point(camera.unproject_position(world3)):
 			chosen.append(unit.id)
+	if additive:
+		var merged := selected_units()
+		for id in chosen:
+			if not merged.has(id):
+				merged.append(id)
+		chosen = merged
 	selected_group = chosen
 	selected_id = chosen[0] if not chosen.is_empty() else ""
 	if not chosen.is_empty():
@@ -997,9 +1052,11 @@ func _input(event: InputEvent) -> void:
 		box_from = null
 		select_box.visible = false
 		if rect.size.length() > BOX_PIXELS:
-			var chosen := box_select(rect)
+			var chosen := box_select(rect,event.shift_pressed)
 			if chosen.size() > 1:
 				_notify("%d units selected" % chosen.size())
+		elif event.shift_pressed:
+			toggle_unit(pick_unit(event.position))
 		else:
 			select_unit(pick_unit(event.position))
 			production_view.selected = production_view.pick(event.position) if selected_id == "" else ""
@@ -1036,6 +1093,11 @@ func _unhandled_input(event: InputEvent) -> void:
 				dragging = true
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_MIDDLE:
 		dragging = false
+	elif event is InputEventKey and event.pressed and not event.echo and event.keycode >= KEY_1 and event.keycode <= KEY_9:
+		if event.ctrl_pressed:
+			set_control_group(event.keycode-KEY_0)
+		else:
+			recall_control_group(event.keycode-KEY_0)
 	elif event is InputEventKey and event.pressed and event.keycode == KEY_F5:
 		save_game()
 	elif event is InputEventKey and event.pressed and event.keycode == KEY_F6:

@@ -5,6 +5,7 @@ extends SceneTree
 # group to a grid around the point; right-click an enemy makes it every armed
 # unit's target. A plain click still selects one unit.
 const Forces = preload("res://campaign/forces.gd")
+const WorldSave = preload("res://world/world_save.gd")
 const World = preload("res://shared/world.gd")
 var failures := 0
 var game
@@ -108,9 +109,37 @@ func _run() -> void:
 	var empty: Vector2 = game.screen_position(base+Vector2(0,-150))
 	drag(empty,empty+Vector2(30,30))
 	check(game.selected_units().is_empty(),"An empty box clears the selection")
+
+	# Shift adds to and toggles the selection; control groups store and recall it.
+	game.select_unit(ids[0])
+	game.toggle_unit(outsider)
+	check(game.selected_units().size() == 2 and game.selected_units()[0] == ids[0] and game.is_selected(outsider),"Shift-click adds a unit and keeps the lead")
+	game.toggle_unit(outsider)
+	check(game.selected_units() == [ids[0]],"Shift-click on a selected unit removes it")
+	game.select_unit(outsider)
+	game.box_select(Rect2(Vector2.ZERO,get_root().get_visible_rect().size),true)
+	check(game.selected_units().size() == forces.snapshot_for("blue").size() and game.selected_units()[0] == outsider,"Shift-box adds to the selection without duplicates")
+	game.select_unit(ids[0])
+	game.toggle_unit(outsider)
+	var key := InputEventKey.new()
+	key.pressed = true
+	key.keycode = KEY_2
+	key.ctrl_pressed = true
+	game._unhandled_input(key)
+	check(game.control_groups.get(2,[]).size() == 2,"Ctrl+2 stores the selection")
+	game.select_unit("")
+	var recall := InputEventKey.new()
+	recall.pressed = true
+	recall.keycode = KEY_2
+	game._unhandled_input(recall)
+	check(game.selected_units().size() == 2 and game.selected_id == ids[0],"Pressing 2 recalls the group")
+	check(not game.recall_control_group(5),"An empty group recalls nothing")
+	var saved: Dictionary = WorldSave.snapshot(game)
+	game.control_groups.clear()
+	check(WorldSave.restore(game,saved) == "" and game.control_groups.get(2,[]).size() == 2,"Control groups survive save and load")
 	game.free()
 	current_scene = null
 	await process_frame
 	if failures == 0:
-		print("PASS: drag box selection, group rings and status, group moves to separate spots, group targeting, click still selects one")
+		print("PASS: drag box selection, group rings and status, group moves to separate spots, group targeting, click still selects one, shift-add and control groups")
 	quit(1 if failures else 0)

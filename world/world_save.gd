@@ -6,7 +6,7 @@ extends RefCounted
 # float round-trip exactly (the text format loses the last digit of some doubles).
 # Saves from older versions are rejected, never migrated (development build).
 const PATH := "user://world_save.dat"
-const VERSION := 6 # 5: launched drones. 6: diplomacy, resource stockpiles and neutral delivery trucks.
+const VERSION := 7 # 5: launched drones. 6: diplomacy, resource stockpiles and neutral delivery trucks. 7: control groups.
 
 static func snapshot(game) -> Dictionary:
 	var forces = game.forces
@@ -31,6 +31,7 @@ static func snapshot(game) -> Dictionary:
 		"camera": {"focus":game.focus,"altitude":game.altitude},
 		"selected": game.selected_id,
 		"group": game.selected_group.duplicate(),
+		"control_groups": game.control_groups.duplicate(true),
 	}
 
 # Empty string on success, otherwise why the data was refused. Nothing changes on failure.
@@ -68,6 +69,7 @@ static func restore(game, data: Variant) -> String:
 	game.altitude = data.camera.altitude
 	game.selected_id = data.get("selected","")
 	game.selected_group.assign(data.get("group",[]))
+	game.control_groups = data.get("control_groups",{}).duplicate(true)
 	forces._update_cover()
 	forces._update_observations()
 	game.refresh_after_load()
