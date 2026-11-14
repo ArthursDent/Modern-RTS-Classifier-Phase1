@@ -14,11 +14,14 @@ const DEFAULT_BUILDINGS := {
 	"vehicle_factory": {"name":"Vehicle Factory", "cost":500.0, "seconds":60.0, "health":500.0, "size":Vector3(32,10,20),
 		"color":Color("#8a7d5f"), "inputs":["Gold","Personnel","Steel"],
 		"products":["technical","anti_armor","engineer_technical","bmp2","bradley","abrams","artillery_105","artillery_155"]},
-	"mining_facility": {"name":"Mining Facility", "cost":350.0, "seconds":30.0, "health":1000.0, "size":Vector3(28,12,22),
-		"color":Color("#7a6a58"), "inputs":["Gold"],
-		# Mining Unit 1 on the sheet is the Miner Vehicle.
-		"products":["miner"]},
-	"construction_center": {"name":"Construction Center", "cost":500.0, "seconds":60.0, "health":1000.0, "size":Vector3(30,11,22),
+	# The ore mine and Miner Vehicle factory (2026-11-13 design; it replaced the Mining Facility): Miners
+	# deliver gold here from a deposit, and it pays a slow baseline by itself. A Bulldozer places it
+	# anywhere. Cost 250g (user, 2026-11-13); build time, health and size are placeholders until the workbook has a row.
+	"gold_mine": {"name":"Gold Mine", "cost":250.0, "seconds":60.0, "health":300.0, "size":Vector3(20,8,16),
+		"color":Color("#74705f"), "inputs":["Gold"], "products":["miner"]},
+	"embassy": {"name":"Embassy", "cost":250.0, "seconds":30.0, "health":300.0, "size":Vector3(20,8,16),
+		"color":Color("#827b67"), "inputs":["Gold"], "products":[], "requires":["gold_mine"]},
+	"construction_center": {"name":"Construction Center", "cost":500.0, "seconds":60.0, "health":1000.0, "size":Vector3(30,21,30),
 		"color":Color("#8a7a4a"), "inputs":["Gold"],
 		"products":["bulldozer"]},
 	"uav_factory": {"name":"UAV Factory", "cost":250.0, "seconds":30.0, "health":250.0, "size":Vector3(20,7,14),
@@ -77,7 +80,7 @@ const DEFAULT_PRODUCTS := {
 	"bulldozer": {"name":"Construction Bulldozer", "cost":150.0, "seconds":30.0, "building":"construction_center", "requires":["vehicle_factory"],
 		"sim":{"kind":"technical","builder":true}, "members":1, "health":250.0, "personnel":4,
 		"sheet":{"weapon":"None","damage":"None","attack":0,"rate":"none","shots_per_second":0.0,"armor":"heavy armor","range":0,"observation":600,"targets":"None (builds)","armor_pen":0,"movement":[150,150,10]}},
-	"miner": {"name":"Miner Vehicle", "cost":75.0, "seconds":30.0, "building":"mining_facility", "requires":["vehicle_factory"],
+	"miner": {"name":"Miner Vehicle", "cost":75.0, "seconds":30.0, "building":"gold_mine", "requires":["vehicle_factory"],
 		"sim":{"kind":"technical","miner":true}, "members":1, "health":150.0, "personnel":4,
 		"sheet":{"weapon":"None","damage":"None","attack":0,"rate":"none","shots_per_second":0.0,"armor":"heavy armor","range":0,"observation":600,"targets":"None (mines)","armor_pen":0,"movement":[150,150,10],"mining":"5g per second"}},
 	"fpv_drone": {"name":"FPV drone", "pending":true, "building":"uav_factory", "requires":[]},
@@ -105,11 +108,21 @@ static var BUILDINGS: Dictionary = DEFAULT_BUILDINGS.duplicate(true)
 static var PRODUCTS: Dictionary = DEFAULT_PRODUCTS.duplicate(true)
 static var WORKS: Dictionary = DEFAULT_WORKS.duplicate(true)
 
+# Placeholder game settings, from the workbook's "Game Placeholders" tab when it has them.
+const DEFAULT_SETTINGS := {
+	"starting_gold":1000.0, "gold_mine_income":1.0, "miner_load_rate":5.0, "miner_capacity":100.0,
+	"isr_seconds":90.0, "isr_cost":30.0, "isr_speed":12.0,
+	"fpv_seconds":45.0, "fpv_cost":50.0, "fpv_speed":20.0,
+	"diplomacy_truck_count":4.0, "diplomacy_truck_health":25.0,
+}
+static var SETTINGS: Dictionary = DEFAULT_SETTINGS.duplicate()
+
 # Back to the values written in this file.
 static func reset() -> void:
 	BUILDINGS = DEFAULT_BUILDINGS.duplicate(true)
 	PRODUCTS = DEFAULT_PRODUCTS.duplicate(true)
 	WORKS = DEFAULT_WORKS.duplicate(true)
+	SETTINGS = DEFAULT_SETTINGS.duplicate()
 
 const MAX_QUEUE := 5
 # Sheet range/observation figures are ~4x map units (infantry 400 -> 100).

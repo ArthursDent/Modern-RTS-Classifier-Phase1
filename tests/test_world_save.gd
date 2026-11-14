@@ -39,6 +39,7 @@ func _run() -> void:
 	var barracks: Dictionary = view.production.buildings.values().filter(func(b): return b.kind == "barracks")[0]
 	var factory: Dictionary = view.production.buildings.values().filter(func(b): return b.kind == "vehicle_factory")[0]
 	game.economy.gold = 900.0
+	game.economy.stockpiles.steel = 1
 	view.select(barracks.id)
 	view.queue_product("infantry")
 	view.queue_product("engineer")
@@ -54,6 +55,9 @@ func _run() -> void:
 	game.selected_id = tech
 	var enemies_alive: int = game.forces._enemies.size()
 	check(game.forces.raiding and enemies_alive >= 3,"A raid is in progress when saving")
+	check(game.diplomacy.negotiate("steel",game.economy) == "","Supplier agreements use the saved economy")
+	game.economy.stockpiles.steel = 7
+	check(game.diplomacy.order_import("steel",2,game.economy,game.forces) == "","A pending import is added before saving")
 	check(game.save_game(PATH),"Saving writes the file")
 	var saved := state()
 	var roster_ids: Array = game.forces.snapshot_for("blue").map(func(u): return u.id)
@@ -72,6 +76,9 @@ func _run() -> void:
 	check(view.production.buildings[barracks.id].queue.size() == 2 and view.production.buildings[factory.id].queue.size() == 1,"Queues restored with their timers")
 	check(game.forces.field.structures.has(game.forces.field.cell_at(Vector2(300,330))),"Bunker restored")
 	check(game.forces.raiding and game.forces._enemies.size() == enemies_alive,"Raid restored")
+	check(game.forces._neutrals.size() == 4 and game.economy.stockpiles.steel == 7
+		and game.diplomacy.agreements.steel and game.diplomacy.orders.size() == 1,
+		"Neutral trucks, stockpiles, supplier agreements and orders are restored")
 	await process_frame
 	step(30.0)
 	check(state() == future,"After loading, the next 30 s play out identically to the game that never reloaded")
@@ -110,5 +117,5 @@ func _run() -> void:
 	current_scene = null
 	await process_frame
 	if failures == 0:
-		print("PASS: single world save round-trips units, enemies, buildings, queues, economy and camera; reload plays on identically; bad saves refused")
+		print("PASS: world save round-trips units, enemies, neutral trucks, stockpiles, diplomacy, buildings, queues, economy and camera; reload plays on identically; bad saves refused")
 	quit(1 if failures else 0)

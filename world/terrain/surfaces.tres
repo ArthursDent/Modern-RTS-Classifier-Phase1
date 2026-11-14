@@ -1,9 +1,15 @@
 [gd_resource type="Terrain3DAssets" format=3]
 
-[ext_resource type="Texture2D" path="res://assets/third_party/terrain3d/ground037_alb_ht.png" id="1_ko7jj"]
-[ext_resource type="Texture2D" path="res://assets/third_party/terrain3d/ground037_nrm_rgh.png" id="2_3l256"]
-[ext_resource type="Texture2D" path="res://assets/third_party/terrain3d/rock023_alb_ht.png" id="3_bm5n4"]
-[ext_resource type="Texture2D" path="res://assets/third_party/terrain3d/rock023_nrm_rgh.png" id="4_5whc4"]
+[ext_resource type="Texture2D" path="res://assets/third_party/ambientcg/grass004_alb_ht.png" id="1_grass"]
+[ext_resource type="Texture2D" path="res://assets/third_party/ambientcg/grass004_nrm_rgh.png" id="2_grass"]
+[ext_resource type="Texture2D" path="res://assets/third_party/ambientcg/ground110_alb_ht.png" id="3_road"]
+[ext_resource type="Texture2D" path="res://assets/third_party/ambientcg/ground110_nrm_rgh.png" id="4_road"]
+[ext_resource type="Texture2D" path="res://assets/third_party/ambientcg/rock051_alb_ht.png" id="5_rock"]
+[ext_resource type="Texture2D" path="res://assets/third_party/ambientcg/rock051_nrm_rgh.png" id="6_rock"]
+[ext_resource type="Texture2D" path="res://assets/third_party/ambientcg/ground078_alb_ht.png" id="7_forest"]
+[ext_resource type="Texture2D" path="res://assets/third_party/ambientcg/ground078_nrm_rgh.png" id="8_forest"]
+[ext_resource type="Texture2D" path="res://assets/third_party/ambientcg/ground054_alb_ht.png" id="9_mud"]
+[ext_resource type="Texture2D" path="res://assets/third_party/ambientcg/ground054_nrm_rgh.png" id="10_mud"]
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_rd8er"]
 transparency = 4
@@ -25,29 +31,41 @@ last_lod = 0
 last_shadow_lod = 0
 lod0_range = 128.0
 
-[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_dvrgi"]
-name = "Meadow · ambientCG Ground037"
-albedo_color = Color(0.65882355, 0.6862745, 0.5803922, 1)
-albedo_texture = ExtResource("1_ko7jj")
-normal_texture = ExtResource("2_3l256")
-uv_scale = 0.22
+[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_grass"]
+name = "Meadow · ambientCG Grass004"
+albedo_texture = ExtResource("1_grass")
+normal_texture = ExtResource("2_grass")
+uv_scale = 0.3
 
-[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_cdx5s"]
-name = "Gravel and bare earth · ambientCG Rock023"
+[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_road"]
+name = "Gravel road · ambientCG Ground110"
 id = 1
-albedo_color = Color(0.7137255, 0.64705884, 0.5411765, 1)
-albedo_texture = ExtResource("3_bm5n4")
-normal_texture = ExtResource("4_5whc4")
-uv_scale = 1.8
+albedo_texture = ExtResource("3_road")
+normal_texture = ExtResource("4_road")
+uv_scale = 0.6
 
-[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_bsaj8"]
-name = "Ridge stone · ambientCG Rock023"
+[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_rock"]
+name = "Mountain rock · ambientCG Rock051"
 id = 2
-albedo_color = Color(0.6431373, 0.6431373, 0.60784316, 1)
-albedo_texture = ExtResource("3_bm5n4")
-normal_texture = ExtResource("4_5whc4")
-uv_scale = 0.18
+albedo_texture = ExtResource("5_rock")
+normal_texture = ExtResource("6_rock")
+uv_scale = 0.12
+
+[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_forest"]
+name = "Forest floor · ambientCG Ground078"
+id = 3
+albedo_color = Color(0.55, 0.6, 0.45, 1)
+albedo_texture = ExtResource("7_forest")
+normal_texture = ExtResource("8_forest")
+uv_scale = 0.35
+
+[sub_resource type="Terrain3DTextureAsset" id="Terrain3DTextureAsset_mud"]
+name = "Riverbed mud · ambientCG Ground054"
+id = 4
+albedo_texture = ExtResource("9_mud")
+normal_texture = ExtResource("10_mud")
+uv_scale = 0.35
 
 [resource]
 mesh_list = Array[Terrain3DMeshAsset]([SubResource("Terrain3DMeshAsset_3etdb")])
-texture_list = Array[Terrain3DTextureAsset]([SubResource("Terrain3DTextureAsset_dvrgi"), SubResource("Terrain3DTextureAsset_cdx5s"), SubResource("Terrain3DTextureAsset_bsaj8")])
+texture_list = Array[Terrain3DTextureAsset]([SubResource("Terrain3DTextureAsset_grass"), SubResource("Terrain3DTextureAsset_road"), SubResource("Terrain3DTextureAsset_rock"), SubResource("Terrain3DTextureAsset_forest"), SubResource("Terrain3DTextureAsset_mud")])

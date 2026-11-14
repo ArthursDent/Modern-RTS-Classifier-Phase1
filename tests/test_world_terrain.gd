@@ -69,7 +69,7 @@ func _run() -> void:
 					wrong.Road += 1
 			"River":
 				river_depth.append(h)
-				if overlay_at(point) != 1 or blend_at(point) < 120:
+				if overlay_at(point) != 4 or blend_at(point) < 120: # Riverbed mud surface.
 					wrong.River += 1
 			"Mountain":
 				mountain_heights.append(h)
@@ -118,7 +118,11 @@ func _run() -> void:
 		var spot := World.from_metres(Vector2(house.position.x,house.position.z))
 		check(World.terrain_at(spot) == "Open","House at %s stands on open ground" % spot)
 		check(house.floor_height >= game.height_at(Vector2(house.position.x,house.position.z))-0.05,"House floor not buried at %s" % spot)
-	check(game.trees != null and game.tree_spots.size() > 3000 and game.trees.multimesh.instance_count == game.tree_spots.size(),"Woods hold trees: %d" % game.tree_spots.size())
+	var planted := 0
+	for layer in game.tree_layers:
+		planted += layer.multimesh.instance_count
+	check(game.trees != null and game.tree_spots.size() > 3000 and planted == game.tree_spots.size() and game.tree_layers.size() > 4,"Woods hold mixed trees: %d in %d variants" % [planted,game.tree_layers.size()])
+	check(game.rock_count > 200 and game.cover_count > 10000,"Rocks and ground cover placed: %d rocks, %d tufts" % [game.rock_count,game.cover_count])
 	var misplaced := 0
 	for spot: Transform3D in game.tree_spots:
 		if World.terrain_at(World.from_metres(Vector2(spot.origin.x,spot.origin.z))) != "Woods" or absf(spot.origin.y-game.height_at(Vector2(spot.origin.x,spot.origin.z))) > 0.01:

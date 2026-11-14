@@ -9,12 +9,17 @@ extends Node3D
 const World = preload("res://shared/world.gd")
 const Atlas = preload("res://shared/campaign_atlas.gd")
 const Economy = preload("res://campaign/economy.gd")
+const Mining = preload("res://campaign/mining.gd")
+const Diplomacy = preload("res://campaign/diplomacy.gd")
 const Forces = preload("res://campaign/forces.gd")
 const WorldSave = preload("res://world/world_save.gd")
 const ProductionView = preload("res://world/production_view.gd")
 const Supplier = preload("res://campaign/supplier.gd")
 const RifleVisual = preload("res://prototype3d/rifle_visual.gd")
 const TechnicalVisual = preload("res://prototype3d/technical_visual.gd")
+const VehicleModels = preload("res://world/vehicle_models.gd")
+const VehicleVisual = preload("res://world/vehicle_visual.gd")
+const Scenery = preload("res://world/scenery.gd")
 const DroneVisual = preload("res://prototype3d/drone_visual.gd")
 const BuildingVisual = preload("res://prototype3d/building_visual.gd")
 const Field = preload("res://campaign/battlefield.gd")
@@ -29,6 +34,7 @@ const ZOOM_STEP := 1.18
 const SYMBOL_FADE := Vector2(450.0,1100.0)
 const MODEL_CUTOFF := 1400.0
 const PICK_PIXELS := 22.0
+const DRONE_HEIGHT := 40.0 # Metres a drone model flies above the ground.
 const MEMBERS := {"rifle":12, "technical":4, "armored_car":4, "large_drone":1, "105mm":4, "M777":4}
 # Buildings the outpost starts with, already operational.
 const STARTING_BUILDINGS := [["barracks",Vector2(176,222)],["vehicle_factory",Vector2(262,306)],["construction_center",Vector2(214,336)]]
@@ -52,12 +58,17 @@ const CENTRAL_TOWNS := [
 ]
 
 var economy := Economy.new()
+var mining := Mining.new()
+var diplomacy := Diplomacy.new()
 var forces := Forces.new()
 var supplier := Supplier.new()
 var camera := Camera3D.new()
 var terrain: Terrain3D
 var buildings: Array[Node3D] = []
-var trees: MultiMeshInstance3D
+var trees: MultiMeshInstance3D # First tree layer (one per Kenney tree variant in tree_layers).
+var tree_layers: Array[MultiMeshInstance3D] = []
+var rock_count := 0
+var cover_count := 0
 var tree_spots: Array[Transform3D] = [] # Ground transforms; headless renderers keep no multimesh data.
 const TREE_SPACING := 16.0
 const TREE_CULL := 3000.0
@@ -73,6 +84,7 @@ const BOX_PIXELS := 6.0 # A left drag farther than this selects by box instead o
 const GROUP_SPACING := 12.0 # Map units between units in a group move.
 var unit_nodes := {} # id -> {"group","members","symbol","ring"}
 var enemy_nodes := {} # same shape; shown only while observed
+var neutral_nodes := {} # delivery trucks, visible and targetable while observed
 var stale_symbols := {} # id -> Label3D at the last observed position
 var projectiles := ProjectileVisuals.new()
 var show_projectiles := true # Off only to compare combat with and without effects.
@@ -109,16 +121,21 @@ func _ready() -> void:
 		_print_balance()
 		_notify(Balance.summary())
 	forces.theatre = true
-	var first := forces.add_product("infantry",Vector2(196,257))
-	forces.attach_drone(first)
+	# Starting force: one rifle squad, one technical, one bulldozer and 1000 gold.
+	forces.add_product("infantry",Vector2(196,257))
 	forces.add_product("technical",Vector2(291,302))
+	forces.add_product("bulldozer",Vector2(235,330))
+	economy.gold = ProductionView.Data.SETTINGS.starting_gold
 	for post: Dictionary in GARRISONS:
 		var at := World.to_theatre(post.district,post.pos)
 		if post.bunker:
 			forces.field.place("bunker",at)
 		forces.add_garrison(post.id,at,post.hp)
+	diplomacy.initialize_trucks(forces)
 	_build_environment()
 	_build_map_symbols()
+	_build_deposits()
+	_build_trade_depot()
 	_build_scenery()
 	_build_hud()
 	production_view.world = self
@@ -199,7 +216,7 @@ func drape(points: Array, lift: float) -> PackedVector3Array:
 			result.append(ground(from.lerp(to,float(k)/steps),lift))
 	return result
 
-# Provisional scenery: Kenney houses beside each town and cone trees in the woods.
+# Provisional scenery: Kenney houses beside each town; Kenney Nature Kit trees in the woods, rocks and grass.
 func _build_scenery() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1996
@@ -238,30 +255,11 @@ func _build_scenery() -> void:
 					var size := rng.randf_range(0.8,1.35)
 					spots.append(Transform3D(Basis.from_euler(Vector3(0,rng.randf()*TAU,0)).scaled(Vector3.ONE*size),Vector3(m.x,height_at(m),m.y)))
 	tree_spots = spots.duplicate()
-	var cone := CylinderMesh.new()
-	cone.top_radius = 0.0
-	cone.bottom_radius = 2.6
-	cone.height = 9.0
-	cone.radial_segments = 8
-	cone.rings = 1
-	var multi := MultiMesh.new()
-	multi.transform_format = MultiMesh.TRANSFORM_3D
-	multi.mesh = cone
-	multi.instance_count = spots.size()
-	for i in spots.size():
-		var t := spots[i]
-		t.origin.y += 4.5*t.basis.get_scale().y
-		multi.set_instance_transform(i,t)
-	trees = MultiMeshInstance3D.new()
-	trees.name = "Woods"
-	trees.multimesh = multi
-	trees.material_override = _flat(Color("#2f4a2c"))
-	var shaded := StandardMaterial3D.new()
-	shaded.albedo_color = Color("#2f4a2c")
-	shaded.roughness = 1.0
-	trees.material_override = shaded
-	trees.visibility_range_end = TREE_CULL
-	add_child(trees)
+	# Kenney Nature Kit trees, rocks and ground cover (world/scenery.gd).
+	tree_layers = Scenery.trees(self,spots)
+	trees = tree_layers[0]
+	rock_count = Scenery.rocks(self,height_at,rng)
+	cover_count = Scenery.ground_cover(self,height_at,rng)
 
 func _label(text: String, at: Vector3, font_size: int, color: Color) -> Label3D:
 	var label := Label3D.new()
@@ -307,6 +305,41 @@ func _build_map_symbols() -> void:
 		for town: Dictionary in towns:
 			map_symbols.append(_label("◆ "+town.name,ground(World.to_theatre(district,town.pos),12),30,Color("#f6eed4")))
 
+# Gold deposits: a building-sized gold slab on the ground, with a map label for altitude.
+func _build_deposits() -> void:
+	for deposit: Dictionary in mining.deposits:
+		var slab := MeshInstance3D.new()
+		slab.name = "Deposit_"+deposit.id
+		var mesh := BoxMesh.new()
+		mesh.size = Vector3(Mining.DEPOSIT_SIZE.x,3.0,Mining.DEPOSIT_SIZE.y)
+		slab.mesh = mesh
+		slab.material_override = _flat(Color("#d9ae2e"))
+		slab.position = ground(deposit.position,1.5)
+		add_child(slab)
+		map_symbols.append(_label("◆ Gold deposit",ground(deposit.position,12),26,Color("#f2d16b")))
+
+func _build_trade_depot() -> void:
+	var depot := Node3D.new()
+	depot.name = "TradeDepot"
+	depot.position = ground(Diplomacy.DEPOT)
+	add_child(depot)
+	var platform := MeshInstance3D.new()
+	var platform_mesh := BoxMesh.new()
+	platform_mesh.size = Vector3(26,0.6,18)
+	platform.mesh = platform_mesh
+	platform.position.y = 0.3
+	platform.material_override = _flat(Color("#5a574d"))
+	depot.add_child(platform)
+	for index in 3:
+		var crate := MeshInstance3D.new()
+		var crate_mesh := BoxMesh.new()
+		crate_mesh.size = Vector3(4,3,4)
+		crate.mesh = crate_mesh
+		crate.position = Vector3(-7.0+index*6.0,2.1,-4.0)
+		crate.material_override = _flat(Color("#8a7652"))
+		depot.add_child(crate)
+	map_symbols.append(_label("◆ Trade depot",ground(Diplomacy.DEPOT,12),26,Color("#f2d16b")))
+
 func _build_hud() -> void:
 	add_child(hud)
 	var bar := ColorRect.new()
@@ -331,6 +364,14 @@ func _build_hud() -> void:
 	raid_button.pressed.connect(func():
 		_notify("Raid inbound from the east" if forces.raid() else "A raid is already under way"))
 	hud.add_child(raid_button)
+	var armored_button := Button.new()
+	armored_button.text = "Armored raid"
+	armored_button.position = Vector2(1020,44)
+	armored_button.size = Vector2(110,34)
+	armored_button.focus_mode = Control.FOCUS_NONE
+	armored_button.pressed.connect(func():
+		_notify("Armored raid inbound from the east" if forces.raid(true) else "A raid is already under way"))
+	hud.add_child(armored_button)
 	save_button.text = "Save (F5)"
 	save_button.position = Vector2(8,48)
 	save_button.size = Vector2(86,30)
@@ -371,7 +412,7 @@ func _build_hud() -> void:
 	status.position = Vector2(10,694)
 	hud.add_child(status)
 	var help := Label.new()
-	help.text = "Click or drag to select · Right-click ground to move, enemy to target · Wheel zoom · Middle-drag pan · F6 reload balance"
+	help.text = "Click or drag to select · Right-click ground to move, enemy or neutral to target · Wheel zoom · Middle-drag pan · F6 reload balance"
 	help.position = Vector2(10,720)
 	help.modulate = Color("#b9c6b8")
 	hud.add_child(help)
@@ -468,21 +509,58 @@ func _apply_detail() -> void:
 		view.symbol.visible = seen
 		view.symbol.modulate.a = lerpf(0.25,1.0,symbol_alpha)
 		view.symbol.outline_modulate.a = view.symbol.modulate.a
+	for id: String in neutral_nodes:
+		var view: Dictionary = neutral_nodes[id]
+		var seen: bool = forces._visible.has(id)
+		view.group.visible = show_models and seen
+		view.symbol.visible = seen
+		view.symbol.modulate.a = lerpf(0.25,1.0,symbol_alpha)
+		view.symbol.outline_modulate.a = view.symbol.modulate.a
 
 # ---------------------------------------------------------------- units
 
 func _make_member(kind: String, index: int, hostile := false, variant := "") -> Node3D:
 	var member := Node3D.new()
 	match kind:
+		"delivery_truck":
+			var body := MeshInstance3D.new()
+			var body_mesh := BoxMesh.new()
+			body_mesh.size = Vector3(6,2.4,10)
+			body.mesh = body_mesh
+			body.position.y = 2.0
+			body.material_override = _flat(Color("#a58d5d"))
+			member.add_child(body)
+			var cab := MeshInstance3D.new()
+			var cab_mesh := BoxMesh.new()
+			cab_mesh.size = Vector3(5,3.2,3.4)
+			cab.mesh = cab_mesh
+			cab.position = Vector3(0,3.5,3.1)
+			cab.material_override = _flat(Color("#76776b"))
+			member.add_child(cab)
+			for x in [-2.7,2.7]:
+				for z in [-3.1,3.1]:
+					var wheel := MeshInstance3D.new()
+					var wheel_mesh := CylinderMesh.new()
+					wheel_mesh.top_radius = 1.1
+					wheel_mesh.bottom_radius = 1.1
+					wheel_mesh.height = 0.7
+					wheel.mesh = wheel_mesh
+					wheel.position = Vector3(x,0.9,z)
+					wheel.rotation.z = PI*0.5
+					wheel.material_override = _flat(Color("#202321"))
+					member.add_child(wheel)
 		"rifle":
 			var visual := RifleVisual.new()
 			visual.uniform = HOSTILE_COAT if hostile else VARIANT_COATS.get(variant,Color("#596748"))
 			visual.phase_offset = index*0.073
 			member.add_child(visual)
 		"technical", "armored_car":
-			member.add_child(TechnicalVisual.new())
+			if VehicleModels.VARIANTS.has(variant) or (hostile and kind == "armored_car"):
+				member.add_child(VehicleModels.build(variant,hostile))
+			else:
+				member.add_child(TechnicalVisual.new())
 		"105mm", "M777":
-			member.add_child(_gun_model(kind == "M777"))
+			member.add_child(VehicleModels.build("heavy_howitzer" if kind == "M777" else "howitzer"))
 		"large_drone":
 			var drone := DroneVisual.new()
 			drone.role = "scout"
@@ -497,41 +575,6 @@ func _make_member(kind: String, index: int, hostile := false, variant := "") -> 
 			member.add_child(box)
 	return member
 
-# Placeholder towed gun: carriage, shield, wheels and a raised barrel facing -z.
-func _gun_model(heavy: bool) -> Node3D:
-	var gun := Node3D.new()
-	var length := 6.0 if heavy else 4.6
-	for part: Array in [[Vector3(2.2,0.5,3.2),Vector3(0,0.35,0.6),Color("#4f5a43")],[Vector3(2.4,1.3,0.15),Vector3(0,1.0,-0.4),Color("#5d6a4f")]]:
-		var box := MeshInstance3D.new()
-		var mesh := BoxMesh.new()
-		mesh.size = part[0]
-		box.mesh = mesh
-		box.position = part[1]
-		box.material_override = _flat(part[2])
-		gun.add_child(box)
-	var barrel := MeshInstance3D.new()
-	var tube := CylinderMesh.new()
-	tube.top_radius = 0.19 if heavy else 0.14
-	tube.bottom_radius = tube.top_radius
-	tube.height = length
-	barrel.mesh = tube
-	barrel.material_override = _flat(Color("#2f342c"))
-	barrel.rotation_degrees.x = -70.0 # About 20 degrees above horizontal, muzzle toward -z.
-	barrel.position = Vector3(0,1.2+length*0.5*cos(deg_to_rad(70.0)),-length*0.5*sin(deg_to_rad(70.0)))
-	gun.add_child(barrel)
-	for side in [-1.0,1.0]:
-		var wheel := MeshInstance3D.new()
-		var disc := CylinderMesh.new()
-		disc.top_radius = 0.55
-		disc.bottom_radius = 0.55
-		disc.height = 0.3
-		wheel.mesh = disc
-		wheel.rotation_degrees.z = 90.0
-		wheel.position = Vector3(side*1.25,0.55,-0.3)
-		wheel.material_override = _flat(Color("#1d1f1c"))
-		gun.add_child(wheel)
-	return gun
-
 func _offset(kind: String, index: int) -> Vector2:
 	match kind:
 		"105mm", "M777":
@@ -540,9 +583,11 @@ func _offset(kind: String, index: int) -> Vector2:
 			return Vector2((index%4-1.5)*1.7,(floori(index/4.0)-1)*1.9)
 		"technical", "armored_car":
 			return Vector2((index%2-0.5)*6.8,(floori(index/2.0)-0.5)*7.4)
+		"heavy":
+			return Vector2((index%2-0.5)*8.2,(floori(index/2.0)-0.5)*10.0)
 	return Vector2.ZERO
 
-func _create_view(unit: Dictionary, hostile := false) -> Dictionary:
+func _create_view(unit: Dictionary, hostile := false, neutral := false) -> Dictionary:
 	var group := Node3D.new()
 	group.name = unit.id
 	add_child(group)
@@ -560,10 +605,14 @@ func _create_view(unit: Dictionary, hostile := false) -> Dictionary:
 	ring.mesh = torus
 	ring.material_override = _flat(Color("#b8e18a"))
 	group.add_child(ring)
-	var symbol := _label(("✕ " if hostile else "▮ ")+unit.id,Vector3.ZERO,30,RED if hostile else BLUE)
+	var symbol := _label(("◇ " if neutral else ("✕ " if hostile else "▮ "))+unit.id,Vector3.ZERO,30,
+		Color("#d8aa55") if neutral else (RED if hostile else BLUE))
 	var view := {"group":group,"members":members,"symbol":symbol,"ring":ring}
-	if hostile:
+	if hostile or neutral:
 		ring.visible = false
+	if neutral:
+		neutral_nodes[unit.id] = view
+	elif hostile:
 		enemy_nodes[unit.id] = view
 	else:
 		unit_nodes[unit.id] = view
@@ -577,7 +626,7 @@ func _pose(view: Dictionary, unit: Dictionary, delta: float) -> void:
 	var at := World.to_metres(unit.position)
 	var facing: Vector2 = unit.get("watch_direction",Vector2.LEFT)
 	var firing: bool = unit.has("aim") and unit.reload > 0.000001 and unit.aim != unit.position
-	if firing:
+	if firing and unit.kind != "armored_car": # Turreted vehicles keep the hull heading; the turret turns.
 		facing = (unit.aim-unit.position).normalized()
 	var yaw := atan2(facing.x,facing.y)+PI
 	var base := height_at(at)
@@ -588,7 +637,7 @@ func _pose(view: Dictionary, unit: Dictionary, delta: float) -> void:
 	var aim: Variant = ground(unit.aim,1.8) if firing else null
 	for i in view.members.size():
 		var member: Node3D = view.members[i]
-		var offset := _offset(unit.kind,i).rotated(-yaw)
+		var offset := _offset("heavy" if unit.kind == "armored_car" else unit.kind,i).rotated(-yaw)
 		member.visible = i < alive
 		member.position = Vector3(offset.x,height_at(at+offset)-base,offset.y)
 		member.rotation.y = yaw
@@ -597,11 +646,14 @@ func _pose(view: Dictionary, unit: Dictionary, delta: float) -> void:
 			visual.update_motion(moving,member.visible,volleys,delta)
 		elif visual is TechnicalVisual and visual.player != null:
 			visual.update_motion(at+offset,member.visible,volleys,aim,delta)
+		elif visual is VehicleVisual:
+			visual.update_motion(at+offset,member.visible,volleys,aim,delta)
 		elif visual is DroneVisual:
-			member.position.y += 40.0
+			member.position.y += DRONE_HEIGHT
 			visual.animate(delta,true)
-	view.ring.position.y = 0.15
-	view.symbol.position = Vector3(at.x,base+6.0,at.y)
+	var flying: bool = unit.kind == "large_drone"
+	view.ring.position.y = DRONE_HEIGHT if flying else 0.15
+	view.symbol.position = Vector3(at.x,base+(DRONE_HEIGHT if flying else 6.0),at.y)
 
 # Enemies are drawn only from observed contacts; unobserved ones leave a
 # last-seen marker at the frozen report position.
@@ -627,12 +679,30 @@ func _sync_enemies(delta: float) -> void:
 			stale_symbols[id].queue_free()
 			stale_symbols.erase(id)
 
+func _sync_neutrals(delta: float) -> void:
+	for id: String in forces._neutrals:
+		var truck: Dictionary = forces._neutrals[id]
+		if not neutral_nodes.has(id):
+			_create_view(truck,false,true)
+		var view: Dictionary = neutral_nodes[id]
+		var seen: bool = forces._visible.has(id)
+		view.group.visible = seen and altitude < MODEL_CUTOFF
+		view.symbol.visible = seen
+		if seen:
+			_pose(view,truck,delta)
+	for id: String in neutral_nodes.keys():
+		if not forces._neutrals.has(id):
+			_free_view(neutral_nodes[id])
+			neutral_nodes.erase(id)
+
 func revealers() -> Dictionary:
 	var result := {}
 	for unit: Dictionary in forces.snapshot_for("blue"):
 		var sight: float = Forces.SIGHT.get(unit.kind,100.0)
 		if unit.get("drone_active",false):
 			sight = maxf(sight,Forces.ATTACHED_SIGHT)
+		if unit.get("drone_role","") != "":
+			sight = unit.sight
 		result[unit.id] = {"at":World.to_metres(unit.position),"sight":sight*World.METRES_PER_UNIT}
 	return result
 
@@ -660,6 +730,7 @@ func _sync_units(delta: float) -> void:
 			if selected_id == id:
 				selected_id = selected_group[0] if not selected_group.is_empty() else ""
 	_sync_enemies(delta)
+	_sync_neutrals(delta)
 	_sync_shells()
 	var battery: Dictionary = forces._units.get(selected_id,{})
 	smoke_button.visible = battery.has("artillery")
@@ -718,7 +789,7 @@ func select_unit(id: String) -> void:
 func box_select(rect: Rect2) -> Array[String]:
 	var chosen: Array[String] = []
 	for unit: Dictionary in forces.snapshot_for("blue"):
-		var world3 := ground(unit.position)
+		var world3 := ground(unit.position,DRONE_HEIGHT if unit.kind == "large_drone" else 0.0)
 		if not camera.is_position_behind(world3) and rect.has_point(camera.unproject_position(world3)):
 			chosen.append(unit.id)
 	selected_group = chosen
@@ -740,7 +811,7 @@ func _pick(screen: Vector2, roster: Array) -> String:
 	var best := ""
 	var best_distance := INF
 	for unit: Dictionary in roster:
-		var world3 := ground(unit.position)
+		var world3 := ground(unit.position,DRONE_HEIGHT if unit.kind == "large_drone" else 0.0) # A flying drone is picked where its model is drawn.
 		if camera.is_position_behind(world3):
 			continue
 		var centre := camera.unproject_position(world3)
@@ -762,10 +833,14 @@ func _physics_process(delta: float) -> void:
 		forces.add_unit("armored_car",_free_spawn(Forces.ASSEMBLY_POINTS[1]))
 		_notify("Armored car ready at the workshop")
 	economy.step(delta)
+	mining.step(delta,forces,production_view.production,economy)
+	for message: String in diplomacy.step(delta,forces,economy,production_view.production):
+		_notify(message)
 	for done: Dictionary in production_view.production.step(delta,builder_positions()):
 		var id := forces.add_product(done.product,_free_spawn(done.at+SPAWN_OFFSET))
 		if id == "":
 			economy.gold += ProductionView.Data.PRODUCTS[done.product].cost
+			economy.refund_stockpile(done.get("inputs",{}))
 			_notify("No room to deploy %s; refunded" % ProductionView.Data.PRODUCTS[done.product].name)
 		else:
 			_notify("%s ready: %s" % [ProductionView.Data.PRODUCTS[done.product].name,id])
@@ -860,7 +935,7 @@ func load_game(path := WorldSave.PATH) -> bool:
 
 # Rebuild every unit view from the restored simulation state.
 func refresh_after_load() -> void:
-	for views: Dictionary in [unit_nodes,enemy_nodes]:
+	for views: Dictionary in [unit_nodes,enemy_nodes,neutral_nodes]:
 		for id: String in views:
 			_free_view(views[id])
 		views.clear()
@@ -889,7 +964,7 @@ func _print_balance() -> void:
 		print("  not in the game yet: ",line)
 
 func _refresh() -> void:
-	var income: float = economy.income_per_minute+economy.mine_rate()
+	var income: float = economy.income_per_minute+mining.baseline_rate(production_view.production)*60.0
 	treasury.text = "Gold %d  ·  +%.1f/min" % [floori(economy.gold),income]
 	var scale_text := "%d m" % roundi(altitude) if altitude < 1000 else "%.1f km" % (altitude/1000.0)
 	var selection := "Nothing selected"

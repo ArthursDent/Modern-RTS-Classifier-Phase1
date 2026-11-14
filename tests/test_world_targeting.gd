@@ -121,6 +121,13 @@ func _world() -> void:
 	mouse(game.screen_position(enemy_at),MOUSE_BUTTON_RIGHT)
 	check(forces._units[tank].get("focus","") == "T" and forces._units[tank].destination == null,"Right-click on an enemy targets it instead of moving")
 	check(game.status.text.contains("target T"),"Status shows the chosen target: %s" % game.status.text)
+	var neutral_at := open_point(forces,at+Vector2(70,50))
+	forces.add_neutral_truck("TEST-TRUCK",neutral_at,25.0)
+	forces._update_observations()
+	game._sync_units(0.0)
+	mouse(game.screen_position(neutral_at),MOUSE_BUTTON_RIGHT)
+	check(forces._units[tank].get("focus","") == "TEST-TRUCK" and game.status.text.contains("target TEST-TRUCK"),
+		"Right-click on an observed neutral truck targets it")
 	mouse(game.screen_position(at+Vector2(-30,30)),MOUSE_BUTTON_RIGHT)
 	check(not forces._units[tank].has("focus") and forces._units[tank].destination != null,"Right-click on ground moves and clears the target")
 	game.free()

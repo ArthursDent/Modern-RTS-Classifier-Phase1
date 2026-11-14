@@ -39,6 +39,7 @@ var shots: Array[Dictionary] = []
 var raiding := false
 var raid_status := "Ready"
 var _enemies: Dictionary = {}
+var _neutrals: Dictionary = {}
 var _visible: Dictionary = {}
 var _remembered: Dictionary = {}
 var _next_number := 1
@@ -117,7 +118,7 @@ func _unit(id: String, kind: String, at: Vector2) -> Dictionary:
 		"engineer":false, "breach_cell":null, "breach_remaining":0.0,
 		"ew":false, "jamming":false, "reload":0.0,
 		"special_forces":false, "spotted":false, "sabotage_cell":null, "sabotage_left":0.0,
-		"watch_direction":Vector2.LEFT
+		"watch_direction":Vector2.LEFT, "drones":{}, "drone_role":""
 	}
 
 
@@ -141,6 +142,17 @@ func add_unit(kind: String, at: Vector2) -> String:
 	_update_cover()
 	_update_observations()
 	return id
+
+
+func add_neutral_truck(id: String, at: Vector2, health: float) -> bool:
+	if id == "" or _neutrals.has(id) or _units.has(id) or _enemies.has(id) or not _in_bounds(at) or health <= 0.0:
+		return false
+	_neutrals[id] = {"id":id,"kind":"delivery_truck","move_kind":"technical","position":at,
+		"destination":null,"route":PackedVector2Array(),"speed":UNIT_SPEED.technical,
+		"hp":health,"max_hp":health,"armor":0.0,"reload":0.0,"watch_direction":Vector2.LEFT,
+		"delivery_state":"idle","order_id":""}
+	_update_observations()
+	return true
 
 
 # Spawn a produced unit from the design sheet: simulation kind plus its formation
@@ -174,6 +186,14 @@ func add_product(product: String, at: Vector2) -> String:
 		# One HE salvo from every surviving gun per reload; smoke uses the same reload.
 		unit["artillery"] = {"salvo":spec.members*float(spec.sheet.attack),"reload":1.0/float(spec.sheet.shots_per_second),
 			"blast":float(sim.blast_m)/World.METRES_PER_UNIT}
+	# Sheet movement is [road, open plain, forest] in sheet units per second (same ~4 per map unit
+	# as range). It replaces the kind's built-in speed; terrain with no sheet column (rivers,
+	# mountains) keeps the old terrain factor applied to the open-plain speed.
+	if spec.sheet.has("movement"):
+		var move: Array = spec.sheet.movement
+		unit["terrain_speed"] = {"Road":float(move[0])/ProductionData.SHEET_UNITS_PER_MAP_UNIT,
+			"Woods":float(move[2])/ProductionData.SHEET_UNITS_PER_MAP_UNIT}
+		unit.speed = float(move[1])/ProductionData.SHEET_UNITS_PER_MAP_UNIT
 	if sim.get("builder",false):
 		unit["builder"] = true
 	if sim.get("miner",false):
@@ -185,10 +205,122 @@ func add_product(product: String, at: Vector2) -> String:
 	if sim.get("engineer",false):
 		specialize_engineer(id)
 	if sim.get("drone",false):
-		attach_drone(id)
+		# The squad carries an ISR and an explosive drone and flies them with launch_drone(). It has no
+		# weapon or drone sight of its own (the sheet's FPV drone is the explosive drone), only rifle sight.
+		unit.has_drone = true
+		unit["unarmed"] = true
+		unit["sight"] = float(ProductionData.PRODUCTS.infantry.sheet.observation)/ProductionData.SHEET_UNITS_PER_MAP_UNIT
 	_update_observations() # The sheet's sight applies from the first tick.
 	return id
 
+
+# ---------------------------------------------------------------- squad drones
+# Drone Infantry (user rule, 2026-11-13): the squad stops to launch, cannot move until every
+# drone it launched has landed, and flies at most one ISR and one explosive drone at a time.
+# A launched drone is its own unit the player flies; flight time and range from the squad are
+# limits; an explosive drone is consumed on impact. Numbers are placeholders to tune.
+static var DRONE_ROLES := {
+	"isr": {"name":"ISR drone", "seconds":90.0, "sight":230.0, "speed":12.0, "cost":30.0},
+	"fpv": {"name":"Explosive drone", "seconds":45.0, "sight":60.0, "speed":20.0, "cost":50.0},
+}
+static func apply_settings(settings: Dictionary) -> void:
+	for role: String in DRONE_ROLES:
+		DRONE_ROLES[role].seconds = settings[role+"_seconds"]
+		DRONE_ROLES[role].cost = settings[role+"_cost"]
+		DRONE_ROLES[role].speed = settings[role+"_speed"]
+const DRONE_LAND_REACH := 3.0
+const STRIKE_REACH := 2.0
+const FPV_PENETRATION := 0.5 # Sheet: armor-piercing, 50.
+
+# Empty string when the squad can launch `role` now, otherwise why not.
+func launch_error(id: String, role: String) -> String:
+	var unit: Dictionary = _units.get(id,{})
+	if unit.is_empty() or not unit.get("has_drone",false):
+		return "No drones"
+	if not DRONE_ROLES.has(role):
+		return "Unknown drone"
+	if unit.drones.has(role):
+		return "%s already up" % DRONE_ROLES[role].name
+	if unit.destination != null:
+		return "Stop the squad to launch"
+	return ""
+
+# Launches a drone from the squad; returns the drone's id, or "" (see launch_error).
+func launch_drone(id: String, role: String) -> String:
+	if launch_error(id,role) != "":
+		return ""
+	var squad: Dictionary = _units[id]
+	var drone_id := add_unit("scout",squad.position)
+	if drone_id == "":
+		return ""
+	var spec: Dictionary = DRONE_ROLES[role]
+	var drone: Dictionary = _units[drone_id]
+	drone.drone_role = role
+	drone["operator"] = id
+	drone["time_left"] = spec.seconds
+	drone["mode"] = "out"
+	drone["unarmed"] = true
+	drone["sight"] = spec.sight
+	drone.speed = spec.speed
+	squad.drones[role] = drone_id
+	_update_observations()
+	return drone_id
+
+# Fly the drone back to its squad and land it.
+func recall_drone(id: String) -> bool:
+	var drone: Dictionary = _units.get(id,{})
+	if drone.get("drone_role","") == "":
+		return false
+	drone.mode = "returning"
+	drone.erase("target")
+	return true
+
+func _land(drone: Dictionary) -> void:
+	var squad: Dictionary = _units.get(drone.get("operator",""),{})
+	if not squad.is_empty():
+		squad.drones.erase(drone.drone_role)
+	_units.erase(drone.id)
+	_update_observations()
+
+func _step_drones(delta: float) -> void:
+	for drone: Dictionary in _units.values():
+		if drone.drone_role == "":
+			continue
+		var squad: Dictionary = _units.get(drone.operator,{})
+		if squad.is_empty():
+			_land(drone)
+			continue
+		drone.time_left -= delta
+		if drone.mode == "out" and (drone.time_left <= 0.0 or drone.position.distance_to(squad.position) > squad.get("fire_range",300.0)):
+			recall_drone(drone.id)
+		if drone.mode == "returning":
+			if drone.position.distance_to(squad.position) <= DRONE_LAND_REACH:
+				_land(drone)
+			else:
+				_assign_route(drone,squad.position)
+			continue
+		var target: Dictionary = _enemies.get(drone.get("target",""),_neutrals.get(drone.get("target",""),{}))
+		if drone.has("target") and target.is_empty():
+			drone.erase("target") # Destroyed by someone else: the drone holds where it is.
+			drone.destination = null
+			drone.route = PackedVector2Array()
+		elif not target.is_empty():
+			if drone.position.distance_to(target.position) <= STRIKE_REACH:
+				_strike(drone,target)
+			else:
+				_assign_route(drone,target.position)
+
+# The explosive drone detonates: sheet damage, armor-piercing, and the drone is lost.
+func _strike(drone: Dictionary, target: Dictionary) -> void:
+	var amount := float(ProductionData.PRODUCTS.drone_infantry.sheet.attack)*armor_factor(target.get("armor",0.0),FPV_PENETRATION)
+	target.hp = maxf(0.0,target.hp-amount)
+	if target.hp <= 0.0:
+		if _neutrals.has(target.id):
+			_neutrals.erase(target.id)
+		else:
+			_enemies.erase(target.id)
+			_remembered.erase(target.id)
+	_land(drone)
 
 func contacts() -> Array:
 	return _visible.values().duplicate(true)
@@ -308,6 +440,10 @@ func _update_observations() -> void:
 			var report := {"id":enemy.id, "kind":enemy.kind, "position":enemy.position}
 			_remembered[enemy.id] = report
 			_visible[enemy.id] = report.merged({"hp":enemy.hp, "max_hp":enemy.max_hp})
+	for neutral: Dictionary in _neutrals.values():
+		if _observed(neutral):
+			_visible[neutral.id] = {"id":neutral.id,"kind":neutral.kind,"position":neutral.position,
+				"hp":neutral.hp,"max_hp":neutral.max_hp}
 	for id in _remembered.keys():
 		if _visible.has(id):
 			continue
@@ -320,14 +456,15 @@ func _update_observations() -> void:
 
 func _assign_route(unit: Dictionary, target: Vector2) -> bool:
 	var points := PackedVector2Array([target])
-	if unit.kind != "large_drone":
+	var movement_kind: String = unit.get("move_kind",unit.kind)
+	if movement_kind != "large_drone":
 		# Outpost and Stonecross share the battlefield router, including built walls.
 		if theatre:
-			points = World.route(unit.position, target, unit.kind, field)
+			points = World.route(unit.position, target, movement_kind, field)
 		elif terrain_district == "central":
-			points = field.route(unit.position, target, unit.kind)
+			points = field.route(unit.position, target, movement_kind)
 		else:
-			points = Atlas.route(terrain_district, unit.position, target, unit.kind)
+			points = Atlas.route(terrain_district, unit.position, target, movement_kind)
 	if points.is_empty() and unit.position != target:
 		return false
 	unit.route = points
@@ -339,8 +476,13 @@ func submit_move(id: String, target: Vector2) -> bool:
 	if not _units.has(id) or not _in_bounds(target):
 		return false
 	var unit: Dictionary = _units[id]
+	if not unit.drones.is_empty():
+		return false # A squad with drones up holds its position until they land.
 	if not _assign_route(unit, target):
 		return false
+	if unit.drone_role != "":
+		unit.mode = "out" # A move order takes over a returning drone.
+		unit.erase("target")
 	unit.breach_cell = null
 	unit.sabotage_cell = null
 	unit.sabotage_left = 0.0
@@ -478,7 +620,14 @@ func construct(kind: String, point: Vector2) -> bool:
 	return true
 
 
-func raid() -> bool:
+# Armored raider (user backlog, 2026-11-13): an enemy armored vehicle with medium armor, more
+# health and a heavier gun that penetrates some armor. Rifles and machine guns deal only a
+# fraction of their damage to it (armor, and half again off their target types); anti-armor
+# and explosive weapons are the answer.
+const ARMORED_RAIDER := {"hp":220.0, "armor":0.5, "speed":38.0, "damage_scale":1.6, "armor_pen":0.3}
+
+# Starts the standard raid; with `armored` an enemy armored vehicle rides in with the riflemen.
+func raid(armored := false) -> bool:
 	if raiding:
 		return false
 	for index in RAID_SPAWNS.size():
@@ -495,8 +644,19 @@ func raid() -> bool:
 					_enemies.erase(raider)
 			return false
 		_enemies[id] = enemy
+	if armored:
+		var vehicle := _unit("E-%02d" % (RAID_SPAWNS.size() + 1), "armored_car", Vector2(RAID_SPAWNS[0].x, (RAID_SPAWNS[0].y + RAID_SPAWNS[1].y) * 0.5))
+		vehicle["raider"] = true
+		vehicle.hp = ARMORED_RAIDER.hp
+		vehicle.max_hp = ARMORED_RAIDER.hp
+		vehicle["armor"] = ARMORED_RAIDER.armor
+		vehicle["armor_pen"] = ARMORED_RAIDER.armor_pen
+		vehicle["damage_scale"] = ARMORED_RAIDER.damage_scale
+		vehicle.speed = ARMORED_RAIDER.speed
+		if _assign_route(vehicle, RAID_GOAL):
+			_enemies[vehicle.id] = vehicle
 	raiding = true
-	raid_status = "Raid inbound"
+	raid_status = "Armored raid inbound" if armored else "Raid inbound"
 	_update_observations()
 	return true
 
@@ -610,6 +770,7 @@ func _step_once(delta: float) -> void:
 		shell_effects[i].remaining -= delta
 		if shell_effects[i].remaining <= 0:
 			shell_effects.remove_at(i)
+	_step_drones(delta)
 	for unit: Dictionary in _units.values():
 		unit.reload = maxf(0.0,unit.reload-delta)
 		_work_obstacle(unit,delta)
@@ -689,8 +850,15 @@ func _advance(unit: Dictionary, delta: float) -> void:
 	while remaining > 0.0 and not points.is_empty():
 		var point: Vector2 = unit.position
 		var speed: float = unit.speed
-		if unit.kind != "large_drone":
-			speed *= _speed_factor(point,unit.kind)
+		var movement_kind: String = unit.get("move_kind",unit.kind)
+		if movement_kind != "large_drone":
+			var factor := _speed_factor(point,movement_kind)
+			var by_terrain: Dictionary = unit.get("terrain_speed",{})
+			var ground := _terrain(point)
+			if factor > 0.0 and by_terrain.has(ground):
+				speed = by_terrain[ground]
+			else:
+				speed *= factor
 		var distance := point.distance_to(points[0])
 		if distance > 0:
 			unit.watch_direction = point.direction_to(points[0])
@@ -745,6 +913,19 @@ func submit_attack(id: String, enemy_id: String) -> String:
 	var unit: Dictionary = _units.get(id,{})
 	if unit.is_empty():
 		return "No unit selected"
+	if unit.drone_role != "":
+		if not _visible.has(enemy_id):
+			return "Target not observed"
+		var target: Dictionary = _enemies.get(enemy_id,_neutrals.get(enemy_id,{}))
+		if target.is_empty():
+			return "Target no longer available"
+		unit.mode = "out"
+		if unit.drone_role == "fpv":
+			unit["target"] = enemy_id
+		else:
+			unit.erase("target")
+			_assign_route(unit,target.position) # An ISR drone goes to watch it.
+		return ""
 	if unit.get("unarmed",false) or not (FIRE_RANGE.has(unit.kind) or unit.has("artillery")):
 		return "%s has no weapon" % id
 	if not _visible.has(enemy_id):
@@ -757,10 +938,12 @@ func submit_attack(id: String, enemy_id: String) -> String:
 func _focus(unit: Dictionary) -> Dictionary:
 	if not unit.has("focus"):
 		return {}
-	if not _enemies.has(unit.focus):
-		unit.erase("focus")
-		return {}
-	return _enemies[unit.focus]
+	if _enemies.has(unit.focus):
+		return _enemies[unit.focus]
+	if _neutrals.has(unit.focus):
+		return _neutrals[unit.focus]
+	unit.erase("focus")
+	return {}
 
 
 func _artillery_can_hit(battery: Dictionary, enemy: Dictionary) -> bool:
@@ -779,7 +962,7 @@ func _artillery_target(battery: Dictionary) -> Dictionary:
 	var best := {}
 	var best_distance := INF
 	for id: String in _visible:
-		var enemy: Dictionary = _enemies.get(id,{})
+		var enemy: Dictionary = _enemies.get(id,_neutrals.get(id,{}))
 		if enemy.is_empty():
 			continue
 		var distance: float = battery.position.distance_to(enemy.position)
@@ -801,7 +984,7 @@ func _he_salvo(battery: Dictionary, target: Vector2, damage: Dictionary) -> void
 	var blast: float = battery.artillery.blast
 	_shell(battery, target, "HE", blast, SHELL_LIFE)
 	var salvo: float = battery.artillery.salvo * battery.hp / battery.max_hp
-	for roster: Dictionary in [_units,_enemies]:
+	for roster: Dictionary in [_units,_enemies,_neutrals]:
 		for victim: Dictionary in roster.values():
 			var distance: float = victim.position.distance_to(target)
 			if distance > blast or victim.kind == "large_drone":
@@ -874,12 +1057,15 @@ func _theatre_combat(delta: float) -> void:
 		shots[i].remaining -= delta
 		if shots[i].remaining <= 0:
 			shots.remove_at(i)
-	if _enemies.is_empty():
+	if _enemies.is_empty() and _neutrals.is_empty():
 		return
 	var damage := {}
+	var red_targets := _units.duplicate()
+	for id: String in _neutrals:
+		red_targets[id] = _neutrals[id]
 	for enemy: Dictionary in _enemies.values():
 		enemy.reload = maxf(0.0,enemy.reload-delta)
-		var target := _nearest(enemy, _units, ENEMY_REACH)
+		var target := _nearest(enemy, red_targets, ENEMY_REACH)
 		if target.is_empty():
 			if enemy.get("garrison",false):
 				continue
@@ -893,12 +1079,12 @@ func _theatre_combat(delta: float) -> void:
 				_assign_route(enemy,RAID_GOAL)
 		elif enemy.reload <= 0.000001:
 			# Enemy rifles have no armor penetration. Imported armored cars keep their old immunity.
-			var multiplier := armor_factor(target.get("armor",1.0 if target.kind == "armored_car" else 0.0),0.0) * type_factor(ENEMY_TARGETS,target)
+			var multiplier: float = armor_factor(target.get("armor",1.0 if target.kind == "armored_car" else 0.0),enemy.get("armor_pen",0.0)) * type_factor(ENEMY_TARGETS,target) * enemy.get("damage_scale",1.0)
 			if target.kind == "technical" and target.engineer and not target.has("armor"): # Old imported engineer technicals only; sheet units use their armor.
 				multiplier = 0.5
-			if target.cover == "Bunker":
+			if target.get("cover","") == "Bunker":
 				multiplier *= BUNKER_FACTOR
-			elif target.dug_in:
+			elif target.get("dug_in",false):
 				multiplier *= 0.5
 			if multiplier > 0.0: # Immune targets draw no fire (the minefield check below still runs).
 				_hit(damage, target.id, ENEMY_DAMAGE * multiplier * FIRE_INTERVAL)
@@ -938,7 +1124,7 @@ func _theatre_combat(delta: float) -> void:
 			if not aim.is_empty():
 				_he_salvo(unit, aim.position, damage)
 	for id: String in damage:
-		var roster := _enemies if _enemies.has(id) else _units
+		var roster: Dictionary = _enemies if _enemies.has(id) else (_units if _units.has(id) else _neutrals)
 		if not roster.has(id):
 			continue
 		var victim: Dictionary = roster[id]

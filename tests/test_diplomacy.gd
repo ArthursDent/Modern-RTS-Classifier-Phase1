@@ -1,0 +1,111 @@
+extends SceneTree
+
+const Diplomacy = preload("res://campaign/diplomacy.gd")
+const Economy = preload("res://campaign/economy.gd")
+const Forces = preload("res://campaign/forces.gd")
+const Production = preload("res://campaign/production.gd")
+const World = preload("res://shared/world.gd")
+
+var failures := 0
+
+func check(ok: bool, message: String) -> void:
+	if not ok:
+		failures += 1
+		printerr(message)
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+func _rules() -> void:
+	var economy := Economy.new()
+	economy.gold = 5000.0
+	var production := Production.new()
+	var diplomacy := Diplomacy.new()
+	var forces := Forces.new()
+	forces.theatre = true
+	production.add_building("construction_center",Vector2(214,336),true)
+	diplomacy.initialize_trucks(forces)
+	var observer := forces.add_product("infantry",Diplomacy.DEPOT+Vector2(-20,0))
+	forces._update_observations()
+
+	check(production.requirement_error("embassy") == "Needs Gold Mine","Embassy remains locked without an operational Gold Mine")
+	production.add_building("gold_mine",Vector2(180,270),true)
+	check(production.requirement_error("embassy") == "","Gold Mine unlocks the Embassy")
+	check(forces._neutrals.size() == 4 and forces._neutrals.values().all(func(t): return t.hp == 25.0),"Four neutral trucks start with 25 HP each")
+	check(World.passable(Diplomacy.DEPOT,"technical"),"Trade depot is on passable ground")
+
+	check(diplomacy.negotiate("steel",economy) == "" and economy.gold == 4700.0,"Steel agreement charges its 300g meeting fee")
+	check(diplomacy.negotiate("steel",economy) == "Already negotiated" and economy.gold == 4700.0,"Meeting fee is charged only once")
+	check(diplomacy.order_import("advanced_munitions",1,economy,forces) == "Meet with the supplier first","Imports require an agreement")
+	check(diplomacy.negotiate("advanced_munitions",economy) == "" and economy.gold == 4200.0,"Munitions agreement charges 500g")
+	check(diplomacy.negotiate("semiconductor_chips",economy) == "" and economy.gold == 3200.0,"Chip agreement charges 1000g")
+	check(diplomacy.order_import("steel",0,economy,forces) == "Quantity must be at least one","Zero-sized orders are refused")
+	check(diplomacy.order_import("steel",5,economy,forces) == "" and economy.gold == 3195.0,"Steel imports charge 1g per ton up front")
+	for i in 4:
+		check(diplomacy.order_import("steel",1,economy,forces) == "","Additional shipment %d is queued" % (i+1))
+	check(economy.gold == 3191.0 and diplomacy.orders.size() == 5,"Orders queue while all delivery trucks are busy")
+
+	var notices := diplomacy.step(0.1,forces,economy,production)
+	check(notices.is_empty() and forces._neutrals.values().filter(func(t): return t.delivery_state == "outbound").size() == 4,
+		"At most four trucks dispatch concurrently")
+	var truck_id: String = diplomacy.orders[0].truck
+	check(truck_id != "" and forces._visible.has(truck_id) and forces.submit_attack(observer,truck_id) == "",
+		"An observed neutral truck can be targeted")
+
+	diplomacy.step(100.0,forces,economy,production)
+	check(economy.stockpiles.steel == 8 and diplomacy.orders.size() == 1,"Four completed deliveries add stock at the Construction Center")
+	check(forces._neutrals.values().filter(func(t): return t.delivery_state == "returning").size() == 4,
+		"Delivered trucks return to the depot for reuse")
+	diplomacy.step(100.0,forces,economy,production)
+	check(diplomacy.orders[0].truck != "" and forces._neutrals.values().any(func(t): return t.delivery_state == "outbound"),
+		"A returned truck takes the next queued shipment")
+	diplomacy.step(100.0,forces,economy,production)
+	check(economy.stockpiles.steel == 9 and diplomacy.orders.is_empty(),"The queued shipment is delivered")
+
+	var vehicle_factory := production.add_building("vehicle_factory",Vector2(240,260),true)
+	economy.stockpiles.steel = 0
+	check(production.queue_error(vehicle_factory,"technical",economy.gold,economy.stockpiles) == "Needs 1 Steel",
+		"Vehicle Factory orders require one unit of Steel")
+	check(not production.queue(vehicle_factory,"technical",economy),"Missing material prevents production")
+	check(economy.add_stock("steel",1) and production.queue(vehicle_factory,"technical",economy),"A stockpiled material permits production")
+	check(economy.stockpiles.steel == 0,"Queueing consumes the input")
+	check(production.cancel(vehicle_factory,0,economy) and economy.stockpiles.steel == 1,"Canceling production refunds its material")
+
+	var no_trucks := Forces.new()
+	check(diplomacy.order_import("steel",1,economy,no_trucks) == "No delivery trucks available" and economy.gold == 3191.0,
+		"An import cannot be paid for when no delivery fleet remains")
+
+func _targeting_and_loss() -> void:
+	var economy := Economy.new()
+	economy.gold = 1000.0
+	var production := Production.new()
+	production.add_building("construction_center",Vector2(214,336),true)
+	var diplomacy := Diplomacy.new()
+	var forces := Forces.new()
+	forces.theatre = true
+	diplomacy.initialize_trucks(forces)
+	var truck: Dictionary = forces._neutrals["TRK-01"]
+	var squad := forces.add_product("drone_infantry",truck.position+Vector2(-1,0))
+	var drone := forces.launch_drone(squad,"fpv")
+	forces._update_observations()
+	check(forces._visible.has("TRK-01"),"The player observes a nearby neutral delivery truck")
+	check(forces.submit_attack(drone,"TRK-01") == "" and forces._units[drone].get("target","") == "TRK-01",
+		"An explosive drone can target a neutral truck")
+	forces.step(0.1)
+	check(not forces._neutrals.has("TRK-01"),"The explosive drone can strike and destroy its neutral target")
+	check(diplomacy.negotiate("steel",economy) == "" and diplomacy.order_import("steel",3,economy,forces) == "",
+		"A paid import is assigned to a delivery truck")
+	diplomacy.step(0.1,forces,economy,production)
+	var assigned: String = diplomacy.orders[0].truck
+	forces._neutrals.erase(assigned)
+	var notices := diplomacy.step(0.1,forces,economy,production)
+	check(notices.any(func(message): return message.contains("paid cargo lost")) and diplomacy.orders.is_empty(),
+		"Destroying an assigned truck loses its paid cargo")
+	check(economy.stockpiles.steel == 0,"Destroyed cargo is not credited to the stockpile")
+
+func _run() -> void:
+	_rules()
+	_targeting_and_loss()
+	if failures == 0:
+		print("PASS: Embassy unlock, supplier fees, paid imports, truck deliveries and reuse, material costs, neutral targeting and cargo loss")
+	quit(1 if failures else 0)

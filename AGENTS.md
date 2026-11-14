@@ -9,6 +9,10 @@ The main chat is the principal. Start with the current handoff at the top of [th
 3. Run the focused checks that exercise the change through its normal entry point. At a milestone boundary, run the full regression suite and use an independent playtest for the integrated build when appropriate.
 4. Stop when the agreed check passes. Update the handoff in place with the current state, verification result, open issues and one next action. In a fresh chat, resume from that handoff. If blocked, record the missing prerequisite.
 
+## Integrated theatre checklist
+
+When a feature reaches the merged world, finish its campaign rules, world UI/rendering/input, balance-workbook data where applicable, and save/load state together. Keep saves development-only: bump the version and do not migrate old saves. Add focused tests for the rules and the normal world entry point.
+
 ## Optional specialists
 
 Delegate when a substantial independent task justifies the extra context and coordination, or when the user requests delegation. Give the specialist a short self-contained [assignment](planning/assignment.md), relevant file paths, exclusive write scope and an acceptance check. Start it with only the context needed for that assignment. The principal owns shared interfaces, integration and review. A specialist reports changed paths, checks actually run and remaining issues.

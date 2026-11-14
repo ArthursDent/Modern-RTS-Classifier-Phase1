@@ -1,0 +1,151 @@
+extends RefCounted
+
+# Natural scenery from the Kenney Nature Kit (CC0, assets/third_party/kenney_nature): mixed
+# conifers and broadleaf trees in the woods, boulders on and around the mountains, and grass
+# tufts and bushes on open ground. Everything is MultiMesh: one instance per mesh variant, and
+# the ground cover is split into chunks with a short visibility range so only nearby tufts draw.
+# Render-only: nothing here changes passability, cover or picking.
+const World = preload("res://shared/world.gd")
+const DIR := "res://assets/third_party/kenney_nature/"
+# [model, height in metres] for each tree variant; heights vary ±25 % per tree.
+const TREES := [["tree_pineTallA",13.0],["tree_pineTallB",12.0],["tree_pineTallC",14.0],["tree_pineRoundA",10.0],
+	["tree_pineRoundC",10.0],["tree_default",11.0],["tree_oak",10.0],["tree_fat",9.0]]
+const ROCKS := ["rock_largeA","rock_largeB","rock_largeC","rock_largeD","rock_tallA","rock_tallB"]
+const COVER := [["grass_large",2.2],["grass",1.8],["plant_bush",2.4],["plant_bushSmall",1.6]]
+const COVER_SPACING := 9.0 # Metres between ground-cover candidates.
+const COVER_CHUNK := 500.0 # Metres per ground-cover chunk.
+const COVER_RANGE := 420.0 # Metres from the camera at which ground cover disappears.
+const ROCK_RANGE := 5000.0
+const TREE_RANGE := 3000.0
+
+# The kit's own material colours import teal in Godot, so each named material gets a natural
+# colour here (shape and vertex data are untouched).
+const COLOURS := {
+	"leafsGreen":Color("#456b30"), "leafsDark":Color("#2f5230"), "woodBark":Color("#6b4a32"), "woodBarkDark":Color("#4d3828"),
+	"grass":Color("#5f8a3a"), "dirt":Color("#8a8478"), "_defaultMat":Color("#7d786c"),
+}
+static var _cache := {}
+
+# Mesh and its height for a Kenney model (each is one MeshInstance3D with its materials).
+static func model(name: String) -> Dictionary:
+	if _cache.has(name):
+		return _cache[name]
+	var scene: Node = load(DIR+name+".glb").instantiate()
+	var mesh_node: MeshInstance3D = scene.find_children("*","MeshInstance3D",true,false)[0]
+	var mesh: Mesh = mesh_node.mesh.duplicate()
+	for i in mesh.get_surface_count():
+		var original := mesh.surface_get_material(i) as BaseMaterial3D
+		var material := StandardMaterial3D.new()
+		material.albedo_color = COLOURS.get(original.resource_name,Color("#7d786c"))
+		if name.begins_with("rock") and original.resource_name == "grass":
+			material.albedo_color = Color("#68735a") # Moss on boulders, not lawn green.
+		material.roughness = 1.0
+		mesh.surface_set_material(i,material)
+	var result := {"mesh":mesh,"height":maxf(mesh_node.get_aabb().size.y,0.01)}
+	scene.free()
+	_cache[name] = result
+	return result
+
+static func layer(parent: Node3D, name: String, mesh: Mesh, transforms: Array, range_end: float) -> MultiMeshInstance3D:
+	var multi := MultiMesh.new()
+	multi.transform_format = MultiMesh.TRANSFORM_3D
+	multi.mesh = mesh
+	multi.instance_count = transforms.size()
+	for i in transforms.size():
+		multi.set_instance_transform(i,transforms[i])
+	var node := MultiMeshInstance3D.new()
+	node.name = name
+	node.multimesh = multi
+	node.visibility_range_end = range_end
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if range_end <= COVER_RANGE else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	parent.add_child(node)
+	return node
+
+# Trees for the given ground spots (origin on the terrain, yaw and a 0.8-1.35 size factor in the
+# basis). Returns the MultiMeshInstance3D layers; spot i goes to variant i % TREES.size().
+static func trees(parent: Node3D, spots: Array[Transform3D]) -> Array[MultiMeshInstance3D]:
+	var buckets := []
+	for i in TREES.size():
+		buckets.append([])
+	for i in spots.size():
+		buckets[i%TREES.size()].append(spots[i])
+	var layers: Array[MultiMeshInstance3D] = []
+	for i in TREES.size():
+		var source := model(TREES[i][0])
+		var fit: float = TREES[i][1]/source.height
+		var placed := []
+		for spot: Transform3D in buckets[i]:
+			placed.append(Transform3D(spot.basis.scaled(Vector3.ONE*fit),spot.origin))
+		layers.append(layer(parent,"Woods_"+TREES[i][0],source.mesh,placed,TREE_RANGE))
+	return layers
+
+# Boulders: big ones scattered over the mountains and their foothills, a few loose ones in the open.
+static func rocks(parent: Node3D, height_at: Callable, rng: RandomNumberGenerator) -> int:
+	var buckets := []
+	for i in ROCKS.size():
+		buckets.append([])
+	var count := 0
+	var step := 7.0 # Map units between candidates.
+	var y := World.BOUNDS.position.y
+	while y < World.BOUNDS.end.y:
+		var x := World.BOUNDS.position.x
+		while x < World.BOUNDS.end.x:
+			var spot := Vector2(x,y)+Vector2(rng.randf(),rng.randf())*step
+			var ground := World.terrain_at(spot)
+			var near_mountain := ground == "Mountain" or World.terrain_at(spot+Vector2(10,0)) == "Mountain" or World.terrain_at(spot-Vector2(10,0)) == "Mountain"
+			var chance := 0.55 if ground == "Mountain" else (0.25 if near_mountain else (0.012 if ground == "Open" else 0.0))
+			if rng.randf() < chance:
+				var m := World.to_metres(spot)
+				var size := rng.randf_range(6.0,16.0) if near_mountain else rng.randf_range(1.5,3.5)
+				var basis := Basis.from_euler(Vector3(rng.randf_range(-0.2,0.2),rng.randf()*TAU,rng.randf_range(-0.2,0.2))).scaled(Vector3.ONE*size)
+				buckets[rng.randi()%ROCKS.size()].append(Transform3D(basis,Vector3(m.x,height_at.call(m)-size*0.08,m.y)))
+				count += 1
+			x += step
+		y += step
+	for i in ROCKS.size():
+		var source := model(ROCKS[i])
+		var placed := []
+		for t: Transform3D in buckets[i]:
+			placed.append(Transform3D(t.basis.scaled(Vector3.ONE/source.height),t.origin)) # Size above is in metres of height.
+		layer(parent,"Rocks_"+ROCKS[i],source.mesh,placed,ROCK_RANGE)
+	return count
+
+# Grass tufts and bushes on open ground, in chunks that only draw near the camera.
+static func ground_cover(parent: Node3D, height_at: Callable, rng: RandomNumberGenerator) -> int:
+	var sources := []
+	for entry: Array in COVER:
+		var source := model(entry[0])
+		source["size"] = entry[1]
+		sources.append(source)
+	var bounds := Rect2(World.to_metres(World.BOUNDS.position),World.to_metres(World.BOUNDS.end)-World.to_metres(World.BOUNDS.position))
+	var total := 0
+	var cy := bounds.position.y
+	while cy < bounds.end.y:
+		var cx := bounds.position.x
+		while cx < bounds.end.x:
+			var buckets := []
+			for i in sources.size():
+				buckets.append([])
+			var gy := cy
+			while gy < minf(cy+COVER_CHUNK,bounds.end.y):
+				var gx := cx
+				while gx < minf(cx+COVER_CHUNK,bounds.end.x):
+					var m := Vector2(gx,gy)+Vector2(rng.randf(),rng.randf())*COVER_SPACING
+					gx += COVER_SPACING
+					if rng.randf() > 0.8:
+						continue
+					var ground := World.terrain_at(World.from_metres(m))
+					if ground != "Open" and ground != "Woods":
+						continue
+					var pick := rng.randi()%2 if ground == "Open" else 2+rng.randi()%2 # Bushes under the trees.
+					var size: float = sources[pick].size*rng.randf_range(0.7,1.4)/sources[pick].height
+					buckets[pick].append(Transform3D(Basis.from_euler(Vector3(0,rng.randf()*TAU,0)).scaled(Vector3.ONE*size),Vector3(m.x,height_at.call(m),m.y)))
+				gy += COVER_SPACING
+			for i in sources.size():
+				if not buckets[i].is_empty():
+					var node := layer(parent,"Cover_%d_%d_%d" % [int(cx),int(cy),i],sources[i].mesh,buckets[i],COVER_RANGE)
+					node.visibility_range_end_margin = 40.0
+					total += buckets[i].size()
+			cx += COVER_CHUNK
+		cy += COVER_CHUNK
+	return total

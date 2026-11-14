@@ -51,8 +51,11 @@ func _run() -> void:
 	check(game.name == "World","Main entry point opens the merged world")
 	check(game.get("formations") == null,"No battalion roster in the world")
 	var roster: Array = game.forces.snapshot_for("blue")
-	check(roster.size() == 2 and roster.map(func(u): return u.kind).has("rifle") and roster.map(func(u): return u.kind).has("technical"),"World starts with the produced rifle squad and technical")
-	check(game.unit_nodes.size() == 2,"Each produced unit has a world view")
+	check(roster.size() == 3 and roster.map(func(u): return u.kind).has("rifle") and roster.map(func(u): return u.kind).has("technical"),"World starts with the produced rifle squad, technical and Bulldozer")
+	check(game.unit_nodes.size() == 3,"Each produced unit has a world view")
+	var center: Dictionary = game.production_view.production.buildings.values().filter(func(b): return b.kind == "construction_center")[0]
+	var center_view: Dictionary = game.production_view.nodes[center.id]
+	check(center_view.model == null and center_view.body.visible and center_view.body.get_child_count() > 0,"Construction Center uses its code-built visual")
 
 	# Picking is exact at close, mid and theatre altitude.
 	var stonecross := Vector2(588,195)

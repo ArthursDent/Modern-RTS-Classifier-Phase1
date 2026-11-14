@@ -19,7 +19,7 @@ static func read(path: String) -> Dictionary:
 		return result
 	var zip := ZIPReader.new()
 	if zip.open(global) != OK:
-		result.error = "Not a readable .xlsx workbook: %s" % global
+		result.error = "Not a readable .xlsx workbook (if it is open in Excel, save and close it, then press F6): %s" % global
 		return result
 	if not zip.file_exists("xl/workbook.xml"):
 		zip.close()

@@ -1,0 +1,3 @@
+asset,role,"footprint_m (x,z)",height_m,tris LOD0/1/2,moving parts,sockets,clips,team texels,texture res LOD0/1/2
+C_hq_BASTION,command HQ,40 x 40,28.3,32227/10405/3432,radar,rally smoke_0 smoke_1 smoke_2 smoke_3,idle_spin,10.5%,2048/1024/512
+C_hq_BASTION_RUIN,command HQ (destroyed),40 x 40,11.8,22884/6848/2064,-,smoke_0 smoke_1 smoke_2 smoke_3,-,-,2048/1024/512

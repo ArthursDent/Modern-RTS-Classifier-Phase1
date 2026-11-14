@@ -3,22 +3,15 @@ extends RefCounted
 const EPOCH_SECONDS := 120.0
 const EPOCH_GROWTH := 1.05
 const TIMER_EPSILON := 0.00000001
-# Treasury: compounding base income, the home gold mine and supplier imports.
+# Treasury: compounding base income and supplier imports. Gold mining is campaign/mining.gd.
 # Units are produced by buildings (campaign/production.gd), not here.
 const CREW_SECONDS := 8.0
-# Home-base gold mine. Output is a quarter of its cost per minute, so it repays
-# itself in four minutes of operation. Values are provisional playtest numbers.
-const MINE_COST := 200.0
-const MINE_SECONDS := 60.0
-const MINE_OUTPUT := MINE_COST/4.0
 var orders: Array[Dictionary] = []
-var mine_remaining := 0.0
-var mine_operating := false
-var mine_earned := 0.0
 
 var gold := 300.0
 var income_per_minute := 100.0
 var _epoch_remaining := EPOCH_SECONDS
+var stockpiles := {"steel":0,"advanced_munitions":0,"semiconductor_chips":0}
 
 func spend(amount: float) -> bool:
 	if not is_finite(amount) or amount < 0 or gold < amount:
@@ -26,38 +19,30 @@ func spend(amount: float) -> bool:
 	gold -= amount
 	return true
 
-
-func build_mine() -> bool:
-	if mine_operating or mine_remaining > 0.0 or not spend(MINE_COST):
-		return false
-	mine_remaining = MINE_SECONDS
+func spend_stockpile(costs: Dictionary) -> bool:
+	for resource: String in costs:
+		if int(stockpiles.get(resource,0)) < int(costs[resource]):
+			return false
+	for resource: String in costs:
+		stockpiles[resource] -= int(costs[resource])
 	return true
 
+func refund_stockpile(costs: Dictionary) -> void:
+	for resource: String in costs:
+		if stockpiles.has(resource):
+			stockpiles[resource] += int(costs[resource])
 
-func mine_rate() -> float:
-	return MINE_OUTPUT if mine_operating else 0.0
-
-
-# Mine output is accounted separately from the compounding base income.
-func _advance_mine(delta: float) -> void:
-	var producing := delta if mine_operating else 0.0
-	if mine_remaining > 0.0:
-		var build := minf(mine_remaining, delta)
-		mine_remaining -= build
-		if mine_remaining <= TIMER_EPSILON:
-			mine_remaining = 0.0
-			mine_operating = true
-			producing = delta - build
-	var earned := producing * MINE_OUTPUT / 60.0
-	gold += earned
-	mine_earned += earned
+func add_stock(resource: String, quantity: int) -> bool:
+	if not stockpiles.has(resource) or quantity < 0:
+		return false
+	stockpiles[resource] += quantity
+	return true
 
 
 func step(delta: float) -> void:
 	if delta <= 0.0 or not is_finite(delta):
 		return
 	_accrue_income(delta)
-	_advance_mine(delta)
 
 
 func _accrue_income(delta: float) -> void:

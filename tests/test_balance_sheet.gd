@@ -10,6 +10,7 @@ const Reader = preload("res://campaign/xlsx_reader.gd")
 const Balance = preload("res://campaign/balance.gd")
 const Data = preload("res://campaign/production_data.gd")
 const Forces = preload("res://campaign/forces.gd")
+const Diplomacy = preload("res://campaign/diplomacy.gd")
 const FIXTURE := "user://test_balance_fixture.xlsx"
 var failures := 0
 
@@ -119,6 +120,11 @@ func _fixture() -> void:
 func _real_workbook() -> void:
 	check(FileAccess.file_exists(Balance.PATH),"Balance workbook is in the project: %s" % Balance.PATH)
 	check(Balance.load_workbook(),"Real workbook loads: %s" % [Balance.warnings])
+	check(Data.BUILDINGS.embassy.cost == 250.0 and Data.BUILDINGS.embassy.seconds == 30.0 and Data.BUILDINGS.embassy.health == 300.0,
+		"Embassy balance is loaded from the Buildings tab")
+	check(Diplomacy.SUPPLIERS.steel.meeting_fee == 300.0 and Diplomacy.SUPPLIERS.advanced_munitions.meeting_fee == 500.0
+		and Diplomacy.SUPPLIERS.semiconductor_chips.meeting_fee == 1000.0 and Diplomacy.SUPPLIERS.steel.unit_price == 1.0,
+		"Supplier fees and import prices are loaded from the Diplomacy tab")
 	print(Balance.summary())
 	for line in Balance.changes:
 		print("  changed: ",line)
@@ -136,6 +142,10 @@ func _real_workbook() -> void:
 	for id: String in Data.BUILDINGS:
 		var building: Dictionary = Data.BUILDINGS[id]
 		check(building.cost > 0 and building.seconds > 0 and building.health > 0,"%s has usable numbers" % building.name)
+	# The "Game Placeholders" tab is read: every setting is found and none was unusable.
+	check(not Balance.warnings.any(func(w): return w.begins_with("Game Placeholders")),"Game Placeholders tab has no unusable cells")
+	for setting: String in Data.DEFAULT_SETTINGS:
+		check(Data.SETTINGS.get(setting,-1.0) >= 0.0 and Balance.SETTING_LABELS.values().has(setting),"Setting %s is readable from the workbook" % setting)
 	Data.reset()
 
 func _world_reload() -> void:

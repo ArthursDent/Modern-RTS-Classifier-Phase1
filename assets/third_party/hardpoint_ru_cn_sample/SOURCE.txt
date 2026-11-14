@@ -1,0 +1,2 @@
+Source: https://itsashn.itch.io/hardpoint-russiachina-buildings (free sample, downloaded 2026-11-13). Licence: LICENSE.txt - do not redistribute the assets on their own (keep this repository private or strip this folder before publishing).
+76199322fc4795a7af9e26f85ace3e9b8ae56544c31cd7a6f2ddab5452bf3769 *assets/third_party/hardpoint_ru_cn_sample/C_hq_BASTION.glb

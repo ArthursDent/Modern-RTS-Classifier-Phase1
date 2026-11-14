@@ -9,12 +9,13 @@ extends Node
 const Data = preload("res://campaign/production_data.gd")
 const Production = preload("res://campaign/production.gd")
 const Economy = preload("res://campaign/economy.gd")
+const Diplomacy = preload("res://campaign/diplomacy.gd")
 const World = preload("res://shared/world.gd")
+const BuildingDetails = preload("res://world/building_details.gd")
 const Icons = preload("res://world/product_icons.gd")
 const Field = preload("res://campaign/battlefield.gd")
 const CELL_METRES := Field.CELL_SIZE*World.METRES_PER_UNIT # One engineer work fills one field cell.
-const BUILD_ORDER := ["barracks","vehicle_factory","uav_factory","mining_facility","construction_center"]
-const MINE := "gold_mine" # The legacy home gold mine: an economy item, not a placed building.
+const BUILD_ORDER := ["barracks","vehicle_factory","uav_factory","gold_mine","embassy","construction_center"]
 const SELECT := Color("#f2d16b")
 const CARD := Vector2(80,112) # One card per building or product (eight fit beside the queue).
 const SLOT := Vector2(44,44) # One queue slot.
@@ -42,7 +43,9 @@ var title := Label.new()
 var detail := Label.new()
 var cards := HBoxContainer.new()
 var product_buttons := {} # product -> Button (building selected)
-var build_buttons := {} # building kind or MINE -> Button (Bulldozer selected)
+var drone_buttons := {} # launch role or "return" -> Button (Drone Infantry or a drone selected)
+var build_buttons := {} # building kind -> Button (Bulldozer selected)
+var diplomacy_controls := {} # supplier -> {quantity, button}
 var work_buttons := {} # work kind -> Button (engineer selected)
 var work_nodes := {} # field cell -> {"root","kind","site","label"}: finished works and sites
 var ghost_work: Node3D = null # Grey work model carried while placing a work
@@ -144,14 +147,11 @@ func reset() -> void:
 
 # ---------------------------------------------------------------- building cards
 
-# A build card was pressed: start placing that building, or start the gold mine.
+# A build card was pressed: start placing that building.
 func choose_building(kind: String) -> void:
-	if kind == MINE:
-		if world.economy.build_mine():
-			world.notify("Gold mine construction started")
-		else:
-			world.notify("Cannot start a gold mine now")
-		refresh()
+	var requirement: String = production.requirement_error(kind)
+	if requirement != "":
+		world.notify(requirement)
 		return
 	if world.economy.gold < Data.BUILDINGS[kind].cost:
 		world.notify("Needs %dg for a %s" % [ceili(Data.BUILDINGS[kind].cost),Data.BUILDINGS[kind].name])
@@ -180,6 +180,10 @@ func begin_placing(kind: String) -> void:
 		ghost_label.text = "%s · %dg" % [work.name,work.cost]
 		ghost_label.position.y = 10.0
 	else:
+		var requirement: String = production.requirement_error(kind)
+		if requirement != "":
+			world.notify(requirement)
+			return
 		if world.builder_positions().is_empty():
 			world.notify("Needs a Bulldozer: produce one at the Construction Center")
 			return
@@ -326,20 +330,41 @@ func _work_model(kind: String) -> Node3D:
 	var root := Node3D.new()
 	var half := CELL_METRES*0.5
 	match kind:
-		"wall": # Barrier blocks around the whole cell.
-			for side in [-1.0,1.0]:
-				_box(root,Vector3(CELL_METRES,3.0,2.4),Vector3(0,1.5,side*(half-1.2)),Color("#8b7f63"))
-				_box(root,Vector3(2.4,3.0,CELL_METRES-4.8),Vector3(side*(half-1.2),1.5,0),Color("#8b7f63"))
-			for i in 8: # Block joints.
-				var x := -half+CELL_METRES*(i+0.5)/8.0
+		"wall": # Concrete barrier blocks around the whole cell, capped and topped with wire.
+			var bay := CELL_METRES/8.0
+			for i in 8:
+				var x := -half+bay*(i+0.5)
+				var shade := Color("#8b8574") if i%2 == 0 else Color("#7b7565")
 				for side in [-1.0,1.0]:
-					_box(root,Vector3(0.3,3.1,2.5),Vector3(x,1.55,side*(half-1.2)),Color("#6f664f"))
-		"bunker":
-			_box(root,Vector3(18,1.2,18),Vector3(0,0.6,0),Color("#8d8461")) # Sandbag base.
-			_box(root,Vector3(14,3.2,14),Vector3(0,1.6,0),Color("#77776f"))
-			_box(root,Vector3(16,0.8,16),Vector3(0,3.6,0),Color("#66665f")) # Roof slab.
+					_box(root,Vector3(bay-0.25,3.0,2.4),Vector3(x,1.5,side*(half-1.2)),shade)
+					_box(root,Vector3(bay-0.1,0.35,2.7),Vector3(x,3.15,side*(half-1.2)),Color("#5f5b50")) # Coping.
+					if i > 0 and i < 7:
+						_box(root,Vector3(2.4,3.0,bay-0.25),Vector3(side*(half-1.2),1.5,x),shade)
+						_box(root,Vector3(2.7,0.35,bay-0.1),Vector3(side*(half-1.2),3.15,x),Color("#5f5b50"))
+			for corner: Vector2 in [Vector2(-1,-1),Vector2(1,-1),Vector2(1,1),Vector2(-1,1)]:
+				_box(root,Vector3(2.8,4.6,2.8),Vector3(corner.x*(half-1.4),2.3,corner.y*(half-1.4)),Color("#6a665a")) # Corner posts.
+			for side in [-1.0,1.0]: # Wire along the top of the long sides.
+				_box(root,Vector3(CELL_METRES-3.0,0.12,0.12),Vector3(0,4.1,side*(half-1.2)),Color("#2a2a28"))
+		"bunker": # Concrete box under an earth cover, sandbag front, slits and an entrance.
+			_box(root,Vector3(19,0.5,19),Vector3(0,0.25,0),Color("#5a4f37")) # Scraped earth.
+			_box(root,Vector3(13,3.2,13),Vector3(0,1.8,0),Color("#77776f"))
+			var cover := PrismMesh.new()
+			cover.size = Vector3(14,2.2,14)
+			BuildingDetails._add(root,cover,Vector3(0,4.5,0),Color("#5f5438")) # Earth-covered roof.
+			for course in 2: # Sandbag courses across the front and down the sides.
+				for i in 9:
+					var x := -7.2+i*1.8
+					if absf(x) > 1.4:
+						_box(root,Vector3(1.6,0.7,0.9),Vector3(x+course*0.4,0.35+course*0.7,7.4),Color("#a3946d"))
+				for j in 6:
+					var z := -4.5+j*1.8
+					for side in [-1.0,1.0]:
+						_box(root,Vector3(0.9,0.7,1.6),Vector3(side*7.4,0.35+course*0.7,z+course*0.4),Color("#a3946d"))
+			_box(root,Vector3(2.4,2.2,0.4),Vector3(0,1.4,6.6),Color("#1d1f1c")) # Entrance.
+			for x in [-4.0,4.0]:
+				_box(root,Vector3(2.6,0.5,0.3),Vector3(x,2.8,6.55),Color("#1d1f1c")) # Firing slits.
 			for side in [-1.0,1.0]:
-				_box(root,Vector3(9,0.6,0.3),Vector3(0,2.4,side*7.05),Color("#1d1f1c")) # Firing slits.
+				_box(root,Vector3(0.3,0.5,2.6),Vector3(side*6.55,2.8,0),Color("#1d1f1c"))
 		"minefield":
 			var stakes := 6
 			for i in stakes:
@@ -352,9 +377,12 @@ func _work_model(kind: String) -> Node3D:
 			for at: Vector3 in [Vector3(0,1.6,-half),Vector3(0,1.6,half),Vector3(-half,1.6,0),Vector3(half,1.6,0)]:
 				var facing_z := absf(at.z) > 1.0
 				_box(root,Vector3(1.8,1.2,0.15) if facing_z else Vector3(0.15,1.2,1.8),at,Color("#c0392b")) # Signs.
-			for i in 14: # Buried mines, just showing.
+			for i in 16: # Disturbed earth, and mines half-buried in it.
 				var spot := Vector2(fposmod(i*37.0,CELL_METRES-12.0)-half+6.0,fposmod(i*53.0+11.0,CELL_METRES-12.0)-half+6.0)
-				_box(root,Vector3(0.9,0.15,0.9),Vector3(spot.x,0.08,spot.y),Color("#3e3a2c"))
+				_box(root,Vector3(2.2,0.12,2.2),Vector3(spot.x,0.06,spot.y),Color("#4d422c"))
+				if i%2 == 0:
+					BuildingDetails._cylinder(root,0.5,0.22,Vector3(spot.x,0.2,spot.y),Color("#4a5236"))
+					BuildingDetails._cylinder(root,0.18,0.1,Vector3(spot.x,0.33,spot.y),Color("#2b2b27"))
 	return root
 
 func _tint(model: Node3D, color: Color) -> void:
@@ -436,7 +464,7 @@ func queue_product(product: String) -> void:
 	if production.queue(selected,product,world.economy):
 		world.notify("%s queued" % Data.PRODUCTS[product].name)
 	else:
-		world.notify(production.queue_error(selected,product,world.economy.gold))
+		world.notify(production.queue_error(selected,product,world.economy.gold,world.economy.stockpiles))
 	refresh()
 
 func cancel_item(index: int) -> void:
@@ -458,6 +486,8 @@ func sync(_delta: float) -> void:
 		view.body.position.y = spec.size.y*0.5*done
 		view.body.material_override.albedo_color = spec.color.darkened(0.35*(1.0-done))
 		view.ring.visible = id == selected
+		if view.model != null:
+			view.model.scale = Vector3(view.model.scale.x,view.model.scale.x*maxf(done,0.05),view.model.scale.z) # Rises with construction.
 		var state := ""
 		if not production.operational(id):
 			state = " · %d%%" % roundi(production.progress(id)*100) if building.get("attended",true) else " · waiting for Bulldozer"
@@ -491,6 +521,8 @@ func _create(building: Dictionary) -> void:
 	material.roughness = 0.9
 	body.material_override = material
 	root.add_child(body)
+	var model: Node3D = null
+	BuildingDetails.decorate(body,building.kind,spec.size,box.size.y)
 	var ring := MeshInstance3D.new()
 	var torus := TorusMesh.new()
 	torus.inner_radius = spec.size.x*0.62
@@ -508,7 +540,7 @@ func _create(building: Dictionary) -> void:
 	bay.position.y = world.height_at(m+Vector2(0,bay.position.z))-root.position.y+0.25
 	bay.visible = false
 	root.add_child(bay)
-	nodes[building.id] = {"root":root,"body":body,"label":label,"ring":ring,"bay":bay,"bay_product":"","bay_pad":null}
+	nodes[building.id] = {"root":root,"body":body,"label":label,"ring":ring,"model":model,"bay":bay,"bay_product":"","bay_pad":null}
 
 # ---------------------------------------------------------------- command bar
 
@@ -516,12 +548,20 @@ func _create(building: Dictionary) -> void:
 # unit selection, "engineer" while an engineer does, otherwise "" (bar hidden).
 func mode() -> String:
 	if selected != "" and production.buildings.has(selected):
+		if production.buildings[selected].kind == "embassy":
+			return "embassy"
 		return "building"
 	var lead := _lead()
 	if lead.get("builder",false):
 		return "dozer"
 	if lead.get("engineer",false):
 		return "engineer"
+	if lead.get("miner",false):
+		return "miner"
+	if lead.get("drone_role","") != "":
+		return "drone_unit"
+	if lead.get("variant","") == "drone_infantry":
+		return "drone_squad"
 	return ""
 
 func _structure() -> String:
@@ -529,7 +569,9 @@ func _structure() -> String:
 		"building":
 			var building: Dictionary = production.buildings[selected]
 			return "building|%s|%s|%s" % [selected,production.operational(selected),building.queue.size() > 0]
-		"dozer", "engineer":
+		"embassy":
+			return "embassy|%s|%s" % [selected,production.operational(selected)]
+		"dozer", "engineer", "drone_squad", "drone_unit", "miner":
 			return "%s|%s" % [mode(),world.selected_id]
 	return ""
 
@@ -549,10 +591,18 @@ func refresh() -> void:
 	match mode():
 		"building":
 			_update_building()
+		"embassy":
+			_update_embassy()
 		"dozer":
 			_update_dozer()
 		"engineer":
 			_update_engineer()
+		"drone_squad":
+			_update_drone_squad()
+		"drone_unit":
+			_update_drone_unit()
+		"miner":
+			_update_miner()
 
 func _card(node_name: String, icon: String, on_press: Callable) -> Button:
 	var card := Button.new()
@@ -578,7 +628,9 @@ func _rebuild_bar() -> void:
 		queue_box = null
 	product_buttons.clear()
 	build_buttons.clear()
+	diplomacy_controls.clear()
 	work_buttons.clear()
+	drone_buttons.clear()
 	queue_slots.clear()
 	queue_labels.clear()
 	queue_bars.clear()
@@ -586,16 +638,24 @@ func _rebuild_bar() -> void:
 		"dozer":
 			for kind: String in BUILD_ORDER:
 				build_buttons[kind] = _card("Build_"+kind,kind,choose_building.bind(kind))
-			build_buttons[MINE] = _card("Build_"+MINE,MINE,choose_building.bind(MINE))
 		"engineer":
 			for kind: String in Data.WORK_ORDER:
 				work_buttons[kind] = _card("Work_"+kind,kind,begin_placing.bind(kind))
+		"drone_squad":
+			for role: String in world.forces.DRONE_ROLES:
+				drone_buttons[role] = _card("Launch_"+role,"drone_infantry",launch_drone.bind(role))
+		"drone_unit":
+			drone_buttons["return"] = _card("Return","drone_infantry",recall_drone)
+		"miner":
+			drone_buttons["deliver"] = _card("Deliver","miner",deliver_gold)
 		"building":
 			if not production.operational(selected):
 				return
 			for product: String in Data.BUILDINGS[production.buildings[selected].kind].products:
 				product_buttons[product] = _card("Produce_"+product,product,queue_product.bind(product))
 			_build_queue()
+		"embassy":
+			_build_embassy()
 
 func _build_queue() -> void:
 	queue_box = VBoxContainer.new()
@@ -639,6 +699,79 @@ func _build_queue() -> void:
 		queue_labels.append(label)
 	panel_box.add_child(queue_box)
 
+func _build_embassy() -> void:
+	for supplier: String in Diplomacy.SUPPLIERS:
+		var terms: Dictionary = Diplomacy.SUPPLIERS[supplier]
+		var column := VBoxContainer.new()
+		column.custom_minimum_size = Vector2(118,0)
+		var label := Label.new()
+		label.text = terms.name
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		column.add_child(label)
+		var quantity := SpinBox.new()
+		quantity.min_value = 1
+		quantity.max_value = 100000
+		quantity.step = 1
+		quantity.value = 1
+		quantity.prefix = "Qty "
+		column.add_child(quantity)
+		var button := Button.new()
+		button.custom_minimum_size = Vector2(114,38)
+		button.focus_mode = Control.FOCUS_NONE
+		button.pressed.connect(_embassy_action.bind(supplier))
+		column.add_child(button)
+		cards.add_child(column)
+		diplomacy_controls[supplier] = {"quantity":quantity,"button":button}
+
+func _embassy_action(supplier: String) -> void:
+	var control: Dictionary = diplomacy_controls[supplier]
+	var error := ""
+	if world.diplomacy.agreements.get(supplier,false):
+		error = world.diplomacy.order_import(supplier,roundi(control.quantity.value),world.economy,world.forces)
+		if error == "":
+			var terms: Dictionary = Diplomacy.SUPPLIERS[supplier]
+			world.notify("%d %s ordered for delivery" % [roundi(control.quantity.value),terms.resource])
+	else:
+		error = world.diplomacy.negotiate(supplier,world.economy)
+		if error == "":
+			world.notify("Trade agreement reached with %s" % Diplomacy.SUPPLIERS[supplier].name)
+	if error != "":
+		world.notify(error)
+	refresh()
+
+func _update_embassy() -> void:
+	var building: Dictionary = production.buildings[selected]
+	title.text = "Embassy  (%s)" % selected
+	if not production.operational(selected):
+		detail.text = "Under construction · %d%% · %ds left" % [roundi(production.progress(selected)*100),ceili(building.build_remaining)]
+		return
+	var available_trucks := 0
+	for truck: Dictionary in world.forces._neutrals.values():
+		if truck.get("delivery_state","") == "idle":
+			available_trucks += 1
+	var stock := " · ".join([
+		"Steel %d tons" % world.economy.stockpiles.steel,
+		"Advanced Munitions %d" % world.economy.stockpiles.advanced_munitions,
+		"Semiconductor Chips %d" % world.economy.stockpiles.semiconductor_chips])
+	detail.text = "Negotiate once with each supplier, then order imports.\nStock at Construction Center: %s\nTrucks available: %d/%d" % [
+		stock,available_trucks,Diplomacy.TRUCK_COUNT]
+	for supplier: String in diplomacy_controls:
+		var terms: Dictionary = Diplomacy.SUPPLIERS[supplier]
+		var control: Dictionary = diplomacy_controls[supplier]
+		var agreed: bool = world.diplomacy.agreements.get(supplier,false)
+		var quantity := roundi(control.quantity.value)
+		var button: Button = control.button
+		control.quantity.visible = agreed
+		if agreed:
+			button.text = "Import · %dg" % roundi(quantity*terms.unit_price)
+			button.disabled = world.economy.gold < quantity*terms.unit_price or world.forces._neutrals.is_empty()
+			button.tooltip_text = "No delivery trucks available" if world.forces._neutrals.is_empty() else \
+				"%dg per %s" % [roundi(terms.unit_price),terms.unit]
+		else:
+			button.text = "Meet · %dg" % roundi(terms.meeting_fee)
+			button.disabled = world.economy.gold < terms.meeting_fee
+			button.tooltip_text = "One-time meeting fee"
+
 func _update_dozer() -> void:
 	var lead: Dictionary = world.forces._units[world.selected_id]
 	title.text = "Bulldozer  (%s)" % lead.id
@@ -649,20 +782,89 @@ func _update_dozer() -> void:
 		var spec: Dictionary = Data.BUILDINGS[kind]
 		var button: Button = build_buttons[kind]
 		var short: bool = gold < spec.cost
-		button.text = "%s\n%dg · %ds%s" % [spec.name,spec.cost,spec.seconds,"\nNeeds %dg" % ceili(spec.cost) if short else ""]
-		button.disabled = short
+		var requirement: String = production.requirement_error(kind)
+		button.text = "%s\n%dg · %ds%s%s" % [spec.name,spec.cost,spec.seconds,"\nNeeds %dg" % ceili(spec.cost) if short else "",
+			"\n"+requirement if requirement != "" else ""]
+		button.disabled = short or requirement != ""
 		button.modulate = SELECT if placing == kind else Color.WHITE
-		button.tooltip_text = "%s · %d HP\nMakes: %s" % [spec.name,spec.get("health",0),", ".join(spec.products.map(func(p): return Data.PRODUCTS[p].name))]
-	var economy = world.economy
-	var mine: Button = build_buttons[MINE]
-	if economy.mine_operating:
-		mine.text = "Gold mine\n+%dg/min" % Economy.MINE_OUTPUT
-	elif economy.mine_remaining > 0:
-		mine.text = "Gold mine\nbuilding · %ds" % ceili(economy.mine_remaining)
+		button.tooltip_text = "%s · %d HP%s\nMakes: %s" % [spec.name,spec.get("health",0),
+			"\nRequires: "+", ".join(spec.get("requires",[]).map(func(id): return Data.BUILDINGS[id].name)) if not spec.get("requires",[]).is_empty() else "",
+			", ".join(spec.products.map(func(p): return Data.PRODUCTS[p].name)) if not spec.products.is_empty() else "Diplomacy and imports"]
+
+# ---------------------------------------------------------------- drones
+
+# Launch a drone from the selected Drone Infantry; gold is charged only when it takes off.
+func launch_drone(role: String) -> void:
+	var lead := _lead()
+	var spec: Dictionary = world.forces.DRONE_ROLES[role]
+	var error: String = world.forces.launch_error(lead.get("id",""),role)
+	if error != "":
+		world.notify(error)
+	elif not world.economy.spend(spec.cost):
+		world.notify("Needs %dg for an %s" % [ceili(spec.cost),spec.name])
 	else:
-		mine.text = "Gold mine\n%dg · %ds" % [Economy.MINE_COST,Economy.MINE_SECONDS]
-	mine.disabled = economy.mine_operating or economy.mine_remaining > 0 or gold < Economy.MINE_COST
-	mine.tooltip_text = "Home gold mine: +%dg/min once built. Needs no site." % Economy.MINE_OUTPUT
+		var drone: String = world.forces.launch_drone(lead.id,role)
+		if drone == "":
+			world.economy.gold += spec.cost
+			world.notify("No room to launch")
+		else:
+			world.notify("%s launched: %s. Select it to fly it." % [spec.name,drone])
+	refresh()
+
+func recall_drone() -> void:
+	if world.forces.recall_drone(world.selected_id):
+		world.notify("%s returning" % world.selected_id)
+	refresh()
+
+func _update_drone_squad() -> void:
+	var lead := _lead()
+	title.text = "Drone Infantry  (%s)" % lead.id
+	var out: bool = not lead.drones.is_empty()
+	detail.text = "Drones up: the squad holds position until they land.\nSelect a drone to fly it." if out 		else "Stop the squad, then launch. It cannot move while a drone is up. One ISR and one explosive drone at a time."
+	for role: String in drone_buttons:
+		var spec: Dictionary = world.forces.DRONE_ROLES[role]
+		var button: Button = drone_buttons[role]
+		if lead.drones.has(role):
+			var drone: Dictionary = world.forces._units.get(lead.drones[role],{})
+			button.text = "%s up\n%ds left" % [spec.name,ceili(drone.get("time_left",0.0))]
+			button.disabled = true
+		else:
+			var short: bool = world.economy.gold < spec.cost
+			button.text = "Launch %s\n%dg%s" % [spec.name,spec.cost,"\nNeeds %dg" % ceili(spec.cost) if short else ""]
+			button.disabled = short or lead.destination != null
+		button.tooltip_text = "%s: %ds flight, placeholder cost" % [spec.name,spec.seconds]
+
+# Miner Vehicle: gold carried out of capacity, and a card that sends it to the Gold Mine early.
+func deliver_gold() -> void:
+	var lead := _lead()
+	if not lead.get("miner",false):
+		return
+	var error: String = world.mining.deliver_early(lead,world.forces,production)
+	if error != "":
+		world.notify(error)
+
+func _update_miner() -> void:
+	var lead := _lead()
+	var job: Dictionary = lead.get("mining",{"state":"idle","load":0.0})
+	var states := {"idle":"Idle","to_deposit":"Heading to a deposit","loading":"Loading","to_mine":"Hauling to the Gold Mine"}
+	title.text = "Miner Vehicle  (%s)" % lead.id
+	var mine: Dictionary = world.mining.nearest_gold_mine(production,lead.position)
+	detail.text = "Gold %d / %d · %s%s" % [floori(job.load),int(world.mining.CAPACITY),states.get(job.state,"Idle"),"" if not mine.is_empty() else "
+Build a Gold Mine to start mining."]
+	var button: Button = drone_buttons["deliver"]
+	button.text = "Deliver now
+%d gold" % floori(job.load)
+	button.disabled = job.load < 1.0 or mine.is_empty() or job.state == "to_mine"
+	button.tooltip_text = "Haul what it carries to the Gold Mine now instead of waiting for a full load."
+
+func _update_drone_unit() -> void:
+	var lead := _lead()
+	var spec: Dictionary = world.forces.DRONE_ROLES[lead.drone_role]
+	title.text = "%s  (%s)" % [spec.name,lead.id]
+	detail.text = "%s · %ds flight left\nRight-click ground to fly, an enemy to %s. Return lands it at its squad." % [
+		"Returning" if lead.mode == "returning" else "Out",ceili(lead.time_left),"strike it" if lead.drone_role == "fpv" else "watch it"]
+	drone_buttons["return"].text = "Return"
+	drone_buttons["return"].disabled = lead.mode == "returning"
 
 func _update_engineer() -> void:
 	var lead := _lead()
@@ -699,10 +901,10 @@ func _update_building() -> void:
 			button.text = "%s\nstats pending" % item.name
 			button.disabled = true
 			continue
-		var error := production.queue_error(selected,product,world.economy.gold)
+		var error := production.queue_error(selected,product,world.economy.gold,world.economy.stockpiles)
 		button.text = "%s\n%dg · %ds%s" % [item.name,item.cost,item.seconds,"" if error == "" else "\n"+error]
 		button.disabled = error != ""
-		button.tooltip_text = "%s\n%d members · %d HP · range %d · observation %d · armor-pen %d%%\nTargets: %s\nInputs: %s (gold only for now)" % [
+		button.tooltip_text = "%s\n%d members · %d HP · range %d · observation %d · armor-pen %d%%\nTargets: %s\nInputs: %s (one imported unit per production order)" % [
 			item.name,item.members,item.health,item.sheet.range,item.sheet.observation,item.sheet.armor_pen,item.sheet.targets,", ".join(spec.inputs)]
 	queue_title.text = "Queue (%d/%d)" % [building.queue.size(),Data.MAX_QUEUE]
 	for i in queue_slots.size():

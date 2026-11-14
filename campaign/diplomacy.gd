@@ -1,0 +1,178 @@
+extends RefCounted
+
+const Data = preload("res://campaign/production_data.gd")
+const World = preload("res://shared/world.gd")
+
+const DEPOT := Vector2(92,336)
+const TRUCK_OFFSETS := [Vector2(-3,-5),Vector2(3,-5),Vector2(-3,5),Vector2(3,5)]
+const DEFAULT_SUPPLIERS := {
+	"steel": {"name":"Steel Supplier","resource":"Steel","unit":"ton","meeting_fee":300.0,"unit_price":1.0},
+	"advanced_munitions": {"name":"Munitions Supplier","resource":"Advanced Munitions","unit":"munition","meeting_fee":500.0,"unit_price":1.0},
+	"semiconductor_chips": {"name":"Chip Supplier","resource":"Semiconductor Chips","unit":"chip","meeting_fee":1000.0,"unit_price":1.0},
+}
+static var SUPPLIERS: Dictionary = DEFAULT_SUPPLIERS.duplicate(true)
+static var TRUCK_COUNT := 4
+static var TRUCK_HEALTH := 25.0
+
+var agreements := {}
+var orders: Array[Dictionary] = []
+var _next_order := 1
+
+static func reset_balance() -> void:
+	SUPPLIERS = DEFAULT_SUPPLIERS.duplicate(true)
+	TRUCK_COUNT = 4
+	TRUCK_HEALTH = 25.0
+
+static func apply_settings(settings: Dictionary) -> void:
+	TRUCK_COUNT = clampi(int(settings.get("diplomacy_truck_count",4)),0,TRUCK_OFFSETS.size())
+	TRUCK_HEALTH = maxf(1.0,float(settings.get("diplomacy_truck_health",25.0)))
+
+static func resource_id(value: String) -> String:
+	var key := ""
+	for character in value.to_lower():
+		if character >= "a" and character <= "z" or character >= "0" and character <= "9":
+			key += character
+	return key
+
+static func supplier_for_resource(value: String) -> String:
+	match resource_id(value):
+		"steel":
+			return "steel"
+		"advancedmunitions":
+			return "advanced_munitions"
+		"semiconductorchips":
+			return "semiconductor_chips"
+	return ""
+
+static func production_inputs(kind: String) -> Dictionary:
+	var result := {}
+	if not Data.BUILDINGS.has(kind):
+		return result
+	for input: String in Data.BUILDINGS[kind].get("inputs",[]):
+		var supplier := supplier_for_resource(input)
+		if supplier != "":
+			result[supplier] = 1
+	return result
+
+func export_state() -> Dictionary:
+	return {"agreements":agreements.duplicate(true),"orders":orders.duplicate(true),"next_order":_next_order}
+
+func import_state(state: Dictionary) -> void:
+	agreements = state.agreements.duplicate(true)
+	orders.assign(state.orders.duplicate(true))
+	_next_order = state.next_order
+
+func initialize_trucks(forces) -> void:
+	for index in TRUCK_COUNT:
+		var id := "TRK-%02d" % (index+1)
+		forces.add_neutral_truck(id,DEPOT+TRUCK_OFFSETS[index],TRUCK_HEALTH)
+
+func negotiate(supplier: String, economy) -> String:
+	if not SUPPLIERS.has(supplier):
+		return "Unknown supplier"
+	if agreements.get(supplier,false):
+		return "Already negotiated"
+	var fee: float = SUPPLIERS[supplier].meeting_fee
+	if not economy.spend(fee):
+		return "Needs %dg" % ceili(fee)
+	agreements[supplier] = true
+	return ""
+
+func order_import(supplier: String, quantity: int, economy, forces) -> String:
+	if not SUPPLIERS.has(supplier):
+		return "Unknown supplier"
+	if not agreements.get(supplier,false):
+		return "Meet with the supplier first"
+	if quantity < 1:
+		return "Quantity must be at least one"
+	if forces._neutrals.is_empty():
+		return "No delivery trucks available"
+	var terms: Dictionary = SUPPLIERS[supplier]
+	var cost := float(quantity)*float(terms.unit_price)
+	if not is_finite(cost) or not economy.spend(cost):
+		return "Needs %dg" % ceili(cost)
+	var id := "IMP-%03d" % _next_order
+	_next_order += 1
+	orders.append({"id":id,"supplier":supplier,"resource":supplier,"quantity":quantity,
+		"cost":cost,"truck":"","route_error":false})
+	return ""
+
+func step(delta: float, forces, economy, production) -> Array[String]:
+	var notices: Array[String] = []
+	if delta <= 0.0 or not is_finite(delta):
+		return notices
+	var completed_orders := []
+	for index in range(orders.size()-1,-1,-1):
+		var order: Dictionary = orders[index]
+		if order.truck != "" and not forces._neutrals.has(order.truck):
+			notices.append("%s destroyed; paid cargo lost" % order.id)
+			completed_orders.append(index)
+	for index in completed_orders:
+		orders.remove_at(index)
+	if forces._neutrals.is_empty():
+		for index in range(orders.size()-1,-1,-1):
+			var order: Dictionary = orders[index]
+			if order.truck == "":
+				economy.gold += float(order.cost)
+				notices.append("%s canceled; no delivery trucks remain, import payment refunded" % order.id)
+				orders.remove_at(index)
+	for truck: Dictionary in forces._neutrals.values():
+		match truck.get("delivery_state",""):
+			"outbound":
+				var order_index := orders.find_custom(func(order: Dictionary): return order.truck == truck.id)
+				if order_index < 0:
+					truck.delivery_state = "stranded"
+					truck.order_id = ""
+					notices.append("%s has no matching cargo order" % truck.id)
+					continue
+				forces._advance(truck,delta)
+				if truck.destination == null:
+					var order: Dictionary = orders[order_index]
+					economy.add_stock(order.resource,order.quantity)
+					var terms: Dictionary = SUPPLIERS[order.supplier]
+					notices.append("%d %s delivered to the Construction Center" % [order.quantity,terms.resource])
+					orders.remove_at(order_index)
+					truck.order_id = ""
+					if _route_truck(forces,truck,DEPOT):
+						truck.delivery_state = "returning" if truck.destination != null else "idle"
+					else:
+						truck.delivery_state = "stranded"
+						notices.append("%s cannot return to the trade depot" % truck.id)
+			"returning":
+				forces._advance(truck,delta)
+				if truck.destination == null:
+					truck.delivery_state = "idle"
+	_dispatch(forces,production,notices)
+	return notices
+
+func _dispatch(forces, production, notices: Array[String]) -> void:
+	var centers: Array = production.buildings.values().filter(func(b): return b.kind == "construction_center" and production.operational(b.id))
+	if centers.is_empty():
+		return
+	var center: Dictionary = centers[0]
+	for order: Dictionary in orders:
+		if order.truck != "":
+			continue
+		var available: Dictionary = {}
+		for truck: Dictionary in forces._neutrals.values():
+			if truck.get("delivery_state","") == "idle":
+				available = truck
+				break
+		if available.is_empty():
+			break
+		if not _route_truck(forces,available,center.position):
+			if not order.route_error:
+				notices.append("No route from the trade depot to the Construction Center")
+				order.route_error = true
+			continue
+		order.truck = available.id
+		available.delivery_state = "outbound"
+		available.order_id = order.id
+
+func _route_truck(forces, truck: Dictionary, target: Vector2) -> bool:
+	var points := World.route(truck.position,target,"technical",forces.field)
+	if points.is_empty() and truck.position != target:
+		return false
+	truck.route = points
+	truck.destination = target if truck.position != target else null
+	return true

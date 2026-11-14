@@ -17,6 +17,8 @@ extends RefCounted
 const Reader = preload("res://campaign/xlsx_reader.gd")
 const Data = preload("res://campaign/production_data.gd")
 const Forces = preload("res://campaign/forces.gd")
+const Mining = preload("res://campaign/mining.gd")
+const Diplomacy = preload("res://campaign/diplomacy.gd")
 const PATH := "res://balance/RTS Buildout.xlsx"
 
 # Block titles and row names, normalised by key(), mapped to game ids.
@@ -31,8 +33,17 @@ const UNIT_TITLES := {
 	"miner":"miner", "minervehicle":"miner", "miningunit1":"miner",
 	"105mmartillery":"artillery_105", "155mmartillery":"artillery_155",
 }
-const BUILDING_NAMES := {"barracks":"barracks", "vehiclefactory":"vehicle_factory", "miningfacility":"mining_facility",
-	"constructioncenter":"construction_center", "uavfactory":"uav_factory"}
+const BUILDING_NAMES := {"barracks":"barracks", "vehiclefactory":"vehicle_factory", "goldmine":"gold_mine",
+	"constructioncenter":"construction_center", "uavfactory":"uav_factory", "embassy":"embassy"}
+# "Game Placeholders" tab: row label (normalised) -> setting id.
+const SETTING_TAB := "gameplaceholders"
+const SETTING_LABELS := {
+	"startinggold":"starting_gold", "goldminebaselineincomegs":"gold_mine_income",
+	"minerloadrategs":"miner_load_rate", "minercapacitygold":"miner_capacity",
+	"isrdroneflighttimes":"isr_seconds", "isrdronelaunchcostg":"isr_cost", "isrdronespeedmapunitss":"isr_speed",
+	"explosivedroneflighttimes":"fpv_seconds", "explosivedronelaunchcostg":"fpv_cost", "explosivedronespeedmapunitss":"fpv_speed",
+	"diplomacytruckcount":"diplomacy_truck_count", "diplomacytruckhealthhp":"diplomacy_truck_health",
+}
 const WORK_NAMES := {"wall":"wall", "walls":"wall", "bunker":"bunker", "bunkers":"bunker", "duginbunker":"bunker",
 	"duginbunkers":"bunker", "minefield":"minefield", "minefields":"minefield"}
 
@@ -59,6 +70,9 @@ static func summary() -> String:
 # Reset to the built-in values, then overlay the workbook. False if it could not be read.
 static func load_workbook(path := PATH) -> bool:
 	Data.reset()
+	Diplomacy.reset_balance()
+	Mining.apply_settings(Data.SETTINGS)
+	Forces.apply_settings(Data.SETTINGS)
 	loaded = false
 	source = ""
 	changes.clear()
@@ -71,7 +85,11 @@ static func load_workbook(path := PATH) -> bool:
 	var seen := {}
 	for tab: String in book.order:
 		var rows: Dictionary = book.sheets[tab]
-		if _header_row(rows,"buildtime") > 0:
+		if key(tab) == SETTING_TAB:
+			_read_settings(tab,rows)
+		elif key(tab) == "diplomacy":
+			_read_diplomacy(tab,rows)
+		elif _header_row(rows,"buildtime") > 0:
 			_read_buildings(tab,rows,seen)
 		else:
 			_read_units(tab,rows,seen)
@@ -84,9 +102,66 @@ static func load_workbook(path := PATH) -> bool:
 	for id: String in Data.WORKS:
 		if not seen.has(id):
 			warnings.append("%s is not in the workbook: built-in values kept" % Data.WORKS[id].name)
+	Mining.apply_settings(Data.SETTINGS)
+	Forces.apply_settings(Data.SETTINGS)
+	Diplomacy.apply_settings(Data.SETTINGS)
 	loaded = true
 	source = path
 	return true
+
+# Label in column A, number in column B; other rows (notes, text values) are ignored.
+static func _read_settings(tab: String, rows: Dictionary) -> void:
+	var numbered: Array = rows.keys()
+	numbered.sort()
+	for r: int in numbered:
+		var id: String = SETTING_LABELS.get(key(rows[r].get("A","")),"")
+		if id == "":
+			continue
+		var text: String = rows[r].get("B","")
+		var value: Variant = number(text)
+		if value == null or float(value) < 0.0:
+			warnings.append("%s!B%d (%s): \"%s\" is not usable - kept %s" % [tab,r,rows[r].get("A",""),text,_show(Data.SETTINGS[id])])
+			continue
+		_assign(Data.SETTINGS,id,float(value),"Setting")
+
+static func _read_diplomacy(tab: String, rows: Dictionary) -> void:
+	var header_row := _header_row(rows,"resource")
+	if header_row == 0:
+		warnings.append("%s has no Resource header" % tab)
+		return
+	var columns := {}
+	for pair: Array in _headers(rows[header_row]):
+		if not columns.has(pair[1]):
+			columns[pair[1]] = pair[0]
+	var numbered: Array = rows.keys()
+	numbered.sort()
+	for row_number: int in numbered:
+		if row_number <= header_row:
+			continue
+		var row: Dictionary = rows[row_number]
+		var resource: String = row.get(columns.get("resource",""),"")
+		if resource == "":
+			continue
+		var supplier := Diplomacy.supplier_for_resource(resource)
+		if supplier == "":
+			warnings.append("%s!%s%d (%s): unknown import resource" % [tab,columns.get("resource",""),row_number,resource])
+			continue
+		var terms: Dictionary = Diplomacy.SUPPLIERS[supplier]
+		for field: Array in [["meetingfeeg","meeting_fee"],["importpricegunit","unit_price"]]:
+			if not columns.has(field[0]):
+				continue
+			var column: String = columns[field[0]]
+			var text: String = row.get(column,"")
+			if text == "":
+				continue
+			var value: Variant = number(text)
+			if value == null or float(value) < 0.0:
+				_warn(tab,column,row_number,field[0],text,terms[field[1]])
+			else:
+				_assign(terms,field[1],float(value),terms.name)
+		var unit: String = row.get(columns.get("unit",""),"")
+		if unit != "":
+			terms.unit = unit
 
 # ---------------------------------------------------------------- parsing helpers
 
@@ -216,6 +291,15 @@ static func _read_buildings(tab: String, rows: Dictionary, seen: Dictionary) -> 
 				_warn(tab,column,r,field[0],text,target.get(field[1]))
 			else:
 				_assign(target,field[1],value,target.name)
+		var inputs: Array[String] = []
+		for pair: Array in _headers(rows[header_row]):
+			if not String(pair[1]).begins_with("input"):
+				continue
+			var input: String = row.get(pair[0],"").strip_edges()
+			if input != "" and not _is_none(input) and not inputs.has(input):
+				inputs.append(input)
+		if not inputs.is_empty():
+			_assign(target,"inputs",inputs,target.name)
 
 # ---------------------------------------------------------------- unit blocks
 

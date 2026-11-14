@@ -5,17 +5,18 @@ Agreed with the user on 2026-11-13. Replaces the single Produce menu in the merg
 ## Decisions
 
 - **Buildings produce units through a queue.** The player selects a Bulldozer, picks a building card from the command bar, sees its cost, then clicks a free open spot near the outpost on the terrain. It appears as a construction site and becomes operational after its build time. Each operational building has a menu listing the units it can produce with their costs and times, and a production queue.
-- **Gold only for now.** The Input columns (Personnel, Steel, Rare Earth, Advanced Munitions) are recorded in the data but not charged. They become stockpiles in a later increment.
+- **Gold and imported materials.** Gold is charged when a building is placed or a unit is queued. Steel, Advanced Munitions and Semiconductor Chips are charged from stock when a production building lists them as inputs; one unit of each is consumed per order. Personnel and Rare Earth are not charged yet. Canceling an order or failing to deploy a finished unit refunds its materials.
 - **The old Produce menu is replaced.** Rifle squads and technicals come from buildings. The gold mine becomes a buildable. Starting units remain.
 - **Unit rows are pending.** The user will send the full table (unit names, per-unit gold and time). Until then only the building rows below are fixed.
 
 ## Buildings (from the user's table; image text was truncated at the edges)
 
-| Building | Cost | Build time | Health | Units produced (names truncated in the image) | Inputs (not charged yet) |
+| Building | Cost | Build time | Health | Units produced (names truncated in the image) | Inputs |
 |---|---|---|---|---|---|
 | Vehicle Factory | 500g | 60 s | 500 | Unarmored vehicle, Anti-Armo(r…) | Gold, Personnel, Steel |
 | Barracks | 200g | 30 s | 300 | Infantry, Drone Infa(ntry…), Engineer | Gold, Personnel |
 | UAV Factory | 250g | 30 s | 250 | FPV, Short Ran(ge…) | Gold, Rare Earth, Advanced Munitions |
+| Embassy | 250g | 30 s | 300 | Diplomacy and imports | Gold; requires an operational Gold Mine |
 
 ## Units (from the user's sheet, 2026-11-13)
 
@@ -27,12 +28,12 @@ Agreed with the user on 2026-11-13. Replaces the single Produce menu in the merg
 | Drone Infantry | Barracks | 75 | 40 s | 4 | 80 | UAV Factory | `rifle` with an attached drone |
 | Engineer Infantry | Barracks | 50 | 20 s | 6 | 100 | — | `rifle` with the engineer ability |
 
-Each unit's sheet columns are stored in `campaign/production_data.gd`. Modelled: damage (members × attack × shots per second, scaled by remaining HP), range and observation (4 sheet units per map unit). Not modelled: armor, armor penetration, target types, movement and personnel. Support buildings from the later sheets: Construction Center 500g/60 s/1000 HP (Construction Bulldozer 150g/30 s/250 HP, unarmed) and Mining Facility 350g/30 s/1000 HP (Miner Vehicle 75g/30 s/150 HP, unarmed); both vehicles need an operational Vehicle Factory. The UAV Factory lists FPV and Short-range drone, which are shown as "stats pending" and cannot be ordered.
+Each unit's sheet columns are stored in `campaign/production_data.gd`. Modelled: damage (members × attack × shots per second, scaled by remaining HP), range and observation (4 sheet units per map unit). Not modelled: armor, armor penetration, target types, movement and personnel. Support buildings include the Construction Center (500g/60 s/1000 HP), Gold Mine (250g/60 s/300 HP), and Embassy (250g/30 s/300 HP). The Bulldozer (150g/30 s/250 HP) and Miner Vehicle (75g/30 s/150 HP) need an operational Vehicle Factory. The UAV Factory lists FPV and Short-range drone, which are shown as "stats pending" and cannot be ordered.
 
 ## Built (2026-11-13)
 
 - **Rules:** `campaign/production.gd` owns buildings, construction, queues, requirements and refunds; `campaign/production_data.gd` holds the sheet values; `Forces.add_product` spawns units with the sheet's members and health.
-- **Controls (command bar, 2026-11-13):** `world/production_view.gd` draws a horizontal bar along the bottom of the screen, above the status footer. It shows the selection's name and state on the left, then icon cards. Selecting a **Bulldozer** shows building cards (Barracks, Vehicle Factory, UAV Factory, Mining Facility, Construction Center, Gold mine) with cost and time; cards gold cannot buy are locked with "Needs Xg". Clicking a card "picks up" a greyed-out copy of the building (real size, name and cost label) that follows the cursor at once, over a footprint that is green on valid ground and red where it cannot go; left-click places, right-click or Esc cancels, and the selected Bulldozer drives to the site. Selecting a **building** shows its recruitment cards (cost, time, locked reasons, sheet tooltip) and a five-slot queue on the right: unit icon, time left, a progress bar on the running order, and click a slot to cancel it with a full refund. Sites rise as they build and show their percentage. The bar is hidden when nothing relevant is selected. Building icons are procedural (`world/product_icons.gd`).
+- **Controls (command bar, 2026-11-13):** `world/production_view.gd` draws a horizontal bar along the bottom of the screen, above the status footer. It shows the selection's name and state on the left, then icon cards. Selecting a **Bulldozer** shows building cards (Barracks, Vehicle Factory, UAV Factory, Gold Mine, Embassy, Construction Center) with cost and time; cards gold cannot buy or whose prerequisites are unmet are locked. Clicking a card "picks up" a greyed-out copy of the building (real size, name and cost label) that follows the cursor at once, over a footprint that is green on valid ground and red where it cannot go; left-click places, right-click or Esc cancels, and the selected Bulldozer drives to the site. Selecting a **building** shows its recruitment cards (cost, time, locked reasons, sheet tooltip) and a five-slot queue on the right: unit icon, time left, a progress bar on the running order, and click a slot to cancel it with a full refund. Sites rise as they build and show their percentage. The bar is hidden when nothing relevant is selected. Building icons are procedural (`world/product_icons.gd`).
 - **Rules as built:** gold is charged when a building is placed or a unit is queued; cancelling refunds in full; five orders per queue, one running at a time; units appear just south of their building. Buildings go within 220 map units (about 900 m) of the outpost on open ground, 14 units apart. The outpost starts with an operational Barracks, Vehicle Factory and Construction Center so the 300 starting gold buys units. New buildings need a Construction Bulldozer at the site (see below).
 - **Verification:** `tests/test_production.gd`: sheet values, placement rules, exact queue timing, refunds, requirements and the world controls through the viewport. Headless and rendered ([placement](media/world-placement.png), [queue panel](media/world-production.png)). Full headless regression 40/40, no errors or warnings. The rendered run used the AMD integrated GPU, not the GTX 1650.
 
@@ -64,6 +65,7 @@ Rules agreed with the user:
 - **Layout understood:** a tab with a "Build Time" header is the buildings tab (Cost, Build Time, Health per row; "Dug in Bunkers" and "Mine field" rows set the engineer works). Other tabs hold unit blocks: title row, header row starting "Health for entire unit", values row. Columns are found by header name. Text with units is fine ("60s", "1.25 per second", "1,100"); armor penetration may be "0.5" or "50%". Target lists: "with upgrades" items do not count yet; "Armor" means armored; buildings and stationary targets have no class yet.
 - **Applied:** formation health, members, attack, attack speed, armor, range, observation, production cost, population, time, armor penetration, target list, the Abrams' second weapon; building cost, time and health; works cost and time. **Recorded only:** weapon and damage text, movement speeds, firing conditions, required facility, mining speed, artillery smoke. Which building makes what stays in code.
 - **Reports:** each load prints a summary, every change from the built-in values, every unusable cell (tab and cell, e.g. `Infantry!G6`), and rows the game lacks. The notice line shows the summary.
+- **Diplomacy data:** an Embassy row in Buildings, supplier fees and per-unit prices on the Diplomacy tab, and delivery-truck count/health in Game Placeholders. Workbook values override the built-in fallback.
 - **Loading the current workbook changes:** Bunker 75g/20s -> 25g/10s, Minefield 50g/15s -> 10g/12s, and artillery targets infantry only ("Infantry, Stationary Targets"; vehicles take 50%). Warnings: Drone Infantry attack speed "1 in air at a time" (kept 1/s); no Wall row (placeholder kept). Not in the game yet: the factory, barracks and UAV upgrades, Trenches, Special Operations Infantry and the four UAV teams.
 - **Tests** keep the built-in values (the world skips the workbook under a test script), so balance edits never break them. `tests/test_balance_sheet.gd` checks the parsing rules on a generated workbook, loads the real one without pinning its numbers, and checks F6.
 
@@ -75,13 +77,21 @@ Rules agreed with the user:
 - **Visuals:** placeholder models: barrier blocks around the wall cell, a concrete bunker with firing slits on a sandbag base, and a minefield of stakes, red tape, warning signs and mines. Sites are grey and rise with progress, labelled with percent or "waiting for an engineer". Finished works (including the Stonecross garrison bunker) are now drawn; before, structures were invisible.
 - Check: `tests/test_world_engineer_works.gd`, headless and rendered ([works](media/world-engineer-works.png)).
 
+## Diplomacy imports (2026-11-14)
+
+- The Embassy appears in the Bulldozer build bar and is placeable only after a Gold Mine is operational.
+- The Steel Supplier costs 300g to meet; steel is 1g/ton. The Munitions Supplier costs 500g; Advanced Munitions are 1g each. The Chip Supplier costs 1000g; Semiconductor Chips are 1g each. Each fee is paid once.
+- Imports are quantity-based and paid up front. Four reusable neutral delivery trucks (25 HP each) travel from the trade depot to the Construction Center; up to four deliveries run at once and later orders wait in the queue. Drones and other armed forces can target the trucks. Destroyed trucks lose their paid cargo; stock is credited only on arrival.
+- The Vehicle Factory consumes one Steel per queued order. Materials are refunded when a queued order is canceled or a finished unit cannot deploy. Advanced Munitions and chips will be charged by future facilities when they list those inputs.
+- Check: `tests/test_diplomacy.gd`, `tests/test_world_targeting.gd`, `tests/test_world_save.gd`, and `tests/test_balance_sheet.gd`.
+
 ## Open items
 
 - Engineer works sheet (costs, times, HP, other works such as trenches or tank traps). Works outside the Stonecross district need the field grid extended to the whole theatre. Breaching and dig-in still have no world controls.
 
 - Armored enemies. Until they exist, anti-armor units (BMP-2, Anti-Armor Technical) do half damage to every enemy. Sheet movement speeds (a group moves at each unit's own speed, not together).
 - Miner Vehicles do not mine yet (sheet: 5g per second; needs ore deposits).
-- Charge Personnel, Steel, Rare Earth and Advanced Munitions once they exist as stockpiles.
+- Personnel and Rare Earth remain uncharged; Advanced Munitions and Semiconductor Chips have stockpiles but no active production facility consumes them yet.
 - Stats for FPV and Short-range drone.
 - Buildings have Health but nothing damages them yet; decide whether raiders attack buildings.
 - The gold mine is still an economy-only item (no building on the terrain).

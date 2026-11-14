@@ -1,5 +1,38 @@
 # Building model sourcing option · 2026-11-13
 
+## Wider web comparison · 2026-11-13
+
+User requested free or other packages similar to Hardpoint. Acceptance: direct publisher/marketplace links, free versus paid distinguished, actual building coverage and available formats recorded. Source review complete; no assets downloaded, imported or purchased. Appearance and Godot performance remain untested. These alternatives do not replace the user's Hardpoint style reference.
+
+| Candidate | Cost/license observed | Coverage and Godot route |
+| --- | --- | --- |
+| [Winyunq WW2 RTS & SLG Production Buildings](https://www.fab.com/listings/797a378d-ce56-4abe-9746-622a8431f4ec) | Free; description specifies CC BY 4.0; listing flags AI-generated | 15 stylized WW2 production/economic/civic buildings: barracks, vehicle/artillery workshop, tank factory, airfield, seven economic factory levels and others. GLB with LODs and shared PBR atlas; original source retained alongside Unreal package. Best free production-building candidate from this search by inventory, with an older-era style tradeoff. |
+| [Heartgrinder WW1 Modular Asset Pack](https://heartgrinder.itch.io/ww1-modular-asset-pack) | Free/name your price, CC0; publisher says no generative AI | About 39 models: modular trenches, bunker interior, sandbags and props; GLB/FBX. Only 512px albedo textures, so less material detail than Hardpoint PBR. Not a verified dug-in bunker exterior. |
+| [3DAssets.dev WW1 Trench Line 1917](https://3dassets.dev/packs/trench-line-1917) | Free, CC0; AI use disclosed for all 97 files | Modular trench pieces, dugouts/shelters, earthworks and period props; 97 GLBs. Source-listed candidate only; fidelity needs inspection. |
+| [3DAssets.dev Underground Mine and Shaft Works](https://3dassets.dev/packs/underground-mine-and-shaft-works) | Free, CC0; AI use disclosed in source catalogue | 63 GLBs: headframe/shaft, underground modules, haulage and equipment. Components to assemble a Mining Facility, rather than a single finished RTS building. |
+| [HexForge Military Pack](https://www.fab.com/listings/03d4327d-c4d5-436c-958f-748ae08be8ca) | Paid; price/license tier not exposed in retrieved page | 12 modern military assets including barracks, bunker, factory, refinery, research lab, walls, ground/air turrets. PBR textures; FBX. Strong modern-building inventory to compare with Hardpoint. |
+| [CGPitbull RTS PACk03](https://www.cgtrader.com/3d-models/architectural/other/rts-pack03) | Paid; confirm checkout price/license before adoption | Futuristic military barracks, factory, hangar, landing pad and modular props/defenses. FBX/OBJ, PBR, three color variants. Publisher explicitly says no animations or LODs. More science-fiction than the requested reference. |
+| [Military Base Barracks Buildings](https://www.fab.com/listings/d9a468c3-1334-466d-a825-a8f16e9ca0c6) | Paid; price/license tier not exposed in retrieved page | Old-style military dormitory/barracks buildings intended for distant RTS views; FBX plus converted GLB/glTF. Narrower barracks-specific option. |
+
+No verified complete free set covers all requested modern buildings and upgrade tiers. Compare Winyunq first for free production coverage, Heartgrinder for trenches, and HexForge for modern military buildings. Next action: user chooses visual direction from these previews; then inspect/download the selected free sample or free pack and run a normal-world import trial before any purchase. Existing spending stays $0 of $50.
+
+## Hardpoint HQ trial result · 2026-11-13
+
+The free sample was imported and tested in Godot 4.7.2 Compatibility and displayed as the Construction Center. At the user's request, the in-game visual has since been restored to the code-built Construction Center; the sample remains in `assets/third_party/hardpoint_ru_cn_sample` but is not loaded by the world. The user says the rest of the visuals are good. No purchase was made. The sample covers only the HQ; the factory, depot, airfield, relay and FOB models need the full pack (itch page shows prices of $15 and $7.99; confirm at checkout; $0 of $50 spent).
+
+## Updated style direction
+
+User supplied [Hardpoint Russia/China Units](https://itsashn.itch.io/hardpoint-russiachina-units) as the desired reference. Prioritize this detailed military RTS direction over the generic low-poly shortlist below. Follow-up acceptance: identify matching building packs and distinguish their published inventory from adaptations. Source review passed; only the separate free HQ sample has been imported and tested.
+
+- [Russia/China Buildings](https://itsashn.itch.io/hardpoint-russiachina-buildings): brutalist concrete; vehicle factory, HQ, depot, airfield, relay, FOB tiers 1–3, AT/AA emplacements and destroyed variants.
+- [Europe Buildings](https://itsashn.itch.io/hardpoint-europe-buildings): modular panels/faceted roofs; equivalent building categories.
+- [America Buildings](https://itsashn.itch.io/hardpoint-america-buildings): prefab steel/HESCO; equivalent building categories.
+- [Neutral Sites](https://itsashn.itch.io/hardpoint-neutrals): militia camps in three tiers, SAM site, UAV ground-control station, minefield warning sign and marker picket. The station is not a UAV factory.
+
+All four publisher pages advertise GLB, PBR textures, three LODs, Godot 4 compatibility and free samples. The separate HQ sample imports in Godot; compatibility of these full packs remains untested. Published contents do not establish mining facilities, dedicated barracks, trenches, dug-in bunkers or requested factory upgrade tiers. FOB tiers are not factory upgrades. Publisher discloses AI-assisted procedural generation. Public license summary permits commercial games and prohibits standalone asset redistribution; review the archive EULA upon acquisition.
+
+Next art action: none selected. Keep the Construction Center code-built unless the user asks to revisit imported building art. Spending remains $0 of $50.
+
 Requested deliverable: an option for importing visual assets for all twelve building entries. Assumption: 3D models for the merged, continuously zoomable Godot world. This is a sourcing proposal, not approval of a new art style or implementation of upgrades/defenses.
 
 Acceptance check for this deliverable: map all twelve entries to a source candidate or explicit custom-art gap; record public cost/license, Godot import route, and remaining verification. Public publisher pages and Godot documentation checked; no archives acquired or models tested.

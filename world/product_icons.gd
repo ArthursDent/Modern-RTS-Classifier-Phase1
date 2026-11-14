@@ -116,13 +116,6 @@ static func _draw(product: String) -> Image:
 			_rect(image,Rect2i(14,24,12,8),Color("#22292b"))
 			_rect(image,Rect2i(10,7,20,2),Color("#c9d6d9")) # Drone above the roof.
 			_rect(image,Rect2i(17,5,6,5),Color("#f2d16b"))
-		"mining_facility":
-			_rect(image,Rect2i(4,24,20,8),Color("#6a5a48"))
-			for i in 14:
-				_rect(image,Rect2i(8+(i>>1),24-i,2,1),Color("#8e8e86")) # Headframe legs.
-				_rect(image,Rect2i(20-(i>>1),24-i,2,1),Color("#8e8e86"))
-			_rect(image,Rect2i(11,9,8,3),Color("#8e8e86"))
-			_circle(image,Vector2(30,30),6,Color("#c9a227")) # Ore heap.
 		"construction_center":
 			_rect(image,Rect2i(3,20,24,12),Color("#8c7a52"))
 			_rect(image,Rect2i(3,17,24,4),Color("#6f603f"))
@@ -136,6 +129,13 @@ static func _draw(product: String) -> Image:
 			_rect(image,Rect2i(12,26,16,6),Color("#15181a"))
 			_circle(image,Vector2(9,31),3,Color("#f2c84b"))
 			_circle(image,Vector2(31,30),4,Color("#f2c84b"))
+		"embassy":
+			_rect(image,Rect2i(5,18,30,14),Color("#827b67"))
+			_rect(image,Rect2i(3,14,34,5),Color("#615b4d"))
+			for x in [9,16,23,30]:
+				_rect(image,Rect2i(x,19,2,12),Color("#c9c3a8"))
+			_rect(image,Rect2i(32,3,2,12),Color("#c9c3a8"))
+			_rect(image,Rect2i(34,3,5,4),Color("#3f8f84"))
 		_:
 			_rect(image,Rect2i(10,10,20,20),Color("#5a5f5a"))
 	return image

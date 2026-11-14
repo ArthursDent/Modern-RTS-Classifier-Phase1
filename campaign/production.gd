@@ -5,6 +5,7 @@ extends RefCounted
 # full on cancel (provisional). Other sheet inputs are not charged yet.
 const Data = preload("res://campaign/production_data.gd")
 const World = preload("res://shared/world.gd")
+const Diplomacy = preload("res://campaign/diplomacy.gd")
 const EPSILON := 0.00000001
 const SPACING := 14.0 # Minimum distance between buildings, in map units.
 const OUTPOST := Vector2(240,285) # Centre of the build area.
@@ -35,6 +36,9 @@ func add_building(kind: String, at: Vector2, built := false) -> String:
 func placement_error(kind: String, at: Vector2) -> String:
 	if not Data.BUILDINGS.has(kind):
 		return "Unknown building"
+	var requirement: String = requirement_error(kind)
+	if requirement != "":
+		return requirement
 	if not at.is_finite() or not World.BOUNDS.has_point(at):
 		return "Outside the theatre"
 	if at.distance_to(OUTPOST) > BUILD_RADIUS:
@@ -57,6 +61,14 @@ func operational(id: String) -> bool:
 func has_operational(kind: String) -> bool:
 	return buildings.values().any(func(b): return b.kind == kind and b.build_remaining <= EPSILON)
 
+func requirement_error(kind: String) -> String:
+	if not Data.BUILDINGS.has(kind):
+		return "Unknown building"
+	for needed: String in Data.BUILDINGS[kind].get("requires",[]):
+		if not has_operational(needed):
+			return "Needs %s" % Data.BUILDINGS[needed].name
+	return ""
+
 func progress(id: String) -> float:
 	var building: Dictionary = buildings.get(id,{})
 	if building.is_empty():
@@ -64,7 +76,7 @@ func progress(id: String) -> float:
 	return 1.0-building.build_remaining/Data.BUILDINGS[building.kind].seconds
 
 # Why a product cannot be queued at a building ("" if it can).
-func queue_error(id: String, product: String, gold: float) -> String:
+func queue_error(id: String, product: String, gold: float, stockpiles: Dictionary = {}) -> String:
 	if not buildings.has(id) or not Data.PRODUCTS.has(product):
 		return "Unknown"
 	var building: Dictionary = buildings[id]
@@ -82,12 +94,22 @@ func queue_error(id: String, product: String, gold: float) -> String:
 		return "Queue full"
 	if gold < spec.cost:
 		return "Needs %dg" % ceili(spec.cost)
+	var material_costs := Diplomacy.production_inputs(building.kind)
+	for resource: String in material_costs:
+		var required: int = material_costs[resource]
+		if int(stockpiles.get(resource,0)) < required:
+			return "Needs %d %s" % [required,Diplomacy.SUPPLIERS[resource].resource]
 	return ""
 
 func queue(id: String, product: String, economy) -> bool:
-	if queue_error(id,product,economy.gold) != "" or not economy.spend(Data.PRODUCTS[product].cost):
+	var building: Dictionary = buildings.get(id,{})
+	var inputs: Dictionary = Diplomacy.production_inputs(building.get("kind",""))
+	if queue_error(id,product,economy.gold,economy.stockpiles) != "" or not economy.spend(Data.PRODUCTS[product].cost):
 		return false
-	buildings[id].queue.append({"product":product,"remaining":Data.PRODUCTS[product].seconds})
+	if not economy.spend_stockpile(inputs):
+		economy.gold += Data.PRODUCTS[product].cost
+		return false
+	buildings[id].queue.append({"product":product,"remaining":Data.PRODUCTS[product].seconds,"inputs":inputs})
 	return true
 
 func cancel(id: String, index: int, economy) -> bool:
@@ -96,6 +118,7 @@ func cancel(id: String, index: int, economy) -> bool:
 	var item: Dictionary = buildings[id].queue[index]
 	buildings[id].queue.remove_at(index)
 	economy.gold += Data.PRODUCTS[item.product].cost
+	economy.refund_stockpile(item.get("inputs",{}))
 	return true
 
 # Advance every building; returns finished units as {"building","product","at"}.
@@ -123,5 +146,5 @@ func step(delta: float, builders: Variant = null) -> Array:
 			if item.remaining > EPSILON:
 				break
 			building.queue.pop_front()
-			finished.append({"building":building.id,"product":item.product,"at":building.position})
+			finished.append({"building":building.id,"product":item.product,"at":building.position,"inputs":item.get("inputs",{})})
 	return finished

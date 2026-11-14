@@ -11,9 +11,12 @@ const Bake = preload("res://tools/bake_world_map.gd")
 const SURFACES := "res://world/terrain/surfaces.tres"
 const OUT := "res://world/terrain"
 const REGION := 256
+# Surface slots in world/terrain/surfaces.tres (ambientCG textures, 2026-11-13).
 const MEADOW := 0
-const GRAVEL := 1
+const ROAD := 1
 const STONE := 2
+const FOREST := 3
+const RIVERBED := 4
 # Height model (metres). Rolling base land, carved rivers, raised mountains.
 const BASE := 6.0
 const RIVER_DEPTH := 5.0
@@ -74,7 +77,7 @@ func bake() -> void:
 			2: wood[i] = 1.0
 			3: water[i] = 1.0
 			4: rock[i] = 1.0
-	var soft_road := blur(road.duplicate(),size,2,3)
+	var soft_road := blur(road.duplicate(),size,3,3) # Wider falloff: smoother road edges.
 	var soft_water := blur(water.duplicate(),size,3,2)
 	var wide_rock := blur(rock.duplicate(),size,14,3)
 	var soft_rock := blur(rock.duplicate(),size,3,2)
@@ -105,18 +108,22 @@ func bake() -> void:
 			heights[i] = h
 			low = minf(low,h)
 			high = maxf(high,h)
-			var overlay := GRAVEL
-			var blend := maxf(soft_road[i],soft_water[i])
-			if soft_rock[i] > blend:
-				overlay = STONE
-				blend = soft_rock[i]
+			# Each vertex blends meadow with its strongest other surface.
+			var overlay := ROAD
+			var blend := soft_road[i]
+			for pair: Array in [[FOREST,soft_wood[i]*0.9],[RIVERBED,soft_water[i]],[STONE,soft_rock[i]]]:
+				if pair[1] > blend:
+					overlay = pair[0]
+					blend = pair[1]
 			var bits := Terrain3DUtil.enc_base(MEADOW)|Terrain3DUtil.enc_overlay(overlay)|Terrain3DUtil.enc_blend(roundi(clampf(blend,0,1)*255))
 			controls[i] = Terrain3DUtil.as_float(bits)
 			var shade := 0.96+0.035*sin(x*0.19)*cos(y*0.27)
-			var tint := Color(shade*0.80,shade*0.98,shade*0.60) # Greener meadow over the muted palette.
-			tint = tint.lerp(Color(0.5,0.68,0.45),soft_wood[i]*0.85)
-			tint = tint.lerp(Color(0.52,0.72,0.95),soft_water[i])
-			tint = tint.lerp(Color(0.97,0.97,0.94),massif*0.5)
+			# The textures carry the colour now; the colour map only adds gentle large-scale variation
+			# and a blue cast on water.
+			var patch := 0.5+0.5*noise.get_noise_2d(x*0.6+400.0,y*0.6)
+			var tint := Color(shade*(0.92+0.08*patch),shade,shade*(0.9+0.06*patch))
+			tint = tint.lerp(Color(0.62,0.7,0.5),soft_wood[i]*0.8) # Shaded, greener forest floor.
+			tint = tint.lerp(Color(0.55,0.7,0.85),soft_water[i]*0.8)
 			colors[i*4] = roundi(tint.r*255)
 			colors[i*4+1] = roundi(tint.g*255)
 			colors[i*4+2] = roundi(tint.b*255)
@@ -132,7 +139,7 @@ func bake() -> void:
 	var padded_colors := PackedByteArray(); padded_colors.resize(wide.x*wide.y*4)
 	var shift := Vector2i(World.BOUNDS.position)-first
 	var meadow_bits := Terrain3DUtil.as_float(Terrain3DUtil.enc_base(MEADOW))
-	var meadow_tint := Color(0.80,0.98,0.60)
+	var meadow_tint := Color(0.96,0.96,0.92)
 	for y in wide.y:
 		var sy := clampi(y-shift.y,0,size.y-1)
 		for x in wide.x:
