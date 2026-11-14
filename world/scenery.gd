@@ -6,10 +6,13 @@ extends RefCounted
 # the ground cover is split into chunks with a short visibility range so only nearby tufts draw.
 # Render-only: nothing here changes passability, cover or picking.
 const World = preload("res://shared/world.gd")
+const TreeBuilder = preload("res://world/tree_builder.gd")
 const DIR := "res://assets/third_party/kenney_nature/"
-# [model, height in metres] for each tree variant; heights vary ±25 % per tree.
-const TREES := [["tree_pineTallA",13.0],["tree_pineTallB",12.0],["tree_pineTallC",14.0],["tree_pineRoundA",10.0],
-	["tree_pineRoundC",10.0],["tree_default",11.0],["tree_oak",10.0],["tree_fat",9.0]]
+# [kind, shape seed, height in metres] for each procedural tree variant (world/tree_builder.gd); a
+# placed tree's height varies by the 0.8-1.35 size factor of its spot.
+const TREES := [["conifer",1,13.0],["conifer",2,12.0],["conifer",3,15.0],["conifer",4,10.5],
+	["broadleaf",5,10.0],["broadleaf",6,9.0],["broadleaf",7,11.0],["broadleaf",8,8.5]]
+const TREE_NEAR_RANGE := 600.0
 const ROCK_DIR := "res://assets/third_party/polyhaven_rocks/"
 const ROCKS := ["rock_07","rock_09","stone_01","boulder_01"]
 const ROCK_NEAR_RANGE := 700.0
@@ -75,21 +78,34 @@ static func layer(parent: Node3D, name: String, mesh: Mesh, transforms: Array, r
 	return node
 
 # Trees for the given ground spots (origin on the terrain, yaw and a 0.8-1.35 size factor in the
-# basis). Returns the MultiMeshInstance3D layers; spot i goes to variant i % TREES.size().
+# basis); spot i goes to variant i % TREES.size(). Placement is chunked: each chunk draws the full mesh
+# up to TREE_NEAR_RANGE and a light one beyond it. Returns the near layers (they hold every spot once).
 static func trees(parent: Node3D, spots: Array[Transform3D]) -> Array[MultiMeshInstance3D]:
-	var buckets := []
-	for i in TREES.size():
-		buckets.append([])
+	var chunks := {} # Vector2i -> Array of per-variant transform arrays
 	for i in spots.size():
-		buckets[i%TREES.size()].append(spots[i])
+		var origin := spots[i].origin
+		var key := Vector2i(floori(origin.x/COVER_CHUNK),floori(origin.z/COVER_CHUNK))
+		if not chunks.has(key):
+			chunks[key] = []
+			for v in TREES.size():
+				chunks[key].append([])
+		var variant := i%TREES.size()
+		chunks[key][variant].append(Transform3D(spots[i].basis.scaled(Vector3.ONE*TREES[variant][2]),origin))
+	var meshes := []
+	for entry: Array in TREES:
+		meshes.append([TreeBuilder.build(entry[0],entry[1],0),TreeBuilder.build(entry[0],entry[1],1)])
 	var layers: Array[MultiMeshInstance3D] = []
-	for i in TREES.size():
-		var source := model(TREES[i][0])
-		var fit: float = TREES[i][1]/source.height
-		var placed := []
-		for spot: Transform3D in buckets[i]:
-			placed.append(Transform3D(spot.basis.scaled(Vector3.ONE*fit),spot.origin))
-		layers.append(layer(parent,"Woods_"+TREES[i][0],source.mesh,placed,TREE_RANGE))
+	for key: Vector2i in chunks:
+		for v in TREES.size():
+			var placed: Array = chunks[key][v]
+			if placed.is_empty():
+				continue
+			var near := layer(parent,"Woods_%d_%d_%d_near" % [key.x,key.y,v],meshes[v][0],placed,TREE_NEAR_RANGE)
+			near.visibility_range_end_margin = 60.0
+			layers.append(near)
+			var far := layer(parent,"Woods_%d_%d_%d_far" % [key.x,key.y,v],meshes[v][1],placed,TREE_RANGE)
+			far.visibility_range_begin = TREE_NEAR_RANGE
+			far.visibility_range_begin_margin = 60.0
 	return layers
 
 # Scanned boulders (Poly Haven, CC0), decimated by tools/decimate_rocks.gd into a near and a far mesh.
@@ -193,7 +209,7 @@ static func ground_cover(parent: Node3D, height_at: Callable, rng: RandomNumberG
 	var sources := []
 	for index in COVER.size():
 		var entry: Array = COVER[index]
-		var source := model(entry[0]) if index >= GRASS_SIZES.size() else {"mesh":grass_tuft(index),"height":1.0}
+		var source := {"mesh":grass_tuft(index),"height":1.0} if index < GRASS_SIZES.size() else {"mesh":TreeBuilder.build("shrub",index,0),"height":1.0}
 		source["size"] = GRASS_SIZES[index] if index < GRASS_SIZES.size() else entry[1]
 		sources.append(source)
 	var bounds := Rect2(World.to_metres(World.BOUNDS.position),World.to_metres(World.BOUNDS.end)-World.to_metres(World.BOUNDS.position))

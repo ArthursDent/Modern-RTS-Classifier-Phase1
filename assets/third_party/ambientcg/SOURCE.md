@@ -15,3 +15,14 @@
 ## Grass sprigs
 
 - [Foliage007](https://ambientcg.com/view?id=Foliage007), CC0 1.0, retrieved 2026-11-14 as the 1K-PNG zip (SHA-256 `a36543eb2cf403cb2f799d033c41920faebd03ceba0bd629444bce7219f46823`). `tools/pack_grass_sprigs.gd` packs Color RGB + Opacity A into `grass_sprigs.png` (3x3 atlas of sprigs; empty pixels filled with plain green). Used by `world/scenery.gd` (`grass_tuft`) and `world/grass.gdshader`.
+
+## Tree cards and bark
+
+All CC0 1.0, retrieved 2026-11-14 as 1K-PNG zips. `tools/pack_tree_textures.gd` writes the PNGs; `world/tree_builder.gd` and `world/foliage.gdshader` build and draw the trees.
+
+| Texture | Asset | Zip SHA-256 |
+| --- | --- | --- |
+| tree_needles.png (Color + Opacity, opacity grown 3 px) | [PineNeedles001](https://ambientcg.com/view?id=PineNeedles001) | `bc9158b901086608b25c05849f6ee979b3efa4db7ede1a66cc3ca9b7afdda2e2` |
+| tree_leaves.png (Color + Opacity) | [LeafSet009](https://ambientcg.com/view?id=LeafSet009) | `49aea0a7cb08e54b8a72a14d7a62832c11247d14cac8c89828266ca6136e0147` |
+| bark_fir.png (512 px) | [Bark014](https://ambientcg.com/view?id=Bark014) | `57b041e2b2494d7a044405317716db21accc9c876e0dfbc1480a6f0554a564ed` |
+| bark_oak.png (512 px) | [Bark012](https://ambientcg.com/view?id=Bark012) | `9b7c6f949b179b132593364990d900d7dd50ffb8ccda9b14131491f47c34af3d` |
