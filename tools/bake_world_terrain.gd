@@ -139,7 +139,6 @@ func bake() -> void:
 	var padded_colors := PackedByteArray(); padded_colors.resize(wide.x*wide.y*4)
 	var shift := Vector2i(World.BOUNDS.position)-first
 	var meadow_bits := Terrain3DUtil.as_float(Terrain3DUtil.enc_base(MEADOW))
-	var meadow_tint := Color(0.96,0.96,0.92)
 	for y in wide.y:
 		var sy := clampi(y-shift.y,0,size.y-1)
 		for x in wide.x:
@@ -156,9 +155,11 @@ func bake() -> void:
 			else:
 				padded_heights[di] = lerpf(heights[si],BASE,smoothstep(0.0,60.0,outside))
 				padded_controls[di] = meadow_bits
-				padded_colors[di*4] = roundi(meadow_tint.r*255)
-				padded_colors[di*4+1] = roundi(meadow_tint.g*255)
-				padded_colors[di*4+2] = roundi(meadow_tint.b*255)
+				# The colour darkens from the edge colour toward a dim meadow, so the unmapped margin
+				# reads as unexplored ground instead of a bright strip at the horizon.
+				var dim := lerpf(1.0,0.45,smoothstep(0.0,6.0,outside))
+				for c in 3:
+					padded_colors[di*4+c] = roundi(colors[si*4+c]*dim)
 				padded_colors[di*4+3] = 166
 	var height_image := Image.create_from_data(wide.x,wide.y,false,Image.FORMAT_RF,padded_heights.to_byte_array())
 	var control_image := Image.create_from_data(wide.x,wide.y,false,Image.FORMAT_RF,padded_controls.to_byte_array())
