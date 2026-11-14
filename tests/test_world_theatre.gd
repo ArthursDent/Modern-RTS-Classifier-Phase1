@@ -101,6 +101,7 @@ func _run() -> void:
 	var before: int = game.forces.snapshot_for("blue").size()
 	var factory: Dictionary = game.production_view.production.buildings.values().filter(func(b): return b.kind == "vehicle_factory")[0]
 	game.production_view.select(factory.id)
+	game.economy.add_stock("steel",1)
 	game.production_view.product_buttons.technical.pressed.emit()
 	check(factory.queue.size() == 1,"Technical queued at the Vehicle Factory")
 	step(30.5)

@@ -142,6 +142,7 @@ func _world() -> void:
 	var view = game.production_view
 	var forces: Forces = game.forces
 	game.economy.gold = 1000.0
+	game.economy.add_stock("steel",10)
 
 	# Vehicle Factory: eight products still fit beside the queue.
 	var factory: Dictionary = view.production.buildings.values().filter(func(b): return b.kind == "vehicle_factory")[0]

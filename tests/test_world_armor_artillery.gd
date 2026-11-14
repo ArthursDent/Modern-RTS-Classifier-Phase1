@@ -154,6 +154,7 @@ func _world() -> void:
 	var view = game.production_view
 	var factory: Dictionary = view.production.buildings.values().filter(func(b): return b.kind == "vehicle_factory")[0]
 	game.economy.gold = 2000.0
+	game.economy.add_stock("steel",10)
 	view.select(factory.id)
 	await process_frame
 	await process_frame

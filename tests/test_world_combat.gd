@@ -137,7 +137,7 @@ func _world() -> void:
 	await process_frame
 	var f: Forces = game.forces
 	check(f._enemies.size() == 3 and f._enemies.values().all(func(e): return e.garrison),"World posts three garrisons as forces enemies")
-	check(f.contacts().is_empty(),"No garrison is observed at the start")
+	check(f.contacts().filter(func(c): return c.kind != "delivery_truck").is_empty(),"No garrison is observed at the start (neutral trucks may be)")
 	check(game.enemy_nodes.values().all(func(v): return not v.group.visible and not v.symbol.visible),"Unobserved garrisons are not drawn")
 	check(game.fog.circles.size() == f.snapshot_for("blue").size(),"Every produced unit reveals fog")
 	var technical: String = f.snapshot_for("blue").filter(func(u): return u.kind == "technical")[0].id
