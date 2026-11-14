@@ -63,6 +63,21 @@ Observation → commander → structured order → simulation → outcome.
 4. Evaluate on unseen matches: valid-order rate, economic efficiency, losses and win rate against fixed opponents. Matching recorded decisions alone does not establish good play.
 5. Run the learned commander in Godot by swapping the provider; observation, validation and execution rules stay the same.
 
+## Slice 1 as built (2026-11-14, Claude; acceptance check passes)
+
+Files: `campaign/commander/` — `match.gd` (headless runner: fixed 1/60 s ticks, one seed for the combat dice, built-in balance values, the decision schedule, blue, outcome, state hash), `knowledge.gd` (red's view: what red units see now via `Forces._can_see`, plus dated reports; a report is dropped when a red unit looks at the spot and finds nothing), `orders.gd` (vocabulary, legal actions, validation, execution, tracking to completed or interrupted), `scripted_commander.gd`, `replay_provider.gd`, `blue_defender.gd`, `recorder.gd`. Runner: `tools/commander_match.gd` (`-- seeds=1-5 withdraw_at=0.55`, or `-- replay=<match id>`). Test: `tests/test_commander_replay.gd`.
+
+- **Scenario:** blue has the starting base (Barracks, Vehicle Factory, Construction Center) with an infantry company and a technical. Red has a scout technical and two rifle formations at (900, 250 to 330), home (900, 290). The one known objective is `enemy_base`, at the centre of the blue buildings. A match ends when red is destroyed, the blue buildings are destroyed, every surviving red unit has finished a withdraw home, or after 480 s.
+- **Orders:** targets are names (`enemy_base`, `home`, `contact:<id>` for a report red holds), so the action space is finite and a commander cannot aim at what it has not seen. Scout and withdraw set `disengage` on the formation (new in `Forces`: it keeps moving instead of stopping to fire); attack and defend stop to fire at anything in reach. A unit given a new order leaves its old one; an order left with no units is `interrupted` (superseded).
+- **Decisions:** every 10 s, and on events (first contact, unit lost, order completed or interrupted) at most once a second. A decision may contain several orders, or none (carry on).
+- **Scripted commander `scripted-probe` 0.1:** scout with the technical; on first contact (or when the scout's order ends) attack with the rifles and pull the scout home; withdraw everyone when strength falls below `withdraw_at` (personality, default 0.55). Annotations say why.
+- **Blue defender `scripted-defender` 0.1:** every 2 s; when blue observes red within 160 of the base, each armed unit targets the nearest and closes to 80% of its reach; otherwise it walks back to its post. Its orders go into `inputs.jsonl`.
+- **Replay:** `replay_provider.gd` serves red decisions by index and blue orders by tick; a replay never runs the commander or the defender.
+- **Outcomes vary by seed** with the default personality: of seeds 1-6, four destroyed the blue base (210-293 s) and two withdrew (84-91 s).
+- **Not yet:** the commander in the live world, a committed golden fixture (the replay test records and replays in the same run, so balance changes do not break it; a fixture can be added once the rules settle), red economy and `build_unit` (slice 2), external model provider (slice 3).
+
+Reference datasets (for format and personalities, not training data): StarData (Brood War, BSD, 65,646 replays), MSC (StarCraft II macro actions, no stated data license), Blizzard StarCraft II replay packs (AI and Machine Learning License), microRTS bots.
+
 ## Slice 1 acceptance check
 
 A headless match on a fixed seed records a complete scout → attack → withdraw

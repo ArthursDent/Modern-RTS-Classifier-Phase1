@@ -3,3 +3,6 @@
 addons/*/bin/~*
 # Excel lock files while the balance workbook is open
 balance/~$*
+
+# Commander match recordings (training data; large)
+data/

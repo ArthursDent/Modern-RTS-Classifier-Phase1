@@ -1,0 +1,48 @@
+extends RefCounted
+
+# What one faction knows (planning/enemy-commander.md). Built only from that
+# faction's own units' sight, using the same rules as the player's fog
+# (`Forces._can_see`): contacts seen now, and dated last-seen reports of
+# everything seen before. Slice 1: the red faction watching blue.
+
+var side := "red"
+var reports := {} # id -> {"id","kind","type" (unit|building),"position","last_seen","hp_fraction"}
+var visible := {} # ids seen at the latest update
+
+# Look again with every red unit. Returns the ids seen for the first time.
+func update(forces, time: float) -> Array[String]:
+	var first: Array[String] = []
+	visible.clear()
+	var subjects: Array = []
+	for unit: Dictionary in forces._units.values():
+		subjects.append([unit,"unit"])
+	for building: Dictionary in forces._world_buildings.values():
+		if building.hp > 0.0:
+			subjects.append([building,"building"])
+	for entry: Array in subjects:
+		var subject: Dictionary = entry[0]
+		var seen := false
+		for observer: Dictionary in forces._enemies.values():
+			if forces._can_see(observer,subject):
+				seen = true
+				break
+		if not seen:
+			continue
+		if not reports.has(subject.id):
+			first.append(subject.id)
+		visible[subject.id] = true
+		reports[subject.id] = {"id":subject.id,"kind":subject.kind,"type":entry[1],"position":subject.position,
+			"last_seen":time,"hp_fraction":float(subject.hp)/maxf(float(subject.max_hp),0.001)}
+	# A report of something now known destroyed (seen gone from a spot a red unit can see) is dropped.
+	for id: String in reports.keys():
+		if visible.has(id):
+			continue
+		var report: Dictionary = reports[id]
+		for observer: Dictionary in forces._enemies.values():
+			if observer.position.distance_to(report.position) <= 10.0 and forces._can_see(observer,{"id":id,"kind":report.kind,"position":report.position}):
+				reports.erase(id)
+				break
+	return first
+
+func export_state() -> Dictionary:
+	return {"reports":reports.duplicate(true),"visible":visible.keys()}

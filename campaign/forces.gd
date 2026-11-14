@@ -1366,7 +1366,8 @@ func _theatre_combat(delta: float) -> void:
 		red_targets[id] = _world_buildings[id]
 	for enemy: Dictionary in _enemies.values():
 		enemy.reload = maxf(0.0,enemy.reload-delta)
-		var target := _nearest(enemy, red_targets, ENEMY_REACH*range_scale())
+		# A commander's scout or withdraw order (campaign/commander/): keep moving, do not stop to fire.
+		var target := {} if enemy.get("disengage",false) else _nearest(enemy, red_targets, ENEMY_REACH*range_scale())
 		if target.is_empty():
 			if enemy.get("garrison",false):
 				continue
