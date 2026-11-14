@@ -10,7 +10,10 @@ const DIR := "res://assets/third_party/kenney_nature/"
 # [model, height in metres] for each tree variant; heights vary ±25 % per tree.
 const TREES := [["tree_pineTallA",13.0],["tree_pineTallB",12.0],["tree_pineTallC",14.0],["tree_pineRoundA",10.0],
 	["tree_pineRoundC",10.0],["tree_default",11.0],["tree_oak",10.0],["tree_fat",9.0]]
-const ROCKS := ["rock_largeA","rock_largeB","rock_largeC","rock_largeD","rock_tallA","rock_tallB"]
+const ROCK_DIR := "res://assets/third_party/polyhaven_rocks/"
+const ROCKS := ["rock_07","rock_09","stone_01","boulder_01"]
+const ROCK_NEAR_RANGE := 700.0
+const ROCK_SHADER := "res://world/rock.gdshader"
 const COVER := [["grass_large",2.2],["grass",1.8],["plant_bush",2.4],["plant_bushSmall",1.6]]
 # Open-ground grass is built from photo sprigs instead of the first two (Kenney) entries; the entries'
 # second value is the tuft height in metres. Bushes under the trees stay Kenney until the tree swap.
@@ -89,11 +92,30 @@ static func trees(parent: Node3D, spots: Array[Transform3D]) -> Array[MultiMeshI
 		layers.append(layer(parent,"Woods_"+TREES[i][0],source.mesh,placed,TREE_RANGE))
 	return layers
 
-# Boulders: big ones scattered over the mountains and their foothills, a few loose ones in the open.
+# Scanned boulders (Poly Haven, CC0), decimated by tools/decimate_rocks.gd into a near and a far mesh.
+# Big ones are scattered over the mountains and foothills, a few loose ones in the open. Placement is
+# chunked so each chunk draws the detailed mesh up to ROCK_NEAR_RANGE and the light one beyond it.
+static var _rock_meshes := {}
+
+static func rock_meshes(id: String) -> Dictionary:
+	if not _rock_meshes.has(id):
+		var near: Mesh = load("%s%s/%s_near.res" % [ROCK_DIR,id,id])
+		var far: Mesh = load("%s%s/%s_far.res" % [ROCK_DIR,id,id])
+		var size := near.get_aabb().size
+		# Re-skin with the stone shader, keeping the scan's own maps.
+		var source := near.surface_get_material(0) as BaseMaterial3D
+		var material := ShaderMaterial.new()
+		material.shader = load(ROCK_SHADER)
+		material.set_shader_parameter("albedo_map",source.albedo_texture)
+		material.set_shader_parameter("normal_map",source.normal_texture)
+		material.set_shader_parameter("arm_map",source.orm_texture if source.orm_texture != null else source.roughness_texture)
+		near.surface_set_material(0,material)
+		far.surface_set_material(0,material)
+		_rock_meshes[id] = {"near":near,"far":far,"extent":maxf(maxf(size.x,size.y),size.z)}
+	return _rock_meshes[id]
+
 static func rocks(parent: Node3D, height_at: Callable, rng: RandomNumberGenerator) -> int:
-	var buckets := []
-	for i in ROCKS.size():
-		buckets.append([])
+	var chunks := {} # Vector2i -> Array of buckets (one per rock variant)
 	var count := 0
 	var step := 7.0 # Map units between candidates.
 	var y := World.BOUNDS.position.y
@@ -106,18 +128,31 @@ static func rocks(parent: Node3D, height_at: Callable, rng: RandomNumberGenerato
 			var chance := 0.55 if ground == "Mountain" else (0.25 if near_mountain else (0.012 if ground == "Open" else 0.0))
 			if rng.randf() < chance:
 				var m := World.to_metres(spot)
-				var size := rng.randf_range(6.0,16.0) if near_mountain else rng.randf_range(1.5,3.5)
-				var basis := Basis.from_euler(Vector3(rng.randf_range(-0.2,0.2),rng.randf()*TAU,rng.randf_range(-0.2,0.2))).scaled(Vector3.ONE*size)
-				buckets[rng.randi()%ROCKS.size()].append(Transform3D(basis,Vector3(m.x,height_at.call(m)-size*0.08,m.y)))
+				var size := rng.randf_range(8.0,22.0) if near_mountain else rng.randf_range(1.5,3.5)
+				var variant := rng.randi()%ROCKS.size()
+				var info := rock_meshes(ROCKS[variant])
+				var basis := Basis.from_euler(Vector3(rng.randf_range(-0.2,0.2),rng.randf()*TAU,rng.randf_range(-0.2,0.2))).scaled(Vector3.ONE*size/info.extent)
+				var key := Vector2i(floori(m.x/COVER_CHUNK),floori(m.y/COVER_CHUNK))
+				if not chunks.has(key):
+					chunks[key] = []
+					for i in ROCKS.size():
+						chunks[key].append([])
+				chunks[key][variant].append(Transform3D(basis,Vector3(m.x,height_at.call(m)-size*0.08,m.y)))
 				count += 1
 			x += step
 		y += step
-	for i in ROCKS.size():
-		var source := model(ROCKS[i])
-		var placed := []
-		for t: Transform3D in buckets[i]:
-			placed.append(Transform3D(t.basis.scaled(Vector3.ONE/source.height),t.origin)) # Size above is in metres of height.
-		layer(parent,"Rocks_"+ROCKS[i],source.mesh,placed,ROCK_RANGE)
+	for key: Vector2i in chunks:
+		for i in ROCKS.size():
+			var placed: Array = chunks[key][i]
+			if placed.is_empty():
+				continue
+			var info := rock_meshes(ROCKS[i])
+			var near := layer(parent,"Rocks_%d_%d_%s_near" % [key.x,key.y,ROCKS[i]],info.near,placed,ROCK_NEAR_RANGE)
+			near.visibility_range_end_margin = 60.0
+			var far := layer(parent,"Rocks_%d_%d_%s_far" % [key.x,key.y,ROCKS[i]],info.far,placed,ROCK_RANGE)
+			far.visibility_range_begin = ROCK_NEAR_RANGE
+			far.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			far.visibility_range_begin_margin = 60.0
 	return count
 
 # A clump of crossed photo-sprig cards, one unit tall with its roots at the origin. Variants differ in
