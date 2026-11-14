@@ -6,6 +6,7 @@ extends Node3D
 # a Terrain3D theatre baked from the simulation's own terrain (tools/bake_world_terrain.gd).
 # Heights are visual only: movement, sight and damage stay horizontal.
 # Development build: no save.
+const SteelTheme = preload("res://world/steel_theme.gd")
 const World = preload("res://shared/world.gd")
 const Atlas = preload("res://shared/campaign_atlas.gd")
 const Economy = preload("res://campaign/economy.gd")
@@ -352,8 +353,8 @@ func _build_deposits() -> void:
 
 func _build_hud() -> void:
 	add_child(hud)
-	var bar := ColorRect.new()
-	bar.color = Color("#182e2b")
+	var bar := Panel.new()
+	bar.theme = SteelTheme.build()
 	bar.position = Vector2.ZERO
 	bar.size = Vector2(1184,40)
 	hud.add_child(bar)
@@ -414,8 +415,8 @@ func _build_hud() -> void:
 	fog_button.size = Vector2(100,34)
 	fog_button.toggled.connect(set_fog)
 	hud.add_child(fog_button)
-	var footer := ColorRect.new()
-	footer.color = Color("#182e2b")
+	var footer := Panel.new()
+	footer.theme = SteelTheme.build()
 	footer.position = Vector2(0,690)
 	footer.size = Vector2(1184,62)
 	hud.add_child(footer)

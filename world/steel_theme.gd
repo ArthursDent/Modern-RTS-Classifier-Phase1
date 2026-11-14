@@ -23,6 +23,7 @@ static func _box(file: String, edge: int, content: int) -> StyleBoxTexture:
 static func build() -> Theme:
 	var theme := Theme.new()
 	theme.set_stylebox("panel","PanelContainer",_box("panel.png",12,14))
+	theme.set_stylebox("panel","Panel",_box("panel.png",12,14))
 	theme.set_stylebox("normal","Button",_box("button_normal.png",6,4))
 	theme.set_stylebox("hover","Button",_box("button_hover.png",6,4))
 	theme.set_stylebox("pressed","Button",_box("button_pressed.png",6,4))
