@@ -94,6 +94,8 @@ func _init(config: Dictionary) -> void:
 	match_id = config.get("match_id","match")
 	match_seed = int(config.get("seed",1))
 	provider = config.provider
+	if "match_id" in provider:
+		provider.match_id = match_id # The external provider keys the model's memory by match.
 	blue_replay = config.get("blue_replay",null)
 	forces.theatre = true
 	forces.combat_rng.seed = match_seed
@@ -338,10 +340,12 @@ func _decide(trigger: String) -> void:
 	var executions := []
 	for order: Dictionary in issued:
 		executions.append(orders.execute(order,seen,forces,time(),{"production":red_production,"economy":red_economy,"diplomacy":red_diplomacy}))
+	if provider.has_method("report"):
+		provider.report(issued,executions)
 	for record: Dictionary in executions:
 		_record("execution",record)
 	_record("decisions",{"context":context,"state_hash":fingerprint,"observation":seen,"available_actions":actions,
-		"decision":{"orders":issued,"executions":executions},"annotation":choice.get("annotation","")})
+		"decision":{"orders":issued,"executions":executions},"annotation":choice.get("annotation",""),"provider":choice.get("meta",{})})
 	_record("evaluation",{"tick":tick,"decision":decision,"state_hash":fingerprint,"world":full_state()})
 	_record("inputs",{"tick":tick,"side":"red","decision":decision,"orders":issued})
 	decision += 1

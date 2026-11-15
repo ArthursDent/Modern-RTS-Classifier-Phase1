@@ -164,6 +164,63 @@ Results below are seed 1:
 - Red never captures deposits.
 - No commander in the live world.
 
+## Slice 3: an external AI model as red's commander (2026-11-14, Claude; acceptance met)
+
+**User decisions:**
+- A helper program beside the game (option b).
+- Claude Haiku.
+- OpenRouter until its $40 limit is used up, then an Anthropic key.
+- Headless first.
+
+**How it fits:**
+- `campaign/commander/external_provider.gd` is a decision provider like the scripted one. Each decision it posts red's observation, the legal orders, the context and the results of its previous orders to `tools/commander_helper/helper.py`, a local HTTP server on 127.0.0.1:8765 written in Python with no extra packages.
+- The helper asks the model and returns orders. The match validates, executes and records them as usual.
+- Each decision record also carries `provider`: the model's notes, backend, model name, tokens, cost and time taken.
+- The manifest names the backend and model.
+- Replay uses `inputs.jsonl` and never calls the model. `tools/commander_match.gd -- replay=<id>` now also reads the time limit from the manifest.
+- Headless matches wait for each reply; the live game will need a non-blocking request.
+
+**Routes.** The helper picks its route from whichever key is set in the environment:
+- `OPENROUTER_API_KEY`: OpenRouter, model `anthropic/claude-haiku-5.5`, raw HTTP. Tried first.
+- `ANTHROPIC_API_KEY`: Anthropic's Python SDK, model `claude-haiku-5-5`. Taken over automatically when OpenRouter returns HTTP 402 (credits used up).
+- `--backend mock`: no model at all, for tests.
+
+Keys live only in the environment, never in the repository.
+
+**What the model gets:**
+- **System prompt:** `primer.md` (rules, units, economy, defences, order format), plus an optional style brief (`personality=free|rush|turtle|balanced`).
+- **Each call:**
+  - its last five decisions;
+  - the results of its last orders (accepted, or rejected with the reason);
+  - events;
+  - its own running notes;
+  - a trimmed observation: rounded numbers, only buildable products with prices;
+  - a summary of the legal orders.
+- **Reply:** a strict JSON schema with `orders`, `annotation` and `notes`. Every order field is present, and unused fields are null; the helper drops the nulls.
+- **Settings:** reasoning effort `medium`. A reply that isn't valid JSON is asked for once more.
+
+**Measured, seed 1, model choosing its own strategy (`free`):**
+- **180 s match:** 36 decisions, $0.033, every order accepted, exact replay.
+- **Full match:** it destroyed the blue base at 494 s.
+  - 99 decisions; 89 orders accepted and 2 rejected (Bradleys it couldn't yet afford).
+  - 1 reply cut short; the re-ask now handles that case.
+  - $0.106 in total. Each call is about 6,700 tokens in and 800 out, about 5 s and $0.001.
+  - It replays with identical hashes at all 99 decisions.
+  - Play: it opened with a Steel deal, extra Miners and a scout. It built and garrisoned both bunkers, shelled blue's forward force with three 105 mm guns spotted by a forward rifle line, then attacked with infantry and armor.
+
+**Test:** `tests/test_commander_external.gd` (mock helper, free, about 80 s). It checks:
+- the helper-down fallback (no orders, with the reason);
+- `/info` and the manifest;
+- that orders are carried out and recorded;
+- that results are fed back;
+- exact replay.
+
+**Next:**
+- Compare the model with the rush, turtle and balanced scripts over several seeds: win rate, valid-order rate, cost per match.
+- Collect matches as training data.
+- A non-blocking request for the live game.
+- Balance: the model beat the scripted blue defender at 494 s.
+
 ## Slice 1 acceptance check
 
 A headless match on a fixed seed records a complete scout → attack → withdraw

@@ -6,3 +6,6 @@ balance/~$*
 
 # Commander match recordings (training data; large)
 data/
+
+# Python bytecode (tools/commander_helper)
+__pycache__/
