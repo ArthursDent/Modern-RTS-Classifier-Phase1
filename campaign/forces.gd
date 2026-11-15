@@ -201,6 +201,19 @@ func add_neutral_truck(id: String, at: Vector2, health: float) -> bool:
 	return true
 
 
+# A red delivery truck (enemy commander trade, `Diplomacy` with side "red"): a red
+# formation that blue can see and shoot. It may wait off the east map edge.
+func add_enemy_truck(id: String, at: Vector2, health: float) -> bool:
+	if id == "" or _enemies.has(id) or _units.has(id) or health <= 0.0:
+		return false
+	var truck := _unit(id,"technical",at)
+	truck.merge({"kind":"delivery_truck","move_kind":"technical","hp":health,"max_hp":health,"armor":0.0,
+		"members":1,"unarmed":true,"home_position":at,"delivery_state":"idle","order_id":""},true)
+	_enemies[id] = truck
+	_update_observations()
+	return true
+
+
 # Spawn a produced unit from the design sheet: simulation kind plus its formation
 # size and health, engineer flag or attached drone.
 func add_product(product: String, at: Vector2) -> String:
@@ -784,7 +797,8 @@ var work_sites := {} # Vector2i cell -> {"kind","remaining","attended","blocked"
 
 
 # Empty string when a new site of `kind` may go at `point`, otherwise why not.
-func work_error(kind: String, point: Vector2) -> String:
+# `side` "red" is the enemy commander's engineers (the opposing roster is then blue).
+func work_error(kind: String, point: Vector2, side := "blue") -> String:
 	if not ProductionData.WORKS.has(kind):
 		return "Unknown work"
 	if not point.is_finite() or not Battlefield.BOUNDS.has_point(point):
@@ -797,9 +811,10 @@ func work_error(kind: String, point: Vector2) -> String:
 		return "A %s is already under way here" % ProductionData.WORKS[work_sites[cell].kind].name.to_lower()
 	if not _passable(center,"rifle"):
 		return "Needs passable ground"
-	if _enemies.values().any(func(e): return field.cell_at(e.position) == cell):
+	var opposing := _units if side == "red" else _enemies
+	if opposing.values().any(func(e): return field.cell_at(e.position) == cell):
 		return "Enemy in the way"
-	if kind == "wall":
+	if kind == "wall" and side == "blue":
 		# Keep the raid lane open: the wall may not seal the outpost.
 		field.structures[cell] = "wall"
 		var sealed: bool = RAID_SPAWNS.any(func(origin): return field.route(origin,RAID_GOAL).is_empty())
@@ -809,15 +824,19 @@ func work_error(kind: String, point: Vector2) -> String:
 	return ""
 
 
-# The engineer `id` starts (or rejoins) a site. Empty string on success.
+# The engineer `id` starts (or rejoins) a site. Empty string on success. A red
+# engineer (enemy commander) builds the same works under the same rules.
 func order_work(id: String, kind: String, point: Vector2) -> String:
-	var unit: Dictionary = _units.get(id,{})
+	var team := "red" if _enemies.has(id) else "blue"
+	var unit: Dictionary = _enemies.get(id,_units.get(id,{}))
 	if unit.is_empty() or not unit.get("engineer",false):
 		return "Only engineers build works"
 	var cell := field.cell_at(point)
 	var site: Dictionary = work_sites.get(cell,{})
+	if not site.is_empty() and site.get("side","blue") != team:
+		return "The enemy is building here"
 	if site.is_empty() or site.kind != kind:
-		var error := work_error(kind,point)
+		var error := work_error(kind,point,team)
 		if error != "":
 			return error
 	# Work from just outside the cell, on the engineer's side, so a finished wall
@@ -825,10 +844,12 @@ func order_work(id: String, kind: String, point: Vector2) -> String:
 	var center := field.center_of(cell)
 	var side: Vector2 = center.direction_to(unit.position) if unit.position != center else Vector2.LEFT
 	var stand := center+side*(Battlefield.CELL_SIZE*0.5+3.0)
-	if not submit_move(id,stand) and not submit_move(id,center):
+	var moved := (_assign_route(unit,stand) or _assign_route(unit,center)) if team == "red" \
+		else (submit_move(id,stand) or submit_move(id,center))
+	if not moved:
 		return "No route to the site"
 	if site.is_empty():
-		work_sites[cell] = {"kind":kind,"remaining":float(ProductionData.WORKS[kind].seconds),"attended":false,"blocked":false}
+		work_sites[cell] = {"kind":kind,"remaining":float(ProductionData.WORKS[kind].seconds),"attended":false,"blocked":false,"side":team}
 	unit["work_cell"] = cell
 	return ""
 
@@ -837,15 +858,15 @@ func work_site_at(point: Vector2) -> Dictionary:
 	return work_sites.get(field.cell_at(point),{})
 
 
-func _engineers_at(cell: Vector2i) -> bool:
+func _engineers_at(cell: Vector2i, side := "blue") -> bool:
 	var center := field.center_of(cell)
-	return _units.values().any(func(u): return u.get("engineer",false) and u.destination == null and u.position.distance_to(center) <= WORK_REACH)
+	return (_enemies if side == "red" else _units).values().any(func(u): return u.get("engineer",false) and u.destination == null and u.position.distance_to(center) <= WORK_REACH)
 
 
 func _step_works(delta: float) -> void:
 	for cell: Vector2i in work_sites.keys():
 		var site: Dictionary = work_sites[cell]
-		site.attended = _engineers_at(cell)
+		site.attended = _engineers_at(cell,site.get("side","blue"))
 		if site.attended:
 			site.remaining = maxf(0.0,site.remaining-delta)
 		if site.remaining > 0.000001:
@@ -856,7 +877,7 @@ func _step_works(delta: float) -> void:
 			continue
 		work_sites.erase(cell)
 		field.structures[cell] = site.kind
-		for unit: Dictionary in _units.values():
+		for unit: Dictionary in _units.values()+_enemies.values():
 			if unit.get("work_cell") == cell:
 				unit.erase("work_cell")
 		if site.kind == "wall":
@@ -991,9 +1012,11 @@ func _advance(unit: Dictionary, delta: float) -> void:
 		unit.destination = null
 
 
+# One infantry company per bunker, either side. Red sheet formations (enemy commander)
+# occupy bunkers by the same rule; older raiders do not.
 func _update_cover() -> void:
 	var occupied := {}
-	for unit: Dictionary in _units.values():
+	for unit: Dictionary in _units.values()+_enemies.values().filter(func(e): return e.has("dps") and e.kind == "rifle"):
 		unit.cover = "Dug in" if unit.dug_in else "Open"
 		if unit.kind != "rifle" or unit.destination != null:
 			continue
@@ -1162,11 +1185,37 @@ func _artillery_target(battery: Dictionary) -> Dictionary:
 	return best
 
 
+# Red artillery: the nearest blue formation or building in range that some red unit
+# sees now, with no red formation inside the blast (danger close).
+const RED_ARTILLERY_LOOK := 0.5
+
+func red_sees(subject: Dictionary) -> bool:
+	return _enemies.values().any(func(observer): return _can_see(observer,subject))
+
+
+func _red_artillery_target(battery: Dictionary) -> Dictionary:
+	var blast: float = battery.artillery.blast
+	var best := {}
+	var best_distance := INF
+	for target: Dictionary in _units.values()+_world_buildings.values():
+		if target.kind == "large_drone" or float(target.get("hp",0.0)) <= 0.0:
+			continue
+		var distance: float = battery.position.distance_to(target.position)
+		if distance > battery.fire_range or distance >= best_distance:
+			continue
+		if _enemies.values().any(func(e): return not e.get("structure",false) and e.position.distance_to(target.position) <= blast):
+			continue
+		if red_sees(target):
+			best = target
+			best_distance = distance
+	return best
+
+
 func _shell(battery: Dictionary, target: Vector2, type: String, radius: float, life: float) -> void:
 	battery.reload = battery.artillery.reload
 	battery["volleys"] = int(battery.get("volleys",0))+1
 	battery["aim"] = target
-	shots.append({"id":battery.id,"from":battery.position,"to":target,"side":"blue","remaining":0.16,"shell":type})
+	shots.append({"id":battery.id,"from":battery.position,"to":target,"side":"red" if _enemies.has(battery.id) else "blue","remaining":0.16,"shell":type})
 	shell_effects.append({"type":type,"position":target,"remaining":life,"radius":radius})
 
 
@@ -1396,10 +1445,22 @@ func _theatre_combat(delta: float) -> void:
 		red_targets[id] = _world_buildings[id]
 	for enemy: Dictionary in _enemies.values():
 		enemy.reload = maxf(0.0,enemy.reload-delta)
+		if enemy.kind == "delivery_truck":
+			continue # Diplomacy drives red trucks.
+		if enemy.has("artillery"):
+			# Red artillery (enemy commander): the player's rules, on what red sees now.
+			if enemy.destination == null and enemy.reload <= 0.000001 and not enemy.get("disengage",false):
+				var aim := _red_artillery_target(enemy)
+				if not aim.is_empty():
+					_he_salvo(enemy, aim.position, damage)
+				else:
+					enemy.reload = RED_ARTILLERY_LOOK # Look again shortly, not every tick.
+			_advance(enemy, delta)
+			continue
 		# A commander's scout or withdraw order (campaign/commander/): keep moving, do not stop to fire.
-		# Red sheet formations (enemy commander) use their own range; unarmed ones, red
-		# buildings and red artillery (no red fire-support orders yet) do not fire.
-		var holds_fire: bool = enemy.get("disengage",false) or enemy.get("unarmed",false) or enemy.has("artillery")
+		# Red sheet formations (enemy commander) use their own range; unarmed ones and red
+		# buildings do not fire.
+		var holds_fire: bool = enemy.get("disengage",false) or enemy.get("unarmed",false)
 		var reach: float = ENEMY_REACH*range_scale()
 		if enemy.has("dps"):
 			reach = maxf(enemy.fire_range+bunker_range_bonus(enemy),enemy.get("secondary",{}).get("range",0.0))

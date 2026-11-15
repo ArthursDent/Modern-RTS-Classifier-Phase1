@@ -1,19 +1,33 @@
 extends RefCounted
 
-# Structured commander orders (planning/enemy-commander.md, slice 1). The commander
-# addresses its own formations by id and names its targets; this file lists what is
-# legal now, validates an order, carries it out on the simulation and follows it
-# until it completes or is interrupted.
+# Structured commander orders (planning/enemy-commander.md). The commander addresses
+# its own formations by id and names its targets; this file lists what is legal now,
+# validates an order, carries it out on the simulation and follows it until it
+# completes or is interrupted.
 #
-# An order: {"type", "units": [ids], "target": name, "params": {}}
+# Movement orders: {"type", "units": [ids], "target": name}
 # build_unit (slice 2): {"type":"build_unit", "product": id}; it queues one unit at the
 # faction's building that makes it, paying its cost now.
-# Target names: an objective id ("enemy_base"), "home", or "contact:<id>" for a
-# dated report the faction holds.
+# build_work (slice 2): {"type":"build_work", "units": [engineer ids], "work": "wall"|"bunker",
+# "site": id}; the engineers build that work at a named defensive site, paying its cost
+# when the site starts. Minefields are left out: a minefield hits the first red unit
+# to enter it, so red cannot use one yet.
+# trade (slice 2): {"type":"trade", "action": "negotiate"|"import", "supplier": id,
+# "quantity": n}; the player's Diplomacy rules (meeting fee, price per unit, trucks
+# from red's own map edge).
+# Target names: an objective id ("enemy_base"), "home", "contact:<id>" for a dated
+# report the faction holds, or "site:<id>" for a named defensive site (defend_position
+# at a bunker site puts an infantry company into the bunker).
 
-const TYPES := ["scout_area","attack_objective","defend_position","withdraw","hold","build_unit"]
+const Data = preload("res://campaign/production_data.gd")
+const Diplomacy = preload("res://campaign/diplomacy.gd")
+
+const TYPES := ["scout_area","attack_objective","defend_position","withdraw","hold","build_unit","build_work","trade"]
+const MOVES := ["scout_area","attack_objective","defend_position","withdraw","hold"]
 const UNAVAILABLE := {} # Order types the faction cannot use at all.
+const RED_WORKS := ["wall","bunker"]
 const ARRIVED := 8.0 # Map units: a unit this close to its order's point has arrived.
+const ARTILLERY_STANDOFF := 0.8 # Artillery sent at a target stops this share of its range short.
 
 var next_id := 1
 var orders := {} # order id -> {"id","type","units","target","point","status","issued","ended","reason"}
@@ -21,22 +35,28 @@ var assigned := {} # unit id -> order id
 var events: Array[Dictionary] = [] # {"order","status","reason","time"} since the last drain
 var queued := {} # building id -> [order ids], in its production queue's order
 
+static func _movable(observation: Dictionary) -> Array:
+	return observation.own.units.filter(func(u): return u.role != "truck").map(func(u): return u.id)
+
 # The legal orders now: eligible units, valid targets, costs and constraints.
 static func available(observation: Dictionary) -> Dictionary:
-	var units: Array = observation.own.units.map(func(u): return u.id)
+	var units := _movable(observation)
 	var targets: Array = observation.objectives.map(func(o): return o.id)
 	var contacts: Array = observation.reports.map(func(r): return "contact:"+r.id)
+	var sites: Array = observation.own.get("sites",[])
+	var site_targets: Array = sites.map(func(s): return "site:"+s.id)
 	var legal := []
 	if not units.is_empty():
 		legal.append({"type":"scout_area","units":units,"targets":targets+contacts,"cost":{},"constraints":"Moves without stopping to fire"})
-		legal.append({"type":"attack_objective","units":units,"targets":targets+contacts,"cost":{},"constraints":"Moves, stopping to fire at anything in reach"})
-		legal.append({"type":"defend_position","units":units,"targets":targets+contacts+["home"],"cost":{},"constraints":"Moves there, then holds and fires"})
+		legal.append({"type":"attack_objective","units":units,"targets":targets+contacts,"cost":{},"constraints":"Moves, stopping to fire at anything in reach; artillery stops in range and fires at what red sees"})
+		legal.append({"type":"defend_position","units":units,"targets":targets+contacts+["home"]+site_targets,"cost":{},"constraints":"Moves there, then holds and fires; infantry at a built bunker site occupies it (one company)"})
 		legal.append({"type":"withdraw","units":units,"targets":["home"],"cost":{},"constraints":"Returns home without stopping to fire"})
 		legal.append({"type":"hold","units":units,"targets":[],"cost":{},"constraints":"Stops and fires at anything in reach"})
 	var unavailable := []
 	for type: String in UNAVAILABLE:
 		unavailable.append({"type":type,"reason":UNAVAILABLE[type]})
-	var catalogue: Array = observation.own.economy.get("catalogue",[])
+	var economy: Dictionary = observation.own.economy
+	var catalogue: Array = economy.get("catalogue",[])
 	if catalogue.is_empty():
 		unavailable.append({"type":"build_unit","reason":"No economy"})
 	else:
@@ -48,7 +68,44 @@ static func available(observation: Dictionary) -> Dictionary:
 				unavailable.append({"type":"build_unit","product":item.product,"reason":item.error})
 		if not products.is_empty():
 			legal.append({"type":"build_unit","products":products,"constraints":"One unit per order; paid when queued; up to 5 per building queue"})
+	# Engineer works at named sites.
+	var engineers: Array = observation.own.units.filter(func(u): return u.role == "engineer").map(func(u): return u.id)
+	if sites.is_empty():
+		unavailable.append({"type":"build_work","reason":"No defensive sites"})
+	elif engineers.is_empty():
+		unavailable.append({"type":"build_work","reason":"No engineers"})
+	else:
+		var open := []
+		for site: Dictionary in sites:
+			if site.state == "built":
+				continue
+			var works: Array = site.works.filter(func(w): return RED_WORKS.has(w) and (site.state == "empty" or site.work == w))
+			open.append({"site":site.id,"works":works,"cost":works.map(func(w): return {"work":w,"gold":0.0 if site.state == "under_way" else float(Data.WORKS[w].cost),"seconds":float(Data.WORKS[w].seconds)})})
+		if open.is_empty():
+			unavailable.append({"type":"build_work","reason":"Every site is built"})
+		else:
+			legal.append({"type":"build_work","units":engineers,"sites":open,"constraints":"Paid when the site starts; builds only while an engineer stands at the site"})
+	# Trade.
+	var trade: Dictionary = economy.get("trade",{})
+	if trade.is_empty():
+		unavailable.append({"type":"trade","reason":"No economy"})
+	elif not trade.embassy:
+		unavailable.append({"type":"trade","reason":"Needs an Embassy"})
+	else:
+		var deals := []
+		for supplier: Dictionary in trade.suppliers:
+			if supplier.agreed:
+				deals.append({"action":"import","supplier":supplier.supplier,"cost":{"gold_per_unit":supplier.unit_price},"resource":supplier.resource})
+			else:
+				deals.append({"action":"negotiate","supplier":supplier.supplier,"cost":{"gold":supplier.meeting_fee},"resource":supplier.resource})
+		legal.append({"type":"trade","actions":deals,"constraints":"Import needs an agreement and a delivery truck; paid cargo is lost if blue destroys the truck"})
 	return {"orders":legal,"unavailable":unavailable}
+
+static func site_of(id: String, observation: Dictionary) -> Dictionary:
+	for site: Dictionary in observation.own.get("sites",[]):
+		if site.id == id:
+			return site
+	return {}
 
 # The point a target name stands for, or null.
 static func resolve(target: String, observation: Dictionary) -> Variant:
@@ -62,6 +119,10 @@ static func resolve(target: String, observation: Dictionary) -> Variant:
 		for report: Dictionary in observation.reports:
 			if report.id == id:
 				return report.position
+	if target.begins_with("site:"):
+		var site := site_of(target.substr(5),observation)
+		if not site.is_empty():
+			return site.position
 	return null
 
 # Empty string when the order is legal against `observation`, otherwise why not.
@@ -76,13 +137,43 @@ static func validate(order: Dictionary, observation: Dictionary) -> String:
 			if item.product == order.get("product",""):
 				return item.error
 		return "Cannot build %s" % order.get("product","")
+	if type == "trade":
+		var trade: Dictionary = observation.own.economy.get("trade",{})
+		if trade.is_empty():
+			return "No economy"
+		if not trade.embassy:
+			return "Needs an Embassy"
+		if not Diplomacy.SUPPLIERS.has(order.get("supplier","")):
+			return "Unknown supplier"
+		if not order.get("action","") in ["negotiate","import"]:
+			return "Trade action is negotiate or import"
+		if order.action == "import" and int(order.get("quantity",0)) < 1:
+			return "Quantity must be at least one"
+		return ""
 	var units: Array = order.get("units",[])
 	if units.is_empty():
 		return "No units assigned"
-	var own: Array = observation.own.units.map(func(u): return u.id)
+	var own := _movable(observation)
 	for id in units:
 		if not own.has(id):
 			return "Unit %s is not available" % id
+	if type == "build_work":
+		var roles := {}
+		for unit: Dictionary in observation.own.units:
+			roles[unit.id] = unit.role
+		if units.any(func(u): return roles.get(u,"") != "engineer"):
+			return "Only engineers build works"
+		var site := site_of(order.get("site",""),observation)
+		if site.is_empty():
+			return "Unknown site %s" % order.get("site","")
+		var work: String = order.get("work","")
+		if not RED_WORKS.has(work) or not site.works.has(work):
+			return "A %s cannot go at %s" % [work,site.id]
+		if site.state == "built":
+			return "%s is already built" % site.id
+		if site.state == "under_way" and site.work != work:
+			return "A %s is under way at %s" % [site.work,site.id]
+		return ""
 	if type == "hold":
 		return ""
 	if type == "withdraw" and order.get("target","home") != "home":
@@ -92,32 +183,45 @@ static func validate(order: Dictionary, observation: Dictionary) -> String:
 	return ""
 
 # Validate and carry out. Returns the execution record ("accepted" or "rejected").
-# `economy_side` {"production","economy"} carries out build_unit.
-func execute(order: Dictionary, observation: Dictionary, forces, time: float, economy_side: Dictionary = {}) -> Dictionary:
+# `side` {"production","economy","diplomacy"} carries out build_unit, build_work and trade.
+func execute(order: Dictionary, observation: Dictionary, forces, time: float, side: Dictionary = {}) -> Dictionary:
 	var error := validate(order,observation)
 	var id := "O-%03d" % next_id
 	next_id += 1
-	if error == "" and order.type == "build_unit":
-		error = _queue(id,order.product,economy_side,time)
+	if error == "":
+		match order.type:
+			"build_unit":
+				error = _queue(id,order.product,side,time)
+			"trade":
+				error = _trade(id,order,side,forces,time)
+			"build_work":
+				error = _work(id,order,observation,side,forces,time)
 	if error != "":
 		return {"order":id,"status":"rejected","reason":error,"time":time}
-	if order.type == "build_unit":
+	if not MOVES.has(order.type):
 		return {"order":id,"status":"accepted","reason":"","time":time}
 	var type: String = order.type
 	var target: String = order.get("target","home" if type == "withdraw" else "")
 	var point: Variant = null if type == "hold" else resolve(target,observation)
+	var goals := {}
 	for unit_id: String in order.units:
 		_release(unit_id,time)
 		assigned[unit_id] = id
 		var unit: Dictionary = forces._enemies[unit_id]
 		unit["disengage"] = type in ["scout_area","withdraw"]
-		if point == null:
+		var goal: Variant = point
+		if point != null and type == "attack_objective" and unit.has("artillery"):
+			# Artillery stops in range of the target and fires at what red sees there.
+			var distance: float = unit.position.distance_to(point)
+			goal = point+point.direction_to(unit.position)*minf(distance,float(unit.fire_range)*ARTILLERY_STANDOFF)
+		goals[unit_id] = goal
+		if goal == null:
 			unit.destination = null
 			unit.route = PackedVector2Array()
-		elif not forces._assign_route(unit,point):
+		elif not forces._assign_route(unit,goal):
 			unit.destination = null
 			unit.route = PackedVector2Array()
-	orders[id] = {"id":id,"type":type,"units":order.units.duplicate(),"target":target,"point":point,
+	orders[id] = {"id":id,"type":type,"units":order.units.duplicate(),"target":target,"point":point,"goals":goals,
 		"status":"accepted","issued":time,"ended":-1.0,"reason":""}
 	if type == "hold":
 		_end(id,"completed","",time)
@@ -140,20 +244,31 @@ func _end(id: String, status: String, reason: String, time: float) -> void:
 	order.ended = time
 	events.append({"order":id,"type":order.type,"status":status,"reason":reason,"time":time})
 
-# Follow every open order: completed when its surviving units have arrived,
-# interrupted when they are all lost.
+# Follow every open order: completed when its surviving units have arrived (a work:
+# when it stands), interrupted when they are all lost.
 func track(forces, time: float) -> void:
 	for id: String in orders:
 		var order: Dictionary = orders[id]
-		if order.status != "accepted" or order.type == "build_unit":
+		if order.status != "accepted" or order.type in ["build_unit","trade"]:
 			continue
 		var alive: Array = order.units.filter(func(u): return forces._enemies.has(u))
+		if order.type == "build_work":
+			if forces.field.structures.get(forces.field.cell_at(order.point),"") == order.work:
+				_end(id,"completed","",time)
+			elif alive.is_empty():
+				_end(id,"interrupted","units lost",time)
+			continue
 		if alive.is_empty():
 			_end(id,"interrupted","units lost",time)
 			continue
-		if order.point != null and alive.all(func(u): return forces._enemies[u].destination == null and forces._enemies[u].position.distance_to(order.point) <= ARRIVED):
+		if order.point == null:
+			continue
+		var goals: Dictionary = order.get("goals",{})
+		var stopped: bool = alive.all(func(u): return forces._enemies[u].destination == null)
+		var arrived: bool = alive.all(func(u): return forces._enemies[u].position.distance_to(goals.get(u,order.point)) <= ARRIVED)
+		if stopped and arrived:
 			_end(id,"completed","",time)
-		elif order.point != null and alive.all(func(u): return forces._enemies[u].destination == null and forces._enemies[u].position.distance_to(order.point) > ARRIVED):
+		elif stopped and alive.all(func(u): return forces._enemies[u].position.distance_to(goals.get(u,order.point)) > ARRIVED):
 			_end(id,"interrupted","no route",time)
 
 # Queue one unit at the building that makes it. Returns an error text or "".
@@ -172,6 +287,52 @@ func _queue(id: String, product: String, side: Dictionary, time: float) -> Strin
 				"status":"accepted","issued":time,"ended":-1.0,"reason":""}
 			return ""
 	return "No building can queue %s now" % product
+
+# Negotiate with a supplier or order an import, as the player does at the Embassy.
+func _trade(id: String, order: Dictionary, side: Dictionary, forces, time: float) -> String:
+	var diplomacy = side.get("diplomacy")
+	if diplomacy == null:
+		return "No economy"
+	var error: String = diplomacy.negotiate(order.supplier,side.economy) if order.action == "negotiate" \
+		else diplomacy.order_import(order.supplier,int(order.quantity),side.economy,forces)
+	if error != "":
+		return error
+	orders[id] = {"id":id,"type":"trade","units":[],"target":order.supplier,"action":order.action,"quantity":int(order.get("quantity",0)),
+		"point":null,"status":"accepted","issued":time,"ended":-1.0,"reason":""}
+	_end(id,"completed","",time)
+	return ""
+
+# Send engineers to build (or rejoin) a work at a named site, paying when it starts.
+func _work(id: String, order: Dictionary, observation: Dictionary, side: Dictionary, forces, time: float) -> String:
+	if side.get("economy") == null:
+		return "No economy"
+	var site := site_of(order.site,observation)
+	var point: Vector2 = site.position
+	var cost := 0.0
+	if site.state == "empty":
+		var blocked: String = forces.work_error(order.work,point,"red")
+		if blocked != "":
+			return blocked
+		cost = float(Data.WORKS[order.work].cost)
+		if not side.economy.spend(cost):
+			return "Needs %dg" % ceili(cost)
+	var started := 0
+	var last_error := ""
+	for unit_id: String in order.units:
+		var error: String = forces.order_work(unit_id,order.work,point)
+		if error != "":
+			last_error = error
+			continue
+		_release(unit_id,time)
+		assigned[unit_id] = id
+		forces._enemies[unit_id]["disengage"] = false
+		started += 1
+	if started == 0:
+		side.economy.gold += cost
+		return last_error
+	orders[id] = {"id":id,"type":"build_work","units":order.units.filter(func(u): return assigned.get(u,"") == id),"target":"site:"+site.id,
+		"site":site.id,"work":order.work,"point":point,"status":"accepted","issued":time,"ended":-1.0,"reason":"","cost":cost}
+	return ""
 
 # A unit came out of `building`: the oldest build order there is completed.
 func unit_built(building: String, unit_id: String, time: float) -> void:

@@ -1,7 +1,7 @@
 extends SceneTree
 
 # Runs recorded commander matches headless (planning/enemy-commander.md).
-#   godot --headless --path . --script res://tools/commander_match.gd -- [scenario=economy|probe] [seeds=1-5] [withdraw_at=0.55] [replay=<match id>]
+#   godot --headless --path . --script res://tools/commander_match.gd -- [scenario=economy|probe] [personality=rush|turtle|balanced|waves] [seeds=1-5] [limit=<s>] [withdraw_at=0.55] [replay=<match id>]
 # Each match is written to data/matches/<match id>/ (gitignored). With replay=<id>
 # the recorded inputs of that match are played again and the state hashes compared.
 
@@ -24,9 +24,15 @@ func _initialize() -> void:
 	var stamp := Time.get_datetime_string_from_system(true).replace(":","").replace("-","")
 	for match_seed in range(first,last+1):
 		var scenario: String = args.get("scenario","economy")
-		var commander := Scripted.new({"withdraw_at":float(args.get("withdraw_at","0.55")),"name":"waves" if scenario == "economy" else "probe"})
+		var settings := {"name":args.get("personality","waves" if scenario == "economy" else "probe")}
+		if args.has("withdraw_at"):
+			settings["withdraw_at"] = float(args.withdraw_at)
+		var commander := Scripted.new(settings)
 		var id := "%s-%s-s%d-%s" % [stamp,scenario,match_seed,commander.personality.name]
-		var game := Match.new({"match_id":id,"scenario":scenario,"seed":match_seed,"provider":commander})
+		var config := {"match_id":id,"scenario":scenario,"seed":match_seed,"provider":commander}
+		if args.has("limit"):
+			config["time_limit"] = float(args.limit)
+		var game := Match.new(config)
 		var summary: Dictionary = game.run()
 		print("%s  %s after %.0f s, %d decisions, built red %d blue %d" % [id,summary.result,summary.time,summary.decisions,summary.built.red,summary.built.blue])
 		if args.has("quiet"):
@@ -34,7 +40,7 @@ func _initialize() -> void:
 		for row: Dictionary in Recorder.read_lines(game.recorder.folder.path_join("decisions.jsonl")):
 			for order: Dictionary in row.decision.orders:
 				var execution: Dictionary = row.decision.executions[row.decision.orders.find(order)]
-				print("   t=%5.1f  %s %s -> %s  [%s%s]" % [row.context.time,order.type,order.get("units",""),order.get("target",order.get("product","")),
+				print("   t=%5.1f  %s %s -> %s  [%s%s]" % [row.context.time,order.type,order.get("units",""),order.get("target",order.get("product",order.get("site",order.get("supplier","")))) + (" "+order.work if order.has("work") else "") + (" "+order.action if order.has("action") else ""),
 					execution.status," "+execution.reason if execution.reason != "" else ""])
 	quit(0)
 

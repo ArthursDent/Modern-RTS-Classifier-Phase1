@@ -90,6 +90,80 @@ Reference datasets (for format and personalities, not training data): StarData (
 | Advanced tech | Bradley, Abrams and 105/155 mm artillery. Red artillery fires HE at blue targets red has observed (red's knowledge, the player's artillery rules). |
 | Works sites | A fixed set of named defensive sites around the red base; `build_work` names the work (wall, bunker, minefield) and the site; `defend_position` at a bunker site occupies it. |
 
+## Slice 2 as built (2026-11-14, Claude; tests pass)
+
+**Economy scenario.**
+- Red has a base in the east: Barracks, Vehicle Factory, Gold Mine, Construction Center, UAV Factory and an Embassy. It also has two red deposits and starts with 600g, a technical, an infantry company and a Miner.
+- Red's unlimited stockpile is gone. Red vehicles need Steel, as the player's do.
+- Blue has a Gold Mine and a Miner. The scripted defender rebuilds toward `{miner 2, infantry 3, technical 1, anti_armor 1}`, and adds infantry when it has 250g spare.
+- The match ends when either base is destroyed, or at the time limit (default 900 s).
+- Test: `tests/test_commander_economy.gd`.
+
+**Rules, shared with the player (`campaign/forces.gd`, `campaign/diplomacy.gd`).**
+- **Engineer works.** `order_work`, `work_error`, `_engineers_at` and `_step_works` take either side. A site records its side, and the other side cannot take it over.
+- **Bunkers.** One infantry company per bunker, either side. Red sheet formations get the player's bunker cover, armor and range bonus.
+- **Red artillery.** It fires HE at the nearest blue formation or building in range that some red unit sees now (`red_sees`). It holds fire when a red formation is inside the blast. When it has no target, it looks again every 0.5 s.
+- **Red trade.** `Diplomacy` with `side = "red"`. Its four trucks are red formations (`add_enemy_truck`) waiting off the east edge. They enter at (959, 290) and deliver to the red Construction Center. Blue can see and destroy them, and a destroyed truck's paid cargo is lost.
+
+**Orders (`orders.gd`).**
+- `build_work` (`units`: engineers, `work`: wall or bunker, `site`). Paid when a site starts. It completes when the work stands.
+- Named sites (`match.gd` `RED_SITES`) are one cell west of red home:
+  - north wall (870, 250)
+  - north bunker (870, 270)
+  - south bunker (870, 310)
+  - south wall (870, 330)
+
+  The gap at home stays open.
+- Minefields are left out for red: a minefield still hits the first *red* unit to enter it, so mines need an owner first.
+- `trade` (`action`: negotiate or import, `supplier`, `quantity`). It needs an operational Embassy.
+- `defend_position` takes `site:<id>`. Infantry sent to a built bunker occupies it.
+- Artillery given `attack_objective` stops at 80% of its range from the target.
+- Trucks are listed with role `truck`; movement orders cannot use them.
+- The observation adds:
+  - `own.sites`: state, work, time remaining, occupant.
+  - `own.economy.stockpiles`.
+  - `own.economy.trade`: Embassy, suppliers, agreements, imports in transit, idle trucks.
+  - A `cover` field on each unit, plus roles `engineer`, `artillery` and `truck`.
+
+**Personalities (`scripted_commander.gd` 0.3).** Every personality runs one loop with its own numbers:
+1. Trade.
+2. Works.
+3. Builds: Miners, then engineers, then the cheapest gap in the mix. It saves for a gap that is short of gold, or short of materials when it trades.
+4. Garrisons.
+5. Scout once, then mass at home.
+6. Push at `attack_at` health (and after `push_after`), withdraw at `withdraw_at`, then regroup.
+
+Idle engineers go home, which also clears them out of a bunker they finished in.
+
+Results below are seed 1:
+
+| | rush | turtle | balanced |
+|---|---|---|---|
+| Builds per decision | 4 | 3 | 3 |
+| Miners | 3 | 4 | 3 |
+| Works | none | both bunkers and both walls | both bunkers |
+| Garrison | none | both bunkers | north bunker |
+| Trade | none | Steel, batches of 4 | Steel, batches of 3 |
+| Mix | infantry | infantry 3, Abrams 2, Bradley 1, 105 mm 1 | infantry 3, technical, BMP-2, Bradley, 105 mm |
+| Push | from 450 HP at home | 1400 HP, from 420 s | 800 HP, from 150 s |
+| What happened | waves of 3-4 infantry from 50 s, about every 60 s, each withdrawn when it breaks | works done by about 90 s; pushed 21 formations at 420 s and wiped out blue's 27 in 20 s | pushes at 170 s and 250 s |
+
+**Test: `tests/test_commander_personalities.gd`** (about 2.5 minutes).
+- Rule checks:
+  - red works and blue lock-out
+  - red bunker cover, armor and range, one company per bunker
+  - red artillery fires on seen blue, and holds when blue is unseen or red is danger close
+  - red trucks from the east deliver Steel, and a destroyed truck loses its cargo
+- Rush: attacks by 90 s and again; builds only infantry and Miners; no trade or works; at least 3 Miners.
+- Turtle (300 s): every work built; both bunkers held by infantry; negotiates and imports; fields Steel-built units; does not attack.
+- Balanced (240 s): builds works, trades and holds a bunker; pushes after 150 s; replays with identical hashes.
+
+**Not yet / to watch.**
+- Red mines about 23 g/s with four Miners. The turtle hoards gold, and the blue defender cannot match its late push.
+- No red fire-support or smoke orders; artillery fires on its own.
+- Red never captures deposits.
+- No commander in the live world.
+
 ## Slice 1 acceptance check
 
 A headless match on a fixed seed records a complete scout → attack → withdraw

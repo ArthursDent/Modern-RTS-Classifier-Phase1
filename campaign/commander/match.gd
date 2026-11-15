@@ -21,6 +21,7 @@ const Forces = preload("res://campaign/forces.gd")
 const Production = preload("res://campaign/production.gd")
 const Economy = preload("res://campaign/economy.gd")
 const Mining = preload("res://campaign/mining.gd")
+const Diplomacy = preload("res://campaign/diplomacy.gd")
 const Data = preload("res://campaign/production_data.gd")
 const Knowledge = preload("res://campaign/commander/knowledge.gd")
 const Orders = preload("res://campaign/commander/orders.gd")
@@ -46,7 +47,11 @@ const PROBE_FORCE := [["technical",Vector2(900,290)],["rifle",Vector2(900,250)],
 # Slice 2: sheet formations, a base and deposits (open ground east of the Stonecross woods).
 const RED_FORCE := [["technical",Vector2(895,280)],["infantry",Vector2(895,300)],["miner",Vector2(905,330)]]
 const RED_BUILDINGS := [["barracks",Vector2(915,240)],["vehicle_factory",Vector2(915,265)],["gold_mine",Vector2(915,335)],
-	["construction_center",Vector2(940,290)],["uav_factory",Vector2(940,320)]]
+	["construction_center",Vector2(940,290)],["uav_factory",Vector2(940,320)],["embassy",Vector2(940,255)]]
+# Named defensive sites for red engineer works: a line one cell west of red home, with
+# the gap at home open (walls at the ends, bunkers either side of the gap).
+const RED_SITES := [{"id":"north_wall","position":Vector2(870,250),"works":["wall"]},{"id":"north_bunker","position":Vector2(870,270),"works":["bunker"]},
+	{"id":"south_bunker","position":Vector2(870,310),"works":["bunker"]},{"id":"south_wall","position":Vector2(870,330),"works":["wall"]}]
 const RED_DEPOSITS := [["RED-1",Vector2(890,360)],["RED-2",Vector2(830,385)]]
 # Blue's economy in the economy scenario: a Gold Mine on its central deposits and a Miner.
 const BLUE_ECONOMY_BUILDINGS := [["gold_mine",Vector2(262,333)]]
@@ -54,7 +59,6 @@ const BLUE_ECONOMY_FORCE := [["miner",Vector2(262,350)]]
 const BLUE_MIX := {"miner":2,"infantry":3,"technical":1,"anti_armor":1}
 const RED_START_GOLD := 600.0
 const BLUE_START_GOLD := 600.0
-const RED_STOCK := 100000 # Red's own steel and munitions industry is not modelled: imports never limit it.
 
 var scenario := "probe"
 var time_limit_ticks := 0
@@ -68,6 +72,7 @@ var red_production := Production.new()
 var blue_economy := Economy.new()
 var red_economy := Economy.new()
 var mining := Mining.new()
+var red_diplomacy := Diplomacy.new()
 var knowledge := Knowledge.new()
 var orders := Orders.new()
 var defender: BlueDefender
@@ -123,8 +128,8 @@ func _set_up_red_economy() -> void:
 		forces.add_product(spec[0],spec[1])
 	red_economy.gold = RED_START_GOLD
 	red_economy.income_per_minute = 0.0 # Red earns only from its Gold Mine and Miners.
-	for resource: String in red_economy.stockpiles:
-		red_economy.stockpiles[resource] = RED_STOCK
+	# Red imports Steel and the rest through its Embassy under the player's rules.
+	red_diplomacy.side = "red"
 	red_production.id_prefix = "R"
 	for spec: Array in RED_BUILDINGS:
 		var id: String = red_production.add_building(spec[0],spec[1],true)
@@ -135,6 +140,7 @@ func _set_up_red_economy() -> void:
 		mining.deposits.append({"id":spec[0],"district":"central","position":spec[1],"owner":"red","capture":0.0})
 	for spec: Array in RED_FORCE:
 		forces.add_enemy_product(spec[0],spec[1])
+	red_diplomacy.initialize_trucks(forces)
 
 func manifest(config: Dictionary) -> Dictionary:
 	return {"match_id":match_id,"scenario":scenario,"seed":match_seed,"map":"theatre (Stonecross outpost)","map_seed":match_seed,
@@ -144,7 +150,7 @@ func manifest(config: Dictionary) -> Dictionary:
 		"time_limit":time_limit_ticks/float(TICKS_PER_SECOND),
 		"commander":provider.describe(),"blue":blue_replay.describe() if blue_replay != null else defender.describe(),
 		"red_force":RED_FORCE if scenario == "economy" else PROBE_FORCE,"red_buildings":RED_BUILDINGS if scenario == "economy" else [],
-		"red_deposits":RED_DEPOSITS if scenario == "economy" else [],"red_start_gold":RED_START_GOLD if scenario == "economy" else 0.0,
+		"red_deposits":RED_DEPOSITS if scenario == "economy" else [],"red_sites":RED_SITES if scenario == "economy" else [],"red_start_gold":RED_START_GOLD if scenario == "economy" else 0.0,
 		"blue_force":BLUE_FORCE+(BLUE_ECONOMY_FORCE if scenario == "economy" else []),
 		"blue_buildings":BLUE_BUILDINGS+(BLUE_ECONOMY_BUILDINGS if scenario == "economy" else []),"objectives":OBJECTIVES,
 		"replay_of":config.get("replay_of",""),"recorded_at":Time.get_datetime_string_from_system(true)}
@@ -200,6 +206,8 @@ func _step_economy(delta: float) -> void:
 	blue_economy.step(delta)
 	mining.step(delta,forces,production,blue_economy,"blue")
 	mining.step(delta,forces,red_production,red_economy,"red")
+	for notice: String in red_diplomacy.step(delta,forces,red_economy,red_production):
+		_pending_events.append({"kind":"trade","notice":notice,"time":time()})
 	for done: Dictionary in red_production.step(delta):
 		var id := forces.add_enemy_product(done.product,done.at)
 		if id == "":
@@ -231,15 +239,21 @@ func observation() -> Dictionary:
 	var units := []
 	for unit: Dictionary in _red_units().values():
 		var role := "combat"
-		if unit.get("miner",false):
+		if unit.kind == "delivery_truck":
+			role = "truck"
+		elif unit.get("miner",false):
 			role = "miner"
 		elif unit.get("builder",false):
 			role = "builder"
-		elif unit.get("unarmed",false) or unit.has("artillery"):
+		elif unit.get("engineer",false):
+			role = "engineer"
+		elif unit.has("artillery"):
+			role = "artillery"
+		elif unit.get("unarmed",false):
 			role = "support"
 		units.append({"id":unit.id,"kind":unit.kind,"product":unit.get("variant",""),"role":role,"position":unit.position,
 			"hp":unit.hp,"max_hp":unit.max_hp,"moving":unit.destination != null,"suppression":float(unit.get("suppression",0.0)),
-			"order":orders.order_of(unit.id),"load":float(unit.get("mining",{}).get("load",0.0))})
+			"order":orders.order_of(unit.id),"load":float(unit.get("mining",{}).get("load",0.0)),"cover":forces.cover_of(unit)})
 	var contacts := []
 	var reports := []
 	for id: String in knowledge.reports:
@@ -249,8 +263,27 @@ func observation() -> Dictionary:
 		reports.append(entry)
 		if knowledge.visible.has(id):
 			contacts.append(id)
-	return {"time":time(),"side":"red","own":{"units":units,"economy":_red_economy_view()},"contacts":contacts,"reports":reports,
+	return {"time":time(),"side":"red","own":{"units":units,"economy":_red_economy_view(),"sites":_red_sites()},"contacts":contacts,"reports":reports,
 		"objectives":OBJECTIVES.duplicate(true),"home":RED_HOME}
+
+# Red's named defensive sites: what stands or is being built there, and who holds a bunker.
+func _red_sites() -> Array:
+	var out := []
+	if scenario != "economy":
+		return out
+	for spec: Dictionary in RED_SITES:
+		var cell: Vector2i = forces.field.cell_at(spec.position)
+		var built: String = forces.field.structures.get(cell,"")
+		var site: Dictionary = forces.work_sites.get(cell,{})
+		var state := "built" if built != "" else ("under_way" if not site.is_empty() else "empty")
+		var occupant := ""
+		for unit: Dictionary in _red_units().values():
+			if built == "bunker" and forces.field.cell_at(unit.position) == cell and forces.in_bunker(unit):
+				occupant = unit.id
+		out.append({"id":spec.id,"position":spec.position,"works":spec.works.duplicate(),"state":state,
+			"work":built if built != "" else site.get("kind",""),"remaining":float(site.get("remaining",0.0)),
+			"attended":bool(site.get("attended",false)),"occupant":occupant})
+	return out
 
 # Red's own economy: gold, buildings and queues, what it can build now, deposits.
 func _red_economy_view() -> Dictionary:
@@ -275,8 +308,21 @@ func _red_economy_view() -> Dictionary:
 	var deposits := []
 	for deposit: Dictionary in mining.deposits:
 		deposits.append({"id":deposit.id,"position":deposit.position,"owner":deposit.owner}) # Map features: public.
+	var suppliers := []
+	for supplier: String in Diplomacy.SUPPLIERS:
+		var terms: Dictionary = Diplomacy.SUPPLIERS[supplier]
+		var pending := 0
+		for order: Dictionary in red_diplomacy.orders:
+			if order.supplier == supplier:
+				pending += int(order.quantity)
+		suppliers.append({"supplier":supplier,"resource":terms.resource,"meeting_fee":float(terms.meeting_fee),"unit_price":float(terms.unit_price),
+			"agreed":bool(red_diplomacy.agreements.get(supplier,false)),"in_transit":pending})
+	var embassy: bool = red_production.buildings.values().any(func(b): return b.kind == "embassy" and red_production.operational(b.id))
+	var trucks: Array = red_diplomacy.trucks(forces).values()
 	return {"gold":red_economy.gold,"baseline_per_second":mining.baseline_rate(red_production),"buildings":buildings,
-		"catalogue":catalogue,"deposits":deposits}
+		"catalogue":catalogue,"deposits":deposits,"stockpiles":red_economy.stockpiles.duplicate(),
+		"trade":{"embassy":embassy,"suppliers":suppliers,"trucks":trucks.size(),
+			"idle_trucks":trucks.filter(func(t): return t.delivery_state == "idle").size()}}
 
 func _decide(trigger: String) -> void:
 	var seen := observation()
@@ -291,7 +337,7 @@ func _decide(trigger: String) -> void:
 	var issued: Array = choice.get("orders",[])
 	var executions := []
 	for order: Dictionary in issued:
-		executions.append(orders.execute(order,seen,forces,time(),{"production":red_production,"economy":red_economy}))
+		executions.append(orders.execute(order,seen,forces,time(),{"production":red_production,"economy":red_economy,"diplomacy":red_diplomacy}))
 	for record: Dictionary in executions:
 		_record("execution",record)
 	_record("decisions",{"context":context,"state_hash":fingerprint,"observation":seen,"available_actions":actions,
@@ -377,7 +423,9 @@ func full_state() -> Dictionary:
 	return {"time":time(),"red":red,"blue":blue,"buildings":buildings,"red_buildings":red_buildings,
 		"economy":{"red_gold":red_economy.gold,"blue_gold":blue_economy.gold,"blue_income":blue_economy.income_per_minute,"red_mined":mining.delivered},
 		"deposits":mining.deposits.map(func(d): return {"id":d.id,"owner":d.owner}),
-		"rounds_in_flight":forces.rounds.size(),"red_knowledge":knowledge.export_state(),"orders":orders.export_state()}
+		"rounds_in_flight":forces.rounds.size(),"red_knowledge":knowledge.export_state(),"orders":orders.export_state(),
+		"red_stockpiles":red_economy.stockpiles.duplicate(),"red_trade":red_diplomacy.export_state(),
+		"works":forces.work_sites.duplicate(true),"structures":forces.field.structures.duplicate()}
 
 # A fingerprint of the whole simulation, for replay checks.
 func state_hash() -> String:

@@ -13,7 +13,13 @@ const DEFAULT_SUPPLIERS := {
 static var SUPPLIERS: Dictionary = DEFAULT_SUPPLIERS.duplicate(true)
 static var TRUCK_COUNT := 4
 static var TRUCK_HEALTH := 25.0
+# The enemy commander trades under the same rules (planning/enemy-commander.md, slice 2):
+# its trucks are red formations that wait off the east edge and drive to the red
+# Construction Center, where blue can see and shoot them.
+const RED_ROAD_ENTRY := Vector2(959,290)
+const RED_TRUCK_STAGING := [Vector2(975,290),Vector2(991,290),Vector2(1007,290),Vector2(1023,290)]
 
+var side := "blue"
 var agreements := {}
 var orders: Array[Dictionary] = []
 var _next_order := 1
@@ -66,8 +72,26 @@ func import_state(state: Dictionary) -> void:
 
 func initialize_trucks(forces) -> void:
 	for index in TRUCK_COUNT:
-		var id := "TRK-%02d" % (index+1)
-		forces.add_neutral_truck(id,TRUCK_STAGING[index],TRUCK_HEALTH)
+		if side == "red":
+			forces.add_enemy_truck("RTRK-%02d" % (index+1),RED_TRUCK_STAGING[index],TRUCK_HEALTH)
+		else:
+			forces.add_neutral_truck("TRK-%02d" % (index+1),TRUCK_STAGING[index],TRUCK_HEALTH)
+
+# This side's delivery trucks (blue: the neutral trucks; red: red formations).
+func trucks(forces) -> Dictionary:
+	if side != "red":
+		return forces._neutrals
+	var out := {}
+	for id: String in forces._enemies:
+		if forces._enemies[id].kind == "delivery_truck":
+			out[id] = forces._enemies[id]
+	return out
+
+func entry() -> Vector2:
+	return RED_ROAD_ENTRY if side == "red" else ROAD_ENTRY
+
+func edge() -> String:
+	return "east" if side == "red" else "west"
 
 func negotiate(supplier: String, economy) -> String:
 	if not SUPPLIERS.has(supplier):
@@ -87,7 +111,7 @@ func order_import(supplier: String, quantity: int, economy, forces) -> String:
 		return "Meet with the supplier first"
 	if quantity < 1:
 		return "Quantity must be at least one"
-	if forces._neutrals.is_empty():
+	if trucks(forces).is_empty():
 		return "No delivery trucks available"
 	var terms: Dictionary = SUPPLIERS[supplier]
 	var cost := float(quantity)*float(terms.unit_price)
@@ -106,19 +130,19 @@ func step(delta: float, forces, economy, production) -> Array[String]:
 	var completed_orders := []
 	for index in range(orders.size()-1,-1,-1):
 		var order: Dictionary = orders[index]
-		if order.truck != "" and not forces._neutrals.has(order.truck):
+		if order.truck != "" and not trucks(forces).has(order.truck):
 			notices.append("%s destroyed; paid cargo lost" % order.id)
 			completed_orders.append(index)
 	for index in completed_orders:
 		orders.remove_at(index)
-	if forces._neutrals.is_empty():
+	if trucks(forces).is_empty():
 		for index in range(orders.size()-1,-1,-1):
 			var order: Dictionary = orders[index]
 			if order.truck == "":
 				economy.gold += float(order.cost)
 				notices.append("%s canceled; no delivery trucks remain, import payment refunded" % order.id)
 				orders.remove_at(index)
-	for truck: Dictionary in forces._neutrals.values():
+	for truck: Dictionary in trucks(forces).values():
 		match truck.get("delivery_state",""):
 			"outbound":
 				var order_index := orders.find_custom(func(order: Dictionary): return order.truck == truck.id)
@@ -139,7 +163,7 @@ func step(delta: float, forces, economy, production) -> Array[String]:
 						truck.delivery_state = "returning" if truck.destination != null else "idle"
 					else:
 						truck.delivery_state = "stranded"
-						notices.append("%s cannot return to the west-edge road" % truck.id)
+						notices.append("%s cannot return to the %s-edge road" % [truck.id,edge()])
 			"returning":
 				forces._advance(truck,delta)
 				if truck.destination == null:
@@ -156,7 +180,7 @@ func _dispatch(forces, production, notices: Array[String]) -> void:
 		if order.truck != "":
 			continue
 		var available: Dictionary = {}
-		for truck: Dictionary in forces._neutrals.values():
+		for truck: Dictionary in trucks(forces).values():
 			if truck.get("delivery_state","") == "idle":
 				available = truck
 				break
@@ -164,7 +188,7 @@ func _dispatch(forces, production, notices: Array[String]) -> void:
 			break
 		if not _route_truck(forces,available,center.position):
 			if not order.route_error:
-				notices.append("No route from the west-edge road to the Construction Center")
+				notices.append("No route from the %s-edge road to the Construction Center" % edge())
 				order.route_error = true
 			continue
 		order.truck = available.id
@@ -172,8 +196,8 @@ func _dispatch(forces, production, notices: Array[String]) -> void:
 		available.order_id = order.id
 
 func _route_truck(forces, truck: Dictionary, target: Vector2) -> bool:
-	var start: Vector2 = truck.position if World.BOUNDS.has_point(truck.position) else ROAD_ENTRY
-	var finish: Vector2 = target if World.BOUNDS.has_point(target) else ROAD_ENTRY
+	var start: Vector2 = truck.position if World.BOUNDS.has_point(truck.position) else entry()
+	var finish: Vector2 = target if World.BOUNDS.has_point(target) else entry()
 	var route := World.route(start,finish,"technical",forces.field)
 	if route.is_empty() and start != finish:
 		return false
