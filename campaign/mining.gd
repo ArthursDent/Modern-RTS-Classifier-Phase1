@@ -7,8 +7,8 @@ extends RefCounted
 const World = preload("res://shared/world.gd")
 const Battlefield = preload("res://campaign/battlefield.gd")
 const Landforms = preload("res://shared/landforms.gd")
-static var BASELINE := 0.5 # Gold per second from each operational Gold Mine, with or without miners.
-static var LOAD_RATE := 2.5 # Gold per second while a Miner is at a deposit (sheet: 5g per second).
+static var BASELINE := 0.25 # Gold per second from each operational Gold Mine, with or without miners.
+static var LOAD_RATE := 1.25 # Gold per second while a Miner is at a deposit.
 static var CAPACITY := 50.0 # Gold per trip.
 const DEPOSIT_REACH := 6.0 # Map units from a deposit's centre at which a Miner can load.
 const MINE_REACH := 8.0 # Map units from a Gold Mine's centre at which a Miner can unload.

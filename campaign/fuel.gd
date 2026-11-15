@@ -4,14 +4,15 @@ extends RefCounted
 # automatic pipeline into a shared crude tank; Refineries turn CRUDE_PER_FUEL crude into one Fuel every
 # FUEL_SECONDS into the shared Fuel stockpile (economy.stockpiles.fuel). Wells pump only while a Refinery
 # is operational, and the tank holds TANK_PER_REFINERY crude per operational Refinery.
-# Vehicles burn Fuel fleet-wide by distance driven: FUEL_PER_100 Fuel per 100 map units. With no Fuel
+# Each blue vehicle formation burns 1 Fuel/min moving and 0.1 Fuel/min stationary. With no Fuel
 # left, vehicles drive at EMPTY_SPEED of their speed (Forces.fuel_empty). Infantry and drones use none.
 # Imports: the Embassy's Fuel Supplier at twice the normal unit price (campaign/diplomacy.gd).
 # All numbers are first-pass values (Game Placeholders settings, see production_data.gd).
 static var CRUDE_RATE := 2.5 # Crude per second per operational Oil Well: one Well keeps one Refinery busy.
 static var CRUDE_PER_FUEL := 5.0
 static var FUEL_SECONDS := 2.0 # One Well + one Refinery = 30 Fuel/min (user, 2026-11-15).
-static var FUEL_PER_100 := 1.0
+static var FUEL_PER_MIN := 1.0
+static var FUEL_IDLE_PER_MIN := 0.1
 static var EMPTY_SPEED := 0.5
 static var STARTING_FUEL := 100
 const TANK_PER_REFINERY := 100.0
@@ -30,7 +31,8 @@ static func apply_settings(settings: Dictionary) -> void:
 	CRUDE_RATE = settings.get("crude_rate",2.5)
 	CRUDE_PER_FUEL = settings.get("crude_per_fuel",5.0)
 	FUEL_SECONDS = settings.get("fuel_seconds",2.0)
-	FUEL_PER_100 = settings.get("fuel_per_100",1.0)
+	FUEL_PER_MIN = settings.get("fuel_per_min",1.0)
+	FUEL_IDLE_PER_MIN = settings.get("fuel_idle_per_min",0.1)
 	EMPTY_SPEED = settings.get("empty_fuel_speed",0.5)
 	STARTING_FUEL = int(settings.get("starting_fuel",100.0))
 
@@ -58,8 +60,9 @@ static func production_per_minute(production) -> float:
 	var capacity := refineries/FUEL_SECONDS
 	return minf(supply,capacity)*60.0
 
-# Pump, refine, and burn `distance` map units of vehicle driving. Returns true while Fuel is left.
-func step(delta: float, production, economy, distance: float) -> bool:
+# Pump, refine, and burn weighted formation-seconds (time * each formation's Fuel/min rate).
+# Returns true while Fuel is left.
+func step(delta: float, production, economy, vehicle_seconds: float) -> bool:
 	if delta <= 0.0 or not is_finite(delta):
 		return int(economy.stockpiles.get("fuel",0)) > 0
 	var refineries := _operational(production,REFINERY)
@@ -78,11 +81,11 @@ func step(delta: float, production, economy, distance: float) -> bool:
 			crude -= CRUDE_PER_FUEL
 			economy.add_stock("fuel",1)
 			fuel_made += 1
-	var burn := maxf(0.0,distance)*FUEL_PER_100/100.0
+	var burn := maxf(0.0,vehicle_seconds)/60.0
 	burned_debt += burn
 	burn_rate += (burn/delta-burn_rate)*minf(1.0,delta/RATE_WINDOW)
-	while burned_debt >= 1.0 and int(economy.stockpiles.get("fuel",0)) > 0:
-		burned_debt -= 1.0
+	while burned_debt >= 1.0 - 0.00000001 and int(economy.stockpiles.get("fuel",0)) > 0:
+		burned_debt = maxf(0.0,burned_debt-1.0)
 		economy.stockpiles.fuel -= 1
 		fuel_burned += 1
 	if int(economy.stockpiles.get("fuel",0)) <= 0:

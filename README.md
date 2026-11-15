@@ -14,8 +14,12 @@ Double-click **Play.cmd**, or run `godot --path .` from this folder. To edit, im
 | Move the selected unit | Right-click ground (works across district seams, at any zoom) |
 | Zoom toward the cursor | Mouse wheel |
 | Pan | Middle-drag or WASD |
+| Tilt | Ctrl+middle-drag |
 | Whole map | **Whole theatre** |
-| Build | **Build** menu, then left-click open ground (right-click or Esc cancels) |
+| Build | Select a Bulldozer, pick a card, click valid ground; Ctrl+click queues more |
+| Unit orders | M Move / T Attack / F Suppress / C Capture, then click a target |
+| Rally point | Select a building, right-click ground |
+| Cancel placement/targeting | Right-click or Esc |
 | Save / load | **Save (F5)** / **Load (F9)** |
 | Test the defenses | **Test raid** |
 | Fog of war | **Fog** toggle |
@@ -23,23 +27,22 @@ Double-click **Play.cmd**, or run `godot --path .` from this folder. To edit, im
 
 ### How it plays
 
-- **Base:** the outpost starts with a Barracks, a Vehicle Factory and a Construction Center. A command bar along the bottom follows the selection. Click a Bulldozer for building cards; click a building for its recruitment cards (cost and time) and its five-order queue, where clicking a queued unit cancels it (full refund).
-- **Units:** Infantry, Engineer Infantry and Drone Infantry come from the Barracks. Technicals and Anti-Armor Technicals come from the Vehicle Factory. The Construction Bulldozer comes from the Construction Center, and the Miner Vehicle comes from the Mining Facility. The UAV Factory unlocks Drone Infantry.
-- **Engineer works:** select Engineer Infantry or an Engineer Technical for wall, bunker and minefield cards (Stonecross district, placeholder costs). The engineers build only while they stay beside the site.
-- **Building:** every new building needs a Bulldozer. Select one, click a building card, then click open ground. The selected Bulldozer drives to the site, and construction only advances while it is there.
-- **Combat:** units fire at enemies in range in 0.8 s volleys. Damage is per surviving member. Enemies show only while observed, and their last-seen spot is marked.
-- **Economy:** gold income grows every two minutes. The Bulldozer's build bar also offers the home gold mine.
+- **Base:** start with 500g, 100 Fuel, one Construction Center, Infantry and a Bulldozer. The command bar follows the selection. Operational buildings offer recruitment and a five-order queue; click a queued order to cancel and refund it.
+- **Units:** Barracks train infantry variants and Javelin Infantry. Vehicle Factory makes vehicles and EW; Artillery Facility makes both artillery types. Construction Center makes Bulldozers; resource mines include and recruit Miners. UAV Factory upgrades unlock Medium and Long Range teams and UAV stock progression.
+- **Construction:** a stopped Bulldozer works only on its assigned project, one at a time. Ctrl+click queues sites. Repair explicitly assigns one damaged building. Cancelled sites refund their cost.
+- **Engineer works:** Engineer Infantry and Engineer Technicals build walls, bunkers and minefields in Stonecross. Dug-in infantry show trenches; Bulldozers build mountain roads.
+- **Combat:** sheet-driven weapons use armor, penetration, accuracy, cover, suppression and experience. Enemies show while observed, with last-seen markers. UAV controllers offer launch, recall and Go to UAV controls.
+- **Economy:** Gold mining and passive income fund construction. Local chains produce Steel, Chips, Fuel and Advanced Munitions; Embassy imports supply stock. Vehicles consume Fuel while moving and idling. [Current production rules](planning/production.md) list numbers and prerequisites.
 
 Values come from the design sheets in [planning/production.md](planning/production.md). Art is placeholder or free CC0 trial art.
 
 ## Develop
 
 - [Current handoff, open issues and backlog](planning/M1.md). Start here.
-- [Merge plan: world frame, camera, terrain, combat, save](planning/merge.md)
-- [Production buildings and unit sheets](planning/production.md)
+- [Current production and economy rules](planning/production.md)
 - [External assets, licenses and budget](planning/assets.md)
 - [Team workflow](AGENTS.md) and [specialist assignment template](planning/assignment.md)
-- [History before the merged world](planning/archive/M1-history.md)
+- [Historical world handoffs](planning/archive/world-handoffs-20261115.md), [production decisions](planning/archive/production-history.md), and [completed merge plan](planning/merge.md)
 
 ### Layout
 
@@ -55,7 +58,7 @@ Values come from the design sheets in [planning/production.md](planning/producti
 
 ### Checks
 
-Each test prints `PASS:` on success. World tests also accept `-- render` (without `--headless`) to save screenshots to `planning/media`.
+Each test prints `PASS:` on success. Tests with a render mode accept `-- render` (without `--headless`) to save screenshots to `planning/media`.
 
 ```powershell
 godot --headless --path . --script res://tests/test_world_theatre.gd
@@ -66,3 +69,5 @@ godot --headless --path . --script res://tests/test_world_theatre.gd
 | World | `test_world_frame`, `test_world_theatre`, `test_world_terrain`, `test_world_combat`, `test_projectile_visuals` |
 | Production and save | `test_production`, `test_world_save`, `test_world_relaunch` |
 | Simulation rules | `test_forces`, `test_battlefield`, `test_movement`, `test_woodline`, `test_landforms`, `test_campaign_atlas`, `test_economy`, `test_trade`, `test_defense`, `test_engineers`, `test_fire_support` |
+
+The table lists entry points; all suites are in `tests/test_*.gd`. Economy/UAV checks include `test_fuel`, `test_mining`, `test_iron_steel`, `test_rare_earth`, `test_uas_progression`, `test_uas_teams` and `test_review_fixes`. See the handoff for the laptop Godot path and current regression status. Commander work is paused; its known failing personality suite stays visible. The balance harness overwrites user-owned `planning/balance-data.md`, so run it only for an intentional balance task.

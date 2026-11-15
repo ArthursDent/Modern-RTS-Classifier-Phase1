@@ -6,7 +6,7 @@ Launch the existing game and click **3D battlefield** at the bottom of the right
 
 The standalone 3D trial scene was retired in merge stage 7; these scripts (soldier, vehicle and drone visuals, fog, projectile effects) are now used by the merged world at `res://world/world.tscn`.
 
-The battlefield now loads a saved, editable **Roadside Hamlet** Terrain3D region: curved gravel road, hamlet access track and clearings, meadow, western rise and rocky northeast ridge. Road surfaces are painted into Terrain3D. Open the scene's Terrain3D child in the editor to sculpt/paint; gameplay preserves the authored files. [Map files and authoring instructions](../../prototype3d/maps/hamlet/README.md). Height remains visual only.
+The battlefield now loads a saved, editable **Roadside Hamlet** Terrain3D region: curved gravel road, hamlet access track and clearings, meadow, western rise and rocky northeast ridge. Road surfaces are painted into Terrain3D. Open the scene's Terrain3D child in the editor to sculpt/paint; gameplay preserves the authored files. Map files and authoring instructions (`../../prototype3d/maps/hamlet/README.md`; historical artifact no longer present). Height remains visual only.
 
 Left-click a formation, then right-click ground to move it. Wheel zooms; middle drag or WASD pans; **Full battlefield** restores framing. The fog switch lets you inspect all scenery, but does not grant live hostile contact knowledge. Friendly formations show twelve infantry, four technicals and four drone operators under three command identities. Move the technicals or scout toward the hamlet to reveal the hostile rifles, then withdraw to leave a last-seen marker.
 

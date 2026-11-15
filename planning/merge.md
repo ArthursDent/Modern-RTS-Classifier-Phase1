@@ -1,3 +1,5 @@
+> Historical integration plan, completed. Stage instructions and old failure reports below are retained as history; current status is in [M1.md](M1.md).
+
 # Campaign and 3D merge plan
 
 Agreed with the user on 2026-11-13. Goal: one continuous 3D command space, zooming from soldiers to the whole theatre, with economy and production running throughout. One shared simulation owns unit identity, position, observation, combat outcomes and saves.

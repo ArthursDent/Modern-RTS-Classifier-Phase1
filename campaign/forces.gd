@@ -4,6 +4,7 @@ const Battlefield = preload("res://campaign/battlefield.gd")
 const Atlas = preload("res://shared/campaign_atlas.gd")
 const World = preload("res://shared/world.gd")
 const ProductionData = preload("res://campaign/production_data.gd")
+const Fuel = preload("res://campaign/fuel.gd")
 const Combat = preload("res://campaign/combat.gd")
 const BATTERIES := {"mortar":190.0,"105mm":300.0,"M777":460.0}
 # Import convoys crawl at almost infantry pace (user, 2026-11-15); infantry is 48.
@@ -1168,10 +1169,10 @@ func step(delta: float) -> void:
 # Routes that are already clear come back unchanged, so this is safe to repeat (e.g. after a load).
 var _building_keys_hash := 0
 
-# Fuel (campaign/fuel.gd): the map units blue vehicles drove since the world last collected them, and
+# Fuel (campaign/fuel.gd): weighted blue vehicle formation-seconds since the world last collection, and
 # whether the shared Fuel stockpile is empty, which slows blue vehicles to `empty_fuel_speed`.
 const FUEL_KINDS := ["technical","armored_car","105mm","M777"]
-var vehicle_distance := 0.0
+var vehicle_fuel_seconds := 0.0 # Formation time weighted by its moving/stationary Fuel/min rate.
 var fuel_empty := false
 var empty_fuel_speed := 0.5
 
@@ -1206,7 +1207,7 @@ func _step_once(delta: float) -> void:
 		var was: Vector2 = unit.position
 		_advance(unit, delta)
 		if burns_fuel(unit):
-			vehicle_distance += was.distance_to(unit.position)
+			vehicle_fuel_seconds += delta*(Fuel.FUEL_PER_MIN if not was.is_equal_approx(unit.position) else Fuel.FUEL_IDLE_PER_MIN)
 		if unit.special_forces:
 			_infiltrate(unit,delta)
 		if unit.dig_remaining > 0.0:

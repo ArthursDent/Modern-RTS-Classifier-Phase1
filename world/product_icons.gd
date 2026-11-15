@@ -157,7 +157,7 @@ static func _draw(product: String) -> Image:
 				_rect(image,Rect2i(x,22,4,4),Color("#1d211d"))
 			_rect(image,Rect2i(31,4,2,11),Color("#c9c3a8"))
 			_rect(image,Rect2i(33,4,6,4),Color("#d9573e")) # Flag.
-		"vehicle_factory":
+		"vehicle_factory", "artillery_factory", "munitions_foundry":
 			_rect(image,Rect2i(3,12,34,20),Color("#6d6e66"))
 			_rect(image,Rect2i(3,9,34,4),Color("#53544e"))
 			_rect(image,Rect2i(11,18,18,14),Color("#2a2c29")) # Bay door.

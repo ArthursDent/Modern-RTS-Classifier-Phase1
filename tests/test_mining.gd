@@ -49,7 +49,7 @@ func _rules() -> void:
 		check(World.terrain_at(deposit.position) == "Open" and World.passable(deposit.position,"technical"),"Deposit %s is on open ground" % deposit.id)
 	check(by_district.size() == 3 and by_district.values().all(func(n): return n >= 2),"Every district has a few deposits: %s" % by_district)
 	check(Mining.DEPOSIT_SIZE == Vector2(28,22),"A deposit is as big as a building")
-	check(Mining.LOAD_RATE == 2.5 and Mining.CAPACITY == 50.0 and Mining.BASELINE == 0.5,"Miners load 2.5 g/s, carry 50 gold; a Gold Mine pays 0.5 g/s")
+	check(Mining.LOAD_RATE == 1.25 and Mining.CAPACITY == 50.0 and Mining.BASELINE == 0.25,"Miners load 1.25 g/s, carry 50 gold; a Gold Mine pays 0.25 g/s")
 	check(Data.BUILDINGS.has("gold_mine") and Data.BUILDINGS.gold_mine.cost == 250.0 and Data.BUILDINGS.gold_mine.products == ["miner"],"The Gold Mine is a placed building that makes the Miner Vehicle")
 
 	# A Gold Mine is placed like any building, anywhere on open ground, and pays only once built.
@@ -61,12 +61,12 @@ func _rules() -> void:
 	check(id != "" and economy.gold == 750.0,"A Gold Mine is bought and placed")
 	check(mining.baseline_rate(production) == 0.0,"A Gold Mine under construction pays nothing")
 	production.step(Data.BUILDINGS.gold_mine.seconds+1.0)
-	check(production.operational(id) and mining.baseline_rate(production) == 0.5,"A built Gold Mine pays 0.5 g/s with no miners")
+	check(production.operational(id) and mining.baseline_rate(production) == 0.25,"A built Gold Mine pays 0.25 g/s with no miners")
 	economy.income_per_minute = 0.0
 	economy.gold = 0.0
 	for i in 40:
 		mining.step(0.25,Forces.new(),production,economy)
-	check(absf(economy.gold-5.0) < 0.001,"Ten seconds of baseline is 5 gold: %.3f" % economy.gold)
+	check(absf(economy.gold-2.5) < 0.001,"Ten seconds of baseline is 2.5 gold: %.3f" % economy.gold)
 	var far := Production.OUTPOST+Vector2(-150,-50)
 	check(production.placement_error("gold_mine",far) == "" and production.placement_error("gold_mine",Production.OUTPOST+Vector2(100,0)) == "","No deposit is needed nearby to place one")
 
@@ -84,7 +84,7 @@ func _haul() -> void:
 	run(near,3.0)
 	check(unit.mining.state in ["to_deposit","loading"],"The miner heads for the deposit nearest the Gold Mine: %s" % unit.mining.state)
 	run(near,12.0)
-	check(unit.mining.state == "loading" and unit.mining.load > 0.0 and unit.mining.load < Mining.CAPACITY,"It loads at 5 g/s: %.1f" % unit.mining.load)
+	check(unit.mining.state == "loading" and unit.mining.load > 0.0 and unit.mining.load < Mining.CAPACITY,"It loads at 1.25 g/s: %.1f" % unit.mining.load)
 	check(unit.position.distance_to(Vector2(300,230)) <= Mining.DEPOSIT_REACH+0.5,"While loading it is at the deposit")
 	run(near,60.0)
 	check(near.mining.delivered >= Mining.CAPACITY-0.001 and fmod(near.mining.delivered,Mining.CAPACITY) < 0.001,"Gold arrives in 100-gold deliveries: %.1f" % near.mining.delivered)

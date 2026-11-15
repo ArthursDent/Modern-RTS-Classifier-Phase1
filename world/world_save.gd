@@ -6,7 +6,7 @@ extends RefCounted
 # float round-trip exactly (the text format loses the last digit of some doubles).
 # Saves from older versions are rejected, never migrated (development build).
 const PATH := "user://world_save.dat"
-const VERSION := 15 # 15: Javelin infantry upgrades and Barracks rearm timers. 14: Rare Earth deposits, mines (road pads) and Chip Factory counters; Fuel (crude tank, counters, empty flag). 13: UAS stock, UAV Factory production and upgrades. 12: Bulldozer road cells, iron deposits, Iron Mines and Steel Mills. 11: building rally points, Bulldozer build queues, deposit ownership and capture, suppress orders. 10: projectiles in flight, combat clock and dice, suppression and experience. 5: launched drones. 6: diplomacy, resource stockpiles and neutral delivery trucks. 7: control groups. 8: building armor and west-edge truck staging. 9: camera tilt.
+const VERSION := 16 # Assigned construction/repair projects, time-based Fuel and munitions foundry timers. Development saves only.
 
 static func snapshot(game) -> Dictionary:
 	var forces = game.forces

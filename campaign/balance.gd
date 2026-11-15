@@ -40,7 +40,8 @@ const TEAM_PARTS := {"mediumreconuavteam":["uas_team_medium","recon"], "mediumat
 const BUILDING_NAMES := {"barracks":"barracks", "vehiclefactory":"vehicle_factory", "goldmine":"gold_mine",
 	"constructioncenter":"construction_center", "uavfactory":"uav_factory", "embassy":"embassy",
 	"ironmine":"iron_mine", "steelmill":"steel_mill", "rareearthmine":"rare_earth_mine", "chipfactory":"chip_factory",
-	"oilwell":"oil_well", "refinery":"refinery", "oilrefinery":"refinery"}
+	"oilwell":"oil_well", "refinery":"refinery", "oilrefinery":"refinery",
+	"artilleryfacility":"artillery_factory", "advancedmunitionsfoundry":"munitions_foundry"}
 # "Game Placeholders" tab: row label (normalised) -> setting id.
 const SETTING_TAB := "gameplaceholders"
 const SETTING_LABELS := {
@@ -49,7 +50,10 @@ const SETTING_LABELS := {
 	"orecollectionrateunitss":"ore_load_rate", "orepersteel":"ore_per_steel", "steelmillsecondspersteel":"steel_seconds",
 	"rareearthperchip":"ree_per_chip", "chipfactorysecondsperchip":"chip_seconds",
 	"oilwellcrudes":"crude_rate", "crudeperfuel":"crude_per_fuel", "refinerysecondsperfuel":"fuel_seconds",
-	"fuelper100mapunits":"fuel_per_100", "vehiclespeedwithnofuel":"empty_fuel_speed", "startingfuel":"starting_fuel",
+	"fuelperminutemovingformation":"fuel_per_min", "fuelperminutestationaryformation":"fuel_idle_per_min",
+	"vehiclespeedwithnofuel":"empty_fuel_speed", "startingfuel":"starting_fuel",
+	"foundrysecondsperadvancedmunition":"munitions_seconds", "steelperadvancedmunition":"munitions_steel",
+	"chipsperadvancedmunition":"munitions_chips", "fuelperadvancedmunition":"munitions_fuel",
 	"isrdroneflighttimes":"isr_seconds", "isrdronelaunchcostg":"isr_cost", "isrdronespeedmapunitss":"isr_speed",
 	"explosivedroneflighttimes":"fpv_seconds", "explosivedronelaunchcostg":"fpv_cost", "explosivedronespeedmapunitss":"fpv_speed",
 	"diplomacytruckcount":"diplomacy_truck_count", "diplomacytruckhealthhp":"diplomacy_truck_health",

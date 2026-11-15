@@ -17,7 +17,7 @@ static func decorate(body: MeshInstance3D, kind: String, size: Vector3, height: 
 	match kind:
 		"barracks":
 			_barracks(body,size,top)
-		"vehicle_factory":
+		"vehicle_factory", "artillery_factory", "munitions_foundry":
 			_factory(body,size,top)
 		"uav_factory":
 			_uav(body,size,top)

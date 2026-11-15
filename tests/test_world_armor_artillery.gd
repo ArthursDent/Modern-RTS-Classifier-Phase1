@@ -54,7 +54,7 @@ func _rules() -> void:
 	for product: String in sheet:
 		var spec: Dictionary = Data.PRODUCTS[product]
 		var row: Array = sheet[product]
-		check(spec.cost == row[0] and spec.seconds == row[1] and spec.health == row[2] and spec.members == 4 and spec.sheet.armor == row[3] and spec.sheet.range == row[4] and spec.sheet.armor_pen == row[5] and spec.building == "vehicle_factory","%s matches its sheet" % product)
+		check(spec.cost == row[0] and spec.seconds == row[1] and spec.health == row[2] and spec.members == 4 and spec.sheet.armor == row[3] and spec.sheet.range == row[4] and spec.sheet.armor_pen == row[5] and spec.building == ("artillery_factory" if product.begins_with("artillery") else "vehicle_factory"),"%s matches its sheet" % product)
 	check(is_equal_approx(Forces.armor_factor(0.75,0.5),0.625) and is_equal_approx(Forces.armor_factor(0.25,0.0),0.75) and is_equal_approx(Forces.armor_factor(0.0,0.5),1.0),"Armor blocks its share; penetration ignores that share of the armor")
 
 	# Target types: full effect on listed types, half on others, then armor.
@@ -182,8 +182,11 @@ func _world() -> void:
 	view.select(factory.id)
 	await process_frame
 	await process_frame
-	check(["bmp2","bradley","abrams","artillery_105","artillery_155","ew_vehicle"].all(func(p): return view.product_buttons.has(p) and view.product_buttons[p].icon != null and not view.product_buttons[p].disabled),"Vehicle Factory offers the new vehicles, artillery and EW vehicle with icons")
+	check(["bmp2","bradley","abrams","ew_vehicle"].all(func(p): return view.product_buttons.has(p) and view.product_buttons[p].icon != null and not view.product_buttons[p].disabled),"Vehicle Factory offers vehicles and EW with icons")
+	var artillery_factory: String = view.production.add_building("artillery_factory",Vector2(260,315),true)
+	view.select(artillery_factory)
 	view.queue_product("artillery_105")
+	view.select(factory.id)
 	view.queue_product("abrams")
 	await process_frame
 	await process_frame

@@ -859,6 +859,12 @@ func _create_view(unit: Dictionary, hostile := false, neutral := false) -> Dicti
 	group.add_child(marker)
 	marker.visible = false
 	var view := {"group":group,"members":members,"symbol":symbol,"ring":ring,"suppression":marker}
+	if unit.kind == "rifle":
+		var trench := preload("res://world/defensive_models.gd").make("trench",30.0)
+		trench.name = "Trench"
+		trench.visible = false
+		group.add_child(trench)
+		view["trench"] = trench
 	if hostile or neutral:
 		ring.visible = false
 	if neutral:
@@ -874,6 +880,8 @@ func _free_view(view: Dictionary) -> void:
 	view.symbol.queue_free()
 
 func _pose(view: Dictionary, unit: Dictionary, delta: float) -> void:
+	if view.has("trench"):
+		view.trench.visible = unit.get("dug_in",false)
 	var at := World.to_metres(unit.position)
 	var facing: Vector2 = unit.get("watch_direction",Vector2.LEFT)
 	var firing: bool = unit.has("aim") and unit.reload > 0.000001 and unit.aim != unit.position
@@ -1168,7 +1176,7 @@ func _physics_process(delta: float) -> void:
 	_sync_deposits()
 	for message: String in diplomacy.step(delta,forces,economy,production_view.production):
 		_notify(message)
-	for done: Dictionary in production_view.production.step(delta,builder_positions(),economy):
+	for done: Dictionary in production_view.production.step(delta,builder_workers(),economy):
 		var bay: Vector2 = done.at if World.passable(done.at,"technical") else _free_spawn(done.at)
 		var id := forces.add_product(done.product,bay)
 		if id != "" and done.product == "miner":
@@ -1190,10 +1198,10 @@ func _physics_process(delta: float) -> void:
 	_advance_build_queues()
 	forces.step(delta)
 	production_view.production.step_javelin_training(delta,forces)
-	# Fuel: pump and refine, then burn what the vehicles drove this step; an empty stockpile slows them.
+	# Pump/refine Fuel, then charge each formation for moving or idle time.
 	var had_fuel: bool = not forces.fuel_empty
-	forces.fuel_empty = not fuel.step(delta,production_view.production,economy,forces.vehicle_distance)
-	forces.vehicle_distance = 0.0
+	forces.fuel_empty = not fuel.step(delta,production_view.production,economy,forces.vehicle_fuel_seconds)
+	forces.vehicle_fuel_seconds = 0.0
 	forces.empty_fuel_speed = Fuel.EMPTY_SPEED
 	if had_fuel and forces.fuel_empty:
 		_notify("Out of Fuel: vehicles move at half speed")
@@ -1246,11 +1254,12 @@ func _notify(message: String) -> void:
 # was given ("build_queue" in its unit record, so it is saved). It drives to the first;
 # when that is finished, cancelled or destroyed, it moves on to the next. A move order
 # keeps the queue (user, 2026-11-14): once the Bulldozer stops, it heads back to the next
-# site, unless a damaged building within its reach is still being repaired.
+# site. Explicit repair assignments replace the construction queue.
 func queue_build(builder: String, site: String) -> int:
 	var unit: Dictionary = forces._units.get(builder,{})
 	if unit.is_empty():
 		return 0
+	unit["repair_project"] = ""
 	if not unit.has("build_queue"):
 		unit["build_queue"] = []
 	unit.build_queue.append(site)
@@ -1291,6 +1300,8 @@ func _advance_build_queues() -> void:
 		var queue: Array = unit.get("build_queue",[])
 		if queue.is_empty():
 			continue
+		if forces.work_sites.has(unit.get("work_cell",Vector2i(-999,-999))):
+			continue
 		var moved_on := false
 		while not queue.is_empty() and (not production.buildings.has(queue[0]) or production.operational(queue[0])):
 			queue.pop_front()
@@ -1301,12 +1312,23 @@ func _advance_build_queues() -> void:
 		if moved_on:
 			send_builder(unit.id,site)
 		elif unit.destination == null and unit.position.distance_to(site) > ProductionView.Production.BUILD_REACH:
-			var repairing: bool = production.buildings.values().any(func(b): return production.operational(b.id) and b.hp < b.max_hp and b.position.distance_to(unit.position) <= ProductionView.Production.BUILD_REACH)
-			if not repairing:
-				send_builder(unit.id,site)
+			send_builder(unit.id,site)
 
 func builder_positions() -> Array:
 	return forces.snapshot_for("blue").filter(func(u): return u.get("builder",false)).map(func(u): return u.position)
+
+func builder_workers() -> Array:
+	var workers := []
+	for unit: Dictionary in forces._units.values():
+		if not unit.get("builder",false) or unit.destination != null:
+			continue
+		if forces.work_sites.has(unit.get("work_cell",Vector2i(-999,-999))):
+			continue
+		var queue: Array = unit.get("build_queue",[])
+		var project: String = queue[0] if not queue.is_empty() else unit.get("repair_project","")
+		if project != "":
+			workers.append({"position":unit.position,"project":project})
+	return workers
 
 # Smoke clouds and HE bursts from the simulation's shell effects (render-only).
 func _sync_shells() -> void:

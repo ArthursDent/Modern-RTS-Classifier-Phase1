@@ -9,7 +9,7 @@ const CREW_SECONDS := 8.0
 var orders: Array[Dictionary] = []
 
 var gold := 300.0
-var income_per_minute := 50.0 # Base income (user, 2026-11-14: down from 100).
+var income_per_minute := 25.0 # Base Gold income halved again (user, 2026-11-15).
 var _epoch_remaining := EPOCH_SECONDS
 var stockpiles := {
 	"steel":0,"advanced_munitions":0,"semiconductor_chips":0,"fuel":0,

@@ -38,7 +38,8 @@ func _initialize() -> void:
 	quit(1 if failures else 0)
 
 func _settings() -> void:
-	check(Mining.CAPACITY == 50.0 and Mining.LOAD_RATE == 2.5 and Mining.BASELINE == 0.5,"Gold: capacity 50, 2.5 g/s, mine pays 0.5 g/s")
+	check(Mining.CAPACITY == 50.0 and Mining.LOAD_RATE == 1.25 and Mining.BASELINE == 0.25,"Gold: capacity 50, 1.25 g/s, mine pays 0.25 g/s")
+	check(Data.PRODUCTS.miner.cost == 100.0,"Extra Miner Vehicles cost 100g")
 	check(Mining.ORE_RATE == 1.25 and Mining.ORE_PER_STEEL == 5.0 and Mining.STEEL_SECONDS == 10.0,"Ore: 1.25 units/s, 5 ore per Steel, 10 s per Steel")
 	var mine: Dictionary = Data.BUILDINGS.iron_mine
 	check(mine.cost == 250.0 and mine.seconds == 45.0 and mine.health == 300.0 and mine.includes == "miner" and mine.deposit == "iron","Iron Mine: 250g, 45s, 300 HP, one Miner, on a deposit")

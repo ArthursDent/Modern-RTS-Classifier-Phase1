@@ -40,8 +40,8 @@ func _rules() -> void:
 	for product in units:
 		var spec: Dictionary = Data.PRODUCTS[product]
 		check(spec.cost == units[product][0] and spec.seconds == units[product][1] and spec.members == units[product][2] and spec.health == units[product][3],"%s matches the design sheet" % product)
-	check(Data.BUILDINGS.barracks.products == ["infantry","engineer","drone_infantry"] and Data.BUILDINGS.vehicle_factory.products == ["technical","anti_armor","engineer_technical","bmp2","bradley","abrams","artillery_105","artillery_155","ew_vehicle"],"Each building lists its sheet products")
-	check(not Data.BUILDINGS.has("mining_facility") and Data.BUILDINGS.gold_mine.inputs == ["Gold"] and Data.BUILDINGS.gold_mine.products == ["miner"] and Data.PRODUCTS.miner.building == "gold_mine" and Data.PRODUCTS.miner.cost == 75.0 and Data.PRODUCTS.miner.health == 150.0 and Data.PRODUCTS.bulldozer.cost == 150.0 and Data.PRODUCTS.bulldozer.health == 250.0 and Data.PRODUCTS.bulldozer.requires.is_empty(),"Bulldozer and Miner Vehicle match the sheet")
+	check(Data.BUILDINGS.barracks.products == ["infantry","engineer","drone_infantry"] and Data.BUILDINGS.vehicle_factory.products == ["technical","anti_armor","engineer_technical","bmp2","bradley","abrams","ew_vehicle"] and Data.BUILDINGS.artillery_factory.products == ["artillery_105","artillery_155"],"Each building lists its sheet products")
+	check(not Data.BUILDINGS.has("mining_facility") and Data.BUILDINGS.gold_mine.inputs == ["Gold"] and Data.BUILDINGS.gold_mine.products == ["miner"] and Data.PRODUCTS.miner.building == "gold_mine" and Data.PRODUCTS.miner.cost == 100.0 and Data.PRODUCTS.miner.health == 150.0 and Data.PRODUCTS.bulldozer.cost == 150.0 and Data.PRODUCTS.bulldozer.health == 250.0 and Data.PRODUCTS.bulldozer.requires.is_empty(),"Bulldozer and Miner Vehicle match the sheet")
 	# Placement rules.
 	var economy := Economy.new()
 	var p := Production.new()
@@ -194,7 +194,7 @@ func _world() -> void:
 	var bar: Rect2 = view.panel.get_global_rect()
 	check(bar.end.y <= root.get_visible_rect().size.y-60.0 and bar.position.y > root.get_visible_rect().size.y*0.6 and bar.position.x <= 10.0 and absf(bar.end.x-(root.get_visible_rect().size.x-game.MINIMAP_RESERVE)) < 1.0,"Bar spans the bottom from the left edge to the minimap, above the status footer: %s" % bar)
 	var cards: Dictionary = view.build_buttons
-	check(cards.keys() == ["barracks","vehicle_factory","uav_factory","gold_mine","iron_mine","steel_mill","rare_earth_mine","chip_factory","oil_well","refinery","embassy","construction_center"] and cards.values().all(func(c): return c.icon != null),"Build bar has a card with an icon for every building, including the Embassy")
+	check(cards.keys() == view.BUILD_ORDER and cards.values().all(func(c): return c.icon != null),"Build bar has a card with an icon for every building, including the Embassy")
 	check(cards.embassy.disabled and cards.embassy.text.contains("Needs Gold Mine"),"The Embassy card is locked until a Gold Mine is operational")
 	check(cards.barracks.text == "Barracks\n200g · 30s" and cards.uav_factory.text == "UAV Factory\n250g · 30s" and cards.gold_mine.text.begins_with("Gold Mine\n250g · 60s"),"Cards show names, costs and build times: %s" % [cards.values().map(func(c): return c.text.replace("\n"," / "))])
 	check(not cards.barracks.disabled and cards.vehicle_factory.disabled and cards.vehicle_factory.text.contains("Needs 500g") and not cards.uav_factory.disabled,"With 300g the Vehicle Factory (500g) card is locked and the others are available")
@@ -232,7 +232,11 @@ func _world() -> void:
 	check(view.title.text.contains("Barracks") and view.detail.text.contains("Under construction"),"Panel shows construction: %s" % view.detail.text.replace("\n"," · "))
 	view.sync(0.0)
 	check(view.nodes[new_id].future and view.nodes[new_id].body.material_override.albedo_color.a < 0.5,"Until the Bulldozer starts it, the site is a translucent future-building ghost")
-	step(0.5)
+	# The assigned Bulldozer must arrive and stop before it works.
+	for i in 600:
+		step(1.0/60)
+		if production.buildings[new_id].get("attended",false):
+			break
 	view.sync(0.0)
 	check(not view.nodes[new_id].future and view.nodes[new_id].body.scale.y < 0.2,"Once started, the site rises from low: %.2f" % view.nodes[new_id].body.scale.y)
 	step(14.5)

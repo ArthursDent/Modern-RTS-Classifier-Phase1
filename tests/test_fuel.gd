@@ -1,8 +1,8 @@
 extends SceneTree
 
 # Fuel (user, 2026-11-15): Oil Wells on any open ground pump crude by pipeline to Oil Refineries, which make
-# 5 crude -> 1 Fuel per 10 s into the shared Fuel stockpile. Vehicles burn Fuel fleet-wide by distance
-# (1 per 100 map units); at zero Fuel they drive at half speed; infantry are unaffected. Imports: a Fuel
+# 5 crude -> 1 Fuel per 2 s into the shared Fuel stockpile. Blue vehicle formations burn Fuel by time
+# (1/min moving, 0.1/min stationary); at zero they drive at half speed; infantry are unaffected. Imports: a Fuel
 # Supplier at the Embassy at 2g per unit (twice the normal price). Rules, then the world entry point.
 const Forces = preload("res://campaign/forces.gd")
 const Production = preload("res://campaign/production.gd")
@@ -25,7 +25,7 @@ func _initialize() -> void:
 	call_deferred("_world")
 
 func _rules() -> void:
-	check(Fuel.CRUDE_RATE == 2.5 and Fuel.CRUDE_PER_FUEL == 5.0 and Fuel.FUEL_SECONDS == 2.0 and Fuel.FUEL_PER_100 == 1.0 and Fuel.EMPTY_SPEED == 0.5,"Fuel settings: 2.5 crude/s, 5 crude per Fuel, 2 s, 1 per 100 units, half speed when empty")
+	check(Fuel.CRUDE_RATE == 2.5 and Fuel.CRUDE_PER_FUEL == 5.0 and Fuel.FUEL_SECONDS == 2.0 and Fuel.FUEL_PER_MIN == 1.0 and Fuel.FUEL_IDLE_PER_MIN == 0.1 and Fuel.EMPTY_SPEED == 0.5,"Fuel settings: 2.5 crude/s, 5 crude per Fuel, 2 s, 1/min moving, half speed when empty")
 	check(Data.BUILDINGS.oil_well.get("anywhere",false) and not Data.BUILDINGS.oil_well.has("deposit") and Data.BUILDINGS.refinery.requires == ["oil_well"],"Wells go anywhere without a deposit; a Refinery needs a Well")
 	var production := Production.new()
 	var economy := Economy.new()
@@ -65,10 +65,13 @@ func _rules() -> void:
 			gaps = false
 	check(gaps,"At most one Fuel per 2 s per Refinery")
 	check(is_equal_approx(Fuel.production_per_minute(production),30.0),"The HUD rate for one Well and one Refinery is 30/min: %.2f" % Fuel.production_per_minute(production))
-	# Burning: 1 Fuel per 100 map units, whole units from the stockpile.
+	# Burning: 1 Fuel per moving formation-minute, whole units from the stockpile.
 	var before: int = economy.stockpiles.fuel
-	fuel.step(0.1,production,economy,250.0)
-	check(economy.stockpiles.fuel == before-2 and is_equal_approx(fuel.burned_debt,0.5),"250 map units burn 2.5 Fuel: 2 taken now, 0.5 owed")
+	fuel.step(0.1,Production.new(),economy,150.0)
+	check(economy.stockpiles.fuel == before-2 and is_equal_approx(fuel.burned_debt,0.5),"150 moving formation-seconds burn 2.5 Fuel: 2 taken now, 0.5 owed")
+	var copy := Fuel.new()
+	copy.import_state(fuel.export_state())
+	check(is_equal_approx(copy.burned_debt,0.5) and copy.fuel_burned == 2,"Save/load preserves fractional consumption")
 	economy.stockpiles.fuel = 0
 	var production2 := Production.new()
 	check(not fuel.step(0.1,production2,economy,500.0) and fuel.burned_debt <= 1.0,"At zero Fuel the step reports empty and runs no tab")
@@ -113,7 +116,7 @@ func _standing_order() -> void:
 	copy.import_state(saved)
 	check(copy.fuel_subscription == 5,"The standing order is saved")
 
-# Vehicles drive at half speed with no Fuel; infantry do not; distance is counted for vehicles only.
+# Vehicles drive at half speed with no Fuel; consumption counts formation time, excluding infantry.
 func _driving() -> void:
 	var forces := Forces.new()
 	forces.theatre = true
@@ -124,7 +127,8 @@ func _driving() -> void:
 	forces.step(1.0)
 	var truck_full: float = forces._units[truck].position.x-200.0
 	var squad_full: float = forces._units[squad].position.x-200.0
-	check(is_equal_approx(forces.vehicle_distance,truck_full),"Only the vehicle's driving is counted (%.2f vs %.2f)" % [forces.vehicle_distance,truck_full])
+	check(is_equal_approx(forces.vehicle_fuel_seconds,1.0),"Only one moving vehicle formation-second is counted")
+	forces.vehicle_fuel_seconds = 0.0
 	forces.fuel_empty = true
 	forces.empty_fuel_speed = 0.5
 	var at_truck: float = forces._units[truck].position.x
@@ -132,6 +136,21 @@ func _driving() -> void:
 	forces.step(1.0)
 	check(is_equal_approx(forces._units[truck].position.x-at_truck,truck_full*0.5),"An empty fleet drives at half speed")
 	check(is_equal_approx(forces._units[squad].position.x-at_squad,squad_full),"Infantry walk at full speed without Fuel")
+	check(is_equal_approx(forces.vehicle_fuel_seconds,1.0),"Slower driving burns the same Fuel per second")
+	forces.submit_move(truck,forces._units[truck].position)
+	forces.vehicle_fuel_seconds = 0.0
+	for i in 60:
+		forces.step(1.0)
+	check(is_equal_approx(forces.vehicle_fuel_seconds,6.0),"One stationary vehicle-minute weighs six moving seconds")
+	var economy := Economy.new()
+	economy.stockpiles.fuel = 10
+	var fuel := Fuel.new()
+	fuel.step(60.0,Production.new(),economy,forces.vehicle_fuel_seconds)
+	check(economy.stockpiles.fuel == 10 and is_equal_approx(fuel.burned_debt,0.1),"One stationary minute burns 0.1 Fuel")
+	var second := forces.add_product("technical",Vector2(220,250))
+	forces.vehicle_fuel_seconds = 0.0
+	forces.step(1.0)
+	check(second != "" and is_equal_approx(forces.vehicle_fuel_seconds,0.2),"Two stopped formations each consume independently")
 
 func press(button: Button) -> void:
 	await process_frame
@@ -160,11 +179,14 @@ func _world() -> void:
 	view.refresh()
 	check(view.build_buttons.has("oil_well") and view.build_buttons.has("refinery"),"The Bulldozer offers the Oil Well and Refinery")
 	# Driving burns the stockpile; at zero the fleet slows and the bar says so.
-	var start: int = game.economy.stockpiles.fuel
+	var start_debt: float = game.fuel.burned_debt
 	forces.submit_move(dozer,forces._units[dozer].position+Vector2(0,-120))
-	for i in 40:
-		game._physics_process(0.5)
-	check(game.economy.stockpiles.fuel < start and game.fuel.fuel_burned > 0,"Driving the Bulldozer burns Fuel (%d -> %d)" % [start,game.economy.stockpiles.fuel])
+	game._physics_process(0.5)
+	check(is_equal_approx(game.fuel.burned_debt-start_debt,0.5/60.0),"World entry point charges a moving formation at 1 Fuel/min")
+	forces.submit_move(dozer,forces._units[dozer].position)
+	start_debt = game.fuel.burned_debt
+	game._physics_process(0.5)
+	check(is_equal_approx(game.fuel.burned_debt-start_debt,0.05/60.0),"World entry point charges a stopped formation at 0.1 Fuel/min")
 	game.economy.stockpiles.fuel = 0
 	forces.submit_move(dozer,forces._units[dozer].position+Vector2(0,100))
 	game._physics_process(0.5)
@@ -216,5 +238,5 @@ func _world() -> void:
 	check(game.diplomacy.fuel_subscription == 5 and view.diplomacy_controls.fuel.summary.text == "Standing order: 5 Fuel/min (10g/min)","Loading restores the standing order and Embassy display")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	if failures == 0:
-		print("PASS: Oil Wells anywhere, pipeline to Refineries, 5 crude -> 1 Fuel per 2 s (30/min), standing Fuel orders, fleet burn by distance, half speed when empty, Fuel imports, HUD and save")
+		print("PASS: Oil Wells anywhere, pipeline to Refineries, 5 crude -> 1 Fuel per 2 s (30/min), standing Fuel orders, 1 Fuel/min moving and 0.1 stationary per formation, half speed when empty, Fuel imports, HUD and save")
 	quit(failures)

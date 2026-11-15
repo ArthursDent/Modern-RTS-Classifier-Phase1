@@ -144,6 +144,8 @@ func requirement_error(kind: String) -> String:
 	for needed: String in Data.BUILDINGS[kind].get("requires",[]):
 		if not has_operational(needed):
 			return "Needs %s" % Data.BUILDINGS[needed].name
+	if kind == "munitions_foundry" and not munitions_supply_running():
+		return "Needs operational Steel, Chips and Fuel supply chains"
 	return ""
 
 func progress(id: String) -> float:
@@ -231,7 +233,8 @@ func cancel(id: String, index: int, economy) -> bool:
 	return true
 
 # Advance every building; returns finished units as {"building","product","at" (the bay),"rally","rally_set","inputs"}.
-# `builders` are positions of Bulldozers; null means construction needs no builder.
+# World callers pass stopped workers with position/project fields. Isolated rule
+# callers may pass positions; null bypasses builder requirements.
 const REPAIR_TIME_SHARE := 0.5 # A full repair takes this share of the build time...
 const REPAIR_COST_SHARE := 0.5 # ...and this share of the build cost.
 
@@ -251,13 +254,18 @@ func _repair(building: Dictionary, delta: float, economy) -> void:
 	building.hp = minf(building.max_hp,building.hp+hp)
 	building.repairing = true
 
-# With `economy`, a damaged operational building that has a Bulldozer within BUILD_REACH
-# is repaired (user, 2026-11-14): a full repair takes half the build time and costs half
+# With `economy`, an assigned worker within BUILD_REACH repairs an operational
+# building: a full repair takes half the build time and costs half
 # the build cost, charged as the HP comes back; it pauses while gold runs out.
 func step(delta: float, builders: Variant = null, economy = null) -> Array:
 	var finished := []
 	if delta <= 0.0 or not is_finite(delta):
 		return finished
+	if economy != null:
+		_step_munitions(delta,economy)
+	# Each stopped worker may attend exactly one assigned project. Vector positions
+	# remain supported for isolated rule callers; each is consumed once per tick.
+	var available: Array = [] if builders == null else builders.duplicate()
 	for building: Dictionary in buildings.values():
 		if building.kind == "uav_factory" and building.build_remaining <= EPSILON:
 			if economy != null:
@@ -269,7 +277,14 @@ func step(delta: float, builders: Variant = null, economy = null) -> Array:
 				if upgrade_left <= EPSILON:
 					building["uav_level"] = mini(3,int(building.get("uav_level",1))+1)
 		var left := delta
-		building["attended"] = builders == null or builders.any(func(at: Vector2): return at.distance_to(building.position) <= BUILD_REACH)
+		building["attended"] = builders == null
+		for worker in available:
+			var at: Vector2 = worker if worker is Vector2 else worker.position
+			var assigned: bool = worker is Vector2 or worker.get("project","") == building.id
+			if assigned and at.distance_to(building.position) <= BUILD_REACH:
+				building.attended = true
+				available.erase(worker)
+				break
 		building["repairing"] = false
 		if economy != null and builders != null and building.attended and building.build_remaining <= EPSILON and building.hp < building.max_hp:
 			_repair(building,delta,economy)
@@ -298,6 +313,34 @@ func step(delta: float, builders: Variant = null, economy = null) -> Array:
 				"rally":building.rally,"rally_set":building.rally_set,"inputs":item.get("inputs",{}),
 				"upgrade":item.get("upgrade","")})
 	return finished
+
+func munitions_supply_running() -> bool:
+	# Every local processor and its source facility must be operational.
+	if not has_operational("oil_well") or not has_operational("refinery"):
+		return false
+	for chain: Array in [["iron_mine","steel_mill",5.0],["rare_earth_mine","chip_factory",5.0]]:
+		if not has_operational(chain[0]):
+			return false
+		if not has_operational(chain[1]):
+			return false
+	return true
+
+func _step_munitions(delta: float, economy) -> void:
+	var recipe := {"steel":int(Data.SETTINGS.get("munitions_steel",1)),"semiconductor_chips":int(Data.SETTINGS.get("munitions_chips",1)),"fuel":int(Data.SETTINGS.get("munitions_fuel",1))}
+	var seconds: float = Data.SETTINGS.get("munitions_seconds",30.0)
+	for building: Dictionary in buildings.values():
+		if building.kind != "munitions_foundry" or not operational(building.id):
+			continue
+		building["munitions_running"] = recipe.keys().all(func(key): return economy.stockpiles.get(key,0) >= recipe[key])
+		if not building.munitions_running:
+			continue
+		building["munitions_remaining"] = float(building.get("munitions_remaining",seconds))-delta
+		while building.munitions_remaining <= EPSILON and economy.spend_stockpile(recipe):
+			economy.add_stock("advanced_munitions",1)
+			building.munitions_remaining += seconds
+			if not recipe.keys().all(func(key): return economy.stockpiles.get(key,0) >= recipe[key]):
+				building.munitions_remaining = seconds
+				break
 
 func javelin_training_error(unit_id: String, forces, gold: float) -> String:
 	var unit: Dictionary = forces._units.get(unit_id,{})

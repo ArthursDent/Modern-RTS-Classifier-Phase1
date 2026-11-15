@@ -1,3 +1,5 @@
+> Historical analysis from 2026-11-14, not current tuning advice. Later user decisions supersede these numbers; see [production.md](production.md). Do not rerun the harness as cleanup: it overwrites user-owned balance-data.md.
+
 # Balance report · 2026-11-14
 
 Overnight task: build a headless balance harness and use it to check the placeholder numbers. The harness is [tools/balance_sim.gd](../tools/balance_sim.gd). It changes no game code and no workbook: it sweeps numbers in memory, restores them after each sweep, and writes [balance-data.md](balance-data.md) (every table, regenerated each run). This report is the readable part: what the data says and what I would change. **Nothing below has been applied.** The numbers are your call, and several live in the workbook, which I did not touch.

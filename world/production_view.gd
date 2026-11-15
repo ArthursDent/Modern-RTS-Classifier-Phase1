@@ -16,7 +16,7 @@ const BuildingDetails = preload("res://world/building_details.gd")
 const Icons = preload("res://world/product_icons.gd")
 const Field = preload("res://campaign/battlefield.gd")
 const CELL_METRES := Field.CELL_SIZE*World.METRES_PER_UNIT # One engineer work fills one field cell.
-const BUILD_ORDER := ["barracks","vehicle_factory","uav_factory","gold_mine","iron_mine","steel_mill","rare_earth_mine","chip_factory","oil_well","refinery","embassy","construction_center"]
+const BUILD_ORDER := ["barracks","vehicle_factory","artillery_factory","uav_factory","gold_mine","iron_mine","steel_mill","rare_earth_mine","chip_factory","oil_well","refinery","munitions_foundry","embassy","construction_center"]
 const SELECT := Color("#f2d16b")
 const CARD := Vector2(68,112) # One card per building or product (eight fit beside the queue and the minimap).
 const SLOT := Vector2(44,44) # One queue slot.
@@ -98,6 +98,8 @@ func _ready() -> void:
 	upgrade_button.name = "UpgradeUAVFactory"
 	upgrade_button.focus_mode = Control.FOCUS_NONE
 	upgrade_button.add_theme_font_size_override("font_size",12)
+	upgrade_button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	upgrade_button.custom_minimum_size = Vector2(132,55)
 	upgrade_button.visible = false
 	upgrade_button.pressed.connect(upgrade_uav_factory)
 	info.add_child(upgrade_button)
@@ -360,8 +362,7 @@ func _update_orders() -> void:
 	javelin_button.disabled = error != ""
 	javelin_button.tooltip_text = "Rearm standard Infantry at an operational Barracks. Training pauses if the squad moves or leaves the 100-unit radius."
 
-# Repair card: send the nearest Bulldozer to the selected damaged building. Repair runs
-# by itself whenever a Bulldozer is within build reach (campaign/production.gd).
+# Repair assigns the nearest Bulldozer to this building, replacing its build queue.
 func send_repair() -> void:
 	var building: Dictionary = production.buildings.get(selected,{})
 	if building.is_empty() or building.hp >= building.max_hp:
@@ -377,6 +378,8 @@ func send_repair() -> void:
 		return
 	for side: Vector2 in [Vector2.DOWN,Vector2.LEFT,Vector2.RIGHT,Vector2.UP]:
 		if world.forces.submit_move(best,building.position+side*Production.BUILD_REACH*0.5):
+			world.forces._units[best]["build_queue"] = []
+			world.forces._units[best]["repair_project"] = building.id
 			world.notify("Bulldozer %s on its way to repair" % best)
 			return
 	world.notify("Bulldozer %s cannot reach the building" % best)
@@ -453,26 +456,13 @@ func _box(parent: Node3D, size: Vector3, at: Vector3, color: Color) -> void:
 	box.material_override = world._flat(color)
 	parent.add_child(box)
 
-# Placeholder models filling one field cell (about 83 m), origin at the cell centre.
+# Work models use a cell-centred origin; defensive models live in one shared helper.
 func _work_model(kind: String) -> Node3D:
+	if kind in ["wall","minefield","trench","dug_in"]:
+		return preload("res://world/defensive_models.gd").make(kind,CELL_METRES)
 	var root := Node3D.new()
 	var half := CELL_METRES*0.5
 	match kind:
-		"wall": # Concrete barrier blocks around the whole cell, capped and topped with wire.
-			var bay := CELL_METRES/8.0
-			for i in 8:
-				var x := -half+bay*(i+0.5)
-				var shade := Color("#8b8574") if i%2 == 0 else Color("#7b7565")
-				for side in [-1.0,1.0]:
-					_box(root,Vector3(bay-0.25,3.0,2.4),Vector3(x,1.5,side*(half-1.2)),shade)
-					_box(root,Vector3(bay-0.1,0.35,2.7),Vector3(x,3.15,side*(half-1.2)),Color("#5f5b50")) # Coping.
-					if i > 0 and i < 7:
-						_box(root,Vector3(2.4,3.0,bay-0.25),Vector3(side*(half-1.2),1.5,x),shade)
-						_box(root,Vector3(2.7,0.35,bay-0.1),Vector3(side*(half-1.2),3.15,x),Color("#5f5b50"))
-			for corner: Vector2 in [Vector2(-1,-1),Vector2(1,-1),Vector2(1,1),Vector2(-1,1)]:
-				_box(root,Vector3(2.8,4.6,2.8),Vector3(corner.x*(half-1.4),2.3,corner.y*(half-1.4)),Color("#6a665a")) # Corner posts.
-			for side in [-1.0,1.0]: # Wire along the top of the long sides.
-				_box(root,Vector3(CELL_METRES-3.0,0.12,0.12),Vector3(0,4.1,side*(half-1.2)),Color("#2a2a28"))
 		"bunker": # Concrete box under an earth cover, sandbag front, slits and an entrance.
 			_box(root,Vector3(19,0.5,19),Vector3(0,0.25,0),Color("#5a4f37")) # Scraped earth.
 			_box(root,Vector3(13,3.2,13),Vector3(0,1.8,0),Color("#77776f"))
@@ -498,24 +488,6 @@ func _work_model(kind: String) -> Node3D:
 			for side in [-1.0,1.0]:
 				for i in 6:
 					_box(root,Vector3(2.4,1.0,2.4),Vector3(side*(half-2.2),1.2,-half+CELL_METRES*(i+0.5)/6.0),Color("#6c675b"))
-		"minefield":
-			var stakes := 6
-			for i in stakes:
-				var t := -half+CELL_METRES*i/float(stakes-1)
-				for at: Vector3 in [Vector3(t,0.65,-half),Vector3(t,0.65,half),Vector3(-half,0.65,t),Vector3(half,0.65,t)]:
-					_box(root,Vector3(0.25,1.3,0.25),at,Color("#d9d2b5"))
-			for side in [-1.0,1.0]: # Warning tape.
-				_box(root,Vector3(CELL_METRES,0.1,0.1),Vector3(0,1.1,side*half),Color("#c0392b"))
-				_box(root,Vector3(0.1,0.1,CELL_METRES),Vector3(side*half,1.1,0),Color("#c0392b"))
-			for at: Vector3 in [Vector3(0,1.6,-half),Vector3(0,1.6,half),Vector3(-half,1.6,0),Vector3(half,1.6,0)]:
-				var facing_z := absf(at.z) > 1.0
-				_box(root,Vector3(1.8,1.2,0.15) if facing_z else Vector3(0.15,1.2,1.8),at,Color("#c0392b")) # Signs.
-			for i in 16: # Disturbed earth, and mines half-buried in it.
-				var spot := Vector2(fposmod(i*37.0,CELL_METRES-12.0)-half+6.0,fposmod(i*53.0+11.0,CELL_METRES-12.0)-half+6.0)
-				_box(root,Vector3(2.2,0.12,2.2),Vector3(spot.x,0.06,spot.y),Color("#4d422c"))
-				if i%2 == 0:
-					BuildingDetails._cylinder(root,0.5,0.22,Vector3(spot.x,0.2,spot.y),Color("#4a5236"))
-					BuildingDetails._cylinder(root,0.18,0.1,Vector3(spot.x,0.33,spot.y),Color("#2b2b27"))
 	return root
 
 func _tint(model: Node3D, color: Color) -> void:
@@ -866,7 +838,7 @@ func _rebuild_bar() -> void:
 			for kind: String in BUILD_ORDER:
 				build_buttons[kind] = _card("Build_"+kind,kind,choose_building.bind(kind))
 			work_buttons["road"] = _card("Work_road","road",begin_placing.bind("road"))
-			_compact_cards("BuildGrid",7) # Thirteen cards: two rows of compact cards so they fit beside the minimap.
+			_compact_cards("BuildGrid",8) # Fifteen cards in two rows, including the two new facilities.
 		"engineer":
 			_order_cards()
 			for kind: String in Data.WORK_ORDER:
@@ -879,6 +851,9 @@ func _rebuild_bar() -> void:
 				for role: String in ["isr","fpv"]:
 					var key := "%s_%s" % [role,size]
 					drone_buttons[key] = _card("Launch_"+key,"drone_infantry",launch_drone.bind(role,size))
+			for role: String in ["isr","fpv"]:
+				drone_buttons["goto"+role] = _card("GoTo_"+role,"drone_infantry",go_to_drone.bind(role))
+			_compact_cards("DroneGrid",4)
 		"orders":
 			_order_cards()
 		"drone_unit":
@@ -931,13 +906,13 @@ func _compact_cards(grid_name: String, columns: int) -> void:
 	var grid := GridContainer.new()
 	grid.name = grid_name
 	grid.columns = columns
-	grid.add_theme_constant_override("h_separation",4)
+	grid.add_theme_constant_override("h_separation",2 if grid_name == "BuildGrid" else 4)
 	grid.add_theme_constant_override("v_separation",4)
 	for card: Node in cards.get_children():
 		cards.remove_child(card)
 		grid.add_child(card)
 		if card is Button:
-			card.custom_minimum_size = Vector2(92,54)
+			card.custom_minimum_size = Vector2(82 if grid_name == "BuildGrid" else 92,54)
 			card.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
 			card.vertical_icon_alignment = VERTICAL_ALIGNMENT_CENTER
 			card.expand_icon = true
@@ -1197,6 +1172,11 @@ func _update_drone_squad() -> void:
 	var out: bool = not lead.drones.is_empty()
 	detail.text = "Drones up: the squad holds position until they land.\nSelect a drone to fly it, or click its active card to recall it." if out 		else "Stop the squad, then launch from stock. It cannot move while a drone is up. One ISR and one Attack drone at a time."
 	for key: String in drone_buttons:
+		if key.begins_with("goto"):
+			var role := key.trim_prefix("goto")
+			drone_buttons[key].text = "Go to %s UAV" % ("ISR" if role == "isr" else "Attack")
+			drone_buttons[key].disabled = not world.forces._units.has(lead.drones.get(role,""))
+			continue
 		var parts := key.split("_")
 		if parts.size() != 2:
 			continue
@@ -1218,6 +1198,16 @@ func _update_drone_squad() -> void:
 			button.text = "%s\nStock %d%s" % [spec.name,stock,"\nFactory level %d required" % required_level if locked else ""]
 			button.disabled = locked or stock < 1 or lead.destination != null
 		button.tooltip_text = "%s · %ds flight. Intact returns replenish stock; losses consume it." % [spec.name,spec.seconds]
+
+func go_to_drone(role: String) -> void:
+	var drone: String = _lead().get("drones",{}).get(role,"")
+	if not world.forces._units.has(drone):
+		return
+	world.focus = World.to_metres(world.forces._units[drone].position)
+	world._update_camera()
+	world.select_unit(drone)
+	selected = ""
+	refresh()
 
 # Miner Vehicle: gold carried out of capacity, and a card that sends it to the Gold Mine early.
 func deliver_gold() -> void:
@@ -1287,18 +1277,20 @@ func _update_building() -> void:
 	repair_button.visible = missing > 0.0
 	repair_button.disabled = building.get("repairing",false)
 	repair_button.text = "Repairing…" if building.get("repairing",false) else "Repair · %dg · %ds" % [ceili(missing*rates.y-0.001),ceili(missing/rates.x-0.001)]
-	repair_button.tooltip_text = "Sends the nearest Bulldozer. Any Bulldozer within build reach repairs a damaged building, paying gold as the HP comes back."
+	repair_button.tooltip_text = "Assigns the nearest Bulldozer to repair this building while stopped within reach. Replaces its construction queue."
 	if building.kind == "uav_factory":
 		var level := int(building.get("uav_level",1))
 		var upgrade_left := float(building.get("upgrade_remaining",0.0))
 		if level < 3:
 			upgrade_button.visible = true
-			upgrade_button.text = "Upgrade to Level %d · %dg · %ds" % [level+1,Production.uav_upgrade_cost(level),Production.uav_upgrade_seconds(level)]
+			upgrade_button.text = "Upgrade to Level %d\n%dg · %ds" % [level+1,Production.uav_upgrade_cost(level),Production.uav_upgrade_seconds(level)]
 			if upgrade_left > 0.0:
 				upgrade_button.text = "Upgrading to Level %d · %ds" % [level+1,ceili(upgrade_left)]
 			var error := production.upgrade_error(selected,world.economy.gold)
 			upgrade_button.disabled = upgrade_left > 0.0 or error != ""
 			upgrade_button.tooltip_text = "Unlocks %s UAVs. Provisional upgrade balance." % ("Medium" if level == 1 else "Large")
+			if error != "":
+				upgrade_button.tooltip_text = error
 		else:
 			upgrade_button.visible = true
 			upgrade_button.text = "UAV Factory · Level 3 (maximum)"
@@ -1315,6 +1307,11 @@ func _update_building() -> void:
 			card.tooltip_text = Diplomacy.UAS_IMPORT_NAMES.get(key,key)+" stockpile"
 	else:
 		upgrade_button.visible = false
+	if building.kind == "munitions_foundry":
+		var seconds: float = Data.SETTINGS.get("munitions_seconds",30.0)
+		detail.text = "%d Steel + %d Chip + %d Fuel\n1 Advanced Munitions / %ds\n%s" % [
+			Data.SETTINGS.get("munitions_steel",1),Data.SETTINGS.get("munitions_chips",1),Data.SETTINGS.get("munitions_fuel",1),seconds,
+			"Producing · %ds" % ceili(building.get("munitions_remaining",seconds)) if building.get("munitions_running",false) else "Waiting for materials"]
 	for product: String in product_buttons:
 		var button: Button = product_buttons[product]
 		if product == "infantry_javelin":

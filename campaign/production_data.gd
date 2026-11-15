@@ -9,12 +9,16 @@ extends RefCounted
 # "sheet" keeps the unmodelled columns (range/observation/armor are in the sheet's
 # units, ~4 per map unit) so later rebalancing starts from the source numbers.
 const DEFAULT_BUILDINGS := {
+	"artillery_factory": {"name":"Artillery Facility", "cost":500.0, "seconds":60.0, "health":500.0, "size":Vector3(32,10,20),
+		"color":Color("#8a7d5f"), "inputs":["Gold","Personnel","Steel"], "products":["artillery_105","artillery_155"]},
+	"munitions_foundry": {"name":"Advanced Munitions Foundry", "cost":300.0, "seconds":60.0, "health":400.0, "size":Vector3(26,12,20),
+		"color":Color("#786750"), "inputs":["Gold"], "products":[], "requires":["steel_mill","chip_factory","refinery"]},
 	"barracks": {"name":"Barracks", "cost":200.0, "seconds":30.0, "health":300.0, "size":Vector3(26,9,16),
 		"color":Color("#7b8a63"), "inputs":["Gold","Personnel"],
 		"products":["infantry","engineer","drone_infantry"]},
 	"vehicle_factory": {"name":"Vehicle Factory", "cost":500.0, "seconds":60.0, "health":500.0, "size":Vector3(32,10,20),
 		"color":Color("#8a7d5f"), "inputs":["Gold","Personnel","Steel"],
-		"products":["technical","anti_armor","engineer_technical","bmp2","bradley","abrams","artillery_105","artillery_155","ew_vehicle"]},
+		"products":["technical","anti_armor","engineer_technical","bmp2","bradley","abrams","ew_vehicle"]},
 	# The ore mine and Miner Vehicle factory (2026-11-13 design; it replaced the Mining Facility): Miners
 	# deliver gold here from a deposit, and it pays a slow baseline by itself. A Bulldozer places it
 	# anywhere. Cost 250g (user, 2026-11-13); build time, health and size are placeholders until the workbook has a row.
@@ -82,10 +86,10 @@ const DEFAULT_PRODUCTS := {
 		"sim":{"kind":"armored_car"}, "members":4, "health":250.0, "personnel":12,
 		"sheet":{"weapon":"Rocket + machine gun","damage":"Armor-piercing","attack":50,"rate":"1 per second","shots_per_second":1.0,"armor":"heavy armor","range":1000,"observation":1000,"targets":"Infantry, armored","armor_pen":50,"accuracy":60,"suppression":3,"movement":[180,140,10],"firing":"Fire while moving",
 			"secondary":{"attack":25,"shots_per_second":1.0,"targets":"Infantry","range":600}}},
-	"artillery_105": {"name":"105 mm Artillery", "cost":100.0, "seconds":30.0, "building":"vehicle_factory", "requires":[],
+	"artillery_105": {"name":"105 mm Artillery", "cost":100.0, "seconds":30.0, "building":"artillery_factory", "requires":[],
 		"sim":{"kind":"105mm","artillery":true,"blast_m":25.0}, "members":4, "health":100.0, "personnel":8,
 		"sheet":{"weapon":"105 mm cannon","damage":"Non-armor-piercing","attack":50,"rate":"0.15 per second","shots_per_second":0.15,"armor":"unarmored","range":800,"observation":500,"targets":"Infantry, soft","armor_pen":0,"movement":[100,100,10],"firing":"Must be stationary","second_weapon":"Smoke (terrain), range 800"}},
-	"artillery_155": {"name":"155 mm Artillery", "cost":150.0, "seconds":45.0, "building":"vehicle_factory", "requires":[],
+	"artillery_155": {"name":"155 mm Artillery", "cost":150.0, "seconds":45.0, "building":"artillery_factory", "requires":[],
 		"sim":{"kind":"M777","artillery":true,"blast_m":35.0}, "members":4, "health":150.0, "personnel":12,
 		"sheet":{"weapon":"155 mm cannon","damage":"Explosive","attack":75,"rate":"0.2 per second","shots_per_second":0.2,"armor":"unarmored","range":1000,"observation":500,"targets":"Infantry, soft","armor_pen":20,"movement":[100,100,10],"firing":"Must be stationary","second_weapon":"Smoke (terrain), range 1000"}},
 	"ew_vehicle": {"name":"Electronic Warfare Vehicle", "cost":100.0, "seconds":30.0, "building":"vehicle_factory", "requires":[],
@@ -105,11 +109,11 @@ const DEFAULT_PRODUCTS := {
 	# Awaiting stats from the design sheet: listed in the UAV Factory menu but not orderable.
 	# Unarmed heavy-armor support vehicles. The sheet's "required building" is the Vehicle Factory,
 	# so each is made at its own facility but needs an operational Vehicle Factory. Sheet movement
-	# (150/150/10), armor class and the miner's 5g/s mining rate are recorded, not yet modelled.
+	# Movement and armor feed simulation; Gold/ore loading rates come from SETTINGS.
 	"bulldozer": {"name":"Construction Bulldozer", "cost":150.0, "seconds":30.0, "building":"construction_center", "requires":[],
 		"sim":{"kind":"technical","builder":true}, "members":1, "health":250.0, "personnel":4,
 		"sheet":{"weapon":"None","damage":"None","attack":0,"rate":"none","shots_per_second":0.0,"armor":"heavy armor","range":0,"observation":600,"targets":"None (builds)","armor_pen":0,"movement":[150,150,10]}},
-	"miner": {"name":"Miner Vehicle", "cost":75.0, "seconds":30.0, "building":"gold_mine", "buildings":["gold_mine","iron_mine","rare_earth_mine"], "requires":[],
+	"miner": {"name":"Miner Vehicle", "cost":100.0, "seconds":30.0, "building":"gold_mine", "buildings":["gold_mine","iron_mine","rare_earth_mine"], "requires":[],
 		"sim":{"kind":"technical","miner":true}, "members":1, "health":150.0, "personnel":4,
 		"sheet":{"weapon":"None","damage":"None","attack":0,"rate":"none","shots_per_second":0.0,"armor":"heavy armor","range":0,"observation":600,"targets":"None (mines)","armor_pen":0,"movement":[150,150,10],"mining":"2.5 per second"}},
 	# Medium and Long Range UAS Teams (user, 2026-11-15; Drone Factory tab). One combined team per size: the
@@ -157,14 +161,15 @@ static var WORKS: Dictionary = DEFAULT_WORKS.duplicate(true)
 
 # Placeholder game settings, from the workbook's "Game Placeholders" tab when it has them.
 const DEFAULT_SETTINGS := {
-	# Economy design (user, 2026-11-14): 500g start, Gold Mine passive 0.5g/s, Miner capacity 50 for every
-	# resource, collection rates halved (gold 2.5g/s, ore 1.25 units/s), 5 Ore -> 1 Steel at up to 1 per 10 s.
-	"starting_gold":500.0, "gold_mine_income":0.5, "miner_load_rate":2.5, "miner_capacity":50.0,
+	"munitions_seconds":30.0, "munitions_steel":1.0, "munitions_chips":1.0, "munitions_fuel":1.0,
+	# Gold income halved again (user, 2026-11-15); ore loading stays 1.25 units/s.
+	# Miner capacity 50 for every resource; 5 Ore -> 1 Steel at up to 1 per 10 s.
+	"starting_gold":500.0, "gold_mine_income":0.25, "miner_load_rate":1.25, "miner_capacity":50.0,
 	"ore_load_rate":1.25, "ore_per_steel":5.0, "steel_seconds":10.0,
 	"ree_per_chip":5.0, "chip_seconds":10.0,
 	# Fuel (user, 2026-11-15): one Well feeding one Refinery makes 30 Fuel/min (Well 2.5 crude/s, 5 crude -> 1
-	# Fuel per 2 s); vehicles burn 1 Fuel per 100 map units, at zero Fuel they drive at 50%. Starting Fuel 50.
-	"crude_rate":2.5, "crude_per_fuel":5.0, "fuel_seconds":2.0, "fuel_per_100":1.0, "empty_fuel_speed":0.5, "starting_fuel":100.0, # Rare Earth -> Chips mirrors Steel (user, 2026-11-15).
+	# Fuel per 2 s); vehicles burn 1/min moving or 0.1/min idle; start with 100 Fuel.
+	"crude_rate":2.5, "crude_per_fuel":5.0, "fuel_seconds":2.0, "fuel_per_min":1.0, "fuel_idle_per_min":0.1, "empty_fuel_speed":0.5, "starting_fuel":100.0, # Rare Earth -> Chips mirrors Steel (user, 2026-11-15).
 	"isr_seconds":90.0, "isr_cost":30.0, "isr_speed":12.0,
 	"fpv_seconds":45.0, "fpv_cost":50.0, "fpv_speed":20.0,
 	"diplomacy_truck_count":4.0, "diplomacy_truck_health":25.0,
