@@ -38,7 +38,8 @@ const PICK_PIXELS := 22.0
 const DRONE_HEIGHT := 40.0 # Metres a drone model flies above the ground.
 const MEMBERS := {"rifle":12, "technical":4, "armored_car":4, "large_drone":1, "105mm":4, "M777":4}
 # Buildings the outpost starts with, already operational.
-const STARTING_BUILDINGS := [["barracks",Vector2(202,315)],["vehicle_factory",Vector2(222,315)],["construction_center",Vector2(212,333)]]
+# Economy design (user, 2026-11-14): the game starts with a Construction Center, a Bulldozer, one Infantry squad and 500g.
+const STARTING_BUILDINGS := [["construction_center",Vector2(212,333)]]
 const VARIANT_COATS := {"engineer":Color("#8a7436"),"drone_infantry":Color("#46707c")}
 const BLUE := Color("#3f8f84")
 const SELECTED := Color("#f2d16b")
@@ -136,9 +137,9 @@ func _ready() -> void:
 		_print_balance()
 		_notify(Balance.summary())
 	forces.theatre = true
-	# Starting force: one rifle squad, one technical, one bulldozer and 1000 gold.
+	forces.set_drone_economy(economy)
+	# Starting force: one rifle squad, one bulldozer and the starting gold (500).
 	forces.add_product("infantry",Vector2(196,257))
-	forces.add_product("technical",Vector2(291,302))
 	forces.add_product("bulldozer",Vector2(235,330))
 	economy.gold = ProductionView.Data.SETTINGS.starting_gold
 	for post: Dictionary in GARRISONS:
@@ -377,10 +378,11 @@ func _build_deposits() -> void:
 		var mesh := BoxMesh.new()
 		mesh.size = Vector3(Mining.DEPOSIT_SIZE.x,3.0,Mining.DEPOSIT_SIZE.y)
 		slab.mesh = mesh
-		slab.material_override = _flat(Color("#d9ae2e"))
+		var iron: bool = deposit.get("resource","gold") == "iron"
+		slab.material_override = _flat(Color("#8d5a43") if iron else Color("#d9ae2e"))
 		slab.position = ground(deposit.position,1.5)
 		add_child(slab)
-		var label: Label3D = _label("◆ Gold deposit",ground(deposit.position,12),26,Color("#f2d16b"))
+		var label: Label3D = _label("◆ Iron deposit" if iron else "◆ Gold deposit",ground(deposit.position,12),26,Color("#d49a7a") if iron else Color("#f2d16b"))
 		map_symbols.append(label)
 		deposit_labels[deposit.id] = label
 
@@ -389,6 +391,11 @@ func _sync_deposits() -> void:
 	for deposit: Dictionary in mining.deposits:
 		var label: Label3D = deposit_labels.get(deposit.id)
 		if label == null:
+			continue
+		if deposit.get("resource","gold") == "iron":
+			# An iron deposit is claimed by building an Iron Mine on it.
+			label.text = "◆ Iron deposit · %s" % {"blue":"your mine","red":"enemy mine","":"free: build an Iron Mine"}.get(deposit.owner,"claimed")
+			label.modulate = Color("#d49a7a") if deposit.owner != "red" else Color("#c9c4b4")
 			continue
 		var state := "yours" if deposit.owner == "blue" else ("capturing %d%%" % roundi(deposit.capture/Mining.CAPTURE_SECONDS*100.0) if deposit.capture > 0.0 else "neutral")
 		label.text = "◆ Gold deposit · %s" % state
@@ -993,14 +1000,17 @@ func _physics_process(delta: float) -> void:
 	for done: Dictionary in production_view.production.step(delta,builder_positions(),economy):
 		var bay: Vector2 = done.at if World.passable(done.at,"technical") else _free_spawn(done.at)
 		var id := forces.add_product(done.product,bay)
+		if id != "" and done.product == "miner":
+			forces._units[id]["resource"] = Mining.resource_of_mine(done.get("kind","gold_mine")) # Mined by its Mine's resource.
 		# New units leave the bay for the building's rally point. Miners go straight to work
 		# unless the player has set a rally point for their Gold Mine.
 		if id != "" and (done.rally_set or not forces._units[id].get("miner",false)):
 			if not forces.submit_move(id,_rally_slot(done.rally,id)):
 				forces.submit_move(id,done.rally)
 		if id == "":
-			economy.gold += ProductionView.Data.PRODUCTS[done.product].cost
-			economy.refund_stockpile(done.get("inputs",{}))
+			if not done.get("free",false): # A mine's included Miner was never paid for.
+				economy.gold += ProductionView.Data.PRODUCTS[done.product].cost
+				economy.refund_stockpile(done.get("inputs",{}))
 			_notify("No room to deploy %s; refunded" % ProductionView.Data.PRODUCTS[done.product].name)
 		else:
 			_notify("%s ready: %s" % [ProductionView.Data.PRODUCTS[done.product].name,id])
@@ -1192,7 +1202,7 @@ func _print_balance() -> void:
 
 func _refresh() -> void:
 	var income: float = economy.income_per_minute+mining.baseline_rate(production_view.production)*60.0
-	treasury.text = "Gold %d  ·  +%.1f/min" % [floori(economy.gold),income]
+	treasury.text = "Gold %d  ·  +%.1f/min  ·  Steel %d" % [floori(economy.gold),income,economy.stockpiles.get("steel",0)]
 	var scale_text := "%d m" % roundi(altitude) if altitude < 1000 else "%.1f km" % (altitude/1000.0)
 	var selection := "Nothing selected"
 	var unit: Dictionary = forces._units.get(selected_id,{})

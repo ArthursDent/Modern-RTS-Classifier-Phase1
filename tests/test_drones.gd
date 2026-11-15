@@ -52,7 +52,7 @@ func _run() -> void:
 	check(f._units[squad].get("unarmed",false),"The squad itself has no weapon")
 	check(not f._visible.has("G"),"The enemy is not seen from the squad")
 	check(f.submit_move(isr,far),"The ISR drone takes a move order")
-	run(f,12.0)
+	run(f,20.0) # The ISR drone flies 12 units a second; its halved sight needs it close.
 	check(f._visible.has("G"),"The ISR drone reveals the enemy")
 
 	# The explosive drone strikes an observed enemy: damage, then it is lost.

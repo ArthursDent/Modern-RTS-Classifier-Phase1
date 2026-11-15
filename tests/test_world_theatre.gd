@@ -58,6 +58,10 @@ func _run() -> void:
 	current_scene = game
 	game.set_physics_process(false)
 	await process_frame
+	# The start is a Construction Center, one rifle squad and a Bulldozer (economy design 2026-11-14); this suite wants the old outpost.
+	game.production_view.production.add_building("vehicle_factory",Vector2(222,315),true)
+	game.forces.add_product("technical",Vector2(291,302))
+	game._sync_units(0.0)
 	var view: Vector2 = root.get_visible_rect().size
 	var centre := view*0.5
 	check(game.name == "World","Main entry point opens the merged world")

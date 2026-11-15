@@ -54,8 +54,9 @@ func set_rally(id: String, at: Vector2) -> String:
 	buildings[id].rally_set = true
 	return ""
 
-# Empty string when `kind` may be placed at `at`, otherwise the reason.
-func placement_error(kind: String, at: Vector2) -> String:
+# Empty string when `kind` may be placed at `at`, otherwise the reason. A resource mine (a building with
+# a "deposit") goes on a free deposit of its resource anywhere a Bulldozer can reach, so it needs `mining`.
+func placement_error(kind: String, at: Vector2, mining = null) -> String:
 	if not Data.BUILDINGS.has(kind):
 		return "Unknown building"
 	var requirement: String = requirement_error(kind)
@@ -63,7 +64,12 @@ func placement_error(kind: String, at: Vector2) -> String:
 		return requirement
 	if not at.is_finite() or not World.BOUNDS.has_point(at):
 		return "Outside the theatre"
-	if at.distance_to(OUTPOST) > BUILD_RADIUS:
+	var resource: String = Data.BUILDINGS[kind].get("deposit","")
+	if resource != "":
+		if mining == null or mining.free_deposit(resource,at).is_empty():
+			return "Needs a free %s deposit" % resource
+		at = mining.free_deposit(resource,at).position
+	elif at.distance_to(OUTPOST) > BUILD_RADIUS:
 		return "Too far from the outpost"
 	if World.terrain_at(at) not in ["Open","Hills"] or not World.passable(at,"technical"):
 		return "Needs open ground"
@@ -72,9 +78,14 @@ func placement_error(kind: String, at: Vector2) -> String:
 			return "Too close to another building"
 	return ""
 
-func place(kind: String, at: Vector2, economy) -> String:
-	if placement_error(kind,at) != "" or not economy.spend(Data.BUILDINGS[kind].cost):
+# Places a building and charges its cost. A resource mine snaps to its deposit and claims it for `side`.
+func place(kind: String, at: Vector2, economy, mining = null, side := "blue") -> String:
+	if placement_error(kind,at,mining) != "" or not economy.spend(Data.BUILDINGS[kind].cost):
 		return ""
+	if Data.BUILDINGS[kind].get("deposit","") != "":
+		var deposit: Dictionary = mining.free_deposit(Data.BUILDINGS[kind].deposit,at)
+		deposit.owner = side
+		at = deposit.position
 	return add_building(kind,at)
 
 func operational(id: String) -> bool:
@@ -82,6 +93,45 @@ func operational(id: String) -> bool:
 
 func has_operational(kind: String) -> bool:
 	return buildings.values().any(func(b): return b.kind == kind and b.build_remaining <= EPSILON)
+
+func uav_level() -> int:
+	var level := 0
+	for building: Dictionary in buildings.values():
+		if building.kind == "uav_factory" and operational(building.id):
+			level = maxi(level,int(building.get("uav_level",1)))
+	return level
+
+static func uav_upgrade_cost(level: int) -> float:
+	return 500.0 if level == 1 else 1000.0
+
+static func uav_upgrade_seconds(level: int) -> float:
+	return 60.0 if level == 1 else 90.0
+
+func upgrade_error(id: String, gold: float) -> String:
+	if not buildings.has(id) or buildings[id].kind != "uav_factory":
+		return "Not a UAV Factory"
+	var building: Dictionary = buildings[id]
+	if not operational(id):
+		return "Under construction"
+	var level := int(building.get("uav_level",1))
+	if level >= 3:
+		return "Factory is at maximum level"
+	if float(building.get("upgrade_remaining",0.0)) > EPSILON:
+		return "Upgrade in progress"
+	var cost := uav_upgrade_cost(level)
+	if gold < cost:
+		return "Needs %dg" % ceili(cost)
+	return ""
+
+func upgrade(id: String, economy) -> bool:
+	if upgrade_error(id,economy.gold) != "":
+		return false
+	var level := int(buildings[id].get("uav_level",1))
+	var cost := uav_upgrade_cost(level)
+	if not economy.spend(cost):
+		return false
+	buildings[id]["upgrade_remaining"] = uav_upgrade_seconds(level)
+	return true
 
 func requirement_error(kind: String) -> String:
 	if not Data.BUILDINGS.has(kind):
@@ -105,7 +155,7 @@ func queue_error(id: String, product: String, gold: float, stockpiles: Dictionar
 	var spec: Dictionary = Data.PRODUCTS[product]
 	if building.build_remaining > EPSILON:
 		return "Under construction"
-	if spec.building != building.kind:
+	if building.kind not in spec.get("buildings",[spec.building]):
 		return "Wrong building"
 	if spec.get("pending",false):
 		return "Stats pending"
@@ -172,6 +222,15 @@ func step(delta: float, builders: Variant = null, economy = null) -> Array:
 	if delta <= 0.0 or not is_finite(delta):
 		return finished
 	for building: Dictionary in buildings.values():
+		if building.kind == "uav_factory" and building.build_remaining <= EPSILON:
+			if economy != null:
+				_produce_small_uavs(building,delta,economy)
+			var upgrade_left := float(building.get("upgrade_remaining",0.0))
+			if upgrade_left > EPSILON:
+				upgrade_left = maxf(0.0,upgrade_left-delta)
+				building["upgrade_remaining"] = upgrade_left
+				if upgrade_left <= EPSILON:
+					building["uav_level"] = mini(3,int(building.get("uav_level",1))+1)
 		var left := delta
 		building["attended"] = builders == null or builders.any(func(at: Vector2): return at.distance_to(building.position) <= BUILD_REACH)
 		building["repairing"] = false
@@ -185,6 +244,11 @@ func step(delta: float, builders: Variant = null, economy = null) -> Array:
 			left -= built
 			if building.build_remaining <= EPSILON:
 				building.build_remaining = 0.0
+				# A resource mine includes one Miner, free, the moment it is finished.
+				var included: String = Data.BUILDINGS[building.kind].get("includes","")
+				if included != "":
+					finished.append({"building":building.id,"kind":building.kind,"product":included,"at":bay_point(building.kind,building.position),
+						"rally":building.rally,"rally_set":false,"inputs":{},"free":true})
 		while left > EPSILON and building.build_remaining == 0.0 and not building.queue.is_empty():
 			var item: Dictionary = building.queue[0]
 			var worked := minf(item.remaining,left)
@@ -193,6 +257,16 @@ func step(delta: float, builders: Variant = null, economy = null) -> Array:
 			if item.remaining > EPSILON:
 				break
 			building.queue.pop_front()
-			finished.append({"building":building.id,"product":item.product,"at":bay_point(building.kind,building.position),
+			finished.append({"building":building.id,"kind":building.kind,"product":item.product,"at":bay_point(building.kind,building.position),
 				"rally":building.rally,"rally_set":building.rally_set,"inputs":item.get("inputs",{})})
 	return finished
+
+func _produce_small_uavs(building: Dictionary, delta: float, economy) -> void:
+	for role: String in ["isr","attack"]:
+		var progress_key := "uas_small_%s_progress" % role
+		var progress := float(building.get(progress_key,0.0))+delta*(5.0 if role == "isr" else 15.0)/60.0
+		var produced := floori(progress+EPSILON)
+		if produced > 0:
+			economy.add_stock(Data.uav_stock_key("small",role),produced)
+			progress -= produced
+		building[progress_key] = progress

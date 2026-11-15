@@ -24,12 +24,15 @@ const BOUNDS := Rect2(Vector2.ZERO, Sector.WORLD_SIZE)
 
 var structures: Dictionary = {}
 var _vehicle_solids: Array[Vector2i] = []
+# Road cells built by Bulldozers across mountain cells (economy design, 2026-11-14). Each completed
+# cell is vehicle-passable Road. Global like the terrain it edits; Forces clears it for a new game.
+static var road_cells: Dictionary = {} # Vector2i -> true
 
 
 static func terrain_at(point: Vector2) -> String:
 	var landform := Landforms.kind_at(point)
 	if not landform.is_empty():
-		return landform
+		return "Road" if landform == "Mountain" and road_cells.has(cell_at(point)) else landform
 	for i in range(1, ROAD.size()):
 		var closest := Geometry2D.get_closest_point_to_segment(point, ROAD[i - 1], ROAD[i])
 		if point.distance_squared_to(closest) <= ROAD_HALF_WIDTH * ROAD_HALF_WIDTH:
@@ -62,7 +65,41 @@ static func in_woods(point: Vector2) -> bool:
 
 
 static func passable(point: Vector2, kind: String) -> bool:
-	return point.is_finite() and BOUNDS.has_point(point) and (kind == "rifle" or Landforms.kind_at(point).is_empty())
+	if not point.is_finite() or not BOUNDS.has_point(point) or kind == "rifle":
+		return point.is_finite() and BOUNDS.has_point(point)
+	var landform := Landforms.kind_at(point)
+	return landform.is_empty() or (landform == "Mountain" and road_cells.has(cell_at(point)))
+
+
+# True when the cell holds mountain (its edge or centre touches a mountain polygon). Rivers do not count.
+static func is_mountain_cell(cell: Vector2i) -> bool:
+	var rect := Rect2(Vector2(cell*CELL_SIZE),Vector2.ONE*CELL_SIZE)
+	return Landforms.MOUNTAINS.any(func(polygon): return _cell_touches_polygon(rect,polygon))
+
+
+# True when a vehicle can drive across the whole cell: no river or mountain edge touches it.
+static func is_open_cell(cell: Vector2i) -> bool:
+	if not BOUNDS.has_point(center_of(cell)):
+		return false
+	var rect := Rect2(Vector2(cell*CELL_SIZE),Vector2.ONE*CELL_SIZE)
+	return not (Landforms.RIVERS+Landforms.MOUNTAINS).any(func(polygon): return _cell_touches_polygon(rect,polygon))
+
+
+# Empty string when a Bulldozer may build a road in `cell`: a mountain cell beside open ground or
+# beside a road already built, so roads grow outward from the network.
+static func road_error(cell: Vector2i) -> String:
+	if not BOUNDS.has_point(center_of(cell)):
+		return "Outside the Stonecross district"
+	if road_cells.has(cell):
+		return "Already a road"
+	if not is_mountain_cell(cell):
+		return "Roads are built across mountains"
+	for dy in range(-1,2):
+		for dx in range(-1,2):
+			var other := cell+Vector2i(dx,dy)
+			if other != cell and (road_cells.has(other) or is_open_cell(other)):
+				return ""
+	return "A road must start beside open ground or another road"
 
 
 static func cell_at(point: Vector2) -> Vector2i:
@@ -102,7 +139,8 @@ func route(start: Vector2, target: Vector2, kind: String = "rifle") -> PackedVec
 		if _vehicle_solids.is_empty():
 			_cache_landform_cells()
 		for cell in _vehicle_solids:
-			grid.set_point_solid(cell)
+			if not road_cells.has(cell):
+				grid.set_point_solid(cell)
 	for cell: Vector2i in structures:
 		if structures[cell] == "wall":
 			grid.set_point_solid(cell)
@@ -161,7 +199,7 @@ func _cache_landform_cells() -> void:
 					break
 
 
-func _cell_touches_polygon(rect: Rect2, polygon: Array) -> bool:
+static func _cell_touches_polygon(rect: Rect2, polygon: Array) -> bool:
 	if Geometry2D.is_point_in_polygon(rect.get_center(), polygon):
 		return true
 	for i in polygon.size():

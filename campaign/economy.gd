@@ -9,9 +9,13 @@ const CREW_SECONDS := 8.0
 var orders: Array[Dictionary] = []
 
 var gold := 300.0
-var income_per_minute := 100.0
+var income_per_minute := 50.0 # Base income (user, 2026-11-14: down from 100).
 var _epoch_remaining := EPOCH_SECONDS
-var stockpiles := {"steel":0,"advanced_munitions":0,"semiconductor_chips":0}
+var stockpiles := {
+	"steel":0,"advanced_munitions":0,"semiconductor_chips":0,
+	"uas_small_isr":0,"uas_small_attack":0,"uas_medium_isr":0,"uas_medium_attack":0,
+	"uas_large_isr":0,"uas_large_attack":0,
+}
 
 func spend(amount: float) -> bool:
 	if not is_finite(amount) or amount < 0 or gold < amount:

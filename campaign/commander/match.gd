@@ -98,6 +98,7 @@ func _init(config: Dictionary) -> void:
 		provider.match_id = match_id # The external provider keys the model's memory by match.
 	blue_replay = config.get("blue_replay",null)
 	forces.theatre = true
+	forces.set_drone_economy(blue_economy)
 	forces.combat_rng.seed = match_seed
 	for spec: Array in BLUE_FORCE:
 		forces.add_product(spec[0],spec[1])
@@ -210,7 +211,7 @@ func _step_economy(delta: float) -> void:
 	mining.step(delta,forces,red_production,red_economy,"red")
 	for notice: String in red_diplomacy.step(delta,forces,red_economy,red_production):
 		_pending_events.append({"kind":"trade","notice":notice,"time":time()})
-	for done: Dictionary in red_production.step(delta):
+	for done: Dictionary in red_production.step(delta,null,red_economy):
 		var id := forces.add_enemy_product(done.product,done.at)
 		if id == "":
 			continue
@@ -219,7 +220,7 @@ func _step_economy(delta: float) -> void:
 			forces._assign_route(forces._enemies[id],done.rally)
 		orders.unit_built(done.building,id,time())
 		_pending_events.append({"kind":"unit_built","id":id,"product":done.product,"time":time()})
-	for done: Dictionary in production.step(delta):
+	for done: Dictionary in production.step(delta,null,blue_economy):
 		var id := forces.add_product(done.product,done.at)
 		if id == "":
 			continue

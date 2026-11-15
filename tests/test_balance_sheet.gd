@@ -125,6 +125,11 @@ func _real_workbook() -> void:
 	check(Diplomacy.SUPPLIERS.steel.meeting_fee == 300.0 and Diplomacy.SUPPLIERS.advanced_munitions.meeting_fee == 500.0
 		and Diplomacy.SUPPLIERS.semiconductor_chips.meeting_fee == 1000.0 and Diplomacy.SUPPLIERS.steel.unit_price == 1.0,
 		"Supplier fees and import prices are loaded from the Diplomacy tab")
+	var ew: Dictionary = Data.PRODUCTS.ew_vehicle
+	check(ew.health == 100.0 and ew.members == 4 and ew.cost == 100.0 and ew.seconds == 30.0
+		and ew.sheet.range == 600.0 and ew.sheet.observation == 800.0 and ew.sheet.targets == "UAVs"
+		and ew.sheet.movement == [200.0,180.0,10.0],
+		"EW vehicle values are loaded from its workbook block: %s" % ew)
 	print(Balance.summary())
 	for line in Balance.changes:
 		print("  changed: ",line)

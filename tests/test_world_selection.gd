@@ -91,7 +91,7 @@ func _run() -> void:
 	check(forces._units[outsider].destination == null,"Unselected units stay")
 
 	# Group attack.
-	var enemy_at := open_point(base+Vector2(60,-50))
+	var enemy_at := open_point(base+Vector2(30,-30)) # Within a technical's 62.5 sight.
 	forces.add_garrison("T",enemy_at,1000000.0)
 	forces._update_observations()
 	game._sync_units(0.0)

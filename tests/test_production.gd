@@ -40,7 +40,7 @@ func _rules() -> void:
 	for product in units:
 		var spec: Dictionary = Data.PRODUCTS[product]
 		check(spec.cost == units[product][0] and spec.seconds == units[product][1] and spec.members == units[product][2] and spec.health == units[product][3],"%s matches the design sheet" % product)
-	check(Data.BUILDINGS.barracks.products == ["infantry","engineer","drone_infantry"] and Data.BUILDINGS.vehicle_factory.products == ["technical","anti_armor","engineer_technical","bmp2","bradley","abrams","artillery_105","artillery_155"],"Each building lists its sheet products")
+	check(Data.BUILDINGS.barracks.products == ["infantry","engineer","drone_infantry"] and Data.BUILDINGS.vehicle_factory.products == ["technical","anti_armor","engineer_technical","bmp2","bradley","abrams","artillery_105","artillery_155","ew_vehicle"],"Each building lists its sheet products")
 	check(not Data.BUILDINGS.has("mining_facility") and Data.BUILDINGS.gold_mine.inputs == ["Gold"] and Data.BUILDINGS.gold_mine.products == ["miner"] and Data.PRODUCTS.miner.building == "gold_mine" and Data.PRODUCTS.miner.cost == 75.0 and Data.PRODUCTS.miner.health == 150.0 and Data.PRODUCTS.bulldozer.cost == 150.0 and Data.PRODUCTS.bulldozer.health == 250.0 and Data.PRODUCTS.bulldozer.requires == ["vehicle_factory"],"Bulldozer and Miner Vehicle match the sheet")
 	# Placement rules.
 	var economy := Economy.new()
@@ -70,7 +70,8 @@ func _rules() -> void:
 	check(p.queue(id,"engineer",economy) and economy.gold == 0.0,"Second order queues behind the first")
 	check(p.queue_error(id,"infantry",economy.gold) == "Needs 50g","No gold, no order")
 	check(p.queue_error(id,"drone_infantry",500.0) == "Needs UAV Factory","Drone Infantry needs a UAV Factory")
-	check(p.queue_error(id,"fpv_drone",500.0) == "Wrong building" and p.queue_error(p.add_building("uav_factory",spot+Vector2(60,0),true),"fpv_drone",500.0) == "Stats pending","Units without stats cannot be ordered")
+	check(p.queue_error(id,"fpv_drone",500.0) == "Wrong building","UAVs are generated into stock instead of ordered as unit queues")
+	p.add_building("uav_factory",Production.OUTPOST+Vector2(60,0),true)
 	check(p.queue_error(id,"technical",500.0) == "Wrong building","A Barracks cannot make technicals")
 	var done := p.step(19.9)
 	check(done.is_empty(),"Nothing before 20 s")
@@ -160,12 +161,18 @@ func _world() -> void:
 	var view = game.production_view
 	var production: Production = view.production
 	check(game.get("production_menu") == null,"The old Produce menu is gone")
-	check(production.buildings.size() == 3 and production.has_operational("barracks") and production.has_operational("vehicle_factory"),"Outpost starts with a Barracks, Vehicle Factory and Construction Center")
-	check(view.nodes.size() == 3 and view.nodes.values().all(func(n): return n.body.visible or n.model != null),"Starting buildings are drawn")
+	check(production.buildings.size() == 1 and production.has_operational("construction_center"),"Outpost starts with only a Construction Center")
+	check(view.nodes.size() == 1 and view.nodes.values().all(func(n): return n.body.visible or n.model != null),"Starting buildings are drawn")
+	var starters: Array = game.forces._units.values()
+	check(starters.size() == 2 and starters.any(func(u): return u.get("kind") == "rifle") and starters.any(func(u): return u.get("builder",false)),"The start force is one Infantry squad and one Bulldozer (no technical)")
+	# The rest of this suite starts from the old outpost: a Barracks and a Vehicle Factory too.
+	for spec: Array in [["barracks",Vector2(202,315)],["vehicle_factory",Vector2(222,315)]]:
+		production.add_building(spec[0],spec[1],true)
+	view.sync(0.0)
 	check(game.get("build_menu") == null and view.get("build_menu") == null and not view.panel.visible,"No top Build menu; the command bar is hidden with nothing selected")
 	# Ghost placement through the viewport. Invalid ground refuses without charge.
 	look_at_outpost(260.0)
-	check(game.economy.gold == 1000.0 and game.forces._units.values().filter(func(u): return u.get("builder",false)).size() == 1,"The game starts with 1000g and one Bulldozer")
+	check(game.economy.gold == 500.0 and game.forces._units.values().filter(func(u): return u.get("builder",false)).size() == 1,"The game starts with 500g and one Bulldozer")
 	# The rest of this suite starts from the old position: no Bulldozer, 300g.
 	for uid in game.forces._units.keys():
 		if game.forces._units[uid].get("builder",false):
@@ -187,7 +194,7 @@ func _world() -> void:
 	var bar: Rect2 = view.panel.get_global_rect()
 	check(bar.end.y <= root.get_visible_rect().size.y-60.0 and bar.position.y > root.get_visible_rect().size.y*0.6 and bar.position.x <= 10.0 and absf(bar.end.x-(root.get_visible_rect().size.x-game.MINIMAP_RESERVE)) < 1.0,"Bar spans the bottom from the left edge to the minimap, above the status footer: %s" % bar)
 	var cards: Dictionary = view.build_buttons
-	check(cards.keys() == ["barracks","vehicle_factory","uav_factory","gold_mine","embassy","construction_center"] and cards.values().all(func(c): return c.icon != null),"Build bar has a card with an icon for every building, including the Embassy")
+	check(cards.keys() == ["barracks","vehicle_factory","uav_factory","gold_mine","iron_mine","steel_mill","embassy","construction_center"] and cards.values().all(func(c): return c.icon != null),"Build bar has a card with an icon for every building, including the Embassy")
 	check(cards.embassy.disabled and cards.embassy.text.contains("Needs Gold Mine"),"The Embassy card is locked until a Gold Mine is operational")
 	check(cards.barracks.text == "Barracks\n200g · 30s" and cards.uav_factory.text == "UAV Factory\n250g · 30s" and cards.gold_mine.text.begins_with("Gold Mine\n250g · 60s"),"Cards show names, costs and build times: %s" % [cards.values().map(func(c): return c.text.replace("\n"," / "))])
 	check(not cards.barracks.disabled and cards.vehicle_factory.disabled and cards.vehicle_factory.text.contains("Needs 500g") and not cards.uav_factory.disabled,"With 300g the Vehicle Factory (500g) card is locked and the others are available")
@@ -413,7 +420,14 @@ func _world() -> void:
 		travel += 1.0
 	var uav: Dictionary = site
 	check(production.operational(uav.id) and dozer_unit.position.distance_to(uav.position) <= 30.0,"UAV Factory operational once the Bulldozer arrived and worked (%d s)" % travel)
-	check(view.panel_box.find_child("Produce_fpv_drone",true,false) != null and view.product_buttons.fpv_drone.disabled and view.product_buttons.fpv_drone.text.contains("stats pending"),"UAV Factory lists FPV with stats pending")
+	view.select(uav.id)
+	check(view.upgrade_button.visible and view.upgrade_button.text.contains("Upgrade to Level 2"),
+		"Selecting an operational UAV Factory shows the Medium upgrade")
+	game.economy.gold = 1000.0
+	view.refresh()
+	await press(view.upgrade_button)
+	check(is_equal_approx(uav.get("upgrade_remaining",0.0),60.0) and game.economy.gold == 500.0,
+		"UAV Factory upgrade starts and charges its provisional cost")
 	view.select(barracks.id)
 	check(not view.product_buttons.drone_infantry.disabled,"Drone Infantry unlocked by the UAV Factory")
 	await press(view.product_buttons.drone_infantry)
@@ -428,13 +442,14 @@ func _world() -> void:
 	game.select_unit(miner_id)
 	view.selected = ""
 	view.refresh()
-	check(view.mode() == "miner" and view.detail.text.contains("Gold 42 / 100") and view.drone_buttons.deliver.text.contains("42") and not view.drone_buttons.deliver.disabled,"Miner shows 42 / 100 gold and a Deliver now card: %s %s %s" % [view.mode(),view.detail.text,game.forces._units[miner_id].keys()])
+	check(view.mode() == "miner" and view.detail.text.contains("Gold 42 / 50") and view.drone_buttons.deliver.text.contains("42") and not view.drone_buttons.deliver.disabled,"Miner shows 42 / 50 gold and a Deliver now card: %s %s %s" % [view.mode(),view.detail.text,game.forces._units[miner_id].keys()])
 	game.forces._units.erase(miner_id)
 	production.buildings.erase(mine_id)
 	game._sync_units(0.0)
 	# A launched drone is picked by clicking its model in the air, not the ground under it.
 	var squad_id: String = drones[0].id
 	game.forces.submit_move(squad_id,game.forces._units[squad_id].position) # New units walk to the rally point; stop to launch.
+	game.economy.stockpiles.uas_small_isr = 1
 	var drone_id: String = game.forces.launch_drone(squad_id,"isr")
 	check(drone_id != "","The squad launches an ISR drone")
 	game._sync_units(0.0)
@@ -447,10 +462,11 @@ func _world() -> void:
 	game.select_unit(squad_id)
 	view.selected = ""
 	view.refresh()
-	check(view.mode() == "drone_squad" and view.drone_buttons.isr.text.contains("Recall") and not view.drone_buttons.isr.disabled,"The squad's ISR card offers a recall while it is up")
-	view.drone_buttons.isr.pressed.emit()
-	check(game.forces._units[drone_id].mode == "returning" and view.drone_buttons.isr.disabled,"Pressing it sends the drone home from the squad's bar")
-	game.forces._land(game.forces._units[drone_id])
+	check(view.mode() == "drone_squad" and view.drone_buttons.isr_small.text.contains("Recall") and not view.drone_buttons.isr_small.disabled,"The squad's ISR card offers a recall while it is up")
+	view.drone_buttons.isr_small.pressed.emit()
+	check(game.forces._units[drone_id].mode == "returning" and view.drone_buttons.isr_small.disabled,"Pressing it sends the drone home from the squad's bar")
+	game.forces._land(game.forces._units[drone_id],true)
+	check(game.economy.stockpiles.uas_small_isr == 1,"Returning the drone replenishes stock")
 	game._sync_units(0.0)
 	# Selecting a unit closes the building panel; empty ground clears everything.
 	game.selected_id = drones[0].id

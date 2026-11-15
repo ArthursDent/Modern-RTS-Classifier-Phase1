@@ -21,7 +21,7 @@ static func decorate(body: MeshInstance3D, kind: String, size: Vector3, height: 
 			_factory(body,size,top)
 		"uav_factory":
 			_uav(body,size,top)
-		"gold_mine":
+		"gold_mine", "iron_mine":
 			_mine(body,size,top)
 		"construction_center":
 			_center(body,size,top)

@@ -75,6 +75,13 @@ static func _draw(product: String) -> Image:
 			_rect(image,Rect2i(11,12,1,8),Color("#4f4a3a"))
 			_rect(image,Rect2i(30,4,8,8),Color("#d8c27a")) # Engineer mark.
 			_rect(image,Rect2i(32,6,4,4),BG)
+		"ew_vehicle":
+			_rect(image,Rect2i(4,21,32,8),Color("#657165"))
+			_rect(image,Rect2i(23,14,10,8),Color("#737e71"))
+			_circle(image,Vector2(11,30),4,Color("#15181a"))
+			_circle(image,Vector2(29,30),4,Color("#15181a"))
+			_rect(image,Rect2i(13,11,2,10),Color("#c9d6d9"))
+			_rect(image,Rect2i(8,8,12,2),Color("#c9d6d9"))
 		# Engineer works (engineer build bar).
 		"wall":
 			for row in 3:
@@ -129,6 +136,21 @@ static func _draw(product: String) -> Image:
 			_rect(image,Rect2i(12,26,16,6),Color("#15181a"))
 			_circle(image,Vector2(9,31),3,Color("#f2c84b"))
 			_circle(image,Vector2(31,30),4,Color("#f2c84b"))
+		"iron_mine":
+			_rect(image,Rect2i(6,14,28,18),Color("#4a3f33"))
+			_circle(image,Vector2(20,26),8,Color("#15181a")) # Adit.
+			_rect(image,Rect2i(12,26,16,6),Color("#15181a"))
+			_circle(image,Vector2(9,31),3,Color("#9a5f43")) # Rust-red ore.
+			_circle(image,Vector2(31,30),4,Color("#9a5f43"))
+		"steel_mill":
+			_rect(image,Rect2i(3,18,34,14),Color("#5f6872"))
+			_rect(image,Rect2i(3,15,34,4),Color("#464e57"))
+			_rect(image,Rect2i(28,4,6,14),Color("#3a3f45")) # Stack.
+			_rect(image,Rect2i(10,22,14,10),Color("#e0742a")) # Furnace glow.
+		"road":
+			_rect(image,Rect2i(4,8,32,26),Color("#6c675b"))
+			_rect(image,Rect2i(8,12,24,18),Color("#8f8672"))
+			_rect(image,Rect2i(19,12,2,18),Color("#d9d2b5"))
 		"embassy":
 			_rect(image,Rect2i(5,18,30,14),Color("#827b67"))
 			_rect(image,Rect2i(3,14,34,5),Color("#615b4d"))

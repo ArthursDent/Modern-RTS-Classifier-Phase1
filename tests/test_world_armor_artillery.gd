@@ -50,7 +50,7 @@ func open_point(f: Forces, near: Vector2) -> Vector2:
 
 func _rules() -> void:
 	var sheet := {"bmp2":[200.0,40.0,125.0,"light armor",800,50],"bradley":[225.0,40.0,150.0,"medium armor",800,50],
-		"abrams":[350.0,40.0,250.0,"heavy armor",1000,50],"artillery_105":[100.0,30.0,100.0,"unarmored",3600,0],"artillery_155":[150.0,45.0,150.0,"unarmored",4500,20]}
+		"abrams":[350.0,40.0,250.0,"heavy armor",1000,50],"artillery_105":[100.0,30.0,100.0,"unarmored",800,0],"artillery_155":[150.0,45.0,150.0,"unarmored",1000,20]}
 	for product: String in sheet:
 		var spec: Dictionary = Data.PRODUCTS[product]
 		var row: Array = sheet[product]
@@ -64,7 +64,7 @@ func _rules() -> void:
 	# volley of 48. Armored vehicles are off-target (x0.5) and then armored.
 	var at := open_point(theatre(),P)
 	var structures := Production.new()
-	var building_id := structures.add_building("barracks",at+Vector2(500,0),true)
+	var building_id := structures.add_building("barracks",at+Vector2(150,0),true)
 	var building_forces := theatre()
 	building_forces.set_world_buildings(structures.buildings)
 	var building_gun := building_forces.add_product("artillery_105",at)
@@ -107,11 +107,11 @@ func _rules() -> void:
 	# Artillery: auto HE only at observed enemies, only when stationary, never danger close.
 	var f := theatre()
 	var gun := f.add_product("artillery_105",at)
-	var target := open_point(f,at+Vector2(600,0))
+	var target := open_point(f,at+Vector2(150,0))
 	f.add_garrison("G",target,1000.0)
 	f.add_garrison("H",target+Vector2(4,0),1000.0)
 	var battery: Dictionary = f._units[gun]
-	check(is_equal_approx(battery.fire_range,900.0) and is_equal_approx(battery.artillery.reload,1.0/0.15) and is_equal_approx(battery.artillery.salvo,200.0),"105 mm: 3.6 km range, 6.7 s reload, 4 x 50 salvo")
+	check(is_equal_approx(battery.fire_range,200.0) and is_equal_approx(battery.artillery.reload,1.0/0.15) and is_equal_approx(battery.artillery.salvo,200.0),"105 mm: 200 map unit range, 6.7 s reload, 4 x 50 salvo")
 	ticks(f,60)
 	check(f._enemies.G.hp == 1000.0 and battery.get("volleys",0) == 0,"No HE at an unobserved enemy")
 	var spotter := f.add_product("infantry",open_point(f,target+Vector2(-60,0)))
@@ -139,8 +139,8 @@ func _rules() -> void:
 	battery = f._units[gun]
 	var rifle := f.add_product("infantry",at+Vector2(0,30))
 	check(f.fire_smoke(rifle,at) == "Not an artillery battery","Only artillery fires smoke")
-	check(f.fire_smoke(gun,at+Vector2(500,-1100)).begins_with("Out of range"),"Smoke beyond 4.5 km is refused")
-	var enemy_at := open_point(f,at+Vector2(260,0))
+	check(f.fire_smoke(gun,at+Vector2(500,-1100)).begins_with("Out of range"),"Smoke beyond 250 map units is refused")
+	var enemy_at := open_point(f,at+Vector2(180,0))
 	f.add_garrison("G",enemy_at,500.0)
 	f._units[rifle].position = open_point(f,enemy_at+Vector2(-60,0))
 	f._update_observations()
@@ -174,13 +174,15 @@ func _world() -> void:
 	game.set_physics_process(false)
 	await process_frame
 	var view = game.production_view
+	view.production.add_building("vehicle_factory",Vector2(222,315),true) # Not in the start package (economy design 2026-11-14).
+	view.sync(0.0)
 	var factory: Dictionary = view.production.buildings.values().filter(func(b): return b.kind == "vehicle_factory")[0]
 	game.economy.gold = 2000.0
 	game.economy.add_stock("steel",10)
 	view.select(factory.id)
 	await process_frame
 	await process_frame
-	check(["bmp2","bradley","abrams","artillery_105","artillery_155"].all(func(p): return view.product_buttons.has(p) and view.product_buttons[p].icon != null and not view.product_buttons[p].disabled),"Vehicle Factory offers the new vehicles and artillery with icons")
+	check(["bmp2","bradley","abrams","artillery_105","artillery_155","ew_vehicle"].all(func(p): return view.product_buttons.has(p) and view.product_buttons[p].icon != null and not view.product_buttons[p].disabled),"Vehicle Factory offers the new vehicles, artillery and EW vehicle with icons")
 	view.queue_product("artillery_105")
 	view.queue_product("abrams")
 	await process_frame

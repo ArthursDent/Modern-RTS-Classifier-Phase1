@@ -36,8 +36,15 @@ func _run() -> void:
 	await _open()
 	# Build up a busy mid-game state.
 	var view = game.production_view
-	var barracks: Dictionary = view.production.buildings.values().filter(func(b): return b.kind == "barracks")[0]
-	var factory: Dictionary = view.production.buildings.values().filter(func(b): return b.kind == "vehicle_factory")[0]
+	var barracks_id: String = view.production.add_building("barracks",Vector2(300,333),true)
+	var factory_id: String = view.production.add_building("vehicle_factory",Vector2(340,333),true)
+	var uav_id: String = view.production.add_building("uav_factory",Vector2(380,333),true)
+	view.production.buildings[uav_id].uav_level = 2
+	view.production.buildings[uav_id].upgrade_remaining = 17.0
+	view.production.buildings[uav_id].uas_small_isr_progress = 0.75
+	view.sync(0.0)
+	var barracks: Dictionary = view.production.buildings[barracks_id]
+	var factory: Dictionary = view.production.buildings[factory_id]
 	barracks.hp = 277.0
 	game.economy.gold = 900.0
 	game.economy.stockpiles.steel = 1
@@ -47,10 +54,13 @@ func _run() -> void:
 	view.select(factory.id)
 	view.queue_product("technical")
 	game.forces.field.place("bunker",Vector2(300,330))
-	var tech: String = game.forces.snapshot_for("blue").filter(func(u): return u.kind == "technical")[0].id
+	var tech: String = game.forces.add_product("technical",Vector2(220,280))
+	game._sync_units(0.0)
 	game.forces.submit_move(tech,Vector2(330,320))
 	game.forces.raid()
 	step(12.0)
+	view.production.buildings[uav_id].upgrade_remaining = 5.0
+	game.economy.stockpiles.uas_small_isr = 9
 	game.focus = Vector2(1000,2000)
 	game.altitude = 640.0
 	game.tilt = 20.0
@@ -77,12 +87,19 @@ func _run() -> void:
 	check(view.nodes.size() == view.production.buildings.size(),"Every building has a rebuilt view")
 	check(view.production.buildings[barracks.id].queue.size() == 2 and view.production.buildings[factory.id].queue.size() == 1,"Queues restored with their timers")
 	check(view.production.buildings[barracks.id].hp == 277.0 and view.production.buildings[barracks.id].armor == 0.5,
-		"Building damage and medium armor restore exactly")
+		"Building damage and medium armor restore exactly: %s" % view.production.buildings[barracks.id])
+	check(view.production.buildings[uav_id].uav_level == 2
+		and is_equal_approx(view.production.buildings[uav_id].upgrade_remaining,5.0)
+		and is_equal_approx(game.economy.stockpiles.uas_small_isr,9.0),
+		"UAV Factory upgrade progress and drone stock restore exactly: %s, stock %d" % [
+			view.production.buildings.get(uav_id,{}),game.economy.stockpiles.uas_small_isr])
 	check(game.forces.field.structures.has(game.forces.field.cell_at(Vector2(300,330))),"Bunker restored")
 	check(game.forces.raiding and game.forces._enemies.size() == enemies_alive,"Raid restored")
 	check(game.forces._neutrals.size() == 4 and game.economy.stockpiles.steel == 7
+		and game.economy.stockpiles.uas_small_isr == 9
 		and game.diplomacy.agreements.steel and game.diplomacy.orders.size() == 1,
-		"Neutral trucks, stockpiles, supplier agreements and orders are restored")
+		"Neutral trucks, stockpiles, supplier agreements and orders are restored: %d / %s / %s" % [
+			game.forces._neutrals.size(),game.economy.stockpiles,game.diplomacy.export_state()])
 	await process_frame
 	step(30.0)
 	check(state() == future,"After loading, the next 30 s play out identically to the game that never reloaded")

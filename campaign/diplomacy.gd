@@ -9,6 +9,17 @@ const DEFAULT_SUPPLIERS := {
 	"steel": {"name":"Steel Supplier","resource":"Steel","unit":"ton","meeting_fee":300.0,"unit_price":1.0},
 	"advanced_munitions": {"name":"Munitions Supplier","resource":"Advanced Munitions","unit":"munition","meeting_fee":500.0,"unit_price":1.0},
 	"semiconductor_chips": {"name":"Chip Supplier","resource":"Semiconductor Chips","unit":"chip","meeting_fee":1000.0,"unit_price":1.0},
+	"uas": {"name":"UAS Supplier","resource":"UAS","unit":"drone","meeting_fee":500.0,"unit_price":1.0},
+}
+const UAS_IMPORT_PRICES := {
+	"uas_small_isr":20.0,"uas_small_attack":15.0,
+	"uas_medium_isr":40.0,"uas_medium_attack":30.0,
+	"uas_large_isr":80.0,"uas_large_attack":60.0,
+}
+const UAS_IMPORT_NAMES := {
+	"uas_small_isr":"Small ISR UAV","uas_small_attack":"Small Attack UAV",
+	"uas_medium_isr":"Medium ISR UAV","uas_medium_attack":"Medium Attack UAV",
+	"uas_large_isr":"Large ISR UAV","uas_large_attack":"Large Attack UAV",
 }
 static var SUPPLIERS: Dictionary = DEFAULT_SUPPLIERS.duplicate(true)
 static var TRUCK_COUNT := 4
@@ -104,22 +115,37 @@ func negotiate(supplier: String, economy) -> String:
 	agreements[supplier] = true
 	return ""
 
-func order_import(supplier: String, quantity: int, economy, forces) -> String:
+func order_import(supplier: String, quantity: int, economy, forces, resource := "", production = null) -> String:
 	if not SUPPLIERS.has(supplier):
 		return "Unknown supplier"
 	if not agreements.get(supplier,false):
 		return "Meet with the supplier first"
 	if quantity < 1:
 		return "Quantity must be at least one"
+	if supplier == "uas":
+		if not UAS_IMPORT_PRICES.has(resource):
+			return "Choose a UAS type"
+		var required_level := 1
+		if resource.begins_with("uas_medium_"):
+			required_level = 2
+		elif resource.begins_with("uas_large_"):
+			required_level = 3
+		if production == null or production.uav_level() < required_level:
+			return "Needs UAV Factory level %d" % required_level
+		if not economy.stockpiles.has(resource):
+			return "Unknown UAS stock"
 	if trucks(forces).is_empty():
 		return "No delivery trucks available"
 	var terms: Dictionary = SUPPLIERS[supplier]
-	var cost := float(quantity)*float(terms.unit_price)
+	var unit_price: float = UAS_IMPORT_PRICES[resource] if supplier == "uas" else float(terms.unit_price)
+	var cost := float(quantity)*float(unit_price)
 	if not is_finite(cost) or not economy.spend(cost):
 		return "Needs %dg" % ceili(cost)
 	var id := "IMP-%03d" % _next_order
 	_next_order += 1
-	orders.append({"id":id,"supplier":supplier,"resource":supplier,"quantity":quantity,
+	var stock_resource := resource if supplier == "uas" else supplier
+	var product_name: String = UAS_IMPORT_NAMES[resource] if supplier == "uas" else terms.resource
+	orders.append({"id":id,"supplier":supplier,"resource":stock_resource,"product_name":product_name,"quantity":quantity,
 		"cost":cost,"truck":"","route_error":false})
 	return ""
 
@@ -156,7 +182,7 @@ func step(delta: float, forces, economy, production) -> Array[String]:
 					var order: Dictionary = orders[order_index]
 					economy.add_stock(order.resource,order.quantity)
 					var terms: Dictionary = SUPPLIERS[order.supplier]
-					notices.append("%d %s delivered to the Construction Center" % [order.quantity,terms.resource])
+					notices.append("%d %s delivered to the Construction Center" % [order.quantity,order.get("product_name",terms.resource)])
 					orders.remove_at(order_index)
 					truck.order_id = ""
 					if _route_truck(forces,truck,truck.home_position):

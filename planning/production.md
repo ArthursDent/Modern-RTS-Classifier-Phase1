@@ -18,7 +18,7 @@ Agreed with the user on 2026-11-13. Replaces the single Produce menu in the merg
 | UAV Factory | 250g | 30 s | 250 | FPV, Short Ran(ge…) | Gold, Rare Earth, Advanced Munitions |
 | Embassy | 250g | 30 s | 300 | Diplomacy and imports | Gold; requires an operational Gold Mine |
 
-## Units (from the user's sheet, 2026-11-13)
+## Units (from the user's sheets, 2026-11-13)
 
 | Unit | Building | Gold | Time | Members | Formation HP | Needs | Simulation mapping |
 |---|---|---|---|---|---|---|---|
@@ -28,7 +28,7 @@ Agreed with the user on 2026-11-13. Replaces the single Produce menu in the merg
 | Drone Infantry | Barracks | 75 | 40 s | 4 | 80 | UAV Factory | `rifle` with an attached drone |
 | Engineer Infantry | Barracks | 50 | 20 s | 6 | 100 | — | `rifle` with the engineer ability |
 
-Each unit's sheet columns are stored in `campaign/production_data.gd`. Modelled: damage (members × attack × shots per second, scaled by remaining HP), range and observation (4 sheet units per map unit). Not modelled: armor, armor penetration, target types, movement and personnel. Support buildings include the Construction Center (500g/60 s/1000 HP), Gold Mine (250g/60 s/300 HP), and Embassy (250g/30 s/300 HP). The Bulldozer (150g/30 s/250 HP) and Miner Vehicle (75g/30 s/150 HP) need an operational Vehicle Factory. The UAV Factory lists FPV and Short-range drone, which are shown as "stats pending" and cannot be ordered.
+Each unit's sheet columns are stored in `campaign/production_data.gd`. Modelled: damage (members × attack × shots per second, scaled by remaining HP), range and observation (4 sheet units per map unit). Not modelled: armor, armor penetration, target types, movement and personnel. Support buildings include the Construction Center (500g/60 s/1000 HP), Gold Mine (250g/60 s/300 HP), and Embassy (250g/30 s/300 HP). The Bulldozer (150g/30 s/250 HP) and Miner Vehicle (75g/30 s/150 HP) need an operational Vehicle Factory. UAS factory production, upgrades and imports are described below.
 
 ## Built (2026-11-13)
 
@@ -66,7 +66,7 @@ Rules agreed with the user:
 - **Applied:** formation health, members, attack, attack speed, armor, range, observation, production cost, population, time, armor penetration, target list, the Abrams' second weapon; building cost, time and health; works cost and time. **Recorded only:** weapon and damage text, movement speeds, firing conditions, required facility, mining speed, artillery smoke. Which building makes what stays in code.
 - **Reports:** each load prints a summary, every change from the built-in values, every unusable cell (tab and cell, e.g. `Infantry!G6`), and rows the game lacks. The notice line shows the summary.
 - **Diplomacy data:** an Embassy row in Buildings, supplier fees and per-unit prices on the Diplomacy tab, and delivery-truck count/health in Game Placeholders. Workbook values override the built-in fallback.
-- **Loading the current workbook changes:** Bunker 75g/20s -> 25g/10s, Minefield 50g/15s -> 10g/12s, and artillery targets infantry only ("Infantry, Stationary Targets"; vehicles take 50%). Warnings: Drone Infantry attack speed "1 in air at a time" (kept 1/s); no Wall row (placeholder kept). Not in the game yet: the factory, barracks and UAV upgrades, Trenches, Special Operations Infantry and the four UAV teams.
+- **Loading the current workbook changes:** Bunker 75g/20s -> 25g/10s, Minefield 50g/15s -> 10g/12s, and artillery targets infantry only ("Infantry, Stationary Targets"; vehicles take 50%). Warnings: Drone Infantry attack speed "1 in air at a time" (kept 1/s); no Wall row (placeholder kept). Not in the game yet: the factory and barracks upgrades, Trenches, Special Operations Infantry and the four sheet-defined UAV teams. UAV Factory level upgrades and Small/Medium/Large ISR/Attack stock progression are implemented separately in code.
 - **Tests** keep the built-in values (the world skips the workbook under a test script), so balance edits never break them. `tests/test_balance_sheet.gd` checks the parsing rules on a generated workbook, loads the real one without pinning its numbers, and checks F6.
 
 ## Engineer works (2026-11-13)
@@ -85,6 +85,14 @@ Rules agreed with the user:
 - The Vehicle Factory consumes one Steel per queued order. Materials are refunded when a queued order is canceled or a finished unit cannot deploy. Advanced Munitions and chips will be charged by future facilities when they list those inputs.
 - Check: `tests/test_diplomacy.gd`, `tests/test_world_targeting.gd`, `tests/test_world_save.gd`, and `tests/test_balance_sheet.gd`.
 
+## UAS progression and Electronic Warfare (2026-11-14)
+
+- The Embassy can negotiate a UAS Supplier agreement for 500g. Imports are paid up front and credited to the matching stockpile when a delivery truck arrives: Small ISR 20g, Small Attack 15g, Medium ISR 40g, Medium Attack 30g, Large ISR 80g and Large Attack 60g. Medium imports require UAV Factory level 2; Large imports require level 3.
+- An operational UAV Factory automatically produces 5 Small ISR and 15 Small Attack UAVs per minute. Its three levels are Small, Medium and Large: two timed upgrades unlock the next sizes (500g/60s, then 1000g/90s). Factory upgrades do not change the Small-UAV production rate. Imported or factory-produced stock is consumed when a Drone Infantry squad launches a UAV; an intact UAV returning to its squad replenishes stock, while one shot down or expended on a strike is lost. Medium/Large performance values are provisional.
+- The Vehicle Factory makes the Electronic Warfare Vehicle for 100g/30s. The workbook row specifies 100 total HP, four members, 600 range, 800 observation, UAV-only targets and 0% armor penetration. Its "Constant Emission" value is represented as an automatic shootdown effect rather than ordinary weapon damage: it targets the nearest observed Small UAV within range, with a one-second engagement cooldown. Medium/Large UAVs are not countered yet; this is reserved for later EW progression.
+- The EW vehicle has a dedicated procedural vehicle model and product icon. Its stock, factory upgrade timers/levels, and fractional production progress round-trip through development saves (save version 13; older saves are rejected).
+- Checks: `tests/test_uas_progression.gd`, `tests/test_diplomacy.gd`, `tests/test_drones.gd`, `tests/test_production.gd`, `tests/test_balance_sheet.gd`, `tests/test_world_armor_artillery.gd`, `tests/test_vehicle_models.gd`, and `tests/test_world_save.gd`. Headless checks pass; in-game hand-check remains open.
+
 ## Building armor and vision (2026-11-14)
 
 - Production buildings are medium-armored (50% damage reduction without penetration) and can be damaged by direct fire, artillery HE and FPV strikes. Friendly units may target observed buildings; enemy fire can target reachable buildings. Destroyed buildings are removed from simulation and presentation, and the world reports their destruction.
@@ -99,8 +107,56 @@ Rules agreed with the user:
 - Armored enemies. Until they exist, anti-armor units (BMP-2, Anti-Armor Technical) do half damage to every enemy. Sheet movement speeds (a group moves at each unit's own speed, not together).
 - Miner Vehicles do not mine yet (sheet: 5g per second; needs ore deposits).
 - Personnel and Rare Earth remain uncharged; Advanced Munitions and Semiconductor Chips have stockpiles but no active production facility consumes them yet.
-- Stats for FPV and Short-range drone.
+- Stats for the legacy FPV and Short-range drone products; the Small/Medium/Large ISR/Attack progression has provisional Medium/Large performance values.
 - Hand-check building destruction, 200-unit vision, the clustered starting base, and the west-edge delivery route in-game.
 - The gold mine is still an economy-only item (no building on the terrain).
 - Whether queued gold should be taken when a job starts instead of when it is queued.
 - Building art is placeholder boxes.
+
+## Economy redesign interview — 2026-11-14 (agreed; not implemented)
+
+The user completed an economy-design interview. This section records the target design; it does not describe the current implementation.
+
+### Starting force and first implementation slice
+
+- Start with a Construction Center, one Bulldozer, one Infantry squad and 500g. The starting assets are provided with the full 500g available.
+- The first playable slice is the revised start, mountain-road access and Iron → Steel, implemented for both commanders. Fuel follows; Rare Earth → Semiconductor Chips follows Fuel.
+- Bulldozers can place resource mines at remote deposits anywhere they can reach. This is a resource-mine placement exception, not a general exception for all buildings.
+- Bulldozers build connected road cells outward from the existing network. Each completed road cell makes its mountain tile passable to vehicles.
+
+### Mining and Iron → Steel
+
+- Iron Ore and Rare Earth deposits vary by seeded placement and are infinite for now. A separate mine is built on each deposit to claim and extract it.
+- Use one universal Miner Vehicle for Gold, Iron Ore and Rare Earth. Each resource mine includes one Miner; producing additional Miners requires a Vehicle Factory.
+- Miners deliver raw materials directly to their matching processor. The Steel Mill automatically refines Iron Ore, is unlocked by an operational Iron Mine, and adds Steel to the existing shared Steel stockpile used by imports and production.
+- The Steel Mill does not consume Fuel.
+
+### Approved first-pass tuning
+
+| Item | Proposed value |
+|---|---:|
+| Starting Gold | 500g |
+| Gold Mine passive income | 0.5g/s (down from 1g/s) |
+| Active Gold collection | 2.5g/s (down from 5g/s) |
+| Universal Miner capacity | 50 units for every resource (down from 100) |
+| Iron Ore and Rare Earth collection | 1.25 units/s each; 50% below the initial 2.5-unit/s proposal |
+| Iron Mine | 250g, 45s, 300 HP; includes one Miner |
+| Steel Mill | 300g, 45s, 400 HP; requires an operational Iron Mine |
+| Iron Ore conversion | 25 Ore → 1 Steel |
+| Steel Mill throughput | Up to 1 Steel per 10s |
+| Road cell | 5g and 5s per 20 map units |
+| Additional Miner | 75g, 30s at a Vehicle Factory |
+
+### Fuel and microchips (later slices)
+
+- Seeded Oil deposits feed Oil Wells → Oil Refinery → a shared Fuel stockpile. Fuel imports use a new Embassy supplier agreement with the existing one-time meeting-fee pattern; imported Fuel costs twice its normal Diplomacy unit price. Orders are manual, with an optional recurring schedule.
+- Show Fuel beside Gold with total stock and production/consumption rates. Fuel consumption is fleet-wide and distance-based; vehicles do not return or refuel individually. When shared Fuel is exhausted, vehicle movement slows. Vehicles consume Fuel; the Steel Mill does not.
+- Rare Earth mines unlock the Chip Factory, and Rare Earth remains an ongoing production input. Local Semiconductor Chips share the existing stockpile with imports and are reserved for future advanced units/buildings; no current consumer is selected.
+
+### Remaining decisions for those follow-up slices
+
+- Set the Oil Well, Refinery and Fuel-import balance values; define recurring-order timing and the exact movement slowdown at zero Fuel.
+- Set the Rare Earth-to-chip recipe and output rate, and choose the first advanced unit/building that consumes chips.
+- Confirm resource-deposit ownership details and whether later Fuel and chip systems should apply to both commanders as the first slice does.
+
+No economy code or balance workbook values were changed during the interview. The approved numbers above are design targets for implementation and playtesting, not live game values.

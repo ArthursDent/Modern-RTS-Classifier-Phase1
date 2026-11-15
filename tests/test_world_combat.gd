@@ -94,7 +94,7 @@ func _simulation() -> void:
 	f = theatre_forces()
 	f.field.place("bunker",STONE)
 	f.add_garrison("G",STONE,34.0)
-	var technical := f.add_product("technical",STONE+Vector2(-65,0))
+	var technical := f.add_product("technical",STONE+Vector2(-60,0))
 	var volleys := 0
 	while f._enemies.has("G") and volleys < 60:
 		ticks(f,VOLLEY_TICKS)
@@ -162,7 +162,7 @@ func _world() -> void:
 	check(game.enemy_nodes.values().all(func(v): return not v.group.visible and not v.symbol.visible),"Unobserved garrisons are not drawn")
 	check(game.fog.circles.size() == f.snapshot_for("blue").size()+game.production_view.production.buildings.size(),
 		"Every produced unit and building reveals fog")
-	var technical: String = f.snapshot_for("blue").filter(func(u): return u.kind == "technical")[0].id
+	var technical: String = f.add_product("technical",Vector2(291,302)) # The start force has none (economy design 2026-11-14).
 	# Order the technical, through the viewport, to a firing point outside garrison reach.
 	game.focus = World.to_metres(f._units[technical].position)
 	game.altitude = 400.0

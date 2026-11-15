@@ -64,7 +64,7 @@ func until_idle(f: Forces, id: String) -> void:
 
 func _rules() -> void:
 	var spec: Dictionary = Data.PRODUCTS.engineer_technical
-	check(spec.cost == 100.0 and spec.seconds == 30.0 and spec.health == 100.0 and spec.members == 4 and spec.sheet.attack == 4 and spec.sheet.shots_per_second == 1.0 and spec.sheet.range == 600 and spec.sheet.observation == 800 and spec.sheet.armor == "unarmored" and spec.sheet.armor_pen == 0 and spec.building == "vehicle_factory","Engineer Technical matches its sheet")
+	check(spec.cost == 100.0 and spec.seconds == 30.0 and spec.health == 100.0 and spec.members == 4 and spec.sheet.attack == 4 and spec.sheet.shots_per_second == 1.0 and spec.sheet.range == 600 and spec.sheet.observation == 500 and spec.sheet.armor == "unarmored" and spec.sheet.armor_pen == 0 and spec.building == "vehicle_factory","Engineer Technical matches its sheet")
 	check(Data.BUILDINGS.vehicle_factory.products.has("engineer_technical"),"The Vehicle Factory makes the Engineer Technical")
 	check(Data.WORK_ORDER.all(func(k): return Data.WORKS[k].placeholder),"Work costs are marked as placeholders")
 
@@ -154,6 +154,7 @@ func _world() -> void:
 	var forces: Forces = game.forces
 	game.economy.gold = 1000.0
 	game.economy.add_stock("steel",10)
+	view.production.add_building("vehicle_factory",Vector2(222,315),true) # The start has only a Construction Center.
 
 	# Vehicle Factory: eight products still fit beside the queue.
 	var factory: Dictionary = view.production.buildings.values().filter(func(b): return b.kind == "vehicle_factory")[0]

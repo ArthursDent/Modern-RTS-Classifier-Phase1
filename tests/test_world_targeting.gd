@@ -119,8 +119,8 @@ func _rules() -> void:
 	var a := theatre()
 	var gun := a.add_product("artillery_105",at)
 	a._units[gun].sight = 900.0
-	var near_at := open_point(a,at+Vector2(500,0))
-	var far_at := open_point(a,at+Vector2(0,-700))
+	var near_at := open_point(a,at+Vector2(100,0))
+	var far_at := open_point(a,at+Vector2(0,-180))
 	a.add_garrison("N",near_at,10000.0)
 	a.add_garrison("F",far_at,10000.0)
 	a._update_observations()
@@ -156,6 +156,10 @@ func _world() -> void:
 	game.set_physics_process(false)
 	await process_frame
 	var forces: Forces = game.forces
+	# The start has only a Construction Center (economy design 2026-11-14); this suite wants the old outpost.
+	for spec: Array in [["barracks",Vector2(202,315)],["vehicle_factory",Vector2(222,315)]]:
+		game.production_view.production.add_building(spec[0],spec[1],true)
+	forces.add_product("technical",Vector2(291,302))
 	var barracks: Dictionary = game.production_view.production.buildings.values().filter(func(b): return b.kind == "barracks")[0]
 	var factory: Dictionary = game.production_view.production.buildings.values().filter(func(b): return b.kind == "vehicle_factory")[0]
 	var center: Dictionary = game.production_view.production.buildings.values().filter(func(b): return b.kind == "construction_center")[0]

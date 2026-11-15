@@ -14,7 +14,7 @@ func _initialize() -> void:
 	call_deferred("_run")
 
 func _run() -> void:
-	for variant in ["bulldozer","miner","bmp2","bradley","abrams","howitzer","heavy_howitzer"]:
+	for variant in ["bulldozer","miner","bmp2","bradley","abrams","ew_vehicle","howitzer","heavy_howitzer"]:
 		var model := VehicleModels.build(variant)
 		root.add_child(model)
 		check(model.find_children("*","MeshInstance3D",true,false).size() > 8,"%s model has parts" % variant)

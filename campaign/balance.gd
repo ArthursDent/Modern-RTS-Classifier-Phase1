@@ -31,15 +31,18 @@ const UNIT_TITLES := {
 	"abrams":"abrams", "abramstank":"abrams",
 	"bulldozer":"bulldozer", "constructionbulldozer":"bulldozer",
 	"miner":"miner", "minervehicle":"miner", "miningunit1":"miner",
+	"electronicwarfareewvehicle":"ew_vehicle", "ewvehicle":"ew_vehicle",
 	"105mmartillery":"artillery_105", "155mmartillery":"artillery_155",
 }
 const BUILDING_NAMES := {"barracks":"barracks", "vehiclefactory":"vehicle_factory", "goldmine":"gold_mine",
-	"constructioncenter":"construction_center", "uavfactory":"uav_factory", "embassy":"embassy"}
+	"constructioncenter":"construction_center", "uavfactory":"uav_factory", "embassy":"embassy",
+	"ironmine":"iron_mine", "steelmill":"steel_mill"}
 # "Game Placeholders" tab: row label (normalised) -> setting id.
 const SETTING_TAB := "gameplaceholders"
 const SETTING_LABELS := {
 	"startinggold":"starting_gold", "goldminebaselineincomegs":"gold_mine_income",
 	"minerloadrategs":"miner_load_rate", "minercapacitygold":"miner_capacity",
+	"orecollectionrateunitss":"ore_load_rate", "orepersteel":"ore_per_steel", "steelmillsecondspersteel":"steel_seconds",
 	"isrdroneflighttimes":"isr_seconds", "isrdronelaunchcostg":"isr_cost", "isrdronespeedmapunitss":"isr_speed",
 	"explosivedroneflighttimes":"fpv_seconds", "explosivedronelaunchcostg":"fpv_cost", "explosivedronespeedmapunitss":"fpv_speed",
 	"diplomacytruckcount":"diplomacy_truck_count", "diplomacytruckhealthhp":"diplomacy_truck_health",
@@ -182,6 +185,8 @@ static func _is_none(text: String) -> bool:
 static func rate(text: String) -> Variant:
 	if _is_none(text):
 		return 0.0
+	if text.to_lower().contains("constant emission"):
+		return 1.0
 	var value: Variant = number(text)
 	var plain := key(text).is_valid_float() or text.strip_edges().is_valid_float()
 	if value == null or not (plain or text.to_lower().contains("per second") or text.to_lower().contains("/s") or text.to_lower().contains("per sec")):

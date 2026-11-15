@@ -6,7 +6,7 @@ extends RefCounted
 # float round-trip exactly (the text format loses the last digit of some doubles).
 # Saves from older versions are rejected, never migrated (development build).
 const PATH := "user://world_save.dat"
-const VERSION := 11 # 11: building rally points, Bulldozer build queues, deposit ownership and capture, suppress orders. 10: projectiles in flight, combat clock and dice, suppression and experience. 5: launched drones. 6: diplomacy, resource stockpiles and neutral delivery trucks. 7: control groups. 8: building armor and west-edge truck staging. 9: camera tilt.
+const VERSION := 13 # 13: UAS stock, UAV Factory production and upgrades. 12: Bulldozer road cells, iron deposits, Iron Mines and Steel Mills. 11: building rally points, Bulldozer build queues, deposit ownership and capture, suppress orders. 10: projectiles in flight, combat clock and dice, suppression and experience. 5: launched drones. 6: diplomacy, resource stockpiles and neutral delivery trucks. 7: control groups. 8: building armor and west-edge truck staging. 9: camera tilt.
 
 static func snapshot(game) -> Dictionary:
 	var forces = game.forces
@@ -23,6 +23,7 @@ static func snapshot(game) -> Dictionary:
 		"combat_clock": forces.combat_clock,
 		"combat_rng": forces.combat_rng.state,
 		"work_sites": forces.work_sites.duplicate(true),
+		"road_cells": forces.field.road_cells.duplicate(true),
 		"hostile_buildings": forces.hostile_buildings.duplicate(true),
 		"next_number": forces._next_number,
 		"raiding": forces.raiding,
@@ -44,7 +45,7 @@ static func restore(game, data: Variant) -> String:
 		return "Not a world save"
 	if data.get("version",-1) != VERSION:
 		return "Save version %s is not supported" % data.get("version","?")
-	for key: String in ["units","enemies","neutrals","remembered","structures","shell_effects","rounds","combat_clock","combat_rng","work_sites","hostile_buildings","next_number","economy","production","diplomacy","mining","camera"]:
+	for key: String in ["units","enemies","neutrals","remembered","structures","shell_effects","rounds","combat_clock","combat_rng","work_sites","road_cells","hostile_buildings","next_number","economy","production","diplomacy","mining","camera"]:
 		if not data.has(key):
 			return "Save is missing %s" % key
 	var forces = game.forces
@@ -58,6 +59,8 @@ static func restore(game, data: Variant) -> String:
 	forces.combat_clock = data.combat_clock
 	forces.combat_rng.state = data.combat_rng
 	forces.work_sites = data.work_sites.duplicate(true)
+	forces.field.road_cells.clear()
+	forces.field.road_cells.merge(data.road_cells)
 	forces.hostile_buildings = data.hostile_buildings.duplicate(true)
 	forces._next_number = data.next_number
 	forces.raiding = data.get("raiding",false)

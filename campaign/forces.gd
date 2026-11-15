@@ -32,6 +32,7 @@ var terrain_district := "central"
 # Theatre mode: positions are in the shared World frame spanning all three
 # districts. Encounters keep the default single-district local frame.
 var theatre := false
+var drone_economy = null
 # Theatre combat resolves discrete volleys at the same damage per second as the
 # continuous encounter model, so each volley is a shot event for presentation.
 const FIRE_INTERVAL := 0.8
@@ -116,6 +117,7 @@ static func type_factor(targets: Array, victim: Dictionary) -> float:
 
 
 func _init() -> void:
+	Battlefield.road_cells.clear() # Built roads belong to one game.
 	super(false)
 	combat_rng.seed = 20261114
 
@@ -262,13 +264,17 @@ func add_product(product: String, at: Vector2) -> String:
 		unit["miner"] = true
 	if sim.get("builder",false) or sim.get("miner",false):
 		unit["unarmed"] = true
+	if sim.get("electronic_warfare",false):
+		unit["electronic_warfare"] = true
+		unit["unarmed"] = true
 	if sim.get("anti_armor",false):
 		unit["anti_armor"] = true
 	if sim.get("engineer",false):
 		specialize_engineer(id)
 	if sim.get("drone",false):
 		# The squad carries an ISR and an explosive drone and flies them with launch_drone(). It has no
-		# weapon or drone sight of its own (the sheet's FPV drone is the explosive drone), only rifle sight.
+		# weapon of its own (the sheet's FPV drone is the explosive drone). Its own sight equals an infantry
+		# squad's (user, 2026-11-14); the ISR drone adds sight while it is up.
 		unit.has_drone = true
 		unit["unarmed"] = true
 		unit["sight"] = float(ProductionData.PRODUCTS.infantry.sheet.observation)/ProductionData.SHEET_UNITS_PER_MAP_UNIT*range_scale()
@@ -311,49 +317,89 @@ func add_enemy_structure(building: Dictionary) -> void:
 # drone it launched has landed, and flies at most one ISR and one explosive drone at a time.
 # A launched drone is its own unit the player flies; flight time and range from the squad are
 # limits; an explosive drone is consumed on impact. Numbers are placeholders to tune.
+# ISR and attack (FPV) drone sight is halved on top of the range scale (user, 2026-11-14), at every tier.
+const DRONE_SIGHT_SCALE := 0.5
 static var DRONE_ROLES := {
 	"isr": {"name":"ISR drone", "seconds":90.0, "sight":230.0, "speed":12.0, "cost":30.0},
-	"fpv": {"name":"Explosive drone", "seconds":45.0, "sight":60.0, "speed":20.0, "cost":50.0},
+	"fpv": {"name":"Attack drone", "seconds":45.0, "sight":60.0, "speed":20.0, "cost":50.0},
+}
+const DRONE_SIZE_SPECS := {
+	"small":{"level":1,"range":300.0,"isr_seconds":90.0,"isr_sight":230.0,"isr_speed":12.0,
+		"attack_seconds":45.0,"attack_sight":60.0,"attack_speed":20.0,"attack_damage":1.0},
+	"medium":{"level":2,"range":400.0,"isr_seconds":120.0,"isr_sight":300.0,"isr_speed":14.0,
+		"attack_seconds":60.0,"attack_sight":80.0,"attack_speed":22.0,"attack_damage":1.5},
+	"large":{"level":3,"range":500.0,"isr_seconds":150.0,"isr_sight":380.0,"isr_speed":16.0,
+		"attack_seconds":75.0,"attack_sight":100.0,"attack_speed":24.0,"attack_damage":2.0},
 }
 static func apply_settings(settings: Dictionary) -> void:
 	for role: String in DRONE_ROLES:
 		DRONE_ROLES[role].seconds = settings[role+"_seconds"]
 		DRONE_ROLES[role].cost = settings[role+"_cost"]
 		DRONE_ROLES[role].speed = settings[role+"_speed"]
+
+func set_drone_economy(economy) -> void:
+	drone_economy = economy
+
+static func drone_spec(role: String, size := "small") -> Dictionary:
+	if not DRONE_ROLES.has(role) or not DRONE_SIZE_SPECS.has(size):
+		return {}
+	var spec: Dictionary = DRONE_ROLES[role].duplicate(true)
+	var tier: Dictionary = DRONE_SIZE_SPECS[size]
+	var role_name := "isr" if role == "isr" else "attack"
+	spec.name = "%s %s UAV" % [size.capitalize(),role_name.capitalize()]
+	spec.seconds = DRONE_ROLES[role].seconds if size == "small" else tier[role_name+"_seconds"]
+	spec.sight = tier[role_name+"_sight"]
+	spec.speed = DRONE_ROLES[role].speed if size == "small" else tier[role_name+"_speed"]
+	spec.range = tier.range
+	spec.damage = tier.get("attack_damage",1.0) if role == "fpv" else 1.0
+	spec.level = tier.level
+	spec.stock = ProductionData.uav_stock_key(size,role_name)
+	return spec
 const DRONE_LAND_REACH := 3.0
 const STRIKE_REACH := 2.0
 const FPV_PENETRATION := 0.5 # Sheet: armor-piercing, 50.
 
 # Empty string when the squad can launch `role` now, otherwise why not.
-func launch_error(id: String, role: String) -> String:
+func launch_error(id: String, role: String, size := "small") -> String:
 	var unit: Dictionary = _units.get(id,{})
 	if unit.is_empty() or not unit.get("has_drone",false):
 		return "No drones"
-	if not DRONE_ROLES.has(role):
+	var spec := drone_spec(role,size)
+	if spec.is_empty():
 		return "Unknown drone"
 	if unit.drones.has(role):
 		return "%s already up" % DRONE_ROLES[role].name
 	if unit.destination != null:
 		return "Stop the squad to launch"
+	if drone_economy != null and int(drone_economy.stockpiles.get(spec.stock,0)) < 1:
+		return "No %s in stock" % spec.name
 	return ""
 
 # Launches a drone from the squad; returns the drone's id, or "" (see launch_error).
-func launch_drone(id: String, role: String) -> String:
-	if launch_error(id,role) != "":
+func launch_drone(id: String, role: String, size := "small") -> String:
+	if launch_error(id,role,size) != "":
+		return ""
+	var spec := drone_spec(role,size)
+	if drone_economy != null and not drone_economy.spend_stockpile({spec.stock:1}):
 		return ""
 	var squad: Dictionary = _units[id]
 	var drone_id := add_unit("scout",squad.position)
+	if drone_id == "" and drone_economy != null:
+		drone_economy.refund_stockpile({spec.stock:1})
 	if drone_id == "":
 		return ""
-	var spec: Dictionary = DRONE_ROLES[role]
 	var drone: Dictionary = _units[drone_id]
 	drone.drone_role = role
+	drone["drone_size"] = size
+	drone["drone_stock"] = spec.stock
 	drone["operator"] = id
 	drone["time_left"] = spec.seconds
 	drone["mode"] = "out"
 	drone["unarmed"] = true
-	drone["sight"] = spec.sight*range_scale()
+	drone["sight"] = spec.sight*range_scale()*DRONE_SIGHT_SCALE
 	drone.speed = spec.speed
+	drone["mission_range"] = spec.range
+	drone["damage_scale"] = spec.damage
 	squad.drones[role] = drone_id
 	_update_observations()
 	return drone_id
@@ -367,12 +413,21 @@ func recall_drone(id: String) -> bool:
 	drone.erase("target")
 	return true
 
-func _land(drone: Dictionary) -> void:
+func _land(drone: Dictionary, returned := false) -> void:
 	var squad: Dictionary = _units.get(drone.get("operator",""),{})
 	if not squad.is_empty():
 		squad.drones.erase(drone.drone_role)
+		if returned and drone_economy != null:
+			drone_economy.add_stock(drone.get("drone_stock",""),1)
 	_units.erase(drone.id)
 	_update_observations()
+
+func lose_drone(id: String) -> bool:
+	var drone: Dictionary = _units.get(id,{})
+	if drone.get("drone_role","") == "":
+		return false
+	_land(drone)
+	return true
 
 func _step_drones(delta: float) -> void:
 	for drone: Dictionary in _units.values():
@@ -383,11 +438,11 @@ func _step_drones(delta: float) -> void:
 			_land(drone)
 			continue
 		drone.time_left -= delta
-		if drone.mode == "out" and (drone.time_left <= 0.0 or drone.position.distance_to(squad.position) > squad.get("fire_range",300.0)):
+		if drone.mode == "out" and (drone.time_left <= 0.0 or drone.position.distance_to(squad.position) > float(drone.get("mission_range",squad.get("fire_range",300.0)))):
 			recall_drone(drone.id)
 		if drone.mode == "returning":
 			if drone.position.distance_to(squad.position) <= DRONE_LAND_REACH:
-				_land(drone)
+				_land(drone,true)
 			else:
 				_assign_route(drone,squad.position)
 			continue
@@ -405,7 +460,7 @@ func _step_drones(delta: float) -> void:
 
 # The explosive drone detonates: sheet damage, armor-piercing, and the drone is lost.
 func _strike(drone: Dictionary, target: Dictionary) -> void:
-	var amount := float(ProductionData.PRODUCTS.drone_infantry.sheet.attack)*armor_factor(armor_of(target),FPV_PENETRATION)
+	var amount := float(ProductionData.PRODUCTS.drone_infantry.sheet.attack)*float(drone.get("damage_scale",1.0))*armor_factor(armor_of(target),FPV_PENETRATION)
 	target.hp = maxf(0.0,target.hp-amount)
 	if target.hp <= 0.0:
 		if _world_buildings.has(target.id):
@@ -416,6 +471,42 @@ func _strike(drone: Dictionary, target: Dictionary) -> void:
 			_enemies.erase(target.id)
 			_remembered.erase(target.id)
 	_land(drone)
+
+func _shoot_down_drone(drone: Dictionary, roster: Dictionary, operators: Dictionary) -> void:
+	var operator: Dictionary = operators.get(drone.get("operator",""),{})
+	if not operator.is_empty():
+		operator.get("drones",{}).erase(drone.drone_role)
+	roster.erase(drone.id)
+	_update_observations()
+
+func _step_electronic_warfare(delta: float) -> void:
+	for side: String in ["blue","red"]:
+		var shooters: Dictionary = _units if side == "blue" else _enemies
+		var targets: Dictionary = _enemies if side == "blue" else _units
+		for shooter: Dictionary in shooters.values():
+			if not shooter.get("electronic_warfare",false):
+				continue
+			var cooldown := maxf(0.0,float(shooter.get("ew_cooldown",0.0))-delta)
+			shooter["ew_cooldown"] = cooldown
+			if cooldown > 0.0:
+				continue
+			var best: Dictionary = {}
+			var nearest := INF
+			for target: Dictionary in targets.values():
+				if target.get("drone_role","") == "" or target.get("drone_size","small") != "small":
+					continue
+				var distance: float = shooter.position.distance_to(target.position)
+				if distance > shooter.fire_range or distance >= nearest:
+					continue
+				var observed := _visible.has(target.id) if side == "blue" else red_sees(target)
+				if not observed:
+					continue
+				best = target
+				nearest = distance
+			if best.is_empty():
+				continue
+			shooter["ew_cooldown"] = 1.0
+			_shoot_down_drone(best,targets,targets)
 
 func visible_targets() -> Array:
 	var result: Array = _visible.values().duplicate(true)
@@ -482,7 +573,7 @@ func fire_shell(id: String, target: Vector2, ammo: String) -> bool:
 		return false
 	if not target.is_finite() or not MAP_BOUNDS.has_point(target) or unit.destination != null or unit.reload > 0:
 		return false
-	if target.distance_to(unit.position) > BATTERIES[unit.kind]:
+	if target.distance_to(unit.position) > minf(BATTERIES[unit.kind],unit.get("fire_range",BATTERIES[unit.kind])):
 		return false
 	unit.reload = 6.0
 	shell_effects.append({"type":ammo,"position":target,"remaining":8.0 if ammo == "smoke" else 0.55})
@@ -793,6 +884,7 @@ func raid(armored := false) -> bool:
 # an engineer stands within WORK_REACH of it and is not moving, like a building
 # with its Bulldozer. Gold is the caller's business (charged per new site).
 const WORK_REACH := Battlefield.CELL_SIZE*0.5+6.0
+const ROAD_REACH := 30.0 # A stopped Bulldozer this close (map units) to a road cell builds it.
 var work_sites := {} # Vector2i cell -> {"kind","remaining","attended","blocked"}
 
 
@@ -805,6 +897,10 @@ func work_error(kind: String, point: Vector2, side := "blue") -> String:
 		return "Engineer works are limited to the Stonecross district"
 	var cell := field.cell_at(point)
 	var center := field.center_of(cell)
+	if kind == "road":
+		if work_sites.has(cell):
+			return "A road is already under way here"
+		return Battlefield.road_error(cell)
 	if field.structures.has(cell):
 		return "This ground already has a %s" % field.structures[cell]
 	if work_sites.has(cell):
@@ -829,7 +925,9 @@ func work_error(kind: String, point: Vector2, side := "blue") -> String:
 func order_work(id: String, kind: String, point: Vector2) -> String:
 	var team := "red" if _enemies.has(id) else "blue"
 	var unit: Dictionary = _enemies.get(id,_units.get(id,{}))
-	if unit.is_empty() or not unit.get("engineer",false):
+	if unit.is_empty() or not unit.get("engineer",false) and not (kind == "road" and unit.get("builder",false)):
+		return "Only Bulldozers build roads" if kind == "road" else "Only engineers build works"
+	if kind != "road" and not unit.get("engineer",false):
 		return "Only engineers build works"
 	var cell := field.cell_at(point)
 	var site: Dictionary = work_sites.get(cell,{})
@@ -844,6 +942,8 @@ func order_work(id: String, kind: String, point: Vector2) -> String:
 	var center := field.center_of(cell)
 	var side: Vector2 = center.direction_to(unit.position) if unit.position != center else Vector2.LEFT
 	var stand := center+side*(Battlefield.CELL_SIZE*0.5+3.0)
+	if kind == "road":
+		stand = _road_stand(cell,unit.position)
 	var moved := (_assign_route(unit,stand) or _assign_route(unit,center)) if team == "red" \
 		else (submit_move(id,stand) or submit_move(id,center))
 	if not moved:
@@ -854,19 +954,38 @@ func order_work(id: String, kind: String, point: Vector2) -> String:
 	return ""
 
 
+# Where a Bulldozer waits to build a road in `cell`: the centre of the nearest neighbouring cell
+# a vehicle can drive across (open ground or a finished road), within BUILD_REACH of the site.
+func _road_stand(cell: Vector2i, from: Vector2) -> Vector2:
+	var best := field.center_of(cell)
+	var best_distance := INF
+	for dy in range(-1,2):
+		for dx in range(-1,2):
+			var other := cell+Vector2i(dx,dy)
+			if other == cell or not (Battlefield.road_cells.has(other) or Battlefield.is_open_cell(other)):
+				continue
+			var spot := field.center_of(other)
+			if from.distance_to(spot) < best_distance:
+				best = spot
+				best_distance = from.distance_to(spot)
+	return best
+
+
 func work_site_at(point: Vector2) -> Dictionary:
 	return work_sites.get(field.cell_at(point),{})
 
 
-func _engineers_at(cell: Vector2i, side := "blue") -> bool:
+func _engineers_at(cell: Vector2i, side := "blue", kind := "") -> bool:
 	var center := field.center_of(cell)
+	if kind == "road":
+		return (_enemies if side == "red" else _units).values().any(func(u): return u.get("builder",false) and u.destination == null and u.position.distance_to(center) <= ROAD_REACH)
 	return (_enemies if side == "red" else _units).values().any(func(u): return u.get("engineer",false) and u.destination == null and u.position.distance_to(center) <= WORK_REACH)
 
 
 func _step_works(delta: float) -> void:
 	for cell: Vector2i in work_sites.keys():
 		var site: Dictionary = work_sites[cell]
-		site.attended = _engineers_at(cell,site.get("side","blue"))
+		site.attended = _engineers_at(cell,site.get("side","blue"),site.kind)
 		if site.attended:
 			site.remaining = maxf(0.0,site.remaining-delta)
 		if site.remaining > 0.000001:
@@ -876,7 +995,10 @@ func _step_works(delta: float) -> void:
 		if site.blocked:
 			continue
 		work_sites.erase(cell)
-		field.structures[cell] = site.kind
+		if site.kind == "road":
+			Battlefield.road_cells[cell] = true
+		else:
+			field.structures[cell] = site.kind
 		for unit: Dictionary in _units.values()+_enemies.values():
 			if unit.get("work_cell") == cell:
 				unit.erase("work_cell")
@@ -1412,6 +1534,7 @@ func _combatant(id: String) -> Dictionary:
 
 
 func _theatre_combat(delta: float) -> void:
+	_step_electronic_warfare(delta)
 	for i in range(shots.size()-1,-1,-1):
 		shots[i].remaining -= delta
 		if shots[i].remaining <= 0:

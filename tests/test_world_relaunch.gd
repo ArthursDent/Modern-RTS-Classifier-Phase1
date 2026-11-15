@@ -34,6 +34,7 @@ func _run() -> void:
 	if mode == "write":
 		await _open()
 		var view = game.production_view
+		view.production.add_building("barracks",Vector2(202,315),true) # The start has only a Construction Center.
 		var barracks: Dictionary = view.production.buildings.values().filter(func(b): return b.kind == "barracks")[0]
 		game.economy.gold = 700.0
 		view.select(barracks.id)

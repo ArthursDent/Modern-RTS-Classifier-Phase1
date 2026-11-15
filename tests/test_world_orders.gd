@@ -61,7 +61,7 @@ func _run() -> void:
 	game.forces._enemies.clear() # Only the enemies this test places.
 
 	# Deposits: the central ones start owned, the others neutral.
-	check(mining.deposits.all(func(d): return (d.owner == "blue") == (d.district == "central")),"Central deposits start owned, north and south neutral")
+	check(mining.deposits.filter(func(d): return d.resource == "gold").all(func(d): return (d.owner == "blue") == (d.district == "central")),"Central deposits start owned, north and south neutral")
 	game._sync_deposits()
 	var north: Dictionary = mining.deposits.filter(func(d): return d.district == "north")[0]
 	check(game.deposit_labels[north.id].text.ends_with("neutral"),"A neutral deposit is labelled neutral: %s" % game.deposit_labels[north.id].text)
@@ -71,7 +71,8 @@ func _run() -> void:
 	game.select_unit(rifle)
 	view.refresh()
 	check(view.mode() == "orders" and view.panel.visible and view.order_buttons.keys() == ["move","attack","suppress","capture"],"An infantry squad's bar shows Move, Attack, Suppress and Capture: %s" % [view.order_buttons.keys()])
-	var technical: String = forces.snapshot_for("blue").filter(func(u): return u.kind == "technical")[0].id
+	var technical: String = forces.add_product("technical",Vector2(291,302)) # The start force has none (economy design 2026-11-14).
+	game._sync_units(0.0)
 	game.select_unit(technical)
 	view.refresh()
 	check(view.order_buttons.keys() == ["move","attack","suppress"],"A technical has no Capture card")

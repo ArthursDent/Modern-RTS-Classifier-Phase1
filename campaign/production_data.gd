@@ -4,7 +4,8 @@ extends RefCounted
 # design sheets (2026-11-13). These DEFAULT_ values are the fallback: the game
 # overlays the balance workbook (campaign/balance.gd, balance/RTS Buildout.xlsx)
 # onto the live BUILDINGS / PRODUCTS / WORKS below at startup and on F6.
-# "inputs" lists every resource the sheet names; only gold is charged for now.
+# "inputs" lists every resource the sheet names; Diplomacy applies supported
+# imported-material costs when a product is queued.
 # "sheet" keeps the unmodelled columns (range/observation/armor are in the sheet's
 # units, ~4 per map unit) so later rebalancing starts from the source numbers.
 const DEFAULT_BUILDINGS := {
@@ -13,12 +14,19 @@ const DEFAULT_BUILDINGS := {
 		"products":["infantry","engineer","drone_infantry"]},
 	"vehicle_factory": {"name":"Vehicle Factory", "cost":500.0, "seconds":60.0, "health":500.0, "size":Vector3(32,10,20),
 		"color":Color("#8a7d5f"), "inputs":["Gold","Personnel","Steel"],
-		"products":["technical","anti_armor","engineer_technical","bmp2","bradley","abrams","artillery_105","artillery_155"]},
+		"products":["technical","anti_armor","engineer_technical","bmp2","bradley","abrams","artillery_105","artillery_155","ew_vehicle"]},
 	# The ore mine and Miner Vehicle factory (2026-11-13 design; it replaced the Mining Facility): Miners
 	# deliver gold here from a deposit, and it pays a slow baseline by itself. A Bulldozer places it
 	# anywhere. Cost 250g (user, 2026-11-13); build time, health and size are placeholders until the workbook has a row.
 	"gold_mine": {"name":"Gold Mine", "cost":250.0, "seconds":60.0, "health":300.0, "size":Vector3(20,8,16),
-		"color":Color("#74705f"), "inputs":["Gold"], "products":["miner"]},
+		"color":Color("#74705f"), "inputs":["Gold"], "products":["miner"], "includes":"miner"},
+	# Resource chain (economy design, 2026-11-14): an Iron Mine is built on an iron deposit, which it
+	# claims, and includes one Miner. Miners haul Iron Ore to a Steel Mill, which refines it into Steel
+	# for the shared stockpile. Costs, times and health are the agreed first-pass values.
+	"iron_mine": {"name":"Iron Mine", "cost":250.0, "seconds":45.0, "health":300.0, "size":Vector3(20,8,16),
+		"color":Color("#6d6a68"), "inputs":["Gold"], "products":["miner"], "includes":"miner", "deposit":"iron"},
+	"steel_mill": {"name":"Steel Mill", "cost":300.0, "seconds":45.0, "health":400.0, "size":Vector3(26,12,20),
+		"color":Color("#5f6872"), "inputs":["Gold"], "products":[], "requires":["iron_mine"]},
 	"embassy": {"name":"Embassy", "cost":250.0, "seconds":30.0, "health":300.0, "size":Vector3(20,8,16),
 		"color":Color("#827b67"), "inputs":["Gold"], "products":[], "requires":["gold_mine"]},
 	"construction_center": {"name":"Construction Center", "cost":500.0, "seconds":60.0, "health":1000.0, "size":Vector3(30,21,30),
@@ -26,8 +34,7 @@ const DEFAULT_BUILDINGS := {
 		"products":["bulldozer"]},
 	"uav_factory": {"name":"UAV Factory", "cost":250.0, "seconds":30.0, "health":250.0, "size":Vector3(20,7,14),
 		"color":Color("#5f7f8a"), "inputs":["Gold","Rare Earth","Advanced Munitions"],
-		# The sheet lists FPV and a short-range drone here but gives no stats yet.
-		"products":["fpv_drone","short_range_drone"]},
+		"products":[]},
 }
 
 # Products that consume no imported materials even when their building lists some
@@ -39,16 +46,16 @@ const NO_MATERIALS := ["technical","anti_armor","engineer_technical","bulldozer"
 const DEFAULT_PRODUCTS := {
 	"technical": {"name":"Technical", "cost":100.0, "seconds":30.0, "building":"vehicle_factory", "requires":[],
 		"sim":{"kind":"technical"}, "members":4, "health":100.0, "personnel":8,
-		"sheet":{"weapon":"Machine gun","damage":"Non-armor-piercing","attack":5,"rate":"1.25 per second","shots_per_second":1.25,"armor":"unarmored","range":600,"observation":800,"targets":"Infantry, unarmored","armor_pen":0,"accuracy":60,"suppression":1}},
+		"sheet":{"weapon":"Machine gun","damage":"Non-armor-piercing","attack":5,"rate":"1.25 per second","shots_per_second":1.25,"armor":"unarmored","range":600,"observation":500,"targets":"Infantry, unarmored","armor_pen":0,"accuracy":60,"suppression":1}},
 	"anti_armor": {"name":"Anti-Armor Technical", "cost":150.0, "seconds":40.0, "building":"vehicle_factory", "requires":[],
 		"sim":{"kind":"technical","anti_armor":true}, "members":4, "health":100.0, "personnel":8,
-		"sheet":{"weapon":"Machine gun","damage":"Armor-piercing","attack":25,"rate":"1 per second","shots_per_second":1.0,"armor":"light armor","range":800,"observation":800,"targets":"Armored vehicles","armor_pen":50,"accuracy":60,"suppression":2}},
+		"sheet":{"weapon":"Machine gun","damage":"Armor-piercing","attack":25,"rate":"1 per second","shots_per_second":1.0,"armor":"light armor","range":800,"observation":500,"targets":"Armored vehicles","armor_pen":50,"accuracy":60,"suppression":2}},
 	# Engineer Technical Vehicle sheet (2026-11-13): builds engineer works. Cut-off cells:
 	# movement units ("200 units p..."), firing condition ("Fire while...") and the
 	# "Builds Eng..." column, read as engineer works.
 	"engineer_technical": {"name":"Engineer Technical", "cost":100.0, "seconds":30.0, "building":"vehicle_factory", "requires":[],
 		"sim":{"kind":"technical","engineer":true}, "members":4, "health":100.0, "personnel":8,
-		"sheet":{"weapon":"Machine gun","damage":"Non-armor-piercing","attack":4,"rate":"1 per second","shots_per_second":1.0,"armor":"unarmored","range":600,"observation":800,"targets":"Infantry, unarmored","armor_pen":0,"accuracy":60,"suppression":1,"movement":[200,180,10],"firing":"Fire while moving","builds":"Engineer works"}},
+		"sheet":{"weapon":"Machine gun","damage":"Non-armor-piercing","attack":4,"rate":"1 per second","shots_per_second":1.0,"armor":"unarmored","range":600,"observation":500,"targets":"Infantry, unarmored","armor_pen":0,"accuracy":60,"suppression":1,"movement":[200,180,10],"firing":"Fire while moving","builds":"Engineer works"}},
 	# Armored vehicles and artillery (sheets of 2026-11-13). Cut-off cells: movement units
 	# ("180 units ..."), the BMP-2 target list ("Armored V..."), artillery firing condition
 	# ("Must position"/"Must esta...") and area of effect. Target types are recorded, not enforced.
@@ -64,10 +71,15 @@ const DEFAULT_PRODUCTS := {
 			"secondary":{"attack":25,"shots_per_second":1.0,"targets":"Infantry","range":600}}},
 	"artillery_105": {"name":"105 mm Artillery", "cost":100.0, "seconds":30.0, "building":"vehicle_factory", "requires":[],
 		"sim":{"kind":"105mm","artillery":true,"blast_m":25.0}, "members":4, "health":100.0, "personnel":8,
-		"sheet":{"weapon":"105 mm cannon","damage":"Non-armor-piercing","attack":50,"rate":"0.15 per second","shots_per_second":0.15,"armor":"unarmored","range":3600,"observation":800,"targets":"Infantry, soft","armor_pen":0,"movement":[100,100,10],"firing":"Must be stationary","second_weapon":"Smoke (terrain), range 3600"}},
+		"sheet":{"weapon":"105 mm cannon","damage":"Non-armor-piercing","attack":50,"rate":"0.15 per second","shots_per_second":0.15,"armor":"unarmored","range":800,"observation":500,"targets":"Infantry, soft","armor_pen":0,"movement":[100,100,10],"firing":"Must be stationary","second_weapon":"Smoke (terrain), range 800"}},
 	"artillery_155": {"name":"155 mm Artillery", "cost":150.0, "seconds":45.0, "building":"vehicle_factory", "requires":[],
 		"sim":{"kind":"M777","artillery":true,"blast_m":35.0}, "members":4, "health":150.0, "personnel":12,
-		"sheet":{"weapon":"155 mm cannon","damage":"Explosive","attack":75,"rate":"0.2 per second","shots_per_second":0.2,"armor":"unarmored","range":4500,"observation":800,"targets":"Infantry, soft","armor_pen":20,"movement":[100,100,10],"firing":"Must be stationary","second_weapon":"Smoke (terrain), range 4500"}},
+		"sheet":{"weapon":"155 mm cannon","damage":"Explosive","attack":75,"rate":"0.2 per second","shots_per_second":0.2,"armor":"unarmored","range":1000,"observation":500,"targets":"Infantry, soft","armor_pen":20,"movement":[100,100,10],"firing":"Must be stationary","second_weapon":"Smoke (terrain), range 1000"}},
+	"ew_vehicle": {"name":"Electronic Warfare Vehicle", "cost":100.0, "seconds":30.0, "building":"vehicle_factory", "requires":[],
+		"sim":{"kind":"technical","electronic_warfare":true}, "members":4, "health":100.0, "personnel":8,
+		"sheet":{"weapon":"None","damage":"Non-armor-piercing","attack":500,"rate":"Constant Emission","shots_per_second":1.0,
+			"armor":"unarmored","range":600,"observation":800,"targets":"UAVs","armor_pen":0,"accuracy":100,
+			"movement":[200,180,10],"firing":"Fire while moving"}},
 	"infantry": {"name":"Infantry", "cost":50.0, "seconds":20.0, "building":"barracks", "requires":[],
 		"sim":{"kind":"rifle"}, "members":12, "health":150.0, "personnel":24,
 		"sheet":{"weapon":"Rifle","damage":"Non-armor-piercing","attack":4,"rate":"1.25 per second","shots_per_second":1.25,"armor":"unarmored","range":400,"observation":600,"targets":"Infantry, unarmored","armor_pen":0,"accuracy":50,"suppression":1}},
@@ -84,9 +96,9 @@ const DEFAULT_PRODUCTS := {
 	"bulldozer": {"name":"Construction Bulldozer", "cost":150.0, "seconds":30.0, "building":"construction_center", "requires":["vehicle_factory"],
 		"sim":{"kind":"technical","builder":true}, "members":1, "health":250.0, "personnel":4,
 		"sheet":{"weapon":"None","damage":"None","attack":0,"rate":"none","shots_per_second":0.0,"armor":"heavy armor","range":0,"observation":600,"targets":"None (builds)","armor_pen":0,"movement":[150,150,10]}},
-	"miner": {"name":"Miner Vehicle", "cost":75.0, "seconds":30.0, "building":"gold_mine", "requires":["vehicle_factory"],
+	"miner": {"name":"Miner Vehicle", "cost":75.0, "seconds":30.0, "building":"gold_mine", "buildings":["gold_mine","iron_mine"], "requires":["vehicle_factory"],
 		"sim":{"kind":"technical","miner":true}, "members":1, "health":150.0, "personnel":4,
-		"sheet":{"weapon":"None","damage":"None","attack":0,"rate":"none","shots_per_second":0.0,"armor":"heavy armor","range":0,"observation":600,"targets":"None (mines)","armor_pen":0,"movement":[150,150,10],"mining":"5g per second"}},
+		"sheet":{"weapon":"None","damage":"None","attack":0,"rate":"none","shots_per_second":0.0,"armor":"heavy armor","range":0,"observation":600,"targets":"None (mines)","armor_pen":0,"movement":[150,150,10],"mining":"2.5 per second"}},
 	"fpv_drone": {"name":"FPV drone", "pending":true, "building":"uav_factory", "requires":[]},
 	"short_range_drone": {"name":"Short-range drone", "pending":true, "building":"uav_factory", "requires":[]},
 }
@@ -104,7 +116,11 @@ const DEFAULT_WORKS := {
 		"blurb":"One infantry squad inside takes 25% of enemy fire"},
 	"minefield": {"name":"Minefield", "cost":50.0, "seconds":15.0, "placeholder":true,
 		"blurb":"Hits the first enemy to enter for 75, then is spent"},
+	"road": {"name":"Road", "cost":5.0, "seconds":5.0, "placeholder":true,
+		"blurb":"A Bulldozer makes one mountain cell passable to vehicles"},
 }
+# "road" is a Bulldozer-built mountain road (economy design, 2026-11-14): 5g and 5s per 20-unit
+# cell. It is not in WORK_ORDER, so no engineer menu offers it.
 const WORK_ORDER := ["wall","bunker","minefield"]
 
 # Live values: the defaults, possibly overlaid by the balance workbook.
@@ -114,7 +130,10 @@ static var WORKS: Dictionary = DEFAULT_WORKS.duplicate(true)
 
 # Placeholder game settings, from the workbook's "Game Placeholders" tab when it has them.
 const DEFAULT_SETTINGS := {
-	"starting_gold":1000.0, "gold_mine_income":1.0, "miner_load_rate":5.0, "miner_capacity":100.0,
+	# Economy design (user, 2026-11-14): 500g start, Gold Mine passive 0.5g/s, Miner capacity 50 for every
+	# resource, collection rates halved (gold 2.5g/s, ore 1.25 units/s), 25 Ore -> 1 Steel at up to 1 per 10 s.
+	"starting_gold":500.0, "gold_mine_income":0.5, "miner_load_rate":2.5, "miner_capacity":50.0,
+	"ore_load_rate":1.25, "ore_per_steel":25.0, "steel_seconds":10.0,
 	"isr_seconds":90.0, "isr_cost":30.0, "isr_speed":12.0,
 	"fpv_seconds":45.0, "fpv_cost":50.0, "fpv_speed":20.0,
 	"diplomacy_truck_count":4.0, "diplomacy_truck_health":25.0,
@@ -130,6 +149,12 @@ static func reset() -> void:
 	PRODUCTS = DEFAULT_PRODUCTS.duplicate(true)
 	WORKS = DEFAULT_WORKS.duplicate(true)
 	SETTINGS = DEFAULT_SETTINGS.duplicate()
+
+const UAV_SIZES := ["small","medium","large"]
+const UAV_ROLES := ["isr","attack"]
+
+static func uav_stock_key(size: String, role: String) -> String:
+	return "uas_%s_%s" % [size,role]
 
 const MAX_QUEUE := 5
 # Sheet range/observation figures are ~4x map units (infantry 400 -> 100).

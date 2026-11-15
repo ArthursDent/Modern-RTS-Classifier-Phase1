@@ -24,19 +24,19 @@ func test_income() -> void:
 	var economy := Economy.new()
 	check(economy.gold == 300.0, "starting funds")
 	economy.step(30.0)
-	check(is_equal_approx(economy.gold, 350.0), "income accrues continuously within an epoch")
+	check(is_equal_approx(economy.gold, 325.0), "income accrues continuously within an epoch")
 	economy.step(90.0)
-	check(is_equal_approx(economy.gold, 500.0), "first epoch income")
-	check(is_equal_approx(economy.income_per_minute, 105.0), "rate advances at the boundary")
+	check(is_equal_approx(economy.gold, 400.0), "first epoch income")
+	check(is_equal_approx(economy.income_per_minute, 52.5), "rate advances at the boundary")
 	economy.step(180.0)
-	check(is_equal_approx(economy.gold, 820.25), "each portion earns its own epoch rate")
+	check(is_equal_approx(economy.gold, 560.125), "each portion earns its own epoch rate")
 	var single_step := Economy.new()
 	single_step.step(300.0)
 	check(is_equal_approx(single_step.gold, economy.gold), "accelerated time matches partial steps")
 	var ticked := Economy.new()
 	for tick in range(7200):
 		ticked.step(TICK)
-	check(is_equal_approx(ticked.income_per_minute, 105.0), "60 Hz clock reaches epoch on time")
+	check(is_equal_approx(ticked.income_per_minute, 52.5), "60 Hz clock reaches epoch on time")
 
 
 func test_spending() -> void:

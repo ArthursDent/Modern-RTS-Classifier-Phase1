@@ -10,7 +10,7 @@ const GLASS := Color("#1d2a33")
 const STEEL := Color("#3d403c")
 const YELLOW := Color("#d9a521")
 
-const VARIANTS := ["bulldozer","miner","bmp2","bradley","abrams"]
+const VARIANTS := ["bulldozer","miner","bmp2","bradley","abrams","ew_vehicle"]
 
 # `variant` is a product id, or "howitzer" / "heavy_howitzer" for the artillery guns.
 static func build(variant: String, hostile := false) -> Node3D:
@@ -20,6 +20,8 @@ static func build(variant: String, hostile := false) -> Node3D:
 			_bulldozer(v)
 		"miner":
 			_miner(v)
+		"ew_vehicle":
+			_ew_vehicle(v)
 		"bradley":
 			_ifv(v,Color("#6b6f55") if not hostile else Color("#6a4a44"),true)
 		"abrams":
@@ -85,6 +87,24 @@ static func _miner(v: Visual) -> void:
 	var pile := PrismMesh.new()
 	pile.size = Vector3(2.4,0.9,3.2)
 	B._add(r,pile,Vector3(0,3.2,1.4),B.GOLD) # Gold load.
+
+static func _ew_vehicle(v: Visual) -> void:
+	var r := _hull(v)
+	var body := Color("#657165")
+	B._box(r,Vector3(2.2,0.8,5.2),Vector3(0,1.0,0),body)
+	B._box(r,Vector3(1.9,1.2,1.8),Vector3(0,1.8,1.25),Color("#737e71"))
+	B._box(r,Vector3(1.7,0.75,2.1),Vector3(0,1.5,-1.25),Color("#4c594f")) # EW equipment rack.
+	for side in [-1.0,1.0]:
+		for z in [-1.6,1.7]:
+			var wheel := Node3D.new()
+			wheel.position = Vector3(side*1.2,0.7,z)
+			r.add_child(wheel)
+			B._cylinder(wheel,0.48,0.35,Vector3.ZERO,TRACK,Vector3(0,0,PI*0.5))
+			v.wheels.append(wheel)
+	v.wheel_radius = 0.48
+	B._cylinder(r,0.06,1.3,Vector3(-0.45,2.45,-1.15),STEEL) # Signal mast.
+	B._cylinder(r,0.42,0.12,Vector3(-0.45,3.1,-1.15),Color("#b8c2bb"))
+	B._cylinder(r,0.07,0.7,Vector3(0.35,2.4,-1.15),STEEL)
 
 static func _ifv(v: Visual, color: Color, boxy: bool) -> void:
 	var r := _hull(v)
