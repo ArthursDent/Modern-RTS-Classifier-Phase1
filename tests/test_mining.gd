@@ -44,6 +44,8 @@ func _rules() -> void:
 	var by_district := {}
 	for deposit: Dictionary in mining.deposits:
 		by_district[deposit.district] = by_district.get(deposit.district,0)+1
+		if deposit.get("resource","gold") == "rare_earth":
+			continue # Rare Earth is seeded in mountains (test_rare_earth checks those).
 		check(World.terrain_at(deposit.position) == "Open" and World.passable(deposit.position,"technical"),"Deposit %s is on open ground" % deposit.id)
 	check(by_district.size() == 3 and by_district.values().all(func(n): return n >= 2),"Every district has a few deposits: %s" % by_district)
 	check(Mining.DEPOSIT_SIZE == Vector2(28,22),"A deposit is as big as a building")

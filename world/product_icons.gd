@@ -58,6 +58,12 @@ static func _draw(product: String) -> Image:
 		"infantry":
 			for x in [9,20,31]:
 				_soldier(image,x,30,Color("#596748"))
+		"javelin_infantry":
+			for x in [9,20,31]:
+				_soldier(image,x,30,Color("#596748"))
+			_rect(image,Rect2i(12,9,21,3),Color("#c9d6d9"))
+			_rect(image,Rect2i(30,7,5,7),Color("#d9573e"))
+			_rect(image,Rect2i(15,13,3,7),Color("#9aabaf"))
 		"engineer":
 			for x in [13,27]:
 				_soldier(image,x,30,Color("#8a7436"))
@@ -182,6 +188,44 @@ static func _draw(product: String) -> Image:
 			_rect(image,Rect2i(12,26,16,6),Color("#15181a"))
 			_circle(image,Vector2(9,31),3,Color("#9a5f43")) # Rust-red ore.
 			_circle(image,Vector2(31,30),4,Color("#9a5f43"))
+		"rare_earth_mine":
+			_rect(image,Rect2i(0,6,40,10),Color("#6b6a6e")) # Mountain rock behind the adit.
+			_rect(image,Rect2i(6,14,28,18),Color("#4a4452"))
+			_circle(image,Vector2(20,26),8,Color("#15181a")) # Adit.
+			_rect(image,Rect2i(12,26,16,6),Color("#15181a"))
+			_circle(image,Vector2(9,31),3,Color("#a58ad6")) # Violet rare-earth ore.
+			_circle(image,Vector2(31,30),4,Color("#a58ad6"))
+		"chip_factory":
+			_rect(image,Rect2i(3,18,34,14),Color("#5d6f6a"))
+			_rect(image,Rect2i(3,15,34,4),Color("#46544f"))
+			_rect(image,Rect2i(12,4,16,12),Color("#2f3b34")) # A chip on the roof sign.
+			_rect(image,Rect2i(15,7,10,6),Color("#4d6a5c"))
+			for i in 3:
+				_rect(image,Rect2i(14+i*5,2,2,2),Color("#d4b84a"))
+			_rect(image,Rect2i(10,22,20,6),Color("#9fd8c8")) # Clean-room windows.
+		"oil_well":
+			for x in [12,26]:
+				_rect(image,Rect2i(x,6,2,28),Color("#3a352d")) # Derrick legs.
+			for y in [12,20,28]:
+				_rect(image,Rect2i(12,y,16,2),Color("#3a352d"))
+			_rect(image,Rect2i(16,2,8,4),Color("#9aa3ab"))
+			_rect(image,Rect2i(2,34,36,4),Color("#4d4a44"))
+			_circle(image,Vector2(33,30),3,Color("#15181a")) # Crude.
+		"refinery":
+			_rect(image,Rect2i(3,20,34,14),Color("#6b6152"))
+			_circle(image,Vector2(12,18),7,Color("#b9b6aa")) # Tanks.
+			_circle(image,Vector2(26,18),7,Color("#b9b6aa"))
+			_rect(image,Rect2i(33,4,3,16),Color("#3a3f45")) # Flare stack.
+			_rect(image,Rect2i(32,1,5,4),Color("#e0742a"))
+		"uas_team_medium", "uas_team_large":
+			var long_range := product == "uas_team_large"
+			_rect(image,Rect2i(4,24,32,7),Color("#5f7f8a")) # Carrier truck.
+			_rect(image,Rect2i(24,18,10,7),Color("#7fa0aa"))
+			_circle(image,Vector2(11,32),4,Color("#15181a"))
+			_circle(image,Vector2(29,32),4,Color("#15181a"))
+			_rect(image,Rect2i(6,10,22 if long_range else 14,2),Color("#c9d6d9")) # Wing: longer for Long Range.
+			_rect(image,Rect2i(15 if long_range else 12,5,3,12),Color("#c9d6d9"))
+			_rect(image,Rect2i(14 if long_range else 11,9,5,4),Color("#f2d16b"))
 		"steel_mill":
 			_rect(image,Rect2i(3,18,34,14),Color("#5f6872"))
 			_rect(image,Rect2i(3,15,34,4),Color("#464e57"))

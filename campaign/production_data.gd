@@ -27,6 +27,19 @@ const DEFAULT_BUILDINGS := {
 		"color":Color("#6d6a68"), "inputs":["Gold"], "products":["miner"], "includes":"miner", "deposit":"iron"},
 	"steel_mill": {"name":"Steel Mill", "cost":300.0, "seconds":45.0, "health":400.0, "size":Vector3(26,12,20),
 		"color":Color("#5f6872"), "inputs":["Gold"], "products":[], "requires":["iron_mine"]},
+	# Rare Earth -> Semiconductor Chips (user, 2026-11-15; values mirror Iron -> Steel): the mine goes on a
+	# mountain Rare Earth deposit ("mountain": it may stand on mountain terrain) and paves its own cell as a
+	# road pad; the Chip Factory refines the Rare Earth its Miners haul in.
+	"rare_earth_mine": {"name":"Rare Earth Mine", "cost":250.0, "seconds":45.0, "health":300.0, "size":Vector3(20,8,16),
+		"color":Color("#6f6478"), "inputs":["Gold"], "products":["miner"], "includes":"miner", "deposit":"rare_earth", "mountain":true},
+	"chip_factory": {"name":"Chip Factory", "cost":300.0, "seconds":45.0, "health":400.0, "size":Vector3(26,10,20),
+		"color":Color("#5d6f6a"), "inputs":["Gold"], "products":[], "requires":["rare_earth_mine"]},
+	# Fuel (user, 2026-11-15): Oil Wells go on any open ground ("anywhere": no outpost radius, no deposit)
+	# and pump crude by pipeline to the Refineries, which make Fuel (campaign/fuel.gd). First-pass values.
+	"oil_well": {"name":"Oil Well", "cost":200.0, "seconds":30.0, "health":250.0, "size":Vector3(14,12,14),
+		"color":Color("#4d4a44"), "inputs":["Gold"], "products":[], "anywhere":true},
+	"refinery": {"name":"Oil Refinery", "cost":300.0, "seconds":45.0, "health":400.0, "size":Vector3(26,12,20),
+		"color":Color("#6b6152"), "inputs":["Gold"], "products":[], "requires":["oil_well"]},
 	"embassy": {"name":"Embassy", "cost":250.0, "seconds":30.0, "health":300.0, "size":Vector3(20,8,16),
 		"color":Color("#827b67"), "inputs":["Gold"], "products":[], "requires":["gold_mine"]},
 	"construction_center": {"name":"Construction Center", "cost":500.0, "seconds":60.0, "health":1000.0, "size":Vector3(30,21,30),
@@ -34,7 +47,7 @@ const DEFAULT_BUILDINGS := {
 		"products":["bulldozer"]},
 	"uav_factory": {"name":"UAV Factory", "cost":250.0, "seconds":30.0, "health":250.0, "size":Vector3(20,7,14),
 		"color":Color("#5f7f8a"), "inputs":["Gold","Rare Earth","Advanced Munitions"],
-		"products":[]},
+		"products":["uas_team_medium","uas_team_large"]},
 }
 
 # Products that consume no imported materials even when their building lists some
@@ -96,9 +109,23 @@ const DEFAULT_PRODUCTS := {
 	"bulldozer": {"name":"Construction Bulldozer", "cost":150.0, "seconds":30.0, "building":"construction_center", "requires":[],
 		"sim":{"kind":"technical","builder":true}, "members":1, "health":250.0, "personnel":4,
 		"sheet":{"weapon":"None","damage":"None","attack":0,"rate":"none","shots_per_second":0.0,"armor":"heavy armor","range":0,"observation":600,"targets":"None (builds)","armor_pen":0,"movement":[150,150,10]}},
-	"miner": {"name":"Miner Vehicle", "cost":75.0, "seconds":30.0, "building":"gold_mine", "buildings":["gold_mine","iron_mine"], "requires":[],
+	"miner": {"name":"Miner Vehicle", "cost":75.0, "seconds":30.0, "building":"gold_mine", "buildings":["gold_mine","iron_mine","rare_earth_mine"], "requires":[],
 		"sim":{"kind":"technical","miner":true}, "members":1, "health":150.0, "personnel":4,
 		"sheet":{"weapon":"None","damage":"None","attack":0,"rate":"none","shots_per_second":0.0,"armor":"heavy armor","range":0,"observation":600,"targets":"None (mines)","armor_pen":0,"movement":[150,150,10],"mining":"2.5 per second"}},
+	# Medium and Long Range UAS Teams (user, 2026-11-15; Drone Factory tab). One combined team per size: the
+	# sheet's Recon and Attack rows merged (cost = recon + attack in "cost_parts"; health, range, movement,
+	# sight and time from Recon; attack, armor penetration and area of effect from Attack). A vehicle team made
+	# at the UAV Factory; "uav_level" is the factory level it needs, and it needs a Vehicle Factory. It
+	# launches ISR and Attack UAVs of its own size from the shared stock, one of each in the air; "range" is
+	# the flight leash; "aoe" is the attack drone's blast radius in sheet units.
+	"uas_team_medium": {"name":"Medium UAS Team", "cost":150.0, "cost_parts":{"recon":100.0,"attack":50.0}, "seconds":40.0,
+		"building":"uav_factory", "requires":["vehicle_factory"], "uav_level":2,
+		"sim":{"kind":"technical","drone":true,"drone_size":"medium"}, "members":4, "health":80.0, "personnel":6,
+		"sheet":{"weapon":"Medium UAV","damage":"Explosive","attack":125,"rate":"1 in air at a time","shots_per_second":1.0,"armor":"unarmored","range":3600,"observation":1000,"targets":"All types","armor_pen":50,"movement":[80,70,10],"aoe":0}},
+	"uas_team_large": {"name":"Long Range UAS Team", "cost":275.0, "cost_parts":{"recon":200.0,"attack":75.0}, "seconds":50.0,
+		"building":"uav_factory", "requires":["vehicle_factory"], "uav_level":3,
+		"sim":{"kind":"technical","drone":true,"drone_size":"large"}, "members":4, "health":120.0, "personnel":6,
+		"sheet":{"weapon":"Long Range UAV","damage":"Explosive","attack":200,"rate":"1 in air at a time","shots_per_second":1.0,"armor":"unarmored","range":3240,"observation":2000,"targets":"All types","armor_pen":50,"movement":[80,70,10],"aoe":50}},
 	"fpv_drone": {"name":"FPV drone", "pending":true, "building":"uav_factory", "requires":[]},
 	"short_range_drone": {"name":"Short-range drone", "pending":true, "building":"uav_factory", "requires":[]},
 }
@@ -134,6 +161,10 @@ const DEFAULT_SETTINGS := {
 	# resource, collection rates halved (gold 2.5g/s, ore 1.25 units/s), 5 Ore -> 1 Steel at up to 1 per 10 s.
 	"starting_gold":500.0, "gold_mine_income":0.5, "miner_load_rate":2.5, "miner_capacity":50.0,
 	"ore_load_rate":1.25, "ore_per_steel":5.0, "steel_seconds":10.0,
+	"ree_per_chip":5.0, "chip_seconds":10.0,
+	# Fuel (user, 2026-11-15): one Well feeding one Refinery makes 30 Fuel/min (Well 2.5 crude/s, 5 crude -> 1
+	# Fuel per 2 s); vehicles burn 1 Fuel per 100 map units, at zero Fuel they drive at 50%. Starting Fuel 50.
+	"crude_rate":2.5, "crude_per_fuel":5.0, "fuel_seconds":2.0, "fuel_per_100":1.0, "empty_fuel_speed":0.5, "starting_fuel":100.0, # Rare Earth -> Chips mirrors Steel (user, 2026-11-15).
 	"isr_seconds":90.0, "isr_cost":30.0, "isr_speed":12.0,
 	"fpv_seconds":45.0, "fpv_cost":50.0, "fpv_speed":20.0,
 	"diplomacy_truck_count":4.0, "diplomacy_truck_health":25.0,
@@ -159,3 +190,8 @@ static func uav_stock_key(size: String, role: String) -> String:
 const MAX_QUEUE := 5
 # Sheet range/observation figures are ~4x map units (infantry 400 -> 100).
 const SHEET_UNITS_PER_MAP_UNIT := 4.0
+const JAVELIN_UPGRADE := {
+	"name":"Javelin","cost":50.0,"seconds":30.0,"attack":150.0,"shots_per_second":0.2,
+	"range":400.0,"observation":700.0,"targets":"Armor, Buildings","armor_pen":100.0,
+	"firing":"Fire while moving",
+}

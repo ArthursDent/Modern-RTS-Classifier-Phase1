@@ -8,6 +8,7 @@ extends Node3D
 # Development build: no save.
 const SteelTheme = preload("res://world/steel_theme.gd")
 const ProductIcons = preload("res://world/product_icons.gd")
+const Fuel = preload("res://campaign/fuel.gd")
 const World = preload("res://shared/world.gd")
 const Atlas = preload("res://shared/campaign_atlas.gd")
 const Economy = preload("res://campaign/economy.gd")
@@ -38,6 +39,12 @@ const MODEL_CUTOFF := 1400.0
 const PICK_PIXELS := 22.0
 # Infantry models are drawn at twice their original size (user, 2026-11-15).
 const INFANTRY_SCALE := 2.0
+const DEPOSIT_COLORS := {"gold":Color("#d9ae2e"),"iron":Color("#8d5a43"),"rare_earth":Color("#7e6aa8")}
+const DEPOSIT_LABEL_COLORS := {"gold":Color("#f2d16b"),"iron":Color("#d49a7a"),"rare_earth":Color("#c3b2e8")}
+# The suppression tag shows from this meter value (percent) and floats this many metres above the squad.
+const SUPPRESSION_MARKER_MIN := 1.0
+const SUPPRESSION_MARKER_HEIGHT := 9.0
+const SUPPRESSION_COLOR := Color("#ff9a3c")
 const DRONE_HEIGHT := 40.0 # Metres a drone model flies above the ground.
 const MEMBERS := {"rifle":12, "technical":4, "armored_car":4, "large_drone":1, "105mm":4, "M777":4}
 # Buildings the outpost starts with, already operational.
@@ -63,6 +70,7 @@ const CENTRAL_TOWNS := [
 
 var economy := Economy.new()
 var mining := Mining.new()
+var fuel := Fuel.new()
 var diplomacy := Diplomacy.new()
 var forces := Forces.new()
 var supplier := Supplier.new()
@@ -118,6 +126,7 @@ var dozer_button := Button.new()
 var hover_panel := PanelContainer.new()
 var hover_label := Label.new()
 var hover_id := "" # The unit under the mouse, shown in the hover card.
+var hover_probe: Variant = null # Tests set a screen point here in place of the real mouse.
 var stock_labels := {} # resource -> count Label in the stockpile squares (bottom right)
 var production_view := ProductionView.new()
 var fit_button := Button.new()
@@ -151,6 +160,7 @@ func _ready() -> void:
 	forces.add_product("infantry",Vector2(196,257))
 	forces.add_product("bulldozer",Vector2(235,330))
 	economy.gold = ProductionView.Data.SETTINGS.starting_gold
+	economy.stockpiles.fuel = Fuel.STARTING_FUEL
 	for post: Dictionary in GARRISONS:
 		var at := World.to_theatre(post.district,post.pos)
 		if post.bunker:
@@ -387,11 +397,11 @@ func _build_deposits() -> void:
 		var mesh := BoxMesh.new()
 		mesh.size = Vector3(Mining.DEPOSIT_SIZE.x,3.0,Mining.DEPOSIT_SIZE.y)
 		slab.mesh = mesh
-		var iron: bool = deposit.get("resource","gold") == "iron"
-		slab.material_override = _flat(Color("#8d5a43") if iron else Color("#d9ae2e"))
+		var resource: String = deposit.get("resource","gold")
+		slab.material_override = _flat(DEPOSIT_COLORS[resource])
 		slab.position = ground(deposit.position,1.5)
 		add_child(slab)
-		var label: Label3D = _label("◆ Iron deposit" if iron else "◆ Gold deposit",ground(deposit.position,12),26,Color("#d49a7a") if iron else Color("#f2d16b"))
+		var label: Label3D = _label("◆ %s deposit" % Mining.RESOURCE_NAMES[resource].replace(" Ore",""),ground(deposit.position,12),26,DEPOSIT_LABEL_COLORS[resource])
 		map_symbols.append(label)
 		deposit_labels[deposit.id] = label
 
@@ -401,10 +411,14 @@ func _sync_deposits() -> void:
 		var label: Label3D = deposit_labels.get(deposit.id)
 		if label == null:
 			continue
-		if deposit.get("resource","gold") == "iron":
-			# An iron deposit is claimed by building an Iron Mine on it.
-			label.text = "◆ Iron deposit · %s" % {"blue":"your mine","red":"enemy mine","":"free: build an Iron Mine"}.get(deposit.owner,"claimed")
-			label.modulate = Color("#d49a7a") if deposit.owner != "red" else Color("#c9c4b4")
+		var resource: String = deposit.get("resource","gold")
+		if resource != "gold":
+			# Iron and Rare Earth deposits are claimed by building their mine on them; a Rare Earth Mine's
+			# Miner also needs a road from open ground to the mine's pad.
+			var mine_name: String = ProductionView.Data.BUILDINGS[Mining.mine_of(resource)].name
+			var free := "free: build a %s%s" % [mine_name," + 1 road cell" if resource == "rare_earth" else ""]
+			label.text = "◆ %s deposit · %s" % [Mining.RESOURCE_NAMES[resource].replace(" Ore",""),{"blue":"your mine","red":"enemy mine","":free}.get(deposit.owner,"claimed")]
+			label.modulate = DEPOSIT_LABEL_COLORS[resource] if deposit.owner != "red" else Color("#c9c4b4")
 			continue
 		var state := "yours" if deposit.owner == "blue" else ("capturing %d%%" % roundi(deposit.capture/Mining.CAPTURE_SECONDS*100.0) if deposit.capture > 0.0 else "neutral")
 		label.text = "◆ Gold deposit · %s" % state
@@ -618,7 +632,7 @@ func hover_text(unit: Dictionary) -> String:
 	return "\n".join(lines)
 
 func _update_hover() -> void:
-	var mouse := get_viewport().get_mouse_position()
+	var mouse: Vector2 = hover_probe if hover_probe != null else get_viewport().get_mouse_position()
 	var id := ""
 	var unit: Dictionary = {}
 	if get_viewport().gui_get_hovered_control() == null and box_from == null:
@@ -838,7 +852,13 @@ func _create_view(unit: Dictionary, hostile := false, neutral := false) -> Dicti
 	group.add_child(ring)
 	var symbol := _label(("◇ " if neutral else ("✕ " if hostile else "▮ "))+unit.id,Vector3.ZERO,30,
 		Color("#d8aa55") if neutral else (RED if hostile else BLUE))
-	var view := {"group":group,"members":members,"symbol":symbol,"ring":ring}
+	# Suppression marker: an orange tag over a suppressed infantry formation (hidden when not suppressed).
+	var marker := _label("",Vector3(0,SUPPRESSION_MARKER_HEIGHT,0),34,SUPPRESSION_COLOR)
+	marker.name = "SuppressionMarker"
+	remove_child(marker)
+	group.add_child(marker)
+	marker.visible = false
+	var view := {"group":group,"members":members,"symbol":symbol,"ring":ring,"suppression":marker}
 	if hostile or neutral:
 		ring.visible = false
 	if neutral:
@@ -885,6 +905,12 @@ func _pose(view: Dictionary, unit: Dictionary, delta: float) -> void:
 	var flying: bool = unit.kind == "large_drone"
 	view.ring.position.y = DRONE_HEIGHT if flying else 0.15
 	view.symbol.position = Vector3(at.x,base+(DRONE_HEIGHT if flying else 6.0),at.y)
+	var meter := float(unit.get("suppression",0.0))
+	var marker: Label3D = view.get("suppression")
+	if marker != null:
+		marker.visible = Forces.Combat.suppressible(unit) and meter >= SUPPRESSION_MARKER_MIN
+		if marker.visible:
+			marker.text = "▼ SUPPRESSED %d%%" % roundi(meter)
 
 # Enemies are drawn only from observed contacts; unobserved ones leave a
 # last-seen marker at the frozen report position.
@@ -1147,6 +1173,8 @@ func _physics_process(delta: float) -> void:
 		var id := forces.add_product(done.product,bay)
 		if id != "" and done.product == "miner":
 			forces._units[id]["resource"] = Mining.resource_of_mine(done.get("kind","gold_mine")) # Mined by its Mine's resource.
+		if id != "" and done.get("upgrade","") == "javelin" and not forces.equip_javelin(id):
+			push_error("Failed to equip Javelin on newly trained Infantry %s" % id)
 		# New units leave the bay for the building's rally point. Miners go straight to work
 		# unless the player has set a rally point for their Gold Mine.
 		if id != "" and (done.rally_set or not forces._units[id].get("miner",false)):
@@ -1161,6 +1189,14 @@ func _physics_process(delta: float) -> void:
 			_notify("%s ready: %s" % [ProductionView.Data.PRODUCTS[done.product].name,id])
 	_advance_build_queues()
 	forces.step(delta)
+	production_view.production.step_javelin_training(delta,forces)
+	# Fuel: pump and refine, then burn what the vehicles drove this step; an empty stockpile slows them.
+	var had_fuel: bool = not forces.fuel_empty
+	forces.fuel_empty = not fuel.step(delta,production_view.production,economy,forces.vehicle_distance)
+	forces.vehicle_distance = 0.0
+	forces.empty_fuel_speed = Fuel.EMPTY_SPEED
+	if had_fuel and forces.fuel_empty:
+		_notify("Out of Fuel: vehicles move at half speed")
 	for kind: String in forces.destroyed_buildings:
 		_notify("%s destroyed" % ProductionView.Data.BUILDINGS.get(kind,{}).get("name","Building"))
 	var pan := Vector2(float(Input.is_physical_key_pressed(KEY_D))-float(Input.is_physical_key_pressed(KEY_A)),float(Input.is_physical_key_pressed(KEY_S))-float(Input.is_physical_key_pressed(KEY_W)))
@@ -1219,8 +1255,27 @@ func queue_build(builder: String, site: String) -> int:
 		unit["build_queue"] = []
 	unit.build_queue.append(site)
 	if unit.build_queue.size() == 1:
-		forces.submit_move(builder,production_view.production.buildings[site].position)
+		send_builder(builder,production_view.production.buildings[site].position)
 	return unit.build_queue.size()
+
+# Drives a Bulldozer to a site, or, when the site itself cannot be reached (a Rare Earth Mine inside a
+# mountain), to the nearest reachable point within build reach of it. Returns false if neither works.
+func send_builder(builder: String, site: Vector2) -> bool:
+	if forces.submit_move(builder,site):
+		return true
+	var from: Vector2 = forces._units[builder].position
+	var reach: float = ProductionView.Production.BUILD_REACH
+	var points: Array[Vector2] = []
+	for radius: float in [reach*0.5,reach*0.8]:
+		for k in 16:
+			var point: Vector2 = site+Vector2.from_angle(TAU*k/16.0)*radius
+			if World.passable(point,"technical"):
+				points.append(point)
+	points.sort_custom(func(a,b): return a.distance_to(from) < b.distance_to(from))
+	for point in points:
+		if forces.submit_move(builder,point):
+			return true
+	return false
 
 # 1-based place of `site` in its Bulldozer's queue, 0 if no Bulldozer has it queued.
 func build_order_of(site: String) -> int:
@@ -1244,11 +1299,11 @@ func _advance_build_queues() -> void:
 			continue
 		var site: Vector2 = production.buildings[queue[0]].position
 		if moved_on:
-			forces.submit_move(unit.id,site)
+			send_builder(unit.id,site)
 		elif unit.destination == null and unit.position.distance_to(site) > ProductionView.Production.BUILD_REACH:
 			var repairing: bool = production.buildings.values().any(func(b): return production.operational(b.id) and b.hp < b.max_hp and b.position.distance_to(unit.position) <= ProductionView.Production.BUILD_REACH)
 			if not repairing:
-				forces.submit_move(unit.id,site)
+				send_builder(unit.id,site)
 
 func builder_positions() -> Array:
 	return forces.snapshot_for("blue").filter(func(u): return u.get("builder",false)).map(func(u): return u.position)
@@ -1347,7 +1402,8 @@ func _print_balance() -> void:
 
 func _refresh() -> void:
 	var income: float = economy.income_per_minute+mining.baseline_rate(production_view.production)*60.0
-	treasury.text = "Gold %d  ·  +%.1f/min  ·  Steel %d" % [floori(economy.gold),income,economy.stockpiles.get("steel",0)]
+	treasury.text = "Gold %d  ·  +%.1f/min  ·  Steel %d  ·  Fuel %d (+%.0f −%.1f/min)%s" % [floori(economy.gold),income,economy.stockpiles.get("steel",0),
+		economy.stockpiles.get("fuel",0),Fuel.production_per_minute(production_view.production),fuel.burn_rate*60.0," EMPTY" if forces.fuel_empty else ""]
 	var stock: Dictionary = economy.stockpiles
 	var drones := 0
 	for key: String in stock:

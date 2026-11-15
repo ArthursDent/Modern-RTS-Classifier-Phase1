@@ -269,7 +269,8 @@ func add_product(product: String, at: Vector2) -> String:
 	if sim.get("electronic_warfare",false):
 		unit["electronic_warfare"] = true
 		unit["unarmed"] = true
-		# The EW vehicle moves exactly like a Technical (user, 2026-11-15), whatever its sheet row says.
+	if sim.get("electronic_warfare",false) or sim.has("drone_size"):
+		# EW vehicles and UAS Teams match a Technical on every terrain (user, 2026-11-15).
 		var technical: Dictionary = ProductionData.PRODUCTS.technical.sheet
 		unit.erase("terrain_speed")
 		unit.speed = UNIT_SPEED.technical
@@ -287,9 +288,35 @@ func add_product(product: String, at: Vector2) -> String:
 		# squad's (user, 2026-11-14); the ISR drone adds sight while it is up.
 		unit.has_drone = true
 		unit["unarmed"] = true
-		unit["sight"] = float(ProductionData.PRODUCTS.infantry.sheet.observation)/ProductionData.SHEET_UNITS_PER_MAP_UNIT*range_scale()
+		if sim.has("drone_size"):
+			# A UAS Team (Medium / Long Range) keeps its sheet sight and flies only its own size of UAV; its
+			# attack drone does the team's sheet attack, armor penetration and area of effect.
+			unit["drone_size"] = sim.drone_size
+			unit["drone_attack"] = float(spec.sheet.attack)
+			unit["drone_blast"] = float(spec.sheet.get("aoe",0.0))/ProductionData.SHEET_UNITS_PER_MAP_UNIT
+		else:
+			unit["sight"] = float(ProductionData.PRODUCTS.infantry.sheet.observation)/ProductionData.SHEET_UNITS_PER_MAP_UNIT*range_scale()
 	_update_observations() # The sheet's sight applies from the first tick.
 	return id
+
+func equip_javelin(id: String) -> bool:
+	if not _units.has(id):
+		return false
+	var unit: Dictionary = _units[id]
+	if unit.get("variant","") != "infantry":
+		return false
+	var upgrade: Dictionary = ProductionData.JAVELIN_UPGRADE
+	unit["javelin"] = true
+	unit["secondary"] = {
+		"dps":float(upgrade.attack)*float(upgrade.shots_per_second),
+		"range":float(upgrade.range)/ProductionData.SHEET_UNITS_PER_MAP_UNIT*range_scale(),
+		"targets":parse_targets(upgrade.targets),
+		"armor_pen":float(upgrade.armor_pen)/100.0,
+	}
+	unit["sight"] = maxf(float(unit.get("sight",0.0)),
+		float(upgrade.observation)/ProductionData.SHEET_UNITS_PER_MAP_UNIT*range_scale())
+	_update_observations()
+	return true
 
 
 # Enemy commander (planning/enemy-commander.md, slice 2): a red formation built from the
@@ -377,6 +404,8 @@ func launch_error(id: String, role: String, size := "small") -> String:
 	var spec := drone_spec(role,size)
 	if spec.is_empty():
 		return "Unknown drone"
+	if unit.has("drone_size") and unit.drone_size != size:
+		return "This team flies %s UAVs" % unit.drone_size.capitalize()
 	if unit.drones.has(role):
 		return "%s already up" % DRONE_ROLES[role].name
 	if unit.destination != null:
@@ -410,6 +439,14 @@ func launch_drone(id: String, role: String, size := "small") -> String:
 	drone.speed = spec.speed
 	drone["mission_range"] = spec.range
 	drone["damage_scale"] = spec.damage
+	if squad.has("drone_size"):
+		# A UAS Team's drones use the team's leash and, for the attack drone, the team's sheet weapon.
+		drone["mission_range"] = squad.fire_range
+		drone.speed = DRONE_ROLES[role].speed # Match Drone Infantry drones of the same role.
+		if role == "fpv":
+			drone["strike_damage"] = squad.drone_attack
+			drone["strike_pen"] = squad.armor_pen
+			drone["strike_blast"] = squad.drone_blast
 	squad.drones[role] = drone_id
 	_update_observations()
 	return drone_id
@@ -469,8 +506,23 @@ func _step_drones(delta: float) -> void:
 				_assign_route(drone,target.position)
 
 # The explosive drone detonates: sheet damage, armor-piercing, and the drone is lost.
+# A UAS Team's attack drone carries the team's own damage and penetration, and with a blast radius
+# (Long Range) also hits every other enemy formation inside it, falling off to HE_EDGE at the rim.
 func _strike(drone: Dictionary, target: Dictionary) -> void:
-	var amount := float(ProductionData.PRODUCTS.drone_infantry.sheet.attack)*float(drone.get("damage_scale",1.0))*armor_factor(armor_of(target),FPV_PENETRATION)
+	var base: float = drone.get("strike_damage",float(ProductionData.PRODUCTS.drone_infantry.sheet.attack)*float(drone.get("damage_scale",1.0)))
+	var pen: float = drone.get("strike_pen",FPV_PENETRATION)
+	var blast: float = drone.get("strike_blast",0.0)
+	var at: Vector2 = target.position
+	_strike_damage(target,base*armor_factor(armor_of(target),pen))
+	if blast > 0.0:
+		for other: Dictionary in _enemies.values():
+			var distance: float = other.position.distance_to(at)
+			if other.id == target.id or distance > blast or other.kind == "large_drone":
+				continue
+			_strike_damage(other,base*(1.0-(1.0-HE_EDGE)*distance/blast)*armor_factor(armor_of(other),pen))
+	_land(drone)
+
+func _strike_damage(target: Dictionary, amount: float) -> void:
 	target.hp = maxf(0.0,target.hp-amount)
 	if target.hp <= 0.0:
 		if _world_buildings.has(target.id):
@@ -480,7 +532,6 @@ func _strike(drone: Dictionary, target: Dictionary) -> void:
 		else:
 			_enemies.erase(target.id)
 			_remembered.erase(target.id)
-	_land(drone)
 
 func _shoot_down_drone(drone: Dictionary, roster: Dictionary, operators: Dictionary) -> void:
 	var operator: Dictionary = operators.get(drone.get("operator",""),{})
@@ -1104,11 +1155,43 @@ func step(delta: float) -> void:
 	if not is_finite(delta) or delta <= 0:
 		return
 	destroyed_buildings.clear()
+	_replan_for_new_buildings()
 	var remaining := delta
 	while remaining > 0.0000001:
 		var slice := minf(remaining, MAX_SLICE)
 		_step_once(slice)
 		remaining -= slice
+
+
+# When the set of buildings changes (one placed or destroyed), every ground formation still on the
+# move re-detours the rest of its route, so a building placed across its path is walked around.
+# Routes that are already clear come back unchanged, so this is safe to repeat (e.g. after a load).
+var _building_keys_hash := 0
+
+# Fuel (campaign/fuel.gd): the map units blue vehicles drove since the world last collected them, and
+# whether the shared Fuel stockpile is empty, which slows blue vehicles to `empty_fuel_speed`.
+const FUEL_KINDS := ["technical","armored_car","105mm","M777"]
+var vehicle_distance := 0.0
+var fuel_empty := false
+var empty_fuel_speed := 0.5
+
+func burns_fuel(unit: Dictionary) -> bool:
+	return unit.get("kind","") in FUEL_KINDS and unit.get("drone_role","") == ""
+
+func _replan_for_new_buildings() -> void:
+	if not theatre:
+		return
+	var keys_hash := _world_buildings.keys().hash()
+	if keys_hash == _building_keys_hash:
+		return
+	_building_keys_hash = keys_hash
+	for roster: Dictionary in [_units,_enemies,_neutrals]:
+		for unit: Dictionary in roster.values():
+			if unit.get("destination") == null or unit.get("move_kind",unit.kind) == "large_drone":
+				continue
+			var route: PackedVector2Array = unit.get("route",PackedVector2Array())
+			if not route.is_empty():
+				unit.route = avoid_buildings(unit.position,route)
 
 
 func _step_once(delta: float) -> void:
@@ -1120,7 +1203,10 @@ func _step_once(delta: float) -> void:
 	for unit: Dictionary in _units.values():
 		unit.reload = maxf(0.0,unit.reload-delta)
 		_work_obstacle(unit,delta)
+		var was: Vector2 = unit.position
 		_advance(unit, delta)
+		if burns_fuel(unit):
+			vehicle_distance += was.distance_to(unit.position)
 		if unit.special_forces:
 			_infiltrate(unit,delta)
 		if unit.dig_remaining > 0.0:
@@ -1209,6 +1295,8 @@ func _advance(unit: Dictionary, delta: float) -> void:
 		speed *= 1.0-Combat.penalty(unit) # Suppression slows a formation (up to 50%).
 		if unit.get("drone_role","") == "": # ISR/explosive drones keep their own workbook speeds.
 			speed *= move_scale()
+		if fuel_empty and _units.has(unit.get("id","")) and burns_fuel(unit):
+			speed *= empty_fuel_speed # Out of Fuel: blue vehicles crawl.
 		var distance := point.distance_to(points[0])
 		if distance > 0:
 			unit.watch_direction = point.direction_to(points[0])
@@ -1693,9 +1781,11 @@ func _theatre_combat(delta: float) -> void:
 			var distance: float = enemy.position.distance_to(target.position)
 			var second: Dictionary = enemy.get("secondary",{})
 			var rate: float = enemy.dps*type_factor(enemy.get("targets",[]),target) if distance <= enemy.fire_range+bunker_range_bonus(enemy) else 0.0
-			if not second.is_empty() and distance <= second.range:
-				rate += second.dps*type_factor(second.targets,target)
 			rate *= armor_factor(armor_of(target,1.0 if target.kind == "armored_car" and not target.has("armor") else 0.0),enemy.get("armor_pen",0.0))
+			if not second.is_empty() and distance <= second.range:
+				rate += second.dps*type_factor(second.targets,target)*armor_factor(
+					armor_of(target,1.0 if target.kind == "armored_car" and not target.has("armor") else 0.0),
+					second.get("armor_pen",enemy.get("armor_pen",0.0)))
 			if rate > 0.0:
 				_fire(enemy, target, "red", Combat.damage_per_hit(enemy, rate, FIRE_INTERVAL))
 		elif enemy.reload <= 0.000001:
@@ -1731,9 +1821,10 @@ func _theatre_combat(delta: float) -> void:
 		if unit.has("dps"):
 			var distance: float = unit.position.distance_to(target.position)
 			rate = (unit.dps * type_factor(unit.get("targets",[]),target) if distance <= primary else 0.0)
-			if not second.is_empty() and distance <= second.range:
-				rate += second.dps * type_factor(second.targets,target)
 			rate *= armor_factor(armor_of(target),unit.get("armor_pen",0.0))
+			if not second.is_empty() and distance <= second.range:
+				rate += second.dps*type_factor(second.targets,target)*armor_factor(
+					armor_of(target),second.get("armor_pen",unit.get("armor_pen",0.0)))
 		# Casualties thin the volley: one round per living member. A garrison bunker is cover.
 		_fire(unit, target, "blue", Combat.damage_per_hit(unit, rate, FIRE_INTERVAL))
 	for unit: Dictionary in _units.values():

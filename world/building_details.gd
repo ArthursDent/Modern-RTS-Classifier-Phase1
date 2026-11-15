@@ -21,12 +21,16 @@ static func decorate(body: MeshInstance3D, kind: String, size: Vector3, height: 
 			_factory(body,size,top)
 		"uav_factory":
 			_uav(body,size,top)
-		"gold_mine", "iron_mine":
+		"gold_mine", "iron_mine", "rare_earth_mine":
 			_mine(body,size,top)
 		"construction_center":
 			_center(body,size,top)
 		"embassy":
 			_embassy(body,size,top)
+		"oil_well":
+			_oil_well(body,size,top)
+		"refinery":
+			_refinery(body,size,top)
 
 static func _material(color: Color) -> StandardMaterial3D:
 	var material := StandardMaterial3D.new()
@@ -109,6 +113,22 @@ static func _mine(body: Node3D, size: Vector3, top: float) -> void:
 	var pile := PrismMesh.new()
 	pile.size = Vector3(5.5,2.4,4.5)
 	_add(body,pile,Vector3(size.x*0.3,top+4.2,size.z*0.1),GOLD)
+
+# Oil Well: a lattice derrick tower with a pumpjack beam beside it.
+static func _oil_well(body: Node3D, size: Vector3, top: float) -> void:
+	for sx in [-1.0,1.0]:
+		for sz in [-1.0,1.0]:
+			_box(body,Vector3(0.6,16.0,0.6),Vector3(sx*1.8,top+7.6,sz*1.8),Color("#2f2b26")).rotation = Vector3(sz*0.1,0,-sx*0.1)
+	_box(body,Vector3(1.6,0.6,1.6),Vector3(0,top+15.6,0),STEEL)
+	_box(body,Vector3(size.x*0.6,0.8,0.8),Vector3(size.x*0.15,top+3.2,size.z*0.32),Color("#8a6a2a")) # Pumpjack beam.
+	_box(body,Vector3(0.8,3.0,0.8),Vector3(size.x*0.15,top+1.5,size.z*0.32),DARK)
+
+# Refinery: two storage tanks and a flare stack on the roof.
+static func _refinery(body: Node3D, size: Vector3, top: float) -> void:
+	for sx in [-1.0,1.0]:
+		_cylinder(body,3.4,5.0,Vector3(sx*size.x*0.25,top+2.5,-size.z*0.15),Color("#b9b6aa"))
+	_cylinder(body,0.7,14.0,Vector3(size.x*0.38,top+7.0,size.z*0.3),Color("#3a3f45"))
+	_box(body,Vector3(1.2,1.2,1.2),Vector3(size.x*0.38,top+14.6,size.z*0.3),Color("#e0742a"))
 
 static func _center(body: Node3D, size: Vector3, top: float) -> void:
 	# Tower crane: mast, jib, counterweight and hook line.

@@ -70,6 +70,15 @@ func _run() -> void:
 	check(game.diplomacy.negotiate("steel",game.economy) == "","Supplier agreements use the saved economy")
 	game.economy.stockpiles.steel = 7
 	check(game.diplomacy.order_import("steel",2,game.economy,game.forces) == "","A pending import is added before saving")
+	view.select(barracks.id)
+	check(view.production.queue_javelin_infantry(barracks.id,game.economy),
+		"A queued Javelin infantry order is present before saving")
+	game.selected_id = tech
+	var trainee_id: String = game.forces.add_product("infantry",barracks.position+Vector2(30,0))
+	check(view.production.start_javelin_training(trainee_id,game.forces,game.economy) == "",
+		"An in-progress Javelin rearm is present before saving")
+	var equipped_id: String = game.forces.add_product("infantry",barracks.position+Vector2(-30,0))
+	check(game.forces.equip_javelin(equipped_id),"A Javelin-equipped unit is present before saving")
 	check(game.save_game(PATH),"Saving writes the file")
 	var saved := state()
 	var roster_ids: Array = game.forces.snapshot_for("blue").map(func(u): return u.id)
@@ -85,7 +94,9 @@ func _run() -> void:
 	check(game.focus == Vector2(1000,2000) and is_equal_approx(game.altitude,640.0) and is_equal_approx(game.tilt,20.0) and game.selected_id == tech,"Camera and selection restored")
 	check(game.unit_nodes.keys().size() == roster_ids.size() and roster_ids.all(func(id): return game.unit_nodes.has(id)),"Every unit has a rebuilt view")
 	check(view.nodes.size() == view.production.buildings.size(),"Every building has a rebuilt view")
-	check(view.production.buildings[barracks.id].queue.size() == 2 and view.production.buildings[factory.id].queue.size() == 1,"Queues restored with their timers")
+	check(view.production.buildings[barracks.id].queue.size() == 3
+		and view.production.buildings[barracks.id].queue[2].get("upgrade","") == "javelin"
+		and view.production.buildings[factory.id].queue.size() == 1,"Queues and Javelin order restore with their timers")
 	check(view.production.buildings[barracks.id].hp == 277.0 and view.production.buildings[barracks.id].armor == 0.5,
 		"Building damage and medium armor restore exactly: %s" % view.production.buildings[barracks.id])
 	check(view.production.buildings[uav_id].uav_level == 2
@@ -93,6 +104,11 @@ func _run() -> void:
 		and is_equal_approx(game.economy.stockpiles.uas_small_isr,9.0),
 		"UAV Factory upgrade progress and drone stock restore exactly: %s, stock %d" % [
 			view.production.buildings.get(uav_id,{}),game.economy.stockpiles.uas_small_isr])
+	check(is_equal_approx(game.forces._units[trainee_id].javelin_training_remaining,30.0)
+		and game.forces._units[trainee_id].javelin_barracks == barracks_id
+		and game.forces._units[equipped_id].get("javelin",false)
+		and is_equal_approx(game.forces._units[equipped_id].secondary.armor_pen,1.0),
+		"Javelin rearm progress, Barracks assignment and equipped weapon restore exactly")
 	check(game.forces.field.structures.has(game.forces.field.cell_at(Vector2(300,330))),"Bunker restored")
 	check(game.forces.raiding and game.forces._enemies.size() == enemies_alive,"Raid restored")
 	check(game.forces._neutrals.size() == 4 and game.economy.stockpiles.steel == 7

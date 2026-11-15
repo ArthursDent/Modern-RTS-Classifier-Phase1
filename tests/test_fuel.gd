@@ -1,0 +1,220 @@
+extends SceneTree
+
+# Fuel (user, 2026-11-15): Oil Wells on any open ground pump crude by pipeline to Oil Refineries, which make
+# 5 crude -> 1 Fuel per 10 s into the shared Fuel stockpile. Vehicles burn Fuel fleet-wide by distance
+# (1 per 100 map units); at zero Fuel they drive at half speed; infantry are unaffected. Imports: a Fuel
+# Supplier at the Embassy at 2g per unit (twice the normal price). Rules, then the world entry point.
+const Forces = preload("res://campaign/forces.gd")
+const Production = preload("res://campaign/production.gd")
+const Economy = preload("res://campaign/economy.gd")
+const Fuel = preload("res://campaign/fuel.gd")
+const Data = preload("res://campaign/production_data.gd")
+const Diplomacy = preload("res://campaign/diplomacy.gd")
+const World = preload("res://shared/world.gd")
+var failures := 0
+var game
+
+func check(ok: bool, reason: String) -> void:
+	if not ok:
+		failures += 1
+		printerr(reason)
+
+func _initialize() -> void:
+	_rules()
+	_driving()
+	call_deferred("_world")
+
+func _rules() -> void:
+	check(Fuel.CRUDE_RATE == 2.5 and Fuel.CRUDE_PER_FUEL == 5.0 and Fuel.FUEL_SECONDS == 2.0 and Fuel.FUEL_PER_100 == 1.0 and Fuel.EMPTY_SPEED == 0.5,"Fuel settings: 2.5 crude/s, 5 crude per Fuel, 2 s, 1 per 100 units, half speed when empty")
+	check(Data.BUILDINGS.oil_well.get("anywhere",false) and not Data.BUILDINGS.oil_well.has("deposit") and Data.BUILDINGS.refinery.requires == ["oil_well"],"Wells go anywhere without a deposit; a Refinery needs a Well")
+	var production := Production.new()
+	var economy := Economy.new()
+	economy.gold = 5000.0
+	var far := Vector2(700,120) # Far outside the outpost build radius, on open ground.
+	check(far.distance_to(Production.OUTPOST) > Production.BUILD_RADIUS and production.placement_error("oil_well",far) == "","An Oil Well may go on open ground far from the outpost")
+	check(production.placement_error("barracks",far) == "Too far from the outpost","Other buildings still need the outpost radius")
+	check(production.placement_error("refinery",Production.OUTPOST+Vector2(0,40)) == "Needs Oil Well","The Refinery needs an Oil Well")
+	var well := production.place("oil_well",far,economy)
+	check(well != "","Well placed")
+	production.step(31.0)
+	var refinery_at := Production.OUTPOST+Vector2(-40,60)
+	check(production.placement_error("refinery",refinery_at) == "","A finished Well unlocks the Refinery (%s)" % production.placement_error("refinery",refinery_at))
+	var fuel := Fuel.new()
+	# A Well without a Refinery pumps nothing (there is nowhere to pipe it).
+	for i in 100:
+		fuel.step(0.1,production,economy,0.0)
+	check(fuel.crude == 0.0 and economy.stockpiles.fuel == 0,"No Refinery: no crude, no Fuel")
+	var refinery := production.place("refinery",refinery_at,economy)
+	production.step(46.0)
+	check(production.operational(refinery),"Refinery built")
+	var times: Array[float] = []
+	var elapsed := 0.0
+	var made := 0
+	while elapsed < 300.0:
+		fuel.step(0.1,production,economy,0.0)
+		elapsed += 0.1
+		if fuel.fuel_made > made:
+			made = fuel.fuel_made
+			times.append(elapsed)
+	# One Well (2.5/s) feeds one Refinery exactly: the first 5 crude takes 2 s, then one Fuel per 2 s (30/min).
+	check(fuel.fuel_made >= 147 and fuel.fuel_made <= 150 and economy.stockpiles.fuel == fuel.fuel_made,"One Well and one Refinery make 30 Fuel/min: %d in 300 s" % fuel.fuel_made)
+	check(is_equal_approx(fuel.crude_pumped,5.0*fuel.fuel_made+fuel.crude),"No crude is lost")
+	var gaps := true
+	for i in range(1,times.size()):
+		if times[i]-times[i-1] < 1.95:
+			gaps = false
+	check(gaps,"At most one Fuel per 2 s per Refinery")
+	check(is_equal_approx(Fuel.production_per_minute(production),30.0),"The HUD rate for one Well and one Refinery is 30/min: %.2f" % Fuel.production_per_minute(production))
+	# Burning: 1 Fuel per 100 map units, whole units from the stockpile.
+	var before: int = economy.stockpiles.fuel
+	fuel.step(0.1,production,economy,250.0)
+	check(economy.stockpiles.fuel == before-2 and is_equal_approx(fuel.burned_debt,0.5),"250 map units burn 2.5 Fuel: 2 taken now, 0.5 owed")
+	economy.stockpiles.fuel = 0
+	var production2 := Production.new()
+	check(not fuel.step(0.1,production2,economy,500.0) and fuel.burned_debt <= 1.0,"At zero Fuel the step reports empty and runs no tab")
+	# Imports.
+	var terms: Dictionary = Diplomacy.SUPPLIERS.fuel
+	check(terms.meeting_fee == 50.0 and terms.unit_price == 2.0 and terms.resource == "Fuel" and Diplomacy.supplier_for_resource("Fuel") == "fuel","The Fuel Supplier: 50g to meet, 2g per unit")
+	_standing_order()
+
+# Continuous Fuel imports: a standing order per minute in steps of 5 Fuel (10g each), placed as ordinary
+# truck deliveries; an unaffordable minute is skipped.
+func _standing_order() -> void:
+	var forces := Forces.new()
+	forces.theatre = true
+	var economy := Economy.new()
+	var production := Production.new()
+	production.add_building("construction_center",Production.OUTPOST,true)
+	var diplomacy := Diplomacy.new()
+	diplomacy.initialize_trucks(forces)
+	economy.gold = 1000.0
+	check(diplomacy.change_fuel_subscription(1) != "","No standing order before meeting the Fuel Supplier")
+	check(diplomacy.negotiate("fuel",economy) == "","Meet the Fuel Supplier")
+	check(diplomacy.change_fuel_subscription(-1) != "" and diplomacy.fuel_subscription == 0,"Cannot go below zero")
+	check(diplomacy.change_fuel_subscription(1) == "" and diplomacy.change_fuel_subscription(1) == "","Raise twice")
+	check(diplomacy.fuel_subscription == 10 and diplomacy.fuel_subscription_cost() == 20.0,"Two steps: 10 Fuel/min for 20g/min")
+	var gold: float = economy.gold
+	var delivered := 0
+	var notices: Array = []
+	for i in 1300: # 130 s: orders at 0 s, 60 s and 120 s.
+		notices.append_array(diplomacy.step(0.1,forces,economy,production))
+		forces.step(0.1)
+	check(is_equal_approx(gold-economy.gold,60.0),"Three minutes' orders paid: %.0fg" % (gold-economy.gold))
+	check(notices.filter(func(n): return n.begins_with("Standing Fuel order: 10")).size() == 3,"Three standing orders placed: %s" % [notices])
+	check(economy.stockpiles.fuel >= 20,"The trucks deliver the Fuel (%d)" % economy.stockpiles.fuel)
+	check(diplomacy.change_fuel_subscription(-1) == "" and diplomacy.fuel_subscription == 5,"Lower by one step")
+	economy.gold = 0.0
+	notices.clear()
+	for i in 610:
+		notices.append_array(diplomacy.step(0.1,forces,economy,production))
+	check(notices.any(func(n): return n.begins_with("Standing Fuel order skipped")),"An unaffordable minute is skipped: %s" % [notices])
+	var saved := diplomacy.export_state()
+	var copy := Diplomacy.new()
+	copy.import_state(saved)
+	check(copy.fuel_subscription == 5,"The standing order is saved")
+
+# Vehicles drive at half speed with no Fuel; infantry do not; distance is counted for vehicles only.
+func _driving() -> void:
+	var forces := Forces.new()
+	forces.theatre = true
+	var truck := forces.add_product("technical",Vector2(200,200))
+	var squad := forces.add_product("infantry",Vector2(200,230))
+	forces.submit_move(truck,Vector2(260,200))
+	forces.submit_move(squad,Vector2(260,230))
+	forces.step(1.0)
+	var truck_full: float = forces._units[truck].position.x-200.0
+	var squad_full: float = forces._units[squad].position.x-200.0
+	check(is_equal_approx(forces.vehicle_distance,truck_full),"Only the vehicle's driving is counted (%.2f vs %.2f)" % [forces.vehicle_distance,truck_full])
+	forces.fuel_empty = true
+	forces.empty_fuel_speed = 0.5
+	var at_truck: float = forces._units[truck].position.x
+	var at_squad: float = forces._units[squad].position.x
+	forces.step(1.0)
+	check(is_equal_approx(forces._units[truck].position.x-at_truck,truck_full*0.5),"An empty fleet drives at half speed")
+	check(is_equal_approx(forces._units[squad].position.x-at_squad,squad_full),"Infantry walk at full speed without Fuel")
+
+func press(button: Button) -> void:
+	await process_frame
+	await process_frame
+	for pressed in [true,false]:
+		var event := InputEventMouseButton.new()
+		event.position = button.get_global_rect().get_center()
+		event.button_index = MOUSE_BUTTON_LEFT
+		event.pressed = pressed
+		root.push_input(event,true)
+
+func _world() -> void:
+	game = load(ProjectSettings.get_setting("application/run/main_scene")).instantiate()
+	root.add_child(game)
+	current_scene = game
+	game.set_physics_process(false)
+	await process_frame
+	var view = game.production_view
+	var forces = game.forces
+	check(game.economy.stockpiles.fuel == Fuel.STARTING_FUEL and Fuel.STARTING_FUEL == 100,"A new game starts with 100 Fuel")
+	game._refresh()
+	check(game.treasury.text.contains("Fuel 100"),"The top bar shows Fuel: %s" % game.treasury.text)
+	var dozer: String = forces._units.values().filter(func(u): return u.get("builder",false))[0].id
+	view.selected = ""
+	game.select_unit(dozer)
+	view.refresh()
+	check(view.build_buttons.has("oil_well") and view.build_buttons.has("refinery"),"The Bulldozer offers the Oil Well and Refinery")
+	# Driving burns the stockpile; at zero the fleet slows and the bar says so.
+	var start: int = game.economy.stockpiles.fuel
+	forces.submit_move(dozer,forces._units[dozer].position+Vector2(0,-120))
+	for i in 40:
+		game._physics_process(0.5)
+	check(game.economy.stockpiles.fuel < start and game.fuel.fuel_burned > 0,"Driving the Bulldozer burns Fuel (%d -> %d)" % [start,game.economy.stockpiles.fuel])
+	game.economy.stockpiles.fuel = 0
+	forces.submit_move(dozer,forces._units[dozer].position+Vector2(0,100))
+	game._physics_process(0.5)
+	game._refresh()
+	check(forces.fuel_empty and game.treasury.text.contains("EMPTY"),"With no Fuel the fleet is flagged empty: %s" % game.treasury.text)
+	# The Embassy offers the Fuel Supplier.
+	var embassy: String = view.production.add_building("embassy",Vector2(250,330),true)
+	view.selected = embassy
+	game.select_unit("")
+	view.refresh()
+	check(view.diplomacy_controls.has("fuel"),"The Embassy has a Fuel Supplier column")
+	var control: Dictionary = view.diplomacy_controls.fuel
+	check(not control.standing.visible and not control.increase.is_visible_in_tree() and not control.decrease.is_visible_in_tree(),"Standing Fuel controls are hidden before the agreement")
+	game.economy.gold = 1000.0
+	view.refresh()
+	await press(control.button)
+	check(game.diplomacy.agreements.get("fuel",false) and control.standing.is_visible_in_tree(),"Meeting the supplier through the Embassy reveals the standing order")
+	check(control.summary.text == "Standing order: 0 Fuel/min (0g/min)" and control.decrease.disabled,"Zero order is shown and cannot be reduced")
+	var gold: float = game.economy.gold
+	await press(control.increase)
+	await press(control.increase)
+	check(game.diplomacy.fuel_subscription == 10 and control.summary.text == "Standing order: 10 Fuel/min (20g/min)","Two +5 clicks set 10 Fuel/min for 20g/min")
+	check(game.economy.gold == gold,"Changing the order does not charge until the delivery is ordered")
+	await press(control.decrease)
+	await press(control.decrease)
+	check(game.diplomacy.fuel_subscription == 0 and control.decrease.disabled,"Two minus clicks cancel the standing order at zero")
+	await press(control.increase)
+	check(game.diplomacy.fuel_subscription == 5 and control.summary.text == "Standing order: 5 Fuel/min (10g/min)","A new +5 click restores 5 Fuel/min")
+	game._physics_process(0.1)
+	check(game.economy.gold < gold-9.0 and game.notice.contains("Standing Fuel order: 5"),"The world places the scheduled Fuel delivery")
+	if "render" in OS.get_cmdline_user_args():
+		game.set_fog(false)
+		for i in 8:
+			await process_frame
+		await RenderingServer.frame_post_draw
+		check(root.get_texture().get_image().save_png("res://planning/media/world-embassy-fuel.png") == OK,"Rendered Embassy standing Fuel controls")
+	# Save keeps the Fuel state.
+	game.fuel.crude = 12.5
+	game.economy.stockpiles.fuel = 7
+	var path := "user://test_fuel.save"
+	check(game.save_game(path),"Saved")
+	game.fuel.crude = 0.0
+	game.economy.stockpiles.fuel = 0
+	game.diplomacy.fuel_subscription = 0
+	forces.fuel_empty = false
+	check(game.load_game(path),"Loaded")
+	check(game.fuel.crude == 12.5 and game.economy.stockpiles.fuel == 7,"The save keeps the crude tank and the Fuel stock")
+	view.select(embassy)
+	check(game.diplomacy.fuel_subscription == 5 and view.diplomacy_controls.fuel.summary.text == "Standing order: 5 Fuel/min (10g/min)","Loading restores the standing order and Embassy display")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	if failures == 0:
+		print("PASS: Oil Wells anywhere, pipeline to Refineries, 5 crude -> 1 Fuel per 2 s (30/min), standing Fuel orders, fleet burn by distance, half speed when empty, Fuel imports, HUD and save")
+	quit(failures)

@@ -1,0 +1,91 @@
+extends RefCounted
+
+# Fuel (user, 2026-11-15). Oil Wells go on any open ground (no deposits) and pump crude through an
+# automatic pipeline into a shared crude tank; Refineries turn CRUDE_PER_FUEL crude into one Fuel every
+# FUEL_SECONDS into the shared Fuel stockpile (economy.stockpiles.fuel). Wells pump only while a Refinery
+# is operational, and the tank holds TANK_PER_REFINERY crude per operational Refinery.
+# Vehicles burn Fuel fleet-wide by distance driven: FUEL_PER_100 Fuel per 100 map units. With no Fuel
+# left, vehicles drive at EMPTY_SPEED of their speed (Forces.fuel_empty). Infantry and drones use none.
+# Imports: the Embassy's Fuel Supplier at twice the normal unit price (campaign/diplomacy.gd).
+# All numbers are first-pass values (Game Placeholders settings, see production_data.gd).
+static var CRUDE_RATE := 2.5 # Crude per second per operational Oil Well: one Well keeps one Refinery busy.
+static var CRUDE_PER_FUEL := 5.0
+static var FUEL_SECONDS := 2.0 # One Well + one Refinery = 30 Fuel/min (user, 2026-11-15).
+static var FUEL_PER_100 := 1.0
+static var EMPTY_SPEED := 0.5
+static var STARTING_FUEL := 100
+const TANK_PER_REFINERY := 100.0
+const OIL_WELL := "oil_well"
+const REFINERY := "refinery"
+const RATE_WINDOW := 60.0 # Seconds the displayed consumption rate averages over.
+
+var crude := 0.0 # The shared tank.
+var burned_debt := 0.0 # Fuel burned but not yet taken from the whole-unit stockpile.
+var fuel_made := 0
+var fuel_burned := 0
+var crude_pumped := 0.0
+var burn_rate := 0.0 # Fuel per second, smoothed over RATE_WINDOW (for the HUD).
+
+static func apply_settings(settings: Dictionary) -> void:
+	CRUDE_RATE = settings.get("crude_rate",2.5)
+	CRUDE_PER_FUEL = settings.get("crude_per_fuel",5.0)
+	FUEL_SECONDS = settings.get("fuel_seconds",2.0)
+	FUEL_PER_100 = settings.get("fuel_per_100",1.0)
+	EMPTY_SPEED = settings.get("empty_fuel_speed",0.5)
+	STARTING_FUEL = int(settings.get("starting_fuel",100.0))
+
+func export_state() -> Dictionary:
+	return {"crude":crude,"debt":burned_debt,"made":fuel_made,"burned":fuel_burned,"pumped":crude_pumped,"rate":burn_rate}
+
+func import_state(state: Dictionary) -> void:
+	crude = state.crude
+	burned_debt = state.debt
+	fuel_made = state.made
+	fuel_burned = state.burned
+	crude_pumped = state.pumped
+	burn_rate = state.rate
+
+static func _operational(production, kind: String) -> Array:
+	return production.buildings.values().filter(func(b): return b.kind == kind and production.operational(b.id))
+
+# Fuel per minute the operational Wells and Refineries can make (the lower of supply and capacity).
+static func production_per_minute(production) -> float:
+	var wells := _operational(production,OIL_WELL).size()
+	var refineries := _operational(production,REFINERY).size()
+	if refineries == 0:
+		return 0.0
+	var supply := wells*CRUDE_RATE/CRUDE_PER_FUEL
+	var capacity := refineries/FUEL_SECONDS
+	return minf(supply,capacity)*60.0
+
+# Pump, refine, and burn `distance` map units of vehicle driving. Returns true while Fuel is left.
+func step(delta: float, production, economy, distance: float) -> bool:
+	if delta <= 0.0 or not is_finite(delta):
+		return int(economy.stockpiles.get("fuel",0)) > 0
+	var refineries := _operational(production,REFINERY)
+	if not refineries.is_empty():
+		var room := maxf(0.0,TANK_PER_REFINERY*refineries.size()-crude)
+		var pumped := minf(room,_operational(production,OIL_WELL).size()*CRUDE_RATE*delta)
+		crude += pumped
+		crude_pumped += pumped
+	for refinery: Dictionary in refineries:
+		if crude < CRUDE_PER_FUEL - 0.000001:
+			refinery["refining"] = 0.0
+			continue
+		refinery["refining"] = refinery.get("refining",0.0)+delta
+		if refinery.refining >= FUEL_SECONDS - 0.000001:
+			refinery.refining = 0.0
+			crude -= CRUDE_PER_FUEL
+			economy.add_stock("fuel",1)
+			fuel_made += 1
+	var burn := maxf(0.0,distance)*FUEL_PER_100/100.0
+	burned_debt += burn
+	burn_rate += (burn/delta-burn_rate)*minf(1.0,delta/RATE_WINDOW)
+	while burned_debt >= 1.0 and int(economy.stockpiles.get("fuel",0)) > 0:
+		burned_debt -= 1.0
+		economy.stockpiles.fuel -= 1
+		fuel_burned += 1
+	if int(economy.stockpiles.get("fuel",0)) <= 0:
+		burned_debt = minf(burned_debt,1.0) # Driving on empty runs no tab.
+		return false
+	return true

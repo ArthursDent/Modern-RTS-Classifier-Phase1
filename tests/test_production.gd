@@ -194,7 +194,7 @@ func _world() -> void:
 	var bar: Rect2 = view.panel.get_global_rect()
 	check(bar.end.y <= root.get_visible_rect().size.y-60.0 and bar.position.y > root.get_visible_rect().size.y*0.6 and bar.position.x <= 10.0 and absf(bar.end.x-(root.get_visible_rect().size.x-game.MINIMAP_RESERVE)) < 1.0,"Bar spans the bottom from the left edge to the minimap, above the status footer: %s" % bar)
 	var cards: Dictionary = view.build_buttons
-	check(cards.keys() == ["barracks","vehicle_factory","uav_factory","gold_mine","iron_mine","steel_mill","embassy","construction_center"] and cards.values().all(func(c): return c.icon != null),"Build bar has a card with an icon for every building, including the Embassy")
+	check(cards.keys() == ["barracks","vehicle_factory","uav_factory","gold_mine","iron_mine","steel_mill","rare_earth_mine","chip_factory","oil_well","refinery","embassy","construction_center"] and cards.values().all(func(c): return c.icon != null),"Build bar has a card with an icon for every building, including the Embassy")
 	check(cards.embassy.disabled and cards.embassy.text.contains("Needs Gold Mine"),"The Embassy card is locked until a Gold Mine is operational")
 	check(cards.barracks.text == "Barracks\n200g · 30s" and cards.uav_factory.text == "UAV Factory\n250g · 30s" and cards.gold_mine.text.begins_with("Gold Mine\n250g · 60s"),"Cards show names, costs and build times: %s" % [cards.values().map(func(c): return c.text.replace("\n"," / "))])
 	check(not cards.barracks.disabled and cards.vehicle_factory.disabled and cards.vehicle_factory.text.contains("Needs 500g") and not cards.uav_factory.disabled,"With 300g the Vehicle Factory (500g) card is locked and the others are available")
@@ -337,8 +337,9 @@ func _world() -> void:
 	game._refresh()
 	view.refresh()
 	var buttons: Dictionary = view.product_buttons
-	check(buttons.keys() == ["infantry","engineer","drone_infantry"],"Bar lists the Barracks products")
+	check(buttons.keys() == ["infantry","engineer","drone_infantry","infantry_javelin"],"Bar lists Barracks products and the Javelin training option")
 	check(buttons.infantry.text == "Infantry\n50g · 20s" and buttons.engineer.text == "Engineer Infantry\n50g · 20s","Cards show costs and times: %s" % buttons.infantry.text.replace("\n"," / "))
+	check(buttons.infantry_javelin.text == "Infantry + Javelin\n100g · 50s","Basic training includes the Javelin's additional 50g and 30s")
 	check(buttons.drone_infantry.disabled and buttons.drone_infantry.text.contains("Needs UAV Factory"),"Drone Infantry is locked without a UAV Factory: %s" % buttons.drone_infantry.text)
 	var before: int = game.forces.snapshot_for("blue").size()
 	await press(buttons.infantry)
@@ -382,7 +383,23 @@ func _world() -> void:
 	check(game.unit_nodes.has(fresh.id) and game.unit_nodes[fresh.id].members.size() == 12,"New squad has a 12-soldier view")
 	step(20.0)
 	check(barracks.queue.is_empty() and game.forces.snapshot_for("blue").size() == before+2,"Second infantry follows the first")
+	view.selected = ""
+	game.select_unit(fresh.id)
+	view.refresh()
+	check(view.javelin_button.visible and not view.javelin_button.disabled,
+		"A stopped standard Infantry squad near an operational Barracks can rearm with Javelin")
+	var gold_before_javelin: float = game.economy.gold
+	await press(view.javelin_button)
+	check(is_equal_approx(game.economy.gold,gold_before_javelin-50.0)
+		and is_equal_approx(game.forces._units[fresh.id].javelin_training_remaining,30.0),
+		"Field rearm charges 50g and starts a 30-second Javelin timer")
+	step(30.0)
+	check(game.forces._units[fresh.id].get("javelin",false)
+		and is_equal_approx(game.forces._units[fresh.id].secondary.dps,30.0)
+		and is_equal_approx(game.forces._units[fresh.id].secondary.armor_pen,1.0),
+		"Rearmed Infantry keeps its rifle and gains one 30-DPS Javelin with full armor penetration")
 	# Engineer Infantry: six members, engineer ability.
+	view.select(barracks.id)
 	await press(view.product_buttons.engineer)
 	step(20.5)
 	var engineers: Array = game.forces.snapshot_for("blue").filter(func(u): return u.get("variant","") == "engineer")

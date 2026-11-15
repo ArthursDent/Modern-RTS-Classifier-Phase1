@@ -9,6 +9,8 @@ const DEFAULT_SUPPLIERS := {
 	"steel": {"name":"Steel Supplier","resource":"Steel","unit":"ton","meeting_fee":300.0,"unit_price":1.0},
 	"advanced_munitions": {"name":"Munitions Supplier","resource":"Advanced Munitions","unit":"munition","meeting_fee":500.0,"unit_price":1.0},
 	"semiconductor_chips": {"name":"Chip Supplier","resource":"Semiconductor Chips","unit":"chip","meeting_fee":1000.0,"unit_price":1.0},
+	# Fuel imports cost twice the normal 1g unit price; meeting fee 50g (user, 2026-11-15).
+	"fuel": {"name":"Fuel Supplier","resource":"Fuel","unit":"unit","meeting_fee":50.0,"unit_price":2.0},
 	"uas": {"name":"UAS Supplier","resource":"UAS","unit":"drone","meeting_fee":500.0,"unit_price":1.0},
 }
 const UAS_IMPORT_PRICES := {
@@ -31,6 +33,13 @@ const RED_ROAD_ENTRY := Vector2(959,290)
 const RED_TRUCK_STAGING := [Vector2(975,290),Vector2(991,290),Vector2(1007,290),Vector2(1023,290)]
 
 var side := "blue"
+# Continuous Fuel imports (user, 2026-11-15): a standing order of `fuel_subscription` Fuel per minute,
+# set in steps of FUEL_STEP (5 Fuel = 10g at the Fuel Supplier's 2g). Each minute it places an ordinary
+# import order, paid then and delivered by the trucks; a minute it cannot be paid is skipped.
+const FUEL_STEP := 5
+const FUEL_PERIOD := 60.0
+var fuel_subscription := 0
+var _fuel_timer := FUEL_PERIOD
 var agreements := {}
 var orders: Array[Dictionary] = []
 var _next_order := 1
@@ -59,6 +68,8 @@ static func supplier_for_resource(value: String) -> String:
 			return "advanced_munitions"
 		"semiconductorchips":
 			return "semiconductor_chips"
+		"fuel":
+			return "fuel"
 	return ""
 
 # Imported materials one order of `product` at building `kind` consumes. Products in
@@ -74,12 +85,31 @@ static func production_inputs(kind: String, product := "") -> Dictionary:
 	return result
 
 func export_state() -> Dictionary:
-	return {"agreements":agreements.duplicate(true),"orders":orders.duplicate(true),"next_order":_next_order}
+	return {"agreements":agreements.duplicate(true),"orders":orders.duplicate(true),"next_order":_next_order,
+		"fuel_subscription":fuel_subscription,"fuel_timer":_fuel_timer}
 
 func import_state(state: Dictionary) -> void:
 	agreements = state.agreements.duplicate(true)
 	orders.assign(state.orders.duplicate(true))
 	_next_order = state.next_order
+	fuel_subscription = state.fuel_subscription
+	_fuel_timer = state.fuel_timer
+
+# Change the standing Fuel order by `steps` x FUEL_STEP per minute (never below zero). Error text or "".
+func change_fuel_subscription(steps: int) -> String:
+	if not agreements.get("fuel",false):
+		return "Meet with the Fuel Supplier first"
+	var amount := maxi(0,fuel_subscription+steps*FUEL_STEP)
+	if amount == fuel_subscription:
+		return "No standing Fuel order to reduce"
+	if fuel_subscription == 0:
+		_fuel_timer = 0.0 # A new standing order places its first delivery straight away.
+	fuel_subscription = amount
+	return ""
+
+# Gold per minute the standing Fuel order costs.
+func fuel_subscription_cost() -> float:
+	return fuel_subscription*float(SUPPLIERS.fuel.unit_price)
 
 func initialize_trucks(forces) -> void:
 	for index in TRUCK_COUNT:
@@ -194,6 +224,12 @@ func step(delta: float, forces, economy, production) -> Array[String]:
 				forces._advance(truck,delta)
 				if truck.destination == null:
 					truck.delivery_state = "idle"
+	if fuel_subscription > 0 and agreements.get("fuel",false):
+		_fuel_timer -= delta
+		if _fuel_timer <= 0.0:
+			_fuel_timer += FUEL_PERIOD
+			var error := order_import("fuel",fuel_subscription,economy,forces)
+			notices.append("Standing Fuel order: %d Fuel ordered" % fuel_subscription if error == "" else "Standing Fuel order skipped: %s" % error)
 	_dispatch(forces,production,notices)
 	return notices
 

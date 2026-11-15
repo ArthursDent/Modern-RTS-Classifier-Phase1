@@ -45,6 +45,20 @@ func _initialize() -> void:
 	# The target building itself may be entered (miners reach their mine).
 	var enter := forces.avoid_buildings(Vector2(180,300),PackedVector2Array([Vector2(220,300)]))
 	check(enter.size() == 1,"The route into the target building is direct")
+	# A building placed across a unit's path after the order: the unit walks around it.
+	var walker := forces.add_product("infantry",Vector2(300,420))
+	check(forces.submit_move(walker,Vector2(400,420)),"The walker accepts a straight move")
+	check(forces._units[walker].route.size() == 1,"Its route is one straight leg before the building exists")
+	forces.step(0.5)
+	var late := production.add_building("vehicle_factory",Vector2(350,420),true)
+	var late_rect: Rect2 = forces._footprint(production.buildings[late])
+	var late_inside := 0
+	for step in 1500:
+		forces.step(0.1)
+		if late_rect.has_point(forces._units[walker].position):
+			late_inside += 1
+	check(late_inside == 0,"The walker never entered the building placed after its order (%d samples)" % late_inside)
+	check(forces._units[walker].position.distance_to(Vector2(400,420)) < 1.0,"The walker still arrived (at %s)" % forces._units[walker].position)
 	var ew := forces.add_product("ew_vehicle",Vector2(150,250))
 	var tech := forces.add_product("technical",Vector2(150,260))
 	check(forces._units[ew].speed == forces._units[tech].speed and forces._units[ew].get("terrain_speed",{}) == forces._units[tech].get("terrain_speed",{}),"The EW vehicle moves at Technical speed")

@@ -6,6 +6,7 @@ extends RefCounted
 const Data = preload("res://campaign/production_data.gd")
 const World = preload("res://shared/world.gd")
 const Diplomacy = preload("res://campaign/diplomacy.gd")
+const Battlefield = preload("res://campaign/battlefield.gd")
 const EPSILON := 0.00000001
 const SPACING := 14.0 # Minimum distance between buildings, in map units.
 const OUTPOST := Vector2(240,285) # Centre of the build area.
@@ -13,6 +14,7 @@ const BUILD_RADIUS := 220.0
 const BUILD_REACH := 30.0 # A builder this close (map units) to a site advances its construction.
 const BAY_GAP_M := 5.0 # Metres between a building's front and its production bay (the bay pad's centre is 4 m further).
 const RALLY_DISTANCE := 16.0 # Map units from the bay to the automatic rally point.
+const JAVELIN_RADIUS := 100.0 # Infantry can rearm within this distance of an operational Barracks.
 
 var buildings: Dictionary = {} # id -> {"id","kind","position","hp","max_hp","build_remaining","queue"}
 var _next_number := 1
@@ -69,9 +71,10 @@ func placement_error(kind: String, at: Vector2, mining = null) -> String:
 		if mining == null or mining.free_deposit(resource,at).is_empty():
 			return "Needs a free %s deposit" % resource
 		at = mining.free_deposit(resource,at).position
-	elif at.distance_to(OUTPOST) > BUILD_RADIUS:
+	elif not Data.BUILDINGS[kind].get("anywhere",false) and at.distance_to(OUTPOST) > BUILD_RADIUS:
 		return "Too far from the outpost"
-	if World.terrain_at(at) not in ["Open","Hills"] or not World.passable(at,"technical"):
+	# A mountain mine (Rare Earth) stands on its mountain deposit; everything else needs open ground.
+	if not Data.BUILDINGS[kind].get("mountain",false) and (World.terrain_at(at) not in ["Open","Hills"] or not World.passable(at,"technical")):
 		return "Needs open ground"
 	for other: Dictionary in buildings.values():
 		if other.position.distance_to(at) < SPACING:
@@ -86,6 +89,8 @@ func place(kind: String, at: Vector2, economy, mining = null, side := "blue") ->
 		var deposit: Dictionary = mining.free_deposit(Data.BUILDINGS[kind].deposit,at)
 		deposit.owner = side
 		at = deposit.position
+		if Data.BUILDINGS[kind].get("mountain",false):
+			Battlefield.road_cells[Battlefield.cell_at(at)] = true # The mine's own pad: vehicles may drive onto it.
 	return add_building(kind,at)
 
 func operational(id: String) -> bool:
@@ -162,6 +167,8 @@ func queue_error(id: String, product: String, gold: float, stockpiles: Dictionar
 	for needed: String in spec.requires:
 		if not has_operational(needed):
 			return "Needs %s" % Data.BUILDINGS[needed].name
+	if int(building.get("uav_level",1)) < int(spec.get("uav_level",0)):
+		return "Needs Level %d" % spec.uav_level # UAS teams need this UAV Factory upgraded.
 	if building.queue.size() >= Data.MAX_QUEUE:
 		return "Queue full"
 	if gold < spec.cost:
@@ -184,12 +191,42 @@ func queue(id: String, product: String, economy) -> bool:
 	buildings[id].queue.append({"product":product,"remaining":Data.PRODUCTS[product].seconds,"inputs":inputs})
 	return true
 
+func javelin_queue_error(id: String, gold: float, stockpiles: Dictionary = {}) -> String:
+	var building: Dictionary = buildings.get(id,{})
+	if building.is_empty() or building.kind != "barracks":
+		return "Wrong building"
+	var base_cost: float = Data.PRODUCTS.infantry.cost
+	var error := queue_error(id,"infantry",maxf(gold,base_cost),stockpiles)
+	if error != "":
+		return error
+	var total_cost := base_cost+Data.JAVELIN_UPGRADE.cost
+	if gold < total_cost:
+		return "Needs %dg" % ceili(total_cost)
+	return ""
+
+func queue_javelin_infantry(id: String, economy) -> bool:
+	if javelin_queue_error(id,economy.gold,economy.stockpiles) != "":
+		return false
+	var base: Dictionary = Data.PRODUCTS.infantry
+	var upgrade: Dictionary = Data.JAVELIN_UPGRADE
+	var inputs := Diplomacy.production_inputs("barracks","infantry")
+	var total_cost := float(base.cost)+float(upgrade.cost)
+	if not economy.spend(total_cost):
+		return false
+	if not economy.spend_stockpile(inputs):
+		economy.gold += total_cost
+		return false
+	var duration := float(base.seconds)+float(upgrade.seconds)
+	buildings[id].queue.append({"product":"infantry","upgrade":"javelin","remaining":duration,
+		"duration":duration,"gold_cost":total_cost,"inputs":inputs})
+	return true
+
 func cancel(id: String, index: int, economy) -> bool:
 	if not buildings.has(id) or index < 0 or index >= buildings[id].queue.size():
 		return false
 	var item: Dictionary = buildings[id].queue[index]
 	buildings[id].queue.remove_at(index)
-	economy.gold += Data.PRODUCTS[item.product].cost
+	economy.gold += float(item.get("gold_cost",Data.PRODUCTS[item.product].cost))
 	economy.refund_stockpile(item.get("inputs",{}))
 	return true
 
@@ -258,8 +295,69 @@ func step(delta: float, builders: Variant = null, economy = null) -> Array:
 				break
 			building.queue.pop_front()
 			finished.append({"building":building.id,"kind":building.kind,"product":item.product,"at":bay_point(building.kind,building.position),
-				"rally":building.rally,"rally_set":building.rally_set,"inputs":item.get("inputs",{})})
+				"rally":building.rally,"rally_set":building.rally_set,"inputs":item.get("inputs",{}),
+				"upgrade":item.get("upgrade","")})
 	return finished
+
+func javelin_training_error(unit_id: String, forces, gold: float) -> String:
+	var unit: Dictionary = forces._units.get(unit_id,{})
+	if unit.is_empty() or unit.get("variant","") != "infantry":
+		return "Only standard Infantry can equip Javelin"
+	if unit.get("javelin",false):
+		return "Javelin already equipped"
+	if float(unit.get("javelin_training_remaining",0.0)) > EPSILON:
+		return "Javelin training in progress"
+	if unit.get("destination") != null:
+		return "Stop the squad to rearm"
+	if gold < Data.JAVELIN_UPGRADE.cost:
+		return "Needs %dg" % ceili(Data.JAVELIN_UPGRADE.cost)
+	if _nearest_javelin_barracks(unit.position) == "":
+		return "Needs an operational Barracks within %d" % roundi(JAVELIN_RADIUS)
+	return ""
+
+func start_javelin_training(unit_id: String, forces, economy) -> String:
+	var error := javelin_training_error(unit_id,forces,economy.gold)
+	if error != "":
+		return error
+	if not economy.spend(Data.JAVELIN_UPGRADE.cost):
+		return "Needs %dg" % ceili(Data.JAVELIN_UPGRADE.cost)
+	var unit: Dictionary = forces._units[unit_id]
+	unit["javelin_training_remaining"] = Data.JAVELIN_UPGRADE.seconds
+	unit["javelin_barracks"] = _nearest_javelin_barracks(unit.position)
+	return ""
+
+func step_javelin_training(delta: float, forces) -> void:
+	if delta <= 0.0 or not is_finite(delta):
+		return
+	for unit: Dictionary in forces._units.values():
+		var remaining := float(unit.get("javelin_training_remaining",0.0))
+		if remaining <= EPSILON:
+			continue
+		var barracks: Dictionary = buildings.get(unit.get("javelin_barracks",""),{})
+		if barracks.is_empty() or barracks.kind != "barracks" or not operational(barracks.id):
+			continue
+		if unit.get("destination") != null or unit.position.distance_to(barracks.position) > JAVELIN_RADIUS:
+			continue
+		remaining = maxf(0.0,remaining-delta)
+		unit["javelin_training_remaining"] = remaining
+		if remaining <= EPSILON:
+			unit["javelin_training_remaining"] = 0.0
+			unit.erase("javelin_barracks")
+			if not forces.equip_javelin(unit.id):
+				push_error("Javelin training completed for an ineligible unit: %s" % unit.id)
+
+func _nearest_javelin_barracks(at: Vector2) -> String:
+	var best := ""
+	var nearest := JAVELIN_RADIUS
+	for id: String in buildings:
+		var building: Dictionary = buildings[id]
+		if building.kind != "barracks" or not operational(id):
+			continue
+		var distance: float = at.distance_to(building.position)
+		if distance <= nearest:
+			best = id
+			nearest = distance
+	return best
 
 func _produce_small_uavs(building: Dictionary, delta: float, economy) -> void:
 	for role: String in ["isr","attack"]:

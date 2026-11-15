@@ -56,7 +56,7 @@ func _run() -> void:
 	var small_isr: Button = view.uav_stock_cards.get("uas_small_isr")
 	var large_attack: Button = view.uav_stock_cards.get("uas_large_attack")
 	check(small_isr != null and small_isr.text.begins_with("Small ISR\n3 in stock"),"Small ISR card: %s" % (small_isr.text if small_isr else "missing"))
-	check(large_attack != null and large_attack.text.contains("2 in stock") and large_attack.text.contains("Needs Level 3"),"Large Attack card: %s" % (large_attack.text if large_attack else "missing"))
+	check(large_attack != null and large_attack.text.contains("Large Attack\n2") and large_attack.text.contains("Needs Level 3"),"Large Attack card: %s" % (large_attack.text if large_attack else "missing"))
 
 	# Bulldozer cycle button.
 	var first: String = forces._units.values().filter(func(u): return u.get("builder",false))[0].id
@@ -75,6 +75,49 @@ func _run() -> void:
 	var text: String = game.hover_text(squad)
 	var lines := text.split("\n")
 	check(lines.size() == 4 and lines[0] == "Infantry: 12/12" and lines[1] == "XP: LVL 1" and lines[2] == "Suppression: 0%" and lines[3].begins_with("Cover: "),"Hover card: %s" % text)
+
+	# The card appears at the pointer over the squad, and hides off it.
+	view.selected = ""
+	game.select_unit("")
+	game.focus = World.to_metres(squad.position)
+	game.altitude = 160.0
+	game._update_camera()
+	game._sync_units(0.0)
+	game.hover_probe = game.screen_position(squad.position)
+	game._refresh()
+	check(game.hover_id == squad.id and game.hover_panel.visible and game.hover_label.text == text,"Hovering the squad shows its card (%s)" % game.hover_id)
+	check(game.hover_panel.position.distance_to(game.hover_probe+Vector2(18,18)) < 1.0 or game.hover_panel.position.x < game.hover_probe.x+18.0,"The card sits beside the pointer")
+	if "render" in OS.get_cmdline_user_args():
+		game.set_fog(false)
+		for i in 8:
+			await process_frame
+		await RenderingServer.frame_post_draw
+		check(root.get_texture().get_image().save_png("res://planning/media/world-hover.png") == OK,"Rendered world-hover.png")
+	game.hover_probe = Vector2(5,300)
+	game._refresh()
+	check(game.hover_id == "" and not game.hover_panel.visible,"Off any unit the card hides")
+	game.hover_probe = null
+
+	# Suppression marker over the squad while its meter is up, gone when it recovers.
+	var marker: Label3D = game.unit_nodes[squad.id].suppression
+	game._sync_units(0.0)
+	check(not marker.visible,"No suppression tag on a fresh squad")
+	squad.suppression = 30.0
+	game._sync_units(0.0)
+	check(marker.visible and marker.text.contains("SUPPRESSED 30%"),"A suppressed squad shows its tag: %s" % marker.text)
+	if "render" in OS.get_cmdline_user_args():
+		for i in 8:
+			await process_frame
+		await RenderingServer.frame_post_draw
+		check(root.get_texture().get_image().save_png("res://planning/media/world-suppressed.png") == OK,"Rendered world-suppressed.png")
+	squad.suppression = 0.0
+	game._sync_units(0.0)
+	check(not marker.visible,"The tag clears when suppression recovers")
+	var dozer_view: Dictionary = game.unit_nodes[first]
+	forces._units[first]["suppression"] = 40.0
+	game._sync_units(0.0)
+	check(not dozer_view.suppression.visible,"Vehicles, which are not suppressed, never show the tag")
+	forces._units[first].erase("suppression")
 
 	if failures == 0:
 		print("PASS: named stock squares, Embassy after construction, UAV Factory stock cards, Bulldozer cycle, hover card")

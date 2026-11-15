@@ -122,8 +122,10 @@ func _real_workbook() -> void:
 	check(Balance.load_workbook(),"Real workbook loads: %s" % [Balance.warnings])
 	check(Data.BUILDINGS.embassy.cost == 250.0 and Data.BUILDINGS.embassy.seconds == 30.0 and Data.BUILDINGS.embassy.health == 300.0,
 		"Embassy balance is loaded from the Buildings tab")
-	check(Diplomacy.SUPPLIERS.steel.meeting_fee == 300.0 and Diplomacy.SUPPLIERS.advanced_munitions.meeting_fee == 500.0
-		and Diplomacy.SUPPLIERS.semiconductor_chips.meeting_fee == 1000.0 and Diplomacy.SUPPLIERS.steel.unit_price == 1.0,
+	# The user's Diplomacy tab (2026-11-15): Steel 100g / 10g, Munitions 150g / 20g, Chips 200g / 20g, Fuel 50g / 2g.
+	check(Diplomacy.SUPPLIERS.steel.meeting_fee == 100.0 and Diplomacy.SUPPLIERS.advanced_munitions.meeting_fee == 150.0
+		and Diplomacy.SUPPLIERS.semiconductor_chips.meeting_fee == 200.0 and Diplomacy.SUPPLIERS.steel.unit_price == 10.0
+		and Diplomacy.SUPPLIERS.fuel.meeting_fee == 50.0 and Diplomacy.SUPPLIERS.fuel.unit_price == 2.0,
 		"Supplier fees and import prices are loaded from the Diplomacy tab")
 	var ew: Dictionary = Data.PRODUCTS.ew_vehicle
 	check(ew.health == 100.0 and ew.members == 4 and ew.cost == 100.0 and ew.seconds == 30.0

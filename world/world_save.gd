@@ -6,7 +6,7 @@ extends RefCounted
 # float round-trip exactly (the text format loses the last digit of some doubles).
 # Saves from older versions are rejected, never migrated (development build).
 const PATH := "user://world_save.dat"
-const VERSION := 13 # 13: UAS stock, UAV Factory production and upgrades. 12: Bulldozer road cells, iron deposits, Iron Mines and Steel Mills. 11: building rally points, Bulldozer build queues, deposit ownership and capture, suppress orders. 10: projectiles in flight, combat clock and dice, suppression and experience. 5: launched drones. 6: diplomacy, resource stockpiles and neutral delivery trucks. 7: control groups. 8: building armor and west-edge truck staging. 9: camera tilt.
+const VERSION := 15 # 15: Javelin infantry upgrades and Barracks rearm timers. 14: Rare Earth deposits, mines (road pads) and Chip Factory counters; Fuel (crude tank, counters, empty flag). 13: UAS stock, UAV Factory production and upgrades. 12: Bulldozer road cells, iron deposits, Iron Mines and Steel Mills. 11: building rally points, Bulldozer build queues, deposit ownership and capture, suppress orders. 10: projectiles in flight, combat clock and dice, suppression and experience. 5: launched drones. 6: diplomacy, resource stockpiles and neutral delivery trucks. 7: control groups. 8: building armor and west-edge truck staging. 9: camera tilt.
 
 static func snapshot(game) -> Dictionary:
 	var forces = game.forces
@@ -33,6 +33,7 @@ static func snapshot(game) -> Dictionary:
 		"production": game.production_view.production.export_state(),
 		"diplomacy": game.diplomacy.export_state(),
 		"mining": game.mining.export_state(),
+		"fuel": game.fuel.export_state().merged({"empty":forces.fuel_empty}),
 		"camera": {"focus":game.focus,"altitude":game.altitude,"tilt":game.tilt},
 		"selected": game.selected_id,
 		"group": game.selected_group.duplicate(),
@@ -45,7 +46,7 @@ static func restore(game, data: Variant) -> String:
 		return "Not a world save"
 	if data.get("version",-1) != VERSION:
 		return "Save version %s is not supported" % data.get("version","?")
-	for key: String in ["units","enemies","neutrals","remembered","structures","shell_effects","rounds","combat_clock","combat_rng","work_sites","road_cells","hostile_buildings","next_number","economy","production","diplomacy","mining","camera"]:
+	for key: String in ["units","enemies","neutrals","remembered","structures","shell_effects","rounds","combat_clock","combat_rng","work_sites","road_cells","hostile_buildings","next_number","economy","production","diplomacy","mining","fuel","camera"]:
 		if not data.has(key):
 			return "Save is missing %s" % key
 	var forces = game.forces
@@ -76,6 +77,8 @@ static func restore(game, data: Variant) -> String:
 	game.production_view.production.import_state(data.production)
 	game.diplomacy.import_state(data.diplomacy)
 	game.mining.import_state(data.mining)
+	game.fuel.import_state(data.fuel)
+	forces.fuel_empty = data.fuel.empty
 	game.focus = data.camera.focus
 	game.altitude = data.camera.altitude
 	game.tilt = data.camera.get("tilt",0.0)

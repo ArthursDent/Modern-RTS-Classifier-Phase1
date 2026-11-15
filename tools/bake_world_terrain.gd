@@ -22,6 +22,8 @@ const RIVERBED := 4
 const BASE := 6.0
 const RIVER_DEPTH := 5.0
 const MOUNTAIN_HEIGHT := 130.0
+const WOOD_EDGE_BREAKUP := 0.6 # Noise swing at the middle of the wood falloff (blend units).
+const ROAD_EDGE_BREAKUP := 0.7
 const KINDS := ["Open","Road","Woods","River","Mountain"]
 
 func _initialize() -> void:
@@ -92,6 +94,13 @@ func bake() -> void:
 	ridges.seed = 7
 	ridges.frequency = 0.03
 	ridges.fractal_type = FastNoiseLite.FRACTAL_RIDGED
+	# Edge breakup (2026-11-15): fine noise pushes the blurred wood and road falloffs in and out, strongest
+	# half-way through the falloff and zero at the core and in open ground, so the forest floor ends in
+	# ragged patches instead of a round dark disc and road shoulders are uneven gravel, not straight bands.
+	var edges := FastNoiseLite.new()
+	edges.seed = 4242
+	edges.frequency = 0.09
+	edges.fractal_octaves = 3
 	var heights := PackedFloat32Array(); heights.resize(count)
 	var controls := PackedFloat32Array(); controls.resize(count)
 	var colors := PackedByteArray(); colors.resize(count*4)
@@ -100,6 +109,9 @@ func bake() -> void:
 	for y in size.y:
 		for x in size.x:
 			var i := y*size.x+x
+			var wood_edge := clampf(soft_wood[i]+edges.get_noise_2d(x*0.6+300.0,y*0.6)*WOOD_EDGE_BREAKUP*4.0*soft_wood[i]*(1.0-soft_wood[i]),0.0,1.0)
+			# Only the shoulder outside the road pixels is broken up; the road itself stays fully gravelled.
+			var road_edge := soft_road[i] if road[i] > 0.5 else 				clampf(soft_road[i]+edges.get_noise_2d(x*1.7+900.0,y*1.7)*ROAD_EDGE_BREAKUP*4.0*soft_road[i]*(1.0-soft_road[i]),0.0,1.0)
 			var h := BASE+noise.get_noise_2d(x,y)*5.0
 			# Roads sit on a gentle graded bed; the mountain is a ridged massif.
 			h = lerpf(h,BASE+1.0,soft_road[i]*0.8)
@@ -113,8 +125,8 @@ func bake() -> void:
 			high = maxf(high,h)
 			# Each vertex blends meadow with its strongest other surface.
 			var overlay := ROAD
-			var blend := soft_road[i]
-			for pair: Array in [[FOREST,soft_wood[i]*0.9],[RIVERBED,soft_water[i]],[STONE,soft_rock[i]]]:
+			var blend := road_edge
+			for pair: Array in [[FOREST,wood_edge*0.9],[RIVERBED,soft_water[i]],[STONE,soft_rock[i]]]:
 				if pair[1] > blend:
 					overlay = pair[0]
 					blend = pair[1]
@@ -125,7 +137,7 @@ func bake() -> void:
 			# and a blue cast on water.
 			var patch := 0.5+0.5*noise.get_noise_2d(x*0.6+400.0,y*0.6)
 			var tint := Color(shade*(0.92+0.08*patch),shade,shade*(0.9+0.06*patch))
-			tint = tint.lerp(Color(0.62,0.7,0.5),soft_wood[i]*0.8) # Shaded, greener forest floor.
+			tint = tint.lerp(Color(0.62,0.7,0.5),wood_edge*0.8) # Shaded, greener forest floor.
 			tint = tint.lerp(Color(0.55,0.7,0.85),soft_water[i]*0.8)
 			colors[i*4] = roundi(tint.r*255)
 			colors[i*4+1] = roundi(tint.g*255)

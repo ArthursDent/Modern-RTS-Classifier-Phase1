@@ -5,6 +5,8 @@ extends RefCounted
 # a Gold Mine can go anywhere, so haul distance is the only reason to build it close.
 # Deposits are infinite for now. All numbers are provisional playtest values.
 const World = preload("res://shared/world.gd")
+const Battlefield = preload("res://campaign/battlefield.gd")
+const Landforms = preload("res://shared/landforms.gd")
 static var BASELINE := 0.5 # Gold per second from each operational Gold Mine, with or without miners.
 static var LOAD_RATE := 2.5 # Gold per second while a Miner is at a deposit (sheet: 5g per second).
 static var CAPACITY := 50.0 # Gold per trip.
@@ -34,6 +36,23 @@ const IRON_SITES := {
 	"red": [Vector2(870,215), Vector2(930,200), Vector2(900,400)],
 }
 
+# Rare Earth -> Semiconductor Chips (user, 2026-11-15: "seeded in mountains"; recipe mirrors Steel).
+# Rare Earth deposits sit in mountain cells of the Stonecross district, two cells deep: a Rare Earth
+# Mine paves its own cell as a road pad, and one Bulldozer road cell links the pad to open ground so
+# the Miner (a vehicle) can drive in. Miners load Rare Earth at ORE_RATE and haul it to a Chip
+# Factory, which makes one Semiconductor Chip from REE_PER_CHIP Rare Earth every CHIP_SECONDS.
+static var REE_PER_CHIP := 5.0
+static var CHIP_SECONDS := 10.0
+const RARE_EARTH_MINE := "rare_earth_mine"
+const CHIP_FACTORY := "chip_factory"
+const SIDE_ANCHORS := {"blue":Vector2(240,285),"red":Vector2(900,300)} # Base centres: each side's deposits are seeded near its own.
+const REE_CANDIDATES := 4 # Each side's nearest few candidate cells; the seed picks two.
+# Raw resource -> the building its Miners deliver to, and what that building makes.
+const PROCESSORS := {"iron":{"building":"steel_mill","output":"steel"},"rare_earth":{"building":"chip_factory","output":"semiconductor_chips"}}
+const RESOURCE_NAMES := {"gold":"Gold","iron":"Iron Ore","rare_earth":"Rare Earth"}
+const SINK_NAMES := {"gold":"Gold Mine","iron":"Steel Mill","rare_earth":"Chip Factory"}
+static var _ree_cells_cache: Array = [] # [{"cell","access"}] Mountain cells two deep, computed once.
+
 # Apply the live settings (workbook or defaults).
 static func apply_settings(settings: Dictionary) -> void:
 	BASELINE = settings.gold_mine_income
@@ -42,6 +61,8 @@ static func apply_settings(settings: Dictionary) -> void:
 	ORE_RATE = settings.ore_load_rate
 	ORE_PER_STEEL = settings.ore_per_steel
 	STEEL_SECONDS = settings.steel_seconds
+	REE_PER_CHIP = settings.get("ree_per_chip",5.0)
+	CHIP_SECONDS = settings.get("chip_seconds",10.0)
 
 # Deposit ownership (user, 2026-11-14): Miners load only at deposits the player owns.
 # The central deposits start owned; the rest start neutral. Infantry given a Capture
@@ -56,6 +77,8 @@ var deposits: Array[Dictionary] = [] # {"id","district","position","owner","capt
 var delivered := 0.0 # Gold hauled by miners so far.
 var ore_delivered := 0.0 # Iron Ore hauled to Steel Mills so far.
 var steel_made := 0
+var ree_delivered := 0.0 # Rare Earth hauled to Chip Factories so far.
+var chips_made := 0
 var baseline_earned := 0.0
 var captured: Array[String] = [] # Deposit ids captured during the last step (for notices).
 
@@ -76,12 +99,75 @@ func _init(map_seed := 0) -> void:
 			deposits.append({"id":"IRN-%s%d" % [side.substr(0,1).to_upper(),k+1],"district":"central",
 				"position":sites[(first+k) % sites.size()],"owner":"","capture":0.0,"resource":"iron"})
 		offset += 1
+	# Rare Earth: two of each side's nearest mountain candidates, chosen by the seed.
+	var candidates := rare_earth_cells()
+	offset = 0
+	for side: String in ["blue","red"]:
+		var anchor: Vector2 = SIDE_ANCHORS[side]
+		var near := candidates.duplicate()
+		near.sort_custom(func(a,b): return Battlefield.center_of(a.cell).distance_to(anchor) < Battlefield.center_of(b.cell).distance_to(anchor))
+		# Spread the nearest candidates apart (at least 60 units), keep the nearest REE_CANDIDATES of those,
+		# and let the seed choose two consecutive ones.
+		var spread: Array = []
+		for entry: Dictionary in near:
+			if spread.all(func(p): return Battlefield.center_of(p.cell).distance_to(Battlefield.center_of(entry.cell)) >= 60.0):
+				spread.append(entry)
+			if spread.size() == REE_CANDIDATES:
+				break
+		var picked: Array = []
+		var start := (map_seed+offset) % maxi(1,spread.size())
+		for k in spread.size():
+			var entry: Dictionary = spread[(start+k) % spread.size()]
+			var centre: Vector2 = Battlefield.center_of(entry.cell)
+			if picked.any(func(p): return Battlefield.center_of(p.cell).distance_to(centre) < 60.0):
+				continue
+			picked.append(entry)
+			if picked.size() == 2:
+				break
+		for k in picked.size():
+			deposits.append({"id":"REE-%s%d" % [side.substr(0,1).to_upper(),k+1],"district":"central",
+				"position":Battlefield.center_of(picked[k].cell),"access":picked[k].access,"owner":"","capture":0.0,"resource":"rare_earth"})
+		offset += 1
+
+# Mountain cells (central district) two cells deep: inside a mountain with no open neighbour, with an
+# orthogonal mountain neighbour (the access cell) that itself has an orthogonal open neighbour. One road
+# on the access cell then joins the mine's pad to open ground.
+static func rare_earth_cells() -> Array:
+	if not _ree_cells_cache.is_empty():
+		return _ree_cells_cache
+	var size := Vector2i((Battlefield.BOUNDS.size/Battlefield.CELL_SIZE).floor())
+	var sides := [Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN]
+	var open := {}
+	for y in size.y:
+		for x in size.x:
+			open[Vector2i(x,y)] = Battlefield.is_open_cell(Vector2i(x,y))
+	for y in range(1,size.y-1):
+		for x in range(1,size.x-1):
+			var cell := Vector2i(x,y)
+			if open[cell] or Landforms.kind_at(Battlefield.center_of(cell)) != "Mountain":
+				continue
+			var touches_open := false
+			for dy in range(-1,2):
+				for dx in range(-1,2):
+					if open.get(cell+Vector2i(dx,dy),false):
+						touches_open = true
+			if touches_open:
+				continue
+			for side_step: Vector2i in sides:
+				var access: Vector2i = cell+side_step
+				if open.get(access,true) or not Battlefield.is_mountain_cell(access):
+					continue
+				if sides.any(func(s): return open.get(access+s,false)):
+					_ree_cells_cache.append({"cell":cell,"access":access})
+					break
+	return _ree_cells_cache
 
 func export_state() -> Dictionary:
 	var owners := {}
 	for deposit: Dictionary in deposits:
 		owners[deposit.id] = [deposit.owner,deposit.capture]
-	return {"owners":owners,"delivered":delivered,"baseline":baseline_earned,"ore":ore_delivered,"steel":steel_made}
+	return {"owners":owners,"delivered":delivered,"baseline":baseline_earned,"ore":ore_delivered,"steel":steel_made,
+		"ree":ree_delivered,"chips":chips_made}
 
 func import_state(state: Dictionary) -> void:
 	for deposit: Dictionary in deposits:
@@ -92,6 +178,8 @@ func import_state(state: Dictionary) -> void:
 	baseline_earned = state.baseline
 	ore_delivered = state.ore
 	steel_made = state.steel
+	ree_delivered = state.ree
+	chips_made = state.chips
 
 func deposit_by_id(id: String) -> Dictionary:
 	for deposit: Dictionary in deposits:
@@ -168,16 +256,21 @@ func nearest_operational(production, kind: String, from: Vector2) -> Dictionary:
 func nearest_gold_mine(production, from: Vector2) -> Dictionary:
 	return nearest_operational(production,GOLD_MINE,from)
 
-# Where a Miner of `resource` delivers: a Gold Mine for gold, a Steel Mill for Iron Ore.
+# Where a Miner of `resource` delivers: a Gold Mine for gold, otherwise its processor (Steel Mill, Chip Factory).
 func nearest_sink(production, resource: String, from: Vector2) -> Dictionary:
-	return nearest_operational(production,STEEL_MILL if resource == "iron" else GOLD_MINE,from)
+	return nearest_operational(production,PROCESSORS[resource].building if PROCESSORS.has(resource) else GOLD_MINE,from)
 
 # A Miner's resource is what the mine that built it produces; the mine tags it once.
 static func resource_of_mine(kind: String) -> String:
-	return "iron" if kind == IRON_MINE else "gold"
+	return {IRON_MINE:"iron",RARE_EARTH_MINE:"rare_earth"}.get(kind,"gold")
 
+# Iron Ore and Rare Earth load at the same rate (economy design: 1.25 units/s each).
 static func load_rate(resource: String) -> float:
-	return ORE_RATE if resource == "iron" else LOAD_RATE
+	return LOAD_RATE if resource == "gold" else ORE_RATE
+
+# The mine building that works a deposit of `resource`.
+static func mine_of(resource: String) -> String:
+	return {"iron":IRON_MINE,"rare_earth":RARE_EARTH_MINE}.get(resource,GOLD_MINE)
 
 func operational_mines(production) -> int:
 	return production.buildings.values().filter(func(b): return b.kind == GOLD_MINE and production.operational(b.id)).size()
@@ -206,21 +299,29 @@ func step(delta: float, forces, production, economy, side := "blue") -> void:
 			_work(unit,delta,forces,production,economy,side)
 	_step_mills(delta,production,economy)
 
-# Each operational Steel Mill refines its stored ore: ORE_PER_STEEL ore becomes 1 Steel, at most one every
-# STEEL_SECONDS. The Steel joins the side's shared stockpile.
+# Each operational processor refines its stored raw material ("ore"): a Steel Mill turns ORE_PER_STEEL
+# Iron Ore into 1 Steel every STEEL_SECONDS, a Chip Factory REE_PER_CHIP Rare Earth into 1 Semiconductor
+# Chip every CHIP_SECONDS. The output joins the side's shared stockpile.
 func _step_mills(delta: float, production, economy) -> void:
 	for building: Dictionary in production.buildings.values():
-		if building.kind != STEEL_MILL or not production.operational(building.id):
+		if building.kind not in [STEEL_MILL,CHIP_FACTORY] or not production.operational(building.id):
 			continue
-		if building.get("ore",0.0) < ORE_PER_STEEL - 0.000001:
+		var chips: bool = building.kind == CHIP_FACTORY
+		var per: float = REE_PER_CHIP if chips else ORE_PER_STEEL
+		var seconds: float = CHIP_SECONDS if chips else STEEL_SECONDS
+		if building.get("ore",0.0) < per - 0.000001:
 			building["refining"] = 0.0
 			continue
 		building["refining"] = building.get("refining",0.0)+delta
-		if building.refining >= STEEL_SECONDS - 0.000001:
+		if building.refining >= seconds - 0.000001:
 			building.refining = 0.0
-			building.ore -= ORE_PER_STEEL
-			economy.add_stock("steel",1)
-			steel_made += 1
+			building.ore -= per
+			if chips:
+				economy.add_stock("semiconductor_chips",1)
+				chips_made += 1
+			else:
+				economy.add_stock("steel",1)
+				steel_made += 1
 
 # Miner state machine: idle -> to_deposit -> loading -> to_mine -> (deliver) -> idle.
 # A player move order interrupts a trip; the miner resumes when it stops moving. A Miner works the
@@ -255,12 +356,15 @@ func _work(unit: Dictionary, delta: float, forces, production, economy, side := 
 
 # Unload at the nearest sink: gold goes straight to the treasury; ore goes into the Steel Mill's store.
 func _deliver(unit: Dictionary, job: Dictionary, production, economy, resource: String) -> void:
-	if resource == "iron":
+	if resource != "gold":
 		var mill := nearest_sink(production,resource,unit.position)
 		if mill.is_empty():
-			return # The mill was lost; keep the load.
+			return # The processor was lost; keep the load.
 		mill["ore"] = mill.get("ore",0.0)+job.load
-		ore_delivered += job.load
+		if resource == "rare_earth":
+			ree_delivered += job.load
+		else:
+			ore_delivered += job.load
 	else:
 		economy.gold += job.load
 		delivered += job.load
@@ -272,7 +376,7 @@ func deliver_early(unit: Dictionary, forces, production) -> String:
 	if not unit.has("mining") or unit.mining.load < 1.0:
 		return "Nothing to deliver"
 	if nearest_sink(production,resource,unit.position).is_empty():
-		return "No Steel Mill to deliver to" if resource == "iron" else "No Gold Mine to deliver to"
+		return "No %s to deliver to" % SINK_NAMES.get(resource,"Gold Mine")
 	_haul(unit,unit.mining,forces,production)
 	return "" if unit.mining.state == "to_mine" else "Cannot reach the delivery point"
 
@@ -284,21 +388,22 @@ func _go_to_deposit(unit: Dictionary, job: Dictionary, forces, production) -> vo
 	if mine.is_empty():
 		return
 	var deposit := {}
-	if resource == "iron":
-		deposit = _worked_iron_deposit(production,mine.position,_side_of(unit,forces))
+	if resource != "gold":
+		deposit = _worked_deposit(production,resource,mine.position,_side_of(unit,forces))
 	else:
 		deposit = nearest_deposit(mine.position,_side_of(unit,forces))
 	if deposit.is_empty():
 		return
 	_dispatch(unit,job,forces,"to_deposit",deposit.position)
 
-# The deposit nearest `from` that `side` owns and that has an operational Iron Mine on it.
-func _worked_iron_deposit(production, from: Vector2, side: String) -> Dictionary:
+# The `resource` deposit nearest `from` that `side` owns and that has its operational mine on it.
+func _worked_deposit(production, resource: String, from: Vector2, side: String) -> Dictionary:
 	var best := {}
+	var mine_kind := mine_of(resource)
 	for deposit: Dictionary in deposits:
-		if deposit.get("resource","gold") != "iron" or deposit.owner != side:
+		if deposit.get("resource","gold") != resource or deposit.owner != side:
 			continue
-		if production.buildings.values().all(func(b): return b.kind != IRON_MINE or b.position.distance_to(deposit.position) > 1.0 or not production.operational(b.id)):
+		if production.buildings.values().all(func(b): return b.kind != mine_kind or b.position.distance_to(deposit.position) > 1.0 or not production.operational(b.id)):
 			continue
 		if best.is_empty() or deposit.position.distance_to(from) < best.position.distance_to(from):
 			best = deposit

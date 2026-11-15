@@ -19,6 +19,7 @@ const Data = preload("res://campaign/production_data.gd")
 const Forces = preload("res://campaign/forces.gd")
 const Mining = preload("res://campaign/mining.gd")
 const Diplomacy = preload("res://campaign/diplomacy.gd")
+const Fuel = preload("res://campaign/fuel.gd")
 const PATH := "res://balance/RTS Buildout.xlsx"
 
 # Block titles and row names, normalised by key(), mapped to game ids.
@@ -34,15 +35,21 @@ const UNIT_TITLES := {
 	"electronicwarfareewvehicle":"ew_vehicle", "ewvehicle":"ew_vehicle",
 	"105mmartillery":"artillery_105", "155mmartillery":"artillery_155",
 }
+const TEAM_PARTS := {"mediumreconuavteam":["uas_team_medium","recon"], "mediumattackuavteam":["uas_team_medium","attack"],
+	"longrangereconuavteam":["uas_team_large","recon"], "longrangeattackuavteam":["uas_team_large","attack"]}
 const BUILDING_NAMES := {"barracks":"barracks", "vehiclefactory":"vehicle_factory", "goldmine":"gold_mine",
 	"constructioncenter":"construction_center", "uavfactory":"uav_factory", "embassy":"embassy",
-	"ironmine":"iron_mine", "steelmill":"steel_mill"}
+	"ironmine":"iron_mine", "steelmill":"steel_mill", "rareearthmine":"rare_earth_mine", "chipfactory":"chip_factory",
+	"oilwell":"oil_well", "refinery":"refinery", "oilrefinery":"refinery"}
 # "Game Placeholders" tab: row label (normalised) -> setting id.
 const SETTING_TAB := "gameplaceholders"
 const SETTING_LABELS := {
 	"startinggold":"starting_gold", "goldminebaselineincomegs":"gold_mine_income",
 	"minerloadrategs":"miner_load_rate", "minercapacitygold":"miner_capacity",
 	"orecollectionrateunitss":"ore_load_rate", "orepersteel":"ore_per_steel", "steelmillsecondspersteel":"steel_seconds",
+	"rareearthperchip":"ree_per_chip", "chipfactorysecondsperchip":"chip_seconds",
+	"oilwellcrudes":"crude_rate", "crudeperfuel":"crude_per_fuel", "refinerysecondsperfuel":"fuel_seconds",
+	"fuelper100mapunits":"fuel_per_100", "vehiclespeedwithnofuel":"empty_fuel_speed", "startingfuel":"starting_fuel",
 	"isrdroneflighttimes":"isr_seconds", "isrdronelaunchcostg":"isr_cost", "isrdronespeedmapunitss":"isr_speed",
 	"explosivedroneflighttimes":"fpv_seconds", "explosivedronelaunchcostg":"fpv_cost", "explosivedronespeedmapunitss":"fpv_speed",
 	"diplomacytruckcount":"diplomacy_truck_count", "diplomacytruckhealthhp":"diplomacy_truck_health",
@@ -77,6 +84,7 @@ static func load_workbook(path := PATH) -> bool:
 	Diplomacy.reset_balance()
 	Mining.apply_settings(Data.SETTINGS)
 	Forces.apply_settings(Data.SETTINGS)
+	Fuel.apply_settings(Data.SETTINGS)
 	loaded = false
 	source = ""
 	changes.clear()
@@ -109,6 +117,7 @@ static func load_workbook(path := PATH) -> bool:
 	Mining.apply_settings(Data.SETTINGS)
 	Forces.apply_settings(Data.SETTINGS)
 	Diplomacy.apply_settings(Data.SETTINGS)
+	Fuel.apply_settings(Data.SETTINGS)
 	loaded = true
 	source = path
 	return true
@@ -325,6 +334,13 @@ static func _read_units(tab: String, rows: Dictionary, seen: Dictionary) -> void
 		if title == "":
 			warnings.append("%s!A%d: headers without a unit name above them" % [tab,r])
 			continue
+		if TEAM_PARTS.has(key(title)) and rows.has(r+1):
+			# A UAS Team is one product built from its Recon and Attack blocks.
+			var part: Array = TEAM_PARTS[key(title)]
+			seen[part[0]] = true
+			_apply_team_part(tab,part[0],part[1],_headers(rows[r]),rows[r+1],r+1)
+			title = ""
+			continue
 		var id: String = UNIT_TITLES.get(key(title),"")
 		if id == "" or not Data.PRODUCTS.has(id):
 			not_in_game.append("%s (%s)" % [title,tab])
@@ -334,6 +350,38 @@ static func _read_units(tab: String, rows: Dictionary, seen: Dictionary) -> void
 			seen[id] = true
 			_apply_unit(tab,id,_headers(rows[r]),rows[r+1],r+1)
 		title = ""
+
+# One block of a combined UAS Team. The Recon block gives health, members, armor, range, movement,
+# observation, population and time; the Attack block gives attack, damage type, armor penetration and
+# area of effect. The team's cost is the two blocks' costs added.
+const TEAM_FIELDS := {"recon":["health","members","personnel","seconds"],"attack":[]}
+const TEAM_SHEET := {"recon":["armor","range","movement","observation","targets","rate","shots_per_second","firing","required_facility"],
+	"attack":["attack","weapon","damage","armor_pen"]}
+static func _apply_team_part(tab: String, id: String, part: String, headers: Array, values: Dictionary, r: int) -> void:
+	var spec: Dictionary = Data.PRODUCTS[id]
+	var before: Dictionary = spec.duplicate(true)
+	var logged := changes.size()
+	var warned := warnings.size()
+	_apply_unit(tab,id,headers,values,r)
+	changes.resize(logged) # Re-reported below for the fields this block owns.
+	for i in range(warnings.size()-1,warned-1,-1):
+		if warnings[i].contains("attack speed"):
+			warnings.remove_at(i) # "1 in air at a time" is the drone rule, not a rate.
+	var read: Dictionary = spec.duplicate(true)
+	for field: String in before:
+		spec[field] = before[field].duplicate(true) if before[field] is Dictionary or before[field] is Array else before[field]
+	for field: String in TEAM_FIELDS[part]:
+		_assign(spec,field,read[field],spec.name)
+	for field: String in TEAM_SHEET[part]:
+		if read.sheet.has(field):
+			_assign(spec.sheet,field,read.sheet[field],spec.name)
+	_assign(spec.cost_parts,part,float(read.cost),spec.name+" cost")
+	spec.cost = float(spec.cost_parts.recon)+float(spec.cost_parts.attack)
+	if part == "attack":
+		for header: Array in headers:
+			if header[1] == "aoesize":
+				var size: Variant = number(values.get(header[0],""))
+				_assign(spec.sheet,"aoe",0.0 if size == null else size,spec.name)
 
 static func _apply_unit(tab: String, id: String, headers: Array, values: Dictionary, r: int) -> void:
 	var spec: Dictionary = Data.PRODUCTS[id]
