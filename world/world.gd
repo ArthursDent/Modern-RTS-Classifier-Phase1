@@ -7,6 +7,7 @@ extends Node3D
 # Heights are visual only: movement, sight and damage stay horizontal.
 # Development build: no save.
 const SteelTheme = preload("res://world/steel_theme.gd")
+const ProductIcons = preload("res://world/product_icons.gd")
 const World = preload("res://shared/world.gd")
 const Atlas = preload("res://shared/campaign_atlas.gd")
 const Economy = preload("res://campaign/economy.gd")
@@ -35,6 +36,8 @@ const ZOOM_STEP := 1.18
 const SYMBOL_FADE := Vector2(450.0,1100.0)
 const MODEL_CUTOFF := 1400.0
 const PICK_PIXELS := 22.0
+# Infantry models are drawn at twice their original size (user, 2026-11-15).
+const INFANTRY_SCALE := 2.0
 const DRONE_HEIGHT := 40.0 # Metres a drone model flies above the ground.
 const MEMBERS := {"rifle":12, "technical":4, "armored_car":4, "large_drone":1, "105mm":4, "M777":4}
 # Buildings the outpost starts with, already operational.
@@ -111,12 +114,18 @@ var notice_time := 0.0
 
 var hud := CanvasLayer.new()
 var treasury := Label.new()
+var dozer_button := Button.new()
+var hover_panel := PanelContainer.new()
+var hover_label := Label.new()
+var hover_id := "" # The unit under the mouse, shown in the hover card.
+var stock_labels := {} # resource -> count Label in the stockpile squares (bottom right)
 var production_view := ProductionView.new()
 var fit_button := Button.new()
 var save_button := Button.new()
 var smoke_button := Button.new()
 var targeting_smoke := false # Next right-click fires the selected battery's smoke.
-const MINIMAP_RESERVE := 168.0+8.0+14.0 # Minimap square + window margin + frame and gap, kept clear at the bottom right.
+const STOCK_PANEL_WIDTH := 124.0 # The stockpile squares sit between the command bar and the minimap.
+const MINIMAP_RESERVE := 168.0+8.0+14.0+STOCK_PANEL_WIDTH # Minimap square + window margin + frame and gap, kept clear at the bottom right.
 var pending_order := "" # "move", "attack", "suppress" or "capture": the next left-click on the map carries it out.
 var deposit_labels := {} # deposit id -> Label3D
 const ORDER_KEYS := {KEY_M:"move", KEY_T:"attack", KEY_F:"suppress", KEY_C:"capture"} # A and S pan the camera.
@@ -483,6 +492,8 @@ func _build_hud() -> void:
 	help.clip_text = true
 	help.modulate = Color("#b9c6b8")
 	hud.add_child(help)
+	help.size = Vector2(footer_width-20,22) # Again after entering the tree, so the text clips before the stock panel.
+	status.size = Vector2(footer_width-20,22)
 	var Minimap = load("res://world/minimap.gd")
 	var frame := Panel.new() # Steel surround, part of the bottom bar.
 	frame.name = "MinimapFrame"
@@ -495,6 +506,139 @@ func _build_hud() -> void:
 	frame.offset_bottom = -Minimap.MARGIN+6.0
 	hud.add_child(frame)
 	hud.add_child(Minimap.new().configure(self))
+	_build_stock_panel(Minimap)
+
+# Four small squares with an icon and a count: Steel, Semiconductor Chips, Advanced Munitions and drones in stock.
+func _build_stock_panel(Minimap) -> void:
+	var panel := Panel.new()
+	panel.name = "StockPanel"
+	panel.theme = SteelTheme.build()
+	panel.mouse_filter = Control.MOUSE_FILTER_PASS
+	panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	panel.offset_right = -(Minimap.MARGIN+Minimap.SIZE+6.0+8.0)
+	panel.offset_left = panel.offset_right-(STOCK_PANEL_WIDTH-8.0)
+	panel.offset_bottom = -Minimap.MARGIN+6.0
+	panel.offset_top = -Minimap.MARGIN-Minimap.SIZE-6.0 # Same height as the minimap frame.
+	hud.add_child(panel)
+	var items := [["steel","Steel","Steel"],["chips","Chips","Semiconductor Chips"],["munitions","Munitions","Advanced Munitions"],
+		["drones","UAV Parts","UAVs in stock (all six size/role stocks)"]]
+	for i in items.size():
+		var cell := Control.new()
+		cell.position = Vector2(8,6+i*42)
+		cell.size = Vector2(STOCK_PANEL_WIDTH-24.0,42)
+		cell.tooltip_text = items[i][2]
+		panel.add_child(cell)
+		var name_label := Label.new()
+		name_label.name = "Name"
+		name_label.text = items[i][1]
+		name_label.position = Vector2(0,-2)
+		name_label.size = Vector2(cell.size.x,14)
+		name_label.add_theme_font_size_override("font_size",11)
+		name_label.modulate = Color("#b9c6b8")
+		name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cell.add_child(name_label)
+		var icon := TextureRect.new()
+		icon.texture = ProductIcons.resource_icon(items[i][0])
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE # Before the size, or the 40 px texture keeps its own size.
+		icon.stretch_mode = TextureRect.STRETCH_SCALE
+		icon.position = Vector2(0,15)
+		icon.size = Vector2(24,24)
+		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cell.add_child(icon)
+		var count := Label.new()
+		count.position = Vector2(32,14)
+		count.size = Vector2(STOCK_PANEL_WIDTH-24.0-32.0,24)
+		count.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		count.text = "0"
+		count.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cell.add_child(count)
+		stock_labels[items[i][0]] = count
+	# Above the minimap: one button that cycles the selection through the player's Bulldozers.
+	dozer_button.name = "BulldozerCycle"
+	dozer_button.theme = SteelTheme.build()
+	dozer_button.focus_mode = Control.FOCUS_NONE
+	dozer_button.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	dozer_button.offset_left = -Minimap.MARGIN-Minimap.SIZE-6.0
+	dozer_button.offset_right = -Minimap.MARGIN+6.0
+	dozer_button.offset_bottom = -Minimap.MARGIN-Minimap.SIZE-10.0
+	dozer_button.offset_top = dozer_button.offset_bottom-32.0
+	dozer_button.tooltip_text = "Select the next Bulldozer and centre the camera on it"
+	dozer_button.pressed.connect(cycle_bulldozer)
+	hud.add_child(dozer_button)
+	# Hover card: a unit's strength, experience, suppression and cover under the mouse.
+	hover_panel.name = "HoverCard"
+	hover_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var card_style := StyleBoxFlat.new()
+	card_style.bg_color = Color(0.42,0.42,0.42,0.92)
+	card_style.border_color = Color(0.85,0.85,0.85,0.9)
+	card_style.set_border_width_all(1)
+	card_style.set_content_margin_all(6)
+	hover_panel.add_theme_stylebox_override("panel",card_style)
+	hover_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hover_label.add_theme_color_override("font_color",Color.WHITE)
+	hover_label.add_theme_font_size_override("font_size",14)
+	hover_panel.add_child(hover_label)
+	hover_panel.visible = false
+	hud.add_child(hover_panel)
+
+func player_bulldozers() -> Array[String]:
+	var ids: Array[String] = []
+	for unit: Dictionary in forces._units.values():
+		if unit.get("builder",false):
+			ids.append(unit.id)
+	ids.sort()
+	return ids
+
+# Selects the Bulldozer after the current one (wrapping) and centres the camera on it.
+func cycle_bulldozer() -> String:
+	var ids := player_bulldozers()
+	if ids.is_empty():
+		_notify("No Bulldozers")
+		return ""
+	var next: String = ids[(ids.find(selected_id)+1)%ids.size()]
+	select_unit(next)
+	production_view.selected = ""
+	focus = World.to_metres(forces._units[next].position)
+	_update_camera()
+	_sync_units(0.0)
+	return next
+
+# The hover card's text for one unit (friendly or observed enemy).
+func hover_text(unit: Dictionary) -> String:
+	var Combat = Forces.Combat
+	var name: String = ProductionView.Data.PRODUCTS.get(unit.get("variant",""),{}).get("name",unit.kind.replace("_"," ").capitalize())
+	var lines: Array[String] = ["%s: %d/%d" % [name,alive_members(unit),unit.get("members",MEMBERS.get(unit.kind,1))]]
+	if Combat.has_level(unit):
+		lines.append("XP: LVL %d" % Combat.unit_level(unit))
+	if Combat.suppressible(unit):
+		lines.append("Suppression: %d%%" % roundi(float(unit.get("suppression",0.0))))
+	if unit.kind != "large_drone":
+		var cover: String = forces.cover_of(unit)
+		lines.append("Cover: %s" % ("Open" if cover in ["","Open"] else cover))
+	return "\n".join(lines)
+
+func _update_hover() -> void:
+	var mouse := get_viewport().get_mouse_position()
+	var id := ""
+	var unit: Dictionary = {}
+	if get_viewport().gui_get_hovered_control() == null and box_from == null:
+		id = pick_unit(mouse)
+		if id != "":
+			unit = forces._units.get(id,{})
+		else:
+			id = pick_enemy(mouse)
+			unit = forces._enemies.get(id,{})
+	hover_id = id if not unit.is_empty() else ""
+	hover_panel.visible = hover_id != ""
+	if hover_id == "":
+		return
+	hover_label.text = hover_text(unit)
+	hover_panel.reset_size()
+	var screen := get_viewport().get_visible_rect().size
+	var at := mouse+Vector2(18,18)
+	at.x = minf(at.x,screen.x-hover_panel.size.x-4.0)
+	at.y = minf(at.y,screen.y-hover_panel.size.y-4.0)
+	hover_panel.position = at
 
 # ---------------------------------------------------------------- camera
 
@@ -637,6 +781,7 @@ func _make_member(kind: String, index: int, hostile := false, variant := "") -> 
 					member.add_child(wheel)
 		"rifle":
 			var visual := RifleVisual.new()
+			visual.scale = Vector3.ONE*INFANTRY_SCALE
 			visual.uniform = HOSTILE_COAT if hostile else VARIANT_COATS.get(variant,Color("#596748"))
 			visual.phase_offset = index*0.073
 			member.add_child(visual)
@@ -666,7 +811,7 @@ func _offset(kind: String, index: int) -> Vector2:
 		"105mm", "M777":
 			return Vector2((index%2-0.5)*9.0,(floori(index/2.0)-0.5)*9.0)
 		"rifle":
-			return Vector2((index%4-1.5)*1.7,(floori(index/4.0)-1)*1.9)
+			return Vector2((index%4-1.5)*1.7,(floori(index/4.0)-1)*1.9)*INFANTRY_SCALE
 		"technical", "armored_car":
 			return Vector2((index%2-0.5)*6.8,(floori(index/2.0)-0.5)*7.4)
 		"heavy":
@@ -684,7 +829,7 @@ func _create_view(unit: Dictionary, hostile := false, neutral := false) -> Dicti
 		members.append(member)
 	var ring := MeshInstance3D.new()
 	var torus := TorusMesh.new()
-	torus.inner_radius = 8.2 if unit.kind in ["technical","armored_car","105mm","M777"] else 4.8
+	torus.inner_radius = 8.2 if unit.kind in ["technical","armored_car","105mm","M777"] else 4.8*INFANTRY_SCALE
 	torus.outer_radius = torus.inner_radius+0.25
 	torus.rings = 32
 	torus.ring_segments = 6
@@ -1203,6 +1348,20 @@ func _print_balance() -> void:
 func _refresh() -> void:
 	var income: float = economy.income_per_minute+mining.baseline_rate(production_view.production)*60.0
 	treasury.text = "Gold %d  ·  +%.1f/min  ·  Steel %d" % [floori(economy.gold),income,economy.stockpiles.get("steel",0)]
+	var stock: Dictionary = economy.stockpiles
+	var drones := 0
+	for key: String in stock:
+		if key.begins_with("uas_"):
+			drones += int(stock[key])
+	var dozers := player_bulldozers()
+	dozer_button.text = "Bulldozers (%d)  ▸" % dozers.size()
+	dozer_button.disabled = dozers.is_empty()
+	_update_hover()
+	if not stock_labels.is_empty():
+		stock_labels.steel.text = str(int(stock.get("steel",0)))
+		stock_labels.chips.text = str(int(stock.get("semiconductor_chips",0)))
+		stock_labels.munitions.text = str(int(stock.get("advanced_munitions",0)))
+		stock_labels.drones.text = str(drones)
 	var scale_text := "%d m" % roundi(altitude) if altitude < 1000 else "%.1f km" % (altitude/1000.0)
 	var selection := "Nothing selected"
 	var unit: Dictionary = forces._units.get(selected_id,{})

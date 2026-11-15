@@ -6,6 +6,8 @@ const World = preload("res://shared/world.gd")
 const ProductionData = preload("res://campaign/production_data.gd")
 const Combat = preload("res://campaign/combat.gd")
 const BATTERIES := {"mortar":190.0,"105mm":300.0,"M777":460.0}
+# Import convoys crawl at almost infantry pace (user, 2026-11-15); infantry is 48.
+const CONVOY_SPEED := 44.0
 const UNIT_SPEED := {"rifle": 48.0, "technical": 92.0, "armored_car": 65.0, "large_drone":120.0, "mortar":35.0,"105mm":28.0,"M777":24.0}
 const UNIT_PREFIX := {"rifle": "R", "technical": "T", "armored_car": "AC", "large_drone":"D","mortar":"MOR","105mm":"105","M777":"777"}
 const HILL_SIGHT_BONUS := 1.3 # Ground observers standing on a hill see this much farther.
@@ -196,7 +198,7 @@ func add_neutral_truck(id: String, at: Vector2, health: float) -> bool:
 			or (not _in_bounds(at) and not staged_off_map) or health <= 0.0:
 		return false
 	_neutrals[id] = {"id":id,"kind":"delivery_truck","move_kind":"technical","position":at,
-		"destination":null,"route":PackedVector2Array(),"speed":UNIT_SPEED.technical,
+		"destination":null,"route":PackedVector2Array(),"speed":CONVOY_SPEED,
 		"home_position":at,"hp":health,"max_hp":health,"armor":0.0,"reload":0.0,"watch_direction":Vector2.LEFT,
 		"delivery_state":"idle","order_id":""}
 	_update_observations()
@@ -210,7 +212,7 @@ func add_enemy_truck(id: String, at: Vector2, health: float) -> bool:
 		return false
 	var truck := _unit(id,"technical",at)
 	truck.merge({"kind":"delivery_truck","move_kind":"technical","hp":health,"max_hp":health,"armor":0.0,
-		"members":1,"unarmed":true,"home_position":at,"delivery_state":"idle","order_id":""},true)
+		"members":1,"unarmed":true,"home_position":at,"delivery_state":"idle","order_id":"","speed":CONVOY_SPEED},true)
 	_enemies[id] = truck
 	_update_observations()
 	return true
@@ -267,6 +269,14 @@ func add_product(product: String, at: Vector2) -> String:
 	if sim.get("electronic_warfare",false):
 		unit["electronic_warfare"] = true
 		unit["unarmed"] = true
+		# The EW vehicle moves exactly like a Technical (user, 2026-11-15), whatever its sheet row says.
+		var technical: Dictionary = ProductionData.PRODUCTS.technical.sheet
+		unit.erase("terrain_speed")
+		unit.speed = UNIT_SPEED.technical
+		if technical.has("movement"):
+			unit["terrain_speed"] = {"Road":float(technical.movement[0])/ProductionData.SHEET_UNITS_PER_MAP_UNIT,
+				"Woods":float(technical.movement[2])/ProductionData.SHEET_UNITS_PER_MAP_UNIT}
+			unit.speed = float(technical.movement[1])/ProductionData.SHEET_UNITS_PER_MAP_UNIT
 	if sim.get("anti_armor",false):
 		unit["anti_armor"] = true
 	if sim.get("engineer",false):
@@ -683,9 +693,88 @@ func _assign_route(unit: Dictionary, target: Vector2) -> bool:
 			points = Atlas.route(terrain_district, unit.position, target, movement_kind)
 	if points.is_empty() and unit.position != target:
 		return false
+	if movement_kind != "large_drone":
+		points = avoid_buildings(unit.position,points)
 	unit.route = points
 	unit.destination = target if unit.position != target else null
 	return true
+
+
+# Buildings are solid to ground movement (theatre). Detours a route around every building footprint
+# its legs would cross; a building the leg starts at (within a metre or two) or the final target
+# stands in does not block, so units leave their bay and miners still enter their mine.
+const BUILDING_STOP := 1.0 # Legs may not cross a footprint grown by this much.
+const BUILDING_DETOUR := 3.0 # Detour corners sit this far off the footprint.
+
+func avoid_buildings(start: Vector2, points: PackedVector2Array) -> PackedVector2Array:
+	if not theatre or points.is_empty() or _world_buildings.is_empty():
+		return points
+	var goal := points[points.size()-1]
+	var rects: Array[Rect2] = []
+	for id: String in _world_buildings:
+		var rect := _footprint(_world_buildings[id])
+		if not rect.grow(BUILDING_STOP).has_point(goal):
+			rects.append(rect)
+	if rects.is_empty():
+		return points
+	var result := PackedVector2Array()
+	var from := start
+	for point: Vector2 in points:
+		_detour_leg(from,point,rects,result,0)
+		from = point
+	return result
+
+
+func _leg_blocked_by(a: Vector2, b: Vector2, rect: Rect2) -> bool:
+	var stop := rect.grow(BUILDING_STOP)
+	if stop.has_point(a):
+		return false # Leaving the building's own yard is always allowed.
+	if stop.has_point(b):
+		return true
+	var corners := [stop.position,Vector2(stop.end.x,stop.position.y),stop.end,Vector2(stop.position.x,stop.end.y)]
+	for i in 4:
+		if Geometry2D.segment_intersects_segment(a,b,corners[i],corners[(i+1)%4]) != null:
+			return true
+	return false
+
+
+func _detour_leg(a: Vector2, b: Vector2, rects: Array[Rect2], out: PackedVector2Array, depth: int) -> void:
+	var blocker := -1
+	var best := INF
+	for i in rects.size():
+		if _leg_blocked_by(a,b,rects[i]):
+			var near := a.distance_squared_to(rects[i].get_center())
+			if near < best:
+				best = near
+				blocker = i
+	if blocker < 0 or depth >= 6:
+		out.append(b)
+		return
+	var ring := rects[blocker].grow(BUILDING_DETOUR)
+	var c := [ring.position,Vector2(ring.end.x,ring.position.y),ring.end,Vector2(ring.position.x,ring.end.y)]
+	var choice: Array = []
+	var shortest := INF
+	for i in 4:
+		for pair: Array in [[c[i]],[c[i],c[(i+1)%4]],[c[i],c[(i+3)%4]]]:
+			var length := 0.0
+			var prev := a
+			var clear := true
+			for node: Vector2 in pair+[b]:
+				length += prev.distance_to(node)
+				if _leg_blocked_by(prev,node,rects[blocker]):
+					clear = false
+					break
+				prev = node
+			if clear and length < shortest:
+				shortest = length
+				choice = pair
+	if choice.is_empty():
+		out.append(b) # Boxed in: let the unit through rather than stranding it.
+		return
+	var prev := a
+	for node: Vector2 in choice+[b]:
+		_detour_leg(prev,node,rects,out,depth+1)
+		prev = node
 
 
 func submit_move(id: String, target: Vector2) -> bool:

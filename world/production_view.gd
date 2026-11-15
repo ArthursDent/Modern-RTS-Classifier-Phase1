@@ -44,6 +44,7 @@ var title := Label.new()
 var detail := Label.new()
 var cards := HBoxContainer.new()
 var product_buttons := {} # product -> Button (building selected)
+var uav_stock_cards := {} # stock key (uas_small_isr ...) -> Button showing that stock (UAV Factory selected)
 var drone_buttons := {} # launch role or "return" -> Button (Drone Infantry or a drone selected)
 var build_buttons := {} # building kind -> Button (Bulldozer selected)
 var diplomacy_controls := {} # supplier -> {quantity, button}
@@ -802,6 +803,7 @@ func _rebuild_bar() -> void:
 	diplomacy_controls.clear()
 	work_buttons.clear()
 	drone_buttons.clear()
+	uav_stock_cards.clear()
 	queue_slots.clear()
 	queue_labels.clear()
 	queue_bars.clear()
@@ -833,12 +835,29 @@ func _rebuild_bar() -> void:
 				cancel.text = "Cancel site\nrefund %dg" % Data.BUILDINGS[production.buildings[selected].kind].cost
 				drone_buttons["cancel_site"] = cancel
 				return
-			if production.buildings[selected].kind != "uav_factory":
+			if production.buildings[selected].kind == "uav_factory":
+				_build_uav_stock()
+			else:
 				for product: String in Data.BUILDINGS[production.buildings[selected].kind].products:
 					product_buttons[product] = _card("Produce_"+product,product,queue_product.bind(product))
 				_build_queue()
 		"embassy":
+			# Agreements open only once the Embassy is built; until then the site can be cancelled.
+			if not production.operational(selected):
+				var site := _card("CancelSite","embassy",cancel_site)
+				site.text = "Cancel site\nrefund %dg" % Data.BUILDINGS.embassy.cost
+				drone_buttons["cancel_site"] = site
+				return
 			_build_embassy()
+
+# The UAV Factory lists all six UAV stocks (size x role) as cards with their counts.
+func _build_uav_stock() -> void:
+	for size: String in Data.UAV_SIZES:
+		for role: String in Data.UAV_ROLES:
+			var key := Data.uav_stock_key(size,role)
+			var card := _card("Stock_"+key,"drone_infantry",func(): pass)
+			card.icon = Icons.resource_icon("drones")
+			uav_stock_cards[key] = card
 
 func _build_queue() -> void:
 	queue_box = VBoxContainer.new()
@@ -915,6 +934,9 @@ func _build_embassy() -> void:
 		diplomacy_controls[supplier] = {"quantity":quantity,"button":button,"type":type_picker}
 
 func _embassy_action(supplier: String) -> void:
+	if selected == "" or not production.operational(selected):
+		world.notify("The Embassy is still under construction")
+		return
 	var control: Dictionary = diplomacy_controls[supplier]
 	var error := ""
 	if world.diplomacy.agreements.get(supplier,false):
@@ -1162,6 +1184,14 @@ func _update_building() -> void:
 			upgrade_button.disabled = true
 		detail.text = "Operational · Level %d · Small UAVs: 5 ISR + 15 Attack/min\nHP %d/%d%s" % [
 			level,building.hp,building.max_hp," · upgrading" if upgrade_left > 0.0 else ""]
+		for key: String in uav_stock_cards:
+			var parts: PackedStringArray = key.split("_") # uas, size, role
+			var needed: int = Data.UAV_SIZES.find(parts[1])+1
+			var card: Button = uav_stock_cards[key]
+			card.text = "%s %s\n%d in stock%s" % [parts[1].capitalize(),"ISR" if parts[2] == "isr" else "Attack",
+				int(world.economy.stockpiles.get(key,0)),"" if needed <= level else "\nNeeds Level %d" % needed]
+			card.modulate = Color.WHITE if needed <= level else Color(1,1,1,0.55)
+			card.tooltip_text = Diplomacy.UAS_IMPORT_NAMES.get(key,key)+" stockpile"
 		return
 	else:
 		upgrade_button.visible = false

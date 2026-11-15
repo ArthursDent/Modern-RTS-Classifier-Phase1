@@ -11,6 +11,46 @@ static func icon(product: String) -> ImageTexture:
 		_cache[product] = ImageTexture.create_from_image(_draw(product))
 	return _cache[product]
 
+# Stockpile icons for the HUD: steel, chips, munitions, drones.
+static func resource_icon(resource: String) -> ImageTexture:
+	var key := "resource_"+resource
+	if not _cache.has(key):
+		_cache[key] = ImageTexture.create_from_image(_draw_resource(resource))
+	return _cache[key]
+
+static func _draw_resource(resource: String) -> Image:
+	var image := Image.create(SIZE,SIZE,false,Image.FORMAT_RGBA8)
+	image.fill(BG)
+	match resource:
+		"steel": # Stacked ingots.
+			for row in 3:
+				for col in 3-row:
+					var x := 5+col*12+row*6
+					var y := 28-row*8
+					_rect(image,Rect2i(x,y,11,7),Color("#aeb8c2"))
+					_rect(image,Rect2i(x,y,11,2),Color("#d9e1e8"))
+		"chips": # A chip with pins.
+			_rect(image,Rect2i(10,10,20,20),Color("#2f3b34"))
+			_rect(image,Rect2i(14,14,12,12),Color("#4d6a5c"))
+			for i in 4:
+				var o := 12+i*5
+				_rect(image,Rect2i(o,6,2,4),Color("#d4b84a"))
+				_rect(image,Rect2i(o,30,2,4),Color("#d4b84a"))
+				_rect(image,Rect2i(6,o,4,2),Color("#d4b84a"))
+				_rect(image,Rect2i(30,o,4,2),Color("#d4b84a"))
+		"munitions": # Three shells.
+			for x in [9,18,27]:
+				_rect(image,Rect2i(x,16,6,16),Color("#c79a3c"))
+				_rect(image,Rect2i(x+1,10,4,6),Color("#8a5a2b"))
+				_rect(image,Rect2i(x,30,6,2),Color("#8a6a24"))
+		"drones": # A quadcopter from above.
+			_rect(image,Rect2i(16,16,8,8),Color("#c9d6d9"))
+			for p in [Vector2(9,9),Vector2(31,9),Vector2(9,31),Vector2(31,31)]:
+				_rect(image,Rect2i(int(p.x)-1,int(p.y)-1,3,3),Color("#7d8a8d"))
+				_circle(image,p,5,Color("#3f8f84"))
+			_rect(image,Rect2i(11,11,18,2),Color("#7d8a8d").darkened(0.2))
+	return image
+
 static func _draw(product: String) -> Image:
 	var image := Image.create(SIZE,SIZE,false,Image.FORMAT_RGBA8)
 	image.fill(BG)

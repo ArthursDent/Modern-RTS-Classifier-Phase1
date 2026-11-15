@@ -235,6 +235,6 @@ func _route_truck(forces, truck: Dictionary, target: Vector2) -> bool:
 		points.append(target)
 	if points.is_empty() and truck.position != target:
 		return false
-	truck.route = points
+	truck.route = forces.avoid_buildings(truck.position,points)
 	truck.destination = target if truck.position != target else null
 	return true

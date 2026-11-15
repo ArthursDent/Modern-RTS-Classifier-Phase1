@@ -25,7 +25,7 @@ const DEPOSIT_SITES := {
 # Mine on it. Miners haul Iron Ore from a claimed deposit to a Steel Mill, which refines
 # ORE_PER_STEEL ore into one Steel every STEEL_SECONDS and adds it to the shared Steel stockpile.
 static var ORE_RATE := 1.25 # Iron Ore per second while a Miner loads at an iron deposit.
-static var ORE_PER_STEEL := 25.0
+static var ORE_PER_STEEL := 5.0
 static var STEEL_SECONDS := 10.0
 const IRON_MINE := "iron_mine"
 const STEEL_MILL := "steel_mill"

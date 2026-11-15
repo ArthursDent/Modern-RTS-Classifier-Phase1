@@ -2,7 +2,7 @@ extends SceneTree
 
 # Iron -> Steel (economy design, 2026-11-14): seeded iron deposits close to each side, an Iron Mine built
 # on a deposit (anywhere a Bulldozer can reach) that claims it and includes one Miner, Miners that haul
-# Iron Ore to a Steel Mill, and the Mill's 25 Ore -> 1 Steel at up to one per 10 s into the shared stockpile.
+# Iron Ore to a Steel Mill, and the Mill's 5 Ore -> 1 Steel at up to one per 10 s into the shared stockpile.
 const Forces = preload("res://campaign/forces.gd")
 const Production = preload("res://campaign/production.gd")
 const Economy = preload("res://campaign/economy.gd")
@@ -34,18 +34,18 @@ func _initialize() -> void:
 	_placement()
 	_loop()
 	if not failures:
-		print("PASS: seeded iron deposits, remote claimed Iron Mines with an included Miner, ore hauled to a Steel Mill, 25 ore -> 1 Steel at most every 10 s")
+		print("PASS: seeded iron deposits, remote claimed Iron Mines with an included Miner, ore hauled to a Steel Mill, 5 ore -> 1 Steel at most every 10 s")
 	quit(1 if failures else 0)
 
 func _settings() -> void:
 	check(Mining.CAPACITY == 50.0 and Mining.LOAD_RATE == 2.5 and Mining.BASELINE == 0.5,"Gold: capacity 50, 2.5 g/s, mine pays 0.5 g/s")
-	check(Mining.ORE_RATE == 1.25 and Mining.ORE_PER_STEEL == 25.0 and Mining.STEEL_SECONDS == 10.0,"Ore: 1.25 units/s, 25 ore per Steel, 10 s per Steel")
+	check(Mining.ORE_RATE == 1.25 and Mining.ORE_PER_STEEL == 5.0 and Mining.STEEL_SECONDS == 10.0,"Ore: 1.25 units/s, 5 ore per Steel, 10 s per Steel")
 	var mine: Dictionary = Data.BUILDINGS.iron_mine
 	check(mine.cost == 250.0 and mine.seconds == 45.0 and mine.health == 300.0 and mine.includes == "miner" and mine.deposit == "iron","Iron Mine: 250g, 45s, 300 HP, one Miner, on a deposit")
 	var mill: Dictionary = Data.BUILDINGS.steel_mill
 	check(mill.cost == 300.0 and mill.seconds == 45.0 and mill.health == 400.0 and mill.requires == ["iron_mine"],"Steel Mill: 300g, 45s, 400 HP, needs an operational Iron Mine")
 	check(Data.BUILDINGS.gold_mine.includes == "miner","A Gold Mine includes one Miner too")
-	check(Data.PRODUCTS.miner.requires == ["vehicle_factory"] and Data.PRODUCTS.miner.buildings.has("iron_mine"),"More Miners need a Vehicle Factory and come from either mine")
+	check(Data.PRODUCTS.miner.requires.is_empty() and Data.PRODUCTS.miner.buildings.has("iron_mine"),"More Miners need no Vehicle Factory and come from either mine")
 	check(Data.SETTINGS.starting_gold == 500.0,"Start with 500g")
 
 func _deposits() -> void:
@@ -91,7 +91,7 @@ func _placement() -> void:
 	var mine := gold.add_building("gold_mine",Vector2(240,300))
 	var gold_done := gold.step(61.0)
 	check(gold_done.size() == 1 and gold_done[0].kind == "gold_mine" and gold_done[0].product == "miner","A Gold Mine also includes its Miner")
-	check(gold.queue_error(mine,"miner",500.0) == "Needs Vehicle Factory","Extra Miners need a Vehicle Factory")
+	check(gold.queue_error(mine,"miner",500.0) == "","Extra Miners need no Vehicle Factory")
 
 # Mine, mill and one iron Miner, run for a while.
 func _loop() -> void:
@@ -128,7 +128,7 @@ func _loop() -> void:
 	check(first_delivery > 40.0 and first_delivery < 80.0,"The first load (50 ore at 1.25/s = 40 s plus travel) lands at %.0f s" % first_delivery)
 	check(mining.ore_delivered >= 150.0 and mining.ore_delivered == 50.0*roundi(mining.ore_delivered/50.0),"Whole 50-ore trips: %.0f ore delivered" % mining.ore_delivered)
 	check(mining.steel_made >= 4 and economy.stockpiles.steel == mining.steel_made,"Steel reaches the shared stockpile: %d made, %d stocked" % [mining.steel_made,economy.stockpiles.steel])
-	check(is_equal_approx(mining.ore_delivered,25.0*mining.steel_made+production.buildings[mill].get("ore",0.0)),"No ore is lost: %.0f in = 25 x %d + %.0f stored" % [mining.ore_delivered,mining.steel_made,production.buildings[mill].get("ore",0.0)])
+	check(is_equal_approx(mining.ore_delivered,5.0*mining.steel_made+production.buildings[mill].get("ore",0.0)),"No ore is lost: %.0f in = 5 x %d + %.0f stored" % [mining.ore_delivered,mining.steel_made,production.buildings[mill].get("ore",0.0)])
 	var gaps := true
 	for i in range(1,steel_times.size()):
 		if steel_times[i]-steel_times[i-1] < 9.9:

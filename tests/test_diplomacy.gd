@@ -31,7 +31,7 @@ func _rules() -> void:
 	check(production.requirement_error("embassy") == "Needs Gold Mine","Embassy remains locked without an operational Gold Mine")
 	production.add_building("gold_mine",Vector2(180,270),true)
 	check(production.requirement_error("embassy") == "","Gold Mine unlocks the Embassy")
-	var trucks_staged_off_map: bool = forces._neutrals.values().all(func(t): return t.hp == 25.0 and t.speed == Forces.UNIT_SPEED.technical and t.move_kind == "technical" and not World.BOUNDS.has_point(t.position))
+	var trucks_staged_off_map: bool = forces._neutrals.values().all(func(t): return t.hp == 25.0 and t.speed == Forces.CONVOY_SPEED and t.move_kind == "technical" and not World.BOUNDS.has_point(t.position))
 	check(forces._neutrals.size() == 4 and trucks_staged_off_map,"Four 25 HP trucks stage off-map along the west-edge road")
 	check(World.passable(Diplomacy.ROAD_ENTRY,"technical"),"The west-edge road entry is passable")
 

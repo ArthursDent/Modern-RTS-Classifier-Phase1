@@ -1,0 +1,54 @@
+extends SceneTree
+
+# Buildings are solid to ground movement (user, 2026-11-15: units walked through them). A move order whose
+# straight line crosses a building detours around its footprint; units walk the detour, never inside it.
+const Forces = preload("res://campaign/forces.gd")
+const Production = preload("res://campaign/production.gd")
+var failures := 0
+
+func check(ok: bool, reason: String) -> void:
+	if not ok:
+		failures += 1
+		printerr(reason)
+
+func _initialize() -> void:
+	var forces := Forces.new()
+	forces.theatre = true
+	var production := Production.new()
+	var factory := production.add_building("vehicle_factory",Vector2(220,300),true)
+	var barracks := production.add_building("barracks",Vector2(220,326),true)
+	forces.set_world_buildings(production.buildings)
+	var rects: Array[Rect2] = [forces._footprint(production.buildings[factory]),forces._footprint(production.buildings[barracks])]
+	var squad := forces.add_product("infantry",Vector2(180,300))
+	var truck := forces.add_product("technical",Vector2(180,303))
+	for id in [squad,truck]:
+		check(forces.submit_move(id,Vector2(260,299)),"%s accepts a move behind the factory" % id)
+		var route: PackedVector2Array = forces._units[id].route
+		check(route.size() > 1,"%s's route detours (%d points)" % [id,route.size()])
+	var inside := 0
+	for step in 1500:
+		forces.step(0.1)
+		for id in [squad,truck]:
+			var at: Vector2 = forces._units[id].position
+			for rect in rects:
+				if rect.has_point(at):
+					inside += 1
+	check(inside == 0,"No unit ever stood inside a building (%d samples)" % inside)
+	for id in [squad,truck]:
+		check(forces._units[id].position.distance_to(Vector2(260,299)) < 1.0,"%s arrived (at %s)" % [id,forces._units[id].position])
+	# A unit leaving a building's own yard is not trapped, and a clear line stays one straight leg.
+	var clear := forces.avoid_buildings(Vector2(180,250),PackedVector2Array([Vector2(260,250)]))
+	check(clear.size() == 1,"An unobstructed line is not changed")
+	var bay: Vector2 = Production.bay_point("vehicle_factory",Vector2(220,300))
+	var out := forces.avoid_buildings(bay,PackedVector2Array([Vector2(220,360)]))
+	check(not out.is_empty() and out[out.size()-1] == Vector2(220,360),"A unit in the factory bay can leave")
+	# The target building itself may be entered (miners reach their mine).
+	var enter := forces.avoid_buildings(Vector2(180,300),PackedVector2Array([Vector2(220,300)]))
+	check(enter.size() == 1,"The route into the target building is direct")
+	var ew := forces.add_product("ew_vehicle",Vector2(150,250))
+	var tech := forces.add_product("technical",Vector2(150,260))
+	check(forces._units[ew].speed == forces._units[tech].speed and forces._units[ew].get("terrain_speed",{}) == forces._units[tech].get("terrain_speed",{}),"The EW vehicle moves at Technical speed")
+	if failures == 0:
+		print("PASS: buildings are solid; routes detour around footprints")
+	quit(failures)
+

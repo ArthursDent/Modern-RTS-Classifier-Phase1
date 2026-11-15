@@ -93,10 +93,10 @@ const DEFAULT_PRODUCTS := {
 	# Unarmed heavy-armor support vehicles. The sheet's "required building" is the Vehicle Factory,
 	# so each is made at its own facility but needs an operational Vehicle Factory. Sheet movement
 	# (150/150/10), armor class and the miner's 5g/s mining rate are recorded, not yet modelled.
-	"bulldozer": {"name":"Construction Bulldozer", "cost":150.0, "seconds":30.0, "building":"construction_center", "requires":["vehicle_factory"],
+	"bulldozer": {"name":"Construction Bulldozer", "cost":150.0, "seconds":30.0, "building":"construction_center", "requires":[],
 		"sim":{"kind":"technical","builder":true}, "members":1, "health":250.0, "personnel":4,
 		"sheet":{"weapon":"None","damage":"None","attack":0,"rate":"none","shots_per_second":0.0,"armor":"heavy armor","range":0,"observation":600,"targets":"None (builds)","armor_pen":0,"movement":[150,150,10]}},
-	"miner": {"name":"Miner Vehicle", "cost":75.0, "seconds":30.0, "building":"gold_mine", "buildings":["gold_mine","iron_mine"], "requires":["vehicle_factory"],
+	"miner": {"name":"Miner Vehicle", "cost":75.0, "seconds":30.0, "building":"gold_mine", "buildings":["gold_mine","iron_mine"], "requires":[],
 		"sim":{"kind":"technical","miner":true}, "members":1, "health":150.0, "personnel":4,
 		"sheet":{"weapon":"None","damage":"None","attack":0,"rate":"none","shots_per_second":0.0,"armor":"heavy armor","range":0,"observation":600,"targets":"None (mines)","armor_pen":0,"movement":[150,150,10],"mining":"2.5 per second"}},
 	"fpv_drone": {"name":"FPV drone", "pending":true, "building":"uav_factory", "requires":[]},
@@ -131,9 +131,9 @@ static var WORKS: Dictionary = DEFAULT_WORKS.duplicate(true)
 # Placeholder game settings, from the workbook's "Game Placeholders" tab when it has them.
 const DEFAULT_SETTINGS := {
 	# Economy design (user, 2026-11-14): 500g start, Gold Mine passive 0.5g/s, Miner capacity 50 for every
-	# resource, collection rates halved (gold 2.5g/s, ore 1.25 units/s), 25 Ore -> 1 Steel at up to 1 per 10 s.
+	# resource, collection rates halved (gold 2.5g/s, ore 1.25 units/s), 5 Ore -> 1 Steel at up to 1 per 10 s.
 	"starting_gold":500.0, "gold_mine_income":0.5, "miner_load_rate":2.5, "miner_capacity":50.0,
-	"ore_load_rate":1.25, "ore_per_steel":25.0, "steel_seconds":10.0,
+	"ore_load_rate":1.25, "ore_per_steel":5.0, "steel_seconds":10.0,
 	"isr_seconds":90.0, "isr_cost":30.0, "isr_speed":12.0,
 	"fpv_seconds":45.0, "fpv_cost":50.0, "fpv_speed":20.0,
 	"diplomacy_truck_count":4.0, "diplomacy_truck_health":25.0,
