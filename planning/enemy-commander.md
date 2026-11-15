@@ -78,6 +78,18 @@ Files: `campaign/commander/` — `match.gd` (headless runner: fixed 1/60 s ticks
 
 Reference datasets (for format and personalities, not training data): StarData (Brood War, BSD, 65,646 replays), MSC (StarCraft II macro actions, no stated data license), Blizzard StarCraft II replay packs (AI and Machine Learning License), microRTS bots.
 
+## Slice 2 decisions (user, 2026-11-14)
+
+| Topic | Decision |
+|---|---|
+| Red income | Red Miners: a red Gold Mine, Miner Vehicles hauling from red-owned deposits (the player's mining rules). |
+| Catalogue | The player's full catalogue through `build_unit`. |
+| Blue | The scripted defender also earns (income, a Gold Mine and Miner) and rebuilds its losses. |
+| Commander behaviours | Three personalities: **rush** (early infantry waves to gain an advantage, a few extra Miners to keep gold coming, withdraws broken waves and sends the next, outscaled late), **turtle** (engineer works, walls and occupied bunkers at home; push the economy and trade to reach advanced tech), **balanced** (a blend). |
+| Trade | Same rules as the player: red gets an Embassy and imports Steel, Advanced Munitions and Chips under the Diplomacy rules (meeting fee, per-unit price, delivery trucks from its own map edge that blue can intercept). Red's unlimited stockpile goes away: red vehicles need Steel like the player's. New order: `trade`. |
+| Advanced tech | Bradley, Abrams and 105/155 mm artillery. Red artillery fires HE at blue targets red has observed (red's knowledge, the player's artillery rules). |
+| Works sites | A fixed set of named defensive sites around the red base; `build_work` names the work (wall, bunker, minefield) and the site; `defend_position` at a bunker site occupies it. |
+
 ## Slice 1 acceptance check
 
 A headless match on a fixed seed records a complete scout → attack → withdraw

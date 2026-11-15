@@ -263,6 +263,36 @@ func add_product(product: String, at: Vector2) -> String:
 	return id
 
 
+# Enemy commander (planning/enemy-commander.md, slice 2): a red formation built from the
+# same design sheet as the player's, so it has the sheet's members, health, weapons,
+# range, sight, armor and movement. It has no experience level (baseline suppression).
+func add_enemy_product(product: String, at: Vector2) -> String:
+	var built := add_product(product,at)
+	if built == "":
+		return ""
+	var unit: Dictionary = _units[built]
+	_units.erase(built)
+	unit.erase("xp")
+	unit.erase("training")
+	var id := "E-%02d" % _next_number
+	_next_number += 1
+	unit.id = id
+	_enemies[id] = unit
+	_update_observations()
+	return id
+
+
+# A red building (shared with the red Production record, so damage shows in both): it
+# stands still, has no weapon, and blue can see, target and destroy it like a formation.
+func add_enemy_structure(building: Dictionary) -> void:
+	building.merge({"destination":null,"route":PackedVector2Array(),"speed":0.0,"reload":0.0,"members":1,
+		"dug_in":false,"dig_remaining":0.0,"cover":"Open","has_drone":false,"drone_active":false,"engineer":false,
+		"special_forces":false,"spotted":false,"watch_direction":Vector2.LEFT,"drones":{},"drone_role":"",
+		"garrison":true,"structure":true,"unarmed":true},false)
+	_enemies[building.id] = building
+	_update_observations()
+
+
 # ---------------------------------------------------------------- squad drones
 # Drone Infantry (user rule, 2026-11-13): the squad stops to launch, cannot move until every
 # drone it launched has landed, and flies at most one ISR and one explosive drone at a time.
@@ -1367,7 +1397,13 @@ func _theatre_combat(delta: float) -> void:
 	for enemy: Dictionary in _enemies.values():
 		enemy.reload = maxf(0.0,enemy.reload-delta)
 		# A commander's scout or withdraw order (campaign/commander/): keep moving, do not stop to fire.
-		var target := {} if enemy.get("disengage",false) else _nearest(enemy, red_targets, ENEMY_REACH*range_scale())
+		# Red sheet formations (enemy commander) use their own range; unarmed ones, red
+		# buildings and red artillery (no red fire-support orders yet) do not fire.
+		var holds_fire: bool = enemy.get("disengage",false) or enemy.get("unarmed",false) or enemy.has("artillery")
+		var reach: float = ENEMY_REACH*range_scale()
+		if enemy.has("dps"):
+			reach = maxf(enemy.fire_range+bunker_range_bonus(enemy),enemy.get("secondary",{}).get("range",0.0))
+		var target := {} if holds_fire else _nearest(enemy, red_targets, reach)
 		if target.is_empty():
 			if enemy.get("garrison",false):
 				continue
@@ -1379,6 +1415,16 @@ func _theatre_combat(delta: float) -> void:
 			_advance(enemy, delta)
 			if enemy.get("pursues_reports",false) and enemy.destination == null and enemy.position.distance_to(RAID_GOAL) > 1.0:
 				_assign_route(enemy,RAID_GOAL)
+		elif enemy.reload <= 0.000001 and enemy.has("dps"):
+			# A sheet formation fires like a player formation of the same type.
+			var distance: float = enemy.position.distance_to(target.position)
+			var second: Dictionary = enemy.get("secondary",{})
+			var rate: float = enemy.dps*type_factor(enemy.get("targets",[]),target) if distance <= enemy.fire_range+bunker_range_bonus(enemy) else 0.0
+			if not second.is_empty() and distance <= second.range:
+				rate += second.dps*type_factor(second.targets,target)
+			rate *= armor_factor(armor_of(target,1.0 if target.kind == "armored_car" and not target.has("armor") else 0.0),enemy.get("armor_pen",0.0))
+			if rate > 0.0:
+				_fire(enemy, target, "red", Combat.damage_per_hit(enemy, rate, FIRE_INTERVAL))
 		elif enemy.reload <= 0.000001:
 			# Enemy rifles have no armor penetration. Imported armored cars keep their old immunity.
 			var multiplier: float = armor_factor(armor_of(target,1.0 if target.kind == "armored_car" else 0.0),enemy.get("armor_pen",0.0)) * type_factor(ENEMY_TARGETS,target) * enemy.get("damage_scale",1.0)

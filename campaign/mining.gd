@@ -136,14 +136,18 @@ func baseline_rate(production) -> float:
 func trip_estimate(deposit: Vector2, mine: Vector2, speed: float) -> float:
 	return CAPACITY/LOAD_RATE+2.0*deposit.distance_to(mine)/speed
 
-func step(delta: float, forces, production, economy) -> void:
+# `side` "red" runs the enemy commander's economy (slice 2): red Miners in
+# `forces._enemies`, red's Gold Mines in `production`, red-owned deposits, red gold.
+func step(delta: float, forces, production, economy, side := "blue") -> void:
 	if delta <= 0.0 or not is_finite(delta):
 		return
 	var earned := baseline_rate(production)*delta
 	economy.gold += earned
-	baseline_earned += earned
-	_step_captures(delta,forces)
-	for unit: Dictionary in forces._units.values():
+	if side == "blue":
+		baseline_earned += earned
+		_step_captures(delta,forces)
+	var roster: Dictionary = forces._enemies if side == "red" else forces._units
+	for unit: Dictionary in roster.values():
 		if unit.get("miner",false):
 			_work(unit,delta,forces,production,economy)
 
@@ -190,7 +194,7 @@ func deliver_early(unit: Dictionary, forces, production) -> String:
 func _go_to_deposit(unit: Dictionary, job: Dictionary, forces, production) -> void:
 	# Only work if there is a Gold Mine to deliver to; prefer the deposit nearest to it.
 	var mine := nearest_gold_mine(production,unit.position)
-	var deposit := {} if mine.is_empty() else nearest_deposit(mine.position,"blue")
+	var deposit := {} if mine.is_empty() else nearest_deposit(mine.position,_side_of(unit,forces))
 	if deposit.is_empty():
 		return
 	_dispatch(unit,job,forces,"to_deposit",deposit.position)
@@ -205,18 +209,27 @@ func _haul(unit: Dictionary, job: Dictionary, forces, production) -> void:
 func _dispatch(unit: Dictionary, job: Dictionary, forces, state: String, goal: Vector2) -> void:
 	job.state = state
 	job.goal = goal
-	if unit.position.distance_to(goal) > 0.0 and not forces.submit_move(unit.id,goal):
+	if unit.position.distance_to(goal) > 0.0 and not _move(unit,goal,forces):
 		job.state = "idle"
 
 # True once the miner is within reach. A destination other than the job's goal means the
 # player redirected the miner, which drops the trip back to idle (the load is kept).
 func _arrived(unit: Dictionary, job: Dictionary, forces, reach: float) -> bool:
 	if unit.position.distance_to(job.goal) <= reach:
-		forces.submit_move(unit.id,unit.position) # Stop here.
+		_move(unit,unit.position,forces) # Stop here.
 		return true
 	if unit.destination == null:
-		if not forces.submit_move(unit.id,job.goal):
+		if not _move(unit,job.goal,forces):
 			job.state = "idle"
 	elif unit.destination != job.goal:
 		job.state = "idle"
 	return false
+
+static func _side_of(unit: Dictionary, forces) -> String:
+	return "red" if forces._enemies.has(unit.id) else "blue"
+
+# Player Miners take a player move order; red Miners are routed directly.
+static func _move(unit: Dictionary, goal: Vector2, forces) -> bool:
+	if forces._units.has(unit.id):
+		return forces.submit_move(unit.id,goal)
+	return forces._assign_route(unit,goal)

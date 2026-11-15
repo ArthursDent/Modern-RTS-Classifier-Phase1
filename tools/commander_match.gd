@@ -1,7 +1,7 @@
 extends SceneTree
 
 # Runs recorded commander matches headless (planning/enemy-commander.md).
-#   godot --headless --path . --script res://tools/commander_match.gd -- [seeds=1-5] [withdraw_at=0.55] [replay=<match id>]
+#   godot --headless --path . --script res://tools/commander_match.gd -- [scenario=economy|probe] [seeds=1-5] [withdraw_at=0.55] [replay=<match id>]
 # Each match is written to data/matches/<match id>/ (gitignored). With replay=<id>
 # the recorded inputs of that match are played again and the state hashes compared.
 
@@ -23,14 +23,19 @@ func _initialize() -> void:
 	var last := int(seeds[seeds.size()-1])
 	var stamp := Time.get_datetime_string_from_system(true).replace(":","").replace("-","")
 	for match_seed in range(first,last+1):
-		var commander := Scripted.new({"withdraw_at":float(args.get("withdraw_at","0.55"))})
-		var id := "%s-s%d-%s" % [stamp,match_seed,commander.personality.name]
-		var game := Match.new({"match_id":id,"seed":match_seed,"provider":commander})
+		var scenario: String = args.get("scenario","economy")
+		var commander := Scripted.new({"withdraw_at":float(args.get("withdraw_at","0.55")),"name":"waves" if scenario == "economy" else "probe"})
+		var id := "%s-%s-s%d-%s" % [stamp,scenario,match_seed,commander.personality.name]
+		var game := Match.new({"match_id":id,"scenario":scenario,"seed":match_seed,"provider":commander})
 		var summary: Dictionary = game.run()
-		print("%s  %s after %.0f s, %d decisions" % [id,summary.result,summary.time,summary.decisions])
+		print("%s  %s after %.0f s, %d decisions, built red %d blue %d" % [id,summary.result,summary.time,summary.decisions,summary.built.red,summary.built.blue])
+		if args.has("quiet"):
+			continue
 		for row: Dictionary in Recorder.read_lines(game.recorder.folder.path_join("decisions.jsonl")):
 			for order: Dictionary in row.decision.orders:
-				print("   t=%5.1f  %s %s -> %s  [%s]" % [row.context.time,order.type,order.units,order.get("target",""),row.decision.executions[row.decision.orders.find(order)].status])
+				var execution: Dictionary = row.decision.executions[row.decision.orders.find(order)]
+				print("   t=%5.1f  %s %s -> %s  [%s%s]" % [row.context.time,order.type,order.get("units",""),order.get("target",order.get("product","")),
+					execution.status," "+execution.reason if execution.reason != "" else ""])
 	quit(0)
 
 func replay(id: String) -> bool:
@@ -39,7 +44,7 @@ func replay(id: String) -> bool:
 	var recorded := Recorder.read_lines(folder.path_join("decisions.jsonl"))
 	var manifest: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(folder.path_join("manifest.json")))
 	var source := Replay.new(inputs,id)
-	var game := Match.new({"match_id":id+"-replay","seed":int(manifest.seed),"provider":source,"blue_replay":source,"replay_of":id})
+	var game := Match.new({"match_id":id+"-replay","scenario":manifest.get("scenario","probe"),"seed":int(manifest.seed),"provider":source,"blue_replay":source,"replay_of":id})
 	var summary: Dictionary = game.run()
 	var same: bool = summary.hashes.size() == recorded.size()
 	for i in mini(summary.hashes.size(),recorded.size()):

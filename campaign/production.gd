@@ -16,6 +16,7 @@ const RALLY_DISTANCE := 16.0 # Map units from the bay to the automatic rally poi
 
 var buildings: Dictionary = {} # id -> {"id","kind","position","hp","max_hp","build_remaining","queue"}
 var _next_number := 1
+var id_prefix := "" # "R" for the enemy commander's base, so its ids never clash with the player's.
 
 func export_state() -> Dictionary:
 	return {"buildings":buildings.duplicate(true),"next":_next_number}
@@ -28,7 +29,7 @@ func add_building(kind: String, at: Vector2, built := false) -> String:
 	if not Data.BUILDINGS.has(kind):
 		return ""
 	var spec: Dictionary = Data.BUILDINGS[kind]
-	var id := "%s-%02d" % [kind.substr(0,3).to_upper(),_next_number]
+	var id := "%s%s-%02d" % [id_prefix,kind.substr(0,3).to_upper(),_next_number]
 	_next_number += 1
 	buildings[id] = {"id":id,"kind":kind,"position":at,"hp":spec.health,"max_hp":spec.health,
 		"armor":0.5,"build_remaining":0.0 if built else spec.seconds,"queue":[],

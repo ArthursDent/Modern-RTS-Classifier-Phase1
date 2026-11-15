@@ -57,7 +57,7 @@ func _initialize() -> void:
 	check(row.has_all(["context","state_hash","observation","available_actions","decision","annotation"])
 		and row.context.has_all(["match_id","time","tick","decision","trigger","events"]),"A decision holds context, observation, available actions, decision and annotation")
 	check(row.observation.has_all(["time","own","contacts","reports","objectives","home"]) and row.observation.own.units.size() == 3,"The observation holds own forces, contacts, dated reports, objectives and home")
-	check(row.available_actions.orders.map(func(o): return o.type) == Orders.TYPES and row.available_actions.unavailable[0].type == "build_unit","Available actions list the legal orders and build_unit as unavailable")
+	check(row.available_actions.orders.map(func(o): return o.type) == Orders.TYPES.filter(func(t): return t != "build_unit") and row.available_actions.unavailable.any(func(u): return u.type == "build_unit"),"Available actions list the legal orders, and build_unit as unavailable without an economy")
 	check(row.annotation != "","The scripted commander annotates its choice")
 	check(decisions.any(func(d): return d.context.trigger == "event") and decisions.any(func(d): return d.context.trigger == "tick"),"Decisions come on the 10 s tick and on events")
 	check(evaluation.size() == decisions.size() and evaluation.all(func(e): return e.world.has_all(["red","blue","buildings"])),"An evaluation record of the full world per decision")

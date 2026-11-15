@@ -4,27 +4,48 @@ extends RefCounted
 # (planning/enemy-commander.md). Every BLUE_SECONDS its armed units hold their posts;
 # when blue observes a red formation within ALERT of the base, each armed unit
 # targets the nearest one and closes to firing range. It reads only blue's
-# observations (`forces._visible`).
+# observations (`forces._visible`). With an economy (slice 2) it also replaces losses:
+# when it has fewer formations of a kind than `target_mix` and that building's queue is
+# empty, it queues one.
 
 const ID := "scripted-defender"
-const VERSION := "0.1"
+const VERSION := "0.2"
 const ALERT := 160.0 # Map units from the base centre.
 const RETURN := 25.0 # Map units from its post before a unit walks back.
+const SPARE_GOLD := 250.0 # With the mix complete and this much gold, add another infantry company.
 
 var base := Vector2.ZERO
 var posts := {} # unit id -> starting position
 var _last := {} # unit id -> last order key (only changes are issued)
+var target_mix := {} # product -> formations to keep (empty: no rebuilding)
 
-func _init(base_centre: Vector2, forces) -> void:
+func _init(base_centre: Vector2, forces, mix: Dictionary = {}) -> void:
 	base = base_centre
+	target_mix = mix
 	for unit: Dictionary in forces._units.values():
 		posts[unit.id] = unit.position
 
 func describe() -> Dictionary:
-	return {"id":ID,"version":VERSION}
+	return {"id":ID,"version":VERSION,"target_mix":target_mix}
 
-func decide(forces) -> Array:
+func decide(forces, production = null, economy = null) -> Array:
 	var orders := []
+	if production != null and economy != null:
+		for product: String in target_mix:
+			var have: int = forces._units.values().filter(func(u): return u.get("variant","") == product).size()
+			for building: Dictionary in production.buildings.values():
+				if building.queue.any(func(q): return q.product == product):
+					have += 1
+			if have < int(target_mix[product]):
+				for building: Dictionary in production.buildings.values():
+					if building.queue.is_empty() and production.queue_error(building.id,product,economy.gold,economy.stockpiles) == "":
+						orders.append({"type":"build","product":product,"building":building.id})
+						break
+		if orders.is_empty() and economy.gold >= SPARE_GOLD:
+			for building: Dictionary in production.buildings.values():
+				if building.queue.is_empty() and production.queue_error(building.id,"infantry",economy.gold,economy.stockpiles) == "":
+					orders.append({"type":"build","product":"infantry","building":building.id})
+					break
 	var threats := []
 	for id: String in forces._visible:
 		if forces._enemies.has(id) and forces._visible[id].position.distance_to(base) <= ALERT:
@@ -51,8 +72,12 @@ func decide(forces) -> Array:
 	return orders
 
 # Carry out one blue order (live or replayed). Returns an error text or "".
-static func apply(order: Dictionary, forces) -> String:
+static func apply(order: Dictionary, forces, production = null, economy = null) -> String:
 	match order.get("type",""):
+		"build":
+			if production == null or not production.queue(order.building,order.product,economy):
+				return "Cannot queue"
+			return ""
 		"attack":
 			return forces.submit_attack(order.unit,order.target)
 		"move":
