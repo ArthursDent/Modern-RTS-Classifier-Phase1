@@ -58,6 +58,13 @@ const SETTING_LABELS := {
 	"explosivedroneflighttimes":"fpv_seconds", "explosivedronelaunchcostg":"fpv_cost", "explosivedronespeedmapunitss":"fpv_speed",
 	"diplomacytruckcount":"diplomacy_truck_count", "diplomacytruckhealthhp":"diplomacy_truck_health",
 	"rangeandobservationscale":"range_scale", "movementspeedscale":"move_scale", "attackspeedscale":"attack_scale",
+	"hillaccuracymultiplier":"hill_accuracy", "hillcoverfraction":"hill_cover",
+	"unarmoredvehiclesuppressionweight":"vehicle_suppression_weight", "artilleryratescale":"artillery_rate_scale",
+	"movingtargetaccuracymultiplier":"moving_target_accuracy", "maximumhitchance":"max_hit_chance",
+	"nearmissradiusm":"near_miss_m", "missscatterradiusm":"miss_scatter_m", "suppressionwindows":"suppression_window",
+	"infantrysuppressioncap":"infantry_suppression_cap", "infantrysuppressionbuilds":"infantry_suppression_build",
+	"infantrysuppressionrecoverys":"infantry_suppression_recover", "generalsuppressioncap":"general_suppression_cap",
+	"generalsuppressionbuilds":"general_suppression_build", "generalsuppressionrecoverys":"general_suppression_recover",
 }
 const WORK_NAMES := {"wall":"wall", "walls":"wall", "bunker":"bunker", "bunkers":"bunker", "duginbunker":"bunker",
 	"duginbunkers":"bunker", "minefield":"minefield", "minefields":"minefield"}
@@ -88,6 +95,7 @@ static func load_workbook(path := PATH) -> bool:
 	Diplomacy.reset_balance()
 	Mining.apply_settings(Data.SETTINGS)
 	Forces.apply_settings(Data.SETTINGS)
+	Forces.Combat.apply_settings(Data.SETTINGS)
 	Fuel.apply_settings(Data.SETTINGS)
 	loaded = false
 	source = ""
@@ -120,6 +128,7 @@ static func load_workbook(path := PATH) -> bool:
 			warnings.append("%s is not in the workbook: built-in values kept" % Data.WORKS[id].name)
 	Mining.apply_settings(Data.SETTINGS)
 	Forces.apply_settings(Data.SETTINGS)
+	Forces.Combat.apply_settings(Data.SETTINGS)
 	Diplomacy.apply_settings(Data.SETTINGS)
 	Fuel.apply_settings(Data.SETTINGS)
 	loaded = true

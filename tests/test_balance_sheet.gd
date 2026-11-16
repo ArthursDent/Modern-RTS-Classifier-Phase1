@@ -12,7 +12,27 @@ const Data = preload("res://campaign/production_data.gd")
 const Forces = preload("res://campaign/forces.gd")
 const Diplomacy = preload("res://campaign/diplomacy.gd")
 const FIXTURE := "user://test_balance_fixture.xlsx"
+const COMBAT_KEYS := ["hill_accuracy","hill_cover","vehicle_suppression_weight","artillery_rate_scale",
+	"moving_target_accuracy","max_hit_chance","near_miss_m","miss_scatter_m","suppression_window",
+	"infantry_suppression_cap","infantry_suppression_build","infantry_suppression_recover",
+	"general_suppression_cap","general_suppression_build","general_suppression_recover"]
 var failures := 0
+
+func live_combat_settings() -> Dictionary:
+	var combat = Forces.Combat
+	var infantry: Dictionary = combat.profile({"xp":0.0})
+	var general: Dictionary = combat.profile({})
+	return {"hill_accuracy":combat.HILL_ACCURACY,"hill_cover":combat.COVER.Hills,
+		"vehicle_suppression_weight":combat.VEHICLE_SUPPRESSION_WEIGHT,"artillery_rate_scale":Data.SETTINGS.artillery_rate_scale,
+		"moving_target_accuracy":combat.MOVING_TARGET,"max_hit_chance":combat.MAX_HIT_CHANCE,
+		"near_miss_m":combat.NEAR_MISS_M,"miss_scatter_m":combat.MISS_SCATTER_M,"suppression_window":combat.EFFECTIVE_WINDOW,
+		"infantry_suppression_cap":infantry.cap,"infantry_suppression_build":infantry.build,"infantry_suppression_recover":infantry.recover,
+		"general_suppression_cap":general.cap,"general_suppression_build":general.build,"general_suppression_recover":general.recover}
+
+func check_combat_settings(expected: Dictionary, context: String) -> void:
+	var live := live_combat_settings()
+	for id: String in COMBAT_KEYS:
+		check(is_equal_approx(float(live[id]),float(expected[id])),"%s applies %s: %s expected %s" % [context,id,live[id],expected[id]])
 
 func check(ok: bool, message: String) -> void:
 	if not ok:
@@ -71,6 +91,14 @@ func write_fixture() -> void:
 		"xl/worksheets/sheet1.xml":sheet_xml(buildings),
 		"xl/worksheets/sheet2.xml":sheet_xml(units),
 	}
+	var settings := {}
+	for i in COMBAT_KEYS.size():
+		var id: String = COMBAT_KEYS[i]
+		var label: String = Balance.SETTING_LABELS.find_key(id)
+		settings[i+1] = {"A":label,"B":str(float(Data.DEFAULT_SETTINGS[id])*0.8)}
+	parts["xl/worksheets/sheet3.xml"] = sheet_xml(settings)
+	parts["xl/workbook.xml"] = parts["xl/workbook.xml"].replace('</sheets>','<sheet name="Game Placeholders" sheetId="3" r:id="rId3"/></sheets>')
+	parts["xl/_rels/workbook.xml.rels"] = parts["xl/_rels/workbook.xml.rels"].replace('</Relationships>','<Relationship Id="rId3" Target="worksheets/sheet3.xml"/></Relationships>')
 	var zip := ZIPPacker.new()
 	zip.open(ProjectSettings.globalize_path(FIXTURE))
 	for part: String in parts:
@@ -82,7 +110,7 @@ func write_fixture() -> void:
 func _fixture() -> void:
 	write_fixture()
 	var book := Reader.read(FIXTURE)
-	check(book.error == "" and book.order == ["Buildings","Units & Vehicles"],"Reader lists the tabs: %s %s" % [book.error,book.order])
+	check(book.error == "" and book.order == ["Buildings","Units & Vehicles","Game Placeholders"],"Reader lists the tabs: %s %s" % [book.error,book.order])
 	check(book.sheets.Buildings[2].A == "Barracks","Shared rich-text strings are joined, phonetic runs skipped: %s" % book.sheets.Buildings[2].A)
 	check(Reader.read("user://missing.xlsx").error.contains("not found"),"A missing workbook is reported")
 
@@ -93,6 +121,10 @@ func _fixture() -> void:
 	check(Forces.parse_targets("Infantry, unarmored targets, armored with upgrades") == ["infantry","unarmored"] and Forces.parse_targets("Infantry, Armor, Buildings") == ["infantry","armored"] and Forces.parse_targets("Armored Vehicles, buildings") == ["armored"] and Forces.parse_targets("Infantry, Stationary Targets") == ["infantry"] and Forces.parse_targets("All Types") == ["all"],"Workbook target wording parses into classes")
 
 	check(Balance.load_workbook(FIXTURE) and Balance.loaded,"Fixture workbook loads")
+	var expected := {}
+	for id: String in COMBAT_KEYS:
+		expected[id] = float(Data.DEFAULT_SETTINGS[id])*0.8
+	check_combat_settings(expected,"Fixture workbook")
 	var infantry: Dictionary = Data.PRODUCTS.infantry
 	check(infantry.health == 160.0 and infantry.members == 10 and infantry.sheet.attack == 5.0 and infantry.sheet.shots_per_second == 1.5 and infantry.sheet.range == 420.0 and infantry.sheet.observation == 640.0 and infantry.cost == 55.0 and infantry.personnel == 20 and infantry.seconds == 25.0,"Infantry block applied: %s" % infantry)
 	check(infantry.sheet.movement == [66.0,60.0,40.0],"Movement recorded (not modelled yet)")
@@ -115,11 +147,16 @@ func _fixture() -> void:
 	Data.reset()
 	check(Data.PRODUCTS.infantry.cost == 50.0 and Data.WORKS.bunker.cost == 75.0,"Reset restores the built-in values")
 	check(not Balance.load_workbook("user://missing.xlsx") and not Balance.loaded and Data.PRODUCTS.infantry.cost == 50.0,"A missing workbook leaves built-in values in place")
+	check_combat_settings(Data.DEFAULT_SETTINGS,"Missing workbook reset")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(FIXTURE))
 
 func _real_workbook() -> void:
 	check(FileAccess.file_exists(Balance.PATH),"Balance workbook is in the project: %s" % Balance.PATH)
 	check(Balance.load_workbook(),"Real workbook loads: %s" % [Balance.warnings])
+	check_combat_settings(Data.SETTINGS,"Real workbook")
+	var settings_rows: Dictionary = Reader.read(Balance.PATH).sheets["Game Placeholders"]
+	for id: String in COMBAT_KEYS:
+		check(settings_rows.values().any(func(row): return Balance.SETTING_LABELS.get(Balance.key(row.get("A","")),"") == id and Balance.number(row.get("B","")) != null),"Real workbook contains numeric combat setting %s" % id)
 	check(Data.BUILDINGS.embassy.cost == 250.0 and Data.BUILDINGS.embassy.seconds == 30.0 and Data.BUILDINGS.embassy.health == 300.0,
 		"Embassy balance is loaded from the Buildings tab")
 	# The user's Diplomacy tab (2026-11-15): Steel 100g / 10g, Munitions 150g / 20g, Chips 200g / 20g, Fuel 50g / 2g.
@@ -165,8 +202,10 @@ func _world_reload() -> void:
 	var key := InputEventKey.new()
 	key.keycode = KEY_F6
 	key.pressed = true
+	Forces.Combat.apply_settings({"hill_accuracy":2.0,"hill_cover":0.8})
 	game._unhandled_input(key)
 	check(Balance.loaded and game.notice.begins_with("Balance workbook loaded"),"F6 reloads the workbook in game: %s" % game.notice)
+	check_combat_settings(Data.SETTINGS,"World F6 reload")
 	game.free()
 	current_scene = null
 	Data.reset()

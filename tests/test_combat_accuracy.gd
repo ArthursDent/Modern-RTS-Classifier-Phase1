@@ -178,8 +178,8 @@ func _suppression() -> void:
 		Combat.add_event(thin,60.0+i*1.1,1.0)
 		Combat.step_suppression(thin,60.0+i*1.1,1.1)
 	check(thin.suppression > 0.0,"Half the living members is the threshold")
-	# Cover cuts the suppression a hit or near miss carries; vehicles are not suppressed.
-	check(not Combat.suppressible({"kind":"technical"}),"Vehicles are not suppressed")
+	# Unarmored vehicle crews can be suppressed; armored crews remain protected.
+	check(Combat.suppressible({"kind":"technical","armor":0.0}) and not Combat.suppressible({"kind":"armored_car","armor":0.5}),"Unarmored vehicles are suppressible, armored vehicles are immune")
 	check(Combat.level(99.0) == 1 and Combat.level(100.0) == 2 and Combat.level(299.0) == 2 and Combat.level(300.0) == 3,"XP levels at 100 and 300")
 
 func _visuals() -> void:

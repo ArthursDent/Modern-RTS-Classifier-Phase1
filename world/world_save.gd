@@ -6,7 +6,7 @@ extends RefCounted
 # float round-trip exactly (the text format loses the last digit of some doubles).
 # Saves from older versions are rejected, never migrated (development build).
 const PATH := "user://world_save.dat"
-const VERSION := 16 # Assigned construction/repair projects, time-based Fuel and munitions foundry timers. Development saves only.
+const VERSION := 18 # Hill combat, unarmored-vehicle suppression and artillery pacing. Development saves only.
 
 static func snapshot(game) -> Dictionary:
 	var forces = game.forces

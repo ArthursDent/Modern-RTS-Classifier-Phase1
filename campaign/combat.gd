@@ -16,32 +16,37 @@ extends RefCounted
 #   maps 1:1 to the accuracy and movement-speed penalty (meter 30 = -30%).
 #   Player companies use the Level 1/2/3 profiles; formations without experience
 #   (town garrisons, raiders) use the sheet's general infantry baseline.
-#   Only infantry formations are suppressed for now.
+#   Infantry and unarmored ground vehicles can be suppressed; armor protects vehicle crews.
 # - Cover cuts both hit chance and suppression received. Engineer works (bunker,
 #   dug-in, wall) are always used; woods, mountains and buildings are used with a
 #   chance that grows with experience. Buildings also hard-block sight and fire.
 
-const NEAR_MISS_M := 5.0
-const MISS_SCATTER_M := 15.0
+static var NEAR_MISS_M := 5.0
+static var MISS_SCATTER_M := 15.0
 const HIT_SPREAD_M := 4.0 # Visual only: where a hit lands among the target's members.
-const MOVING_TARGET := 0.7
-const EFFECTIVE_WINDOW := 5.0
+static var MOVING_TARGET := 0.7
+static var EFFECTIVE_WINDOW := 5.0
 const FIRE_STOPPED := 1.0 # No event for this long means the fire has stopped: recovery starts.
 # (The theatre passes 1.25 volley intervals instead, so a slower fire rate does not read as stopped.)
 const PROJECTILE_SPEED_M := 600.0 # Matches the world's tracer speed, so tracers land when the hit does.
-const MAX_HIT_CHANCE := 0.98
+static var MAX_HIT_CHANCE := 0.98
+static var HILL_ACCURACY := 1.15
+static var VEHICLE_SUPPRESSION_WEIGHT := 0.5
+static var INFANTRY_BUILD := 2.5
+static var INFANTRY_CAP := 50.0
+static var INFANTRY_RECOVER := 5.0
 
 const XP_LEVELS := [0.0, 100.0, 300.0] # Total XP to reach Level 1, 2, 3.
 const ACCURACY_BY_LEVEL := [1.0, 1.15, 1.3]
 const COVER_USE_BY_LEVEL := [0.6, 0.8, 0.95]
-const BASELINE := {"build":5.0, "cap":50.0, "recover":5.0}
+static var BASELINE := {"build":5.0, "cap":50.0, "recover":5.0}
 const PROFILES := [
 	{"build":2.5, "cap":50.0, "recover":5.0},
 	{"build":2.5, "cap":37.5, "recover":7.5},
 	{"build":2.0, "cap":30.0, "recover":10.0},
 ]
 # Share of hit chance and suppression removed when the cover is used.
-const COVER := {"Woods":0.3, "Mountain":0.4, "Building":0.5, "Wall":0.5, "Dug in":0.5, "Bunker":0.75}
+static var COVER := {"Hills":0.2, "Woods":0.3, "Mountain":0.4, "Building":0.5, "Wall":0.5, "Dug in":0.5, "Bunker":0.75}
 const BUILT_COVER := ["Wall", "Dug in", "Bunker"] # Always used.
 const BUILDING_COVER_REACH := 6.0 # map units (25 m) from a building's footprint.
 const KILL_XP := {"infantry":10.0, "unarmored":20.0, "armored":30.0, "building":20.0}
@@ -49,6 +54,22 @@ const KILL_XP := {"infantry":10.0, "unarmored":20.0, "armored":30.0, "building":
 # Defaults where a formation has no sheet value.
 const DEFAULT_ACCURACY := {"rifle":0.5, "technical":0.6, "armored_car":0.6}
 const MEMBERS := {"rifle":12, "technical":4, "armored_car":4, "large_drone":1, "mortar":4, "105mm":4, "M777":4}
+
+static func apply_settings(settings: Dictionary) -> void:
+	HILL_ACCURACY = maxf(0.0,settings.get("hill_accuracy",1.15))
+	COVER.Hills = clampf(settings.get("hill_cover",0.2),0.0,1.0)
+	VEHICLE_SUPPRESSION_WEIGHT = maxf(0.0,settings.get("vehicle_suppression_weight",0.5))
+	MOVING_TARGET = clampf(settings.get("moving_target_accuracy",0.7),0.0,1.0)
+	MAX_HIT_CHANCE = clampf(settings.get("max_hit_chance",0.98),0.0,1.0)
+	NEAR_MISS_M = maxf(0.0,settings.get("near_miss_m",5.0))
+	MISS_SCATTER_M = maxf(0.0,settings.get("miss_scatter_m",15.0))
+	EFFECTIVE_WINDOW = maxf(0.01,settings.get("suppression_window",5.0))
+	INFANTRY_BUILD = maxf(0.0,settings.get("infantry_suppression_build",2.5))
+	INFANTRY_CAP = clampf(settings.get("infantry_suppression_cap",50.0),0.0,50.0)
+	INFANTRY_RECOVER = maxf(0.0,settings.get("infantry_suppression_recover",5.0))
+	BASELINE = {"build":maxf(0.0,settings.get("general_suppression_build",5.0)),
+		"cap":clampf(settings.get("general_suppression_cap",50.0),0.0,50.0),
+		"recover":maxf(0.0,settings.get("general_suppression_recover",5.0))}
 
 
 static func level(xp: float) -> int:
@@ -69,7 +90,10 @@ static func unit_level(unit: Dictionary) -> int:
 
 
 static func profile(unit: Dictionary) -> Dictionary:
-	return PROFILES[unit_level(unit)-1] if has_level(unit) else BASELINE
+	if not has_level(unit):
+		return BASELINE
+	var base: Dictionary = PROFILES[unit_level(unit)-1]
+	return {"build":base.build*INFANTRY_BUILD/2.5,"cap":base.cap*INFANTRY_CAP/50.0,"recover":base.recover*INFANTRY_RECOVER/5.0}
 
 
 static func members(unit: Dictionary) -> int:
@@ -86,20 +110,21 @@ static func accuracy(unit: Dictionary) -> float:
 
 
 static func suppressible(unit: Dictionary) -> bool:
-	return unit.get("kind","") == "rifle"
+	var kind: String = unit.get("kind","")
+	return kind == "rifle" or (kind in ["technical","armored_car","105mm","M777","delivery_truck"] and float(unit.get("armor",1.0 if kind == "armored_car" else 0.0)) <= 0.0)
 
 
 static func penalty(unit: Dictionary) -> float:
-	return clampf(float(unit.get("suppression",0.0))/100.0,0.0,0.5)
+	return clampf(float(unit.get("suppression",0.0))/100.0,0.0,0.5) if suppressible(unit) else 0.0
 
 
 static func cover_use(unit: Dictionary) -> float:
 	return COVER_USE_BY_LEVEL[unit_level(unit)-1]
 
 
-static func hit_chance(shooter: Dictionary, moving_target: bool, cover: float) -> float:
+static func hit_chance(shooter: Dictionary, moving_target: bool, cover: float, terrain := 1.0) -> float:
 	var chance: float = accuracy(shooter) * ACCURACY_BY_LEVEL[unit_level(shooter)-1] \
-		* (1.0+float(shooter.get("training",0.0))) * (1.0-penalty(shooter)) * (1.0-cover)
+		* (1.0+float(shooter.get("training",0.0))) * (1.0-penalty(shooter)) * (1.0-cover) * terrain
 	if moving_target:
 		chance *= MOVING_TARGET
 	return clampf(chance,0.0,MAX_HIT_CHANCE)
@@ -138,5 +163,5 @@ static func add_event(unit: Dictionary, clock: float, weight: float) -> void:
 	if not suppressible(unit) or weight <= 0.0:
 		return
 	var events: Array = unit.get("fire_events",[])
-	events.append([clock,weight])
+	events.append([clock,weight*(1.0 if unit.get("kind","") == "rifle" else VEHICLE_SUPPRESSION_WEIGHT)])
 	unit["fire_events"] = events

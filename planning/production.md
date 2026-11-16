@@ -1,6 +1,6 @@
 # Production and economy
 
-Current implementation as of 2026-11-15, save version 16. The balance workbook (`balance/RTS Buildout.xlsx`) supplies live values at normal startup and F6 reload; code defaults are the fallback. Historical decisions and original sheets are preserved in [production history](archive/production-history.md). Start at [the handoff](M1.md) for verification and pending work.
+Current implementation as of 2026-11-15, save version 18. The balance workbook (`balance/RTS Buildout.xlsx`) supplies live values at normal startup and F6 reload; code defaults are the fallback. Historical decisions and original sheets are preserved in [production history](archive/production-history.md). Start at [the handoff](M1.md) for verification and pending work.
 
 ## Starting package
 
@@ -48,7 +48,7 @@ Drone Infantry can launch any unlocked size from stock; teams launch their own s
 
 Standard Infantry may train with a Javelin (100g/50s total), or field-rearm for 50g/30s while stopped within 100 map units of an operational Barracks. Rifle retained; Javelin secondary does 30 DPS with 100% armor penetration. Engineer and Drone Infantry are excluded.
 
-Armor, penetration, target types, terrain movement, direct-fire accuracy, suppression, cover and experience are implemented. Barracks training quality remains future work. Engineer Infantry and Engineer Technicals build walls, bunkers and minefields in Stonecross; Bulldozers build mountain roads. Dug-in infantry show trenches. The wall, minefield and trench visuals are thin mesh models; bunker unchanged.
+Armor, penetration, target types, terrain movement, direct-fire accuracy, suppression, cover and experience are implemented. Hill shooters gain 15% accuracy against lower ground; Hills provides 20% natural cover, replaced by stronger cover. Unarmored vehicles receive half-weight suppression events; armored vehicles remain immune. Theatre artillery HE/smoke reloads at half the sheet fire rate; UAV flight pacing is unchanged. Fifteen Game Placeholders settings expose combat tuning, applied at startup/F6 with fallback defaults. Direct fire and artillery kills award the surviving attacker the existing kill XP; attack-UAV kills credit the controlling squad/team, including each blast kill. Only enemy kills count, once per victim. Existing hover/status displays show the earned level. Barracks training quality remains future work. Engineer Infantry and Engineer Technicals build walls, bunkers and minefields in Stonecross; Bulldozers build mountain roads. Dug-in infantry show trenches. The wall, minefield and trench visuals are thin mesh models; bunker unchanged.
 
 ## Verification and decisions
 

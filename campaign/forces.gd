@@ -514,18 +514,22 @@ func _strike(drone: Dictionary, target: Dictionary) -> void:
 	var pen: float = drone.get("strike_pen",FPV_PENETRATION)
 	var blast: float = drone.get("strike_blast",0.0)
 	var at: Vector2 = target.position
-	_strike_damage(target,base*armor_factor(armor_of(target),pen))
+	var operator: String = drone.get("operator","")
+	_strike_damage(target,base*armor_factor(armor_of(target),pen),operator)
 	if blast > 0.0:
 		for other: Dictionary in _enemies.values():
 			var distance: float = other.position.distance_to(at)
 			if other.id == target.id or distance > blast or other.kind == "large_drone":
 				continue
-			_strike_damage(other,base*(1.0-(1.0-HE_EDGE)*distance/blast)*armor_factor(armor_of(other),pen))
+			_strike_damage(other,base*(1.0-(1.0-HE_EDGE)*distance/blast)*armor_factor(armor_of(other),pen),operator)
 	_land(drone)
 
-func _strike_damage(target: Dictionary, amount: float) -> void:
+func _strike_damage(target: Dictionary, amount: float, source := "") -> void:
+	if target.hp <= 0.0:
+		return
 	target.hp = maxf(0.0,target.hp-amount)
 	if target.hp <= 0.0:
+		_award_kill_xp(target,source)
 		if _world_buildings.has(target.id):
 			_remove_world_building(target.id)
 		elif _neutrals.has(target.id):
@@ -1434,7 +1438,7 @@ func _fire_area(shooter: Dictionary, point: Vector2) -> void:
 			var cover := cover_of(target)
 			var strength: float = Combat.COVER.get(cover,0.0)
 			var covered := strength if cover in Combat.BUILT_COVER or combat_rng.randf() < Combat.cover_use(target) else 0.0
-			hit = combat_rng.randf() < Combat.hit_chance(shooter,target.get("destination") != null,covered)*AREA_HIT_SHARE
+			hit = combat_rng.randf() < Combat.hit_chance(shooter,target.get("destination") != null,covered,terrain_accuracy(shooter,target))*AREA_HIT_SHARE
 			var multiplier: float = armor_factor(armor_of(target),shooter.get("armor_pen",0.0))*type_factor(shooter.get("targets",[]),target)
 			rounds.append({"shooter":shooter.id,"target":target.id,"remaining":flight,"per_hit":per_hit*multiplier,
 				"damage":per_hit*multiplier if hit else 0.0,"suppress":weight*(1.0-covered)})
@@ -1512,14 +1516,24 @@ func _red_artillery_target(battery: Dictionary) -> Dictionary:
 
 
 func _shell(battery: Dictionary, target: Vector2, type: String, radius: float, life: float) -> void:
-	battery.reload = battery.artillery.reload
+	battery.reload = artillery_reload(battery)
 	battery["volleys"] = int(battery.get("volleys",0))+1
 	battery["aim"] = target
 	shots.append({"id":battery.id,"from":battery.position,"to":target,"side":"red" if _enemies.has(battery.id) else "blue","remaining":0.16,"shell":type})
 	shell_effects.append({"type":type,"position":target,"remaining":life,"radius":radius})
 
+func artillery_reload(battery: Dictionary) -> float:
+	var scale: float = ProductionData.SETTINGS.get("artillery_rate_scale",0.5) if theatre else 1.0
+	return float(battery.artillery.reload)/maxf(0.01,scale)
 
-func _he_salvo(battery: Dictionary, target: Vector2, damage: Dictionary) -> void:
+# Ground observers on a hill fire more accurately downhill, on both sides.
+func terrain_accuracy(shooter: Dictionary, target: Dictionary) -> float:
+	var high: bool = World.on_hill(shooter.position) if theatre else _terrain(shooter.position) == "Hills"
+	var low: bool = not World.on_hill(target.position) if theatre else _terrain(target.position) != "Hills"
+	return Combat.HILL_ACCURACY if high and low and shooter.kind != "large_drone" and target.get("kind","") != "large_drone" else 1.0
+
+
+func _he_salvo(battery: Dictionary, target: Vector2, damage: Dictionary, credit: Dictionary = {}) -> void:
 	var blast: float = battery.artillery.blast
 	_shell(battery, target, "HE", blast, SHELL_LIFE)
 	var salvo: float = battery.artillery.salvo * battery.hp / battery.max_hp
@@ -1529,7 +1543,10 @@ func _he_salvo(battery: Dictionary, target: Vector2, damage: Dictionary) -> void
 			if distance > blast or victim.kind == "large_drone":
 				continue
 			var falloff := 1.0 - (1.0-HE_EDGE) * distance / blast
-			_hit(damage, victim.id, salvo * falloff * armor_factor(armor_of(victim),battery.get("armor_pen",0.0)) * type_factor(battery.get("targets",[]),victim))
+			var amount: float = salvo * falloff * armor_factor(armor_of(victim),battery.get("armor_pen",0.0)) * type_factor(battery.get("targets",[]),victim)
+			_hit(damage, victim.id, amount)
+			if amount > 0.0:
+				credit[victim.id] = battery.id
 
 
 # Manual smoke mission (theatre mode). Empty string on success, otherwise why not.
@@ -1617,7 +1634,7 @@ func _fire(shooter: Dictionary, target: Dictionary, side: String, per_hit: float
 	var landed := []
 	for i in Combat.alive_members(shooter):
 		var covered := strength if built or combat_rng.randf() < use else 0.0
-		var hit := building or combat_rng.randf() < Combat.hit_chance(shooter,moving,covered)
+		var hit := building or combat_rng.randf() < Combat.hit_chance(shooter,moving,covered,terrain_accuracy(shooter,target))
 		var miss_m := 0.0 if hit else combat_rng.randf_range(0.0,Combat.MISS_SCATTER_M)
 		var spread_m := combat_rng.randf_range(0.0,Combat.HIT_SPREAD_M) if hit else miss_m
 		var near := not hit and miss_m <= Combat.NEAR_MISS_M
@@ -1663,7 +1680,7 @@ func cover_of(unit: Dictionary) -> String:
 			candidates.append("Wall")
 			break
 	var ground := _terrain(unit.position)
-	if ground == "Woods" or ground == "Mountain":
+	if ground in ["Hills","Woods","Mountain"]:
 		candidates.append(ground)
 	for building: Dictionary in _world_buildings.values():
 		var rect := _footprint(building)
@@ -1710,6 +1727,13 @@ func _combatant(id: String) -> Dictionary:
 		return _neutrals[id]
 	return _world_buildings.get(id,{})
 
+# Only a defeated enemy formation grants XP, to its surviving blue attacker.
+# Attack UAVs pass their operator id before the expendable drone is removed.
+func _award_kill_xp(victim: Dictionary, source: String) -> void:
+	var killer: Dictionary = _units.get(source,{})
+	if _enemies.has(victim.id) and victim.hp <= 0.0 and Combat.has_level(killer) and float(killer.get("hp",0.0)) > 0.0:
+		killer.xp = float(killer.xp)+Combat.KILL_XP[target_class(victim)]
+
 
 func _theatre_combat(delta: float) -> void:
 	_step_electronic_warfare(delta)
@@ -1719,7 +1743,7 @@ func _theatre_combat(delta: float) -> void:
 			shots.remove_at(i)
 	combat_clock += delta
 	var damage := {}
-	var credit := {} # victim id -> the company whose round hit it last (for kill XP)
+	var credit := {} # victim id -> last damaging attacker this tick (direct fire or HE)
 	for i in range(rounds.size()-1,-1,-1):
 		var flying: Dictionary = rounds[i]
 		flying.remaining -= delta
@@ -1733,7 +1757,7 @@ func _theatre_combat(delta: float) -> void:
 			_hit(damage,flying.target,flying.damage)
 			credit[flying.target] = flying.shooter
 		Combat.add_event(victim,combat_clock,flying.suppress)
-	for roster: Dictionary in [_units,_enemies]:
+	for roster: Dictionary in [_units,_enemies,_neutrals]:
 		for unit: Dictionary in roster.values():
 			Combat.step_suppression(unit,combat_clock,delta,fire_interval()*1.25)
 	if _enemies.is_empty() and _neutrals.is_empty() and _world_buildings.is_empty() and damage.is_empty():
@@ -1753,7 +1777,7 @@ func _theatre_combat(delta: float) -> void:
 			if enemy.destination == null and enemy.reload <= 0.000001 and not enemy.get("disengage",false):
 				var aim := _red_artillery_target(enemy)
 				if not aim.is_empty():
-					_he_salvo(enemy, aim.position, damage)
+					_he_salvo(enemy, aim.position, damage, credit)
 				else:
 					enemy.reload = RED_ARTILLERY_LOOK # Look again shortly, not every tick.
 			_advance(enemy, delta)
@@ -1832,19 +1856,17 @@ func _theatre_combat(delta: float) -> void:
 		if unit.has("artillery") and unit.destination == null and unit.reload <= 0.000001:
 			var aim := _artillery_target(unit)
 			if not aim.is_empty():
-				_he_salvo(unit, aim.position, damage)
+				_he_salvo(unit, aim.position, damage, credit)
 	for id: String in damage:
 		var victim := _combatant(id)
 		if victim.is_empty():
 			continue
 		victim.hp = maxf(0, victim.hp - float(damage[id]))
 		if victim.hp <= 0.0:
+			_award_kill_xp(victim,credit.get(id,""))
 			if _world_buildings.has(id):
 				_remove_world_building(id)
 			elif _enemies.has(id):
-				var killer: Dictionary = _units.get(credit.get(id,""),{})
-				if Combat.has_level(killer): # Only enemy kills award combat XP.
-					killer.xp = float(killer.xp)+Combat.KILL_XP[target_class(victim)]
 				if _observed(victim):
 					_remembered.erase(id)
 				_enemies.erase(id)

@@ -161,6 +161,10 @@ static var WORKS: Dictionary = DEFAULT_WORKS.duplicate(true)
 
 # Placeholder game settings, from the workbook's "Game Placeholders" tab when it has them.
 const DEFAULT_SETTINGS := {
+	"hill_accuracy":1.15, "hill_cover":0.2, "vehicle_suppression_weight":0.5, "artillery_rate_scale":0.5,
+	"moving_target_accuracy":0.7, "max_hit_chance":0.98, "near_miss_m":5.0, "miss_scatter_m":15.0, "suppression_window":5.0,
+	"infantry_suppression_cap":50.0, "infantry_suppression_build":2.5, "infantry_suppression_recover":5.0,
+	"general_suppression_cap":50.0, "general_suppression_build":5.0, "general_suppression_recover":5.0,
 	"munitions_seconds":30.0, "munitions_steel":1.0, "munitions_chips":1.0, "munitions_fuel":1.0,
 	# Gold income halved again (user, 2026-11-15); ore loading stays 1.25 units/s.
 	# Miner capacity 50 for every resource; 5 Ore -> 1 Steel at up to 1 per 10 s.
