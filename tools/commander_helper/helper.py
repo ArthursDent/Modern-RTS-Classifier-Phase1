@@ -36,7 +36,7 @@ MAX_TOKENS = 16000
 HISTORY = 5  # previous decisions shown to the model
 
 ORDER_TYPES = ["scout_area", "attack_objective", "defend_position", "withdraw", "hold",
-               "build_unit", "build_work", "trade"]
+               "build_unit", "build_work", "trade", "launch_uav"]
 NULLABLE_STRING = {"anyOf": [{"type": "string"}, {"type": "null"}]}
 SCHEMA = {
     "type": "object",
@@ -55,8 +55,10 @@ SCHEMA = {
                     "action": NULLABLE_STRING,
                     "supplier": NULLABLE_STRING,
                     "quantity": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
+                    "role": NULLABLE_STRING,
+                    "size": NULLABLE_STRING,
                 },
-                "required": ["type", "units", "target", "product", "work", "site", "action", "supplier", "quantity"],
+                "required": ["type", "units", "target", "product", "work", "site", "action", "supplier", "quantity", "role", "size"],
                 "additionalProperties": False,
             },
         },
@@ -174,12 +176,15 @@ class Anthropic:
 
 
 class Mock:
+    delay = 0.0
     """No model: buys one infantry when it can, attacks with everything at home every
     sixth decision. For plumbing tests only."""
     name = "mock"
     model = "mock"
 
     def ask(self, system, user):
+        if self.delay:
+            time.sleep(self.delay)
         state = json.loads(user.split("OBSERVATION:\n", 1)[1].split("\n\nLEGAL ORDERS:", 1)[0])
         orders = []
         if "infantry" in state["economy"].get("can_build", {}):
@@ -214,6 +219,11 @@ def compact(observation, context):
                  "at": _xy(unit["position"]), "hp": round(100 * unit["hp"] / max(unit["max_hp"], 0.001))}
         if unit.get("moving"):
             entry["moving"] = True
+        if unit.get("has_drone"):
+            entry["drone_operator"] = True
+            entry["airborne"] = unit.get("drones", {})
+        if unit.get("drone_role"):
+            entry["uav_role"] = unit["drone_role"]
         if unit.get("order"):
             entry["order"] = "%s %s (%s)" % (unit["order"]["type"], unit["order"]["target"], unit["order"]["status"])
         if unit.get("suppression", 0) >= 10:
@@ -221,7 +231,7 @@ def compact(observation, context):
         if unit.get("cover") and unit["cover"] != "Open":
             entry["cover"] = unit["cover"]
         units.append(entry)
-    out = {"time": round(observation["time"], 1), "decision": context.get("decision", 0), "home": _xy(observation["home"]),
+    out = {"time": round(observation["time"], 1), "side": observation.get("side", "red"), "decision": context.get("decision", 0), "home": _xy(observation["home"]),
            "units": units,
            "seen_now": observation["contacts"],
            "reports": [{"id": r["id"], "what": r["kind"], "type": r["type"], "at": _xy(r["position"]),
@@ -255,6 +265,8 @@ def legal_summary(actions):
             out[kind] = {"engineers": entry["units"], "sites": entry["sites"]}
         elif kind == "trade":
             out[kind] = entry["actions"]
+        elif kind == "launch_uav":
+            out.setdefault(kind, []).append(entry)
         else:
             out[kind] = {"units": len(entry["units"]), "targets": entry["targets"]}
     out["unavailable"] = sorted({"%s: %s" % (u["type"], u["reason"]) for u in actions["unavailable"]
@@ -287,13 +299,13 @@ def build_user(memory, observation, actions, context, results):
     lines.append("")
     lines.append("OBSERVATION:\n" + json.dumps(compact(observation, context), separators=(",", ":")))
     lines.append("\nLEGAL ORDERS:\n" + json.dumps(legal_summary(actions), separators=(",", ":")))
-    lines.append("\nDecide red's orders now.")
+    lines.append("\nDecide your faction's orders now.")
     return "\n".join(lines)
 
 
 def _describe(order):
     parts = [order.get("type", "?")]
-    for key in ("units", "target", "product", "work", "site", "action", "supplier", "quantity"):
+    for key in ("units", "target", "product", "work", "site", "action", "supplier", "quantity", "role", "size"):
         if order.get(key) not in (None, [], ""):
             parts.append("%s=%s" % (key, order[key]))
     return " ".join(str(p) for p in parts)
@@ -305,12 +317,13 @@ class Commander:
     def __init__(self):
         self.lock = threading.Lock()
         self.backends = []
-        if os.environ.get("COMMANDER_HELPER_BACKEND") == "mock":
+        mode = os.environ.get("COMMANDER_HELPER_BACKEND", "auto")
+        if mode == "mock":
             self.backends = [Mock()]
         else:
-            if os.environ.get("OPENROUTER_API_KEY"):
+            if mode in ("auto", "openrouter") and os.environ.get("OPENROUTER_API_KEY"):
                 self.backends.append(OpenRouter(os.environ["OPENROUTER_API_KEY"]))
-            if os.environ.get("ANTHROPIC_API_KEY"):
+            if mode in ("auto", "anthropic") and os.environ.get("ANTHROPIC_API_KEY"):
                 self.backends.append("anthropic")  # Created on first use (needs the SDK).
         self.matches = {}
         self.spent = 0.0
@@ -341,7 +354,7 @@ class Commander:
                 print("[helper] %s" % error, flush=True)
                 self.backends.pop(0)
                 if not self.backends:
-                    raise ProviderError(str(error) + "; set ANTHROPIC_API_KEY to continue")
+                    raise ProviderError(str(error) + "; no configured fallback available")
                 print("[helper] switching to %s" % self.backends[0], flush=True)
 
     def decide(self, request):
@@ -424,14 +437,29 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--port", type=int, default=8765)
-    parser.add_argument("--backend", choices=["auto", "mock"], default="auto",
-                        help="mock: no model, for plumbing tests")
+    parser.add_argument("--backend", choices=["auto", "mock", "openrouter", "anthropic"], default="auto",
+                        help="mock is free; explicit real backends disable cross-provider fallback")
+    parser.add_argument("--model", help="model ID for an explicit openrouter or anthropic backend")
+    parser.add_argument("--mock-delay", type=float, default=0.0,
+                        help="mock-only response delay in seconds for live responsiveness checks")
+    parser.add_argument("--mock-name", default="mock", help="display identity for a mock helper")
     args = parser.parse_args()
     port = args.port
-    global COMMANDER
+    global COMMANDER, OPENROUTER_MODEL, ANTHROPIC_MODEL
+    if args.model and args.backend not in ("openrouter", "anthropic"):
+        parser.error("--model requires --backend openrouter or --backend anthropic")
+    if args.backend != "auto":
+        os.environ["COMMANDER_HELPER_BACKEND"] = args.backend
+    if args.model:
+        if args.backend == "openrouter":
+            OPENROUTER_MODEL = args.model
+        else:
+            ANTHROPIC_MODEL = args.model
     if args.backend == "mock":
+        Mock.delay = max(0.0, args.mock_delay)
+        Mock.model = args.mock_name
         os.environ["COMMANDER_HELPER_BACKEND"] = "mock"
-        COMMANDER = Commander()
+    COMMANDER = Commander()
     info = COMMANDER.info()
     print("[helper] listening on 127.0.0.1:%d  backend=%s model=%s %s" % (
         port, info.get("backend"), info.get("model"), info.get("error", "")), flush=True)

@@ -133,7 +133,7 @@ static func hit_chance(shooter: Dictionary, moving_target: bool, cover: float, t
 # Damage of one hit so that `rate` (damage per second for the whole formation)
 # is delivered at the shooter's base accuracy with every member firing.
 static func damage_per_hit(shooter: Dictionary, rate: float, interval: float) -> float:
-	return rate*interval/(maxf(members(shooter),1)*accuracy(shooter))
+	return rate*(1.0+float(shooter.get("training",0.0)))*interval/(maxf(members(shooter),1)*accuracy(shooter))
 
 
 # Advance the meter by `delta` seconds; prunes events older than the window.

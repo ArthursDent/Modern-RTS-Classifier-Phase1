@@ -65,6 +65,13 @@ const SETTING_LABELS := {
 	"infantrysuppressioncap":"infantry_suppression_cap", "infantrysuppressionbuilds":"infantry_suppression_build",
 	"infantrysuppressionrecoverys":"infantry_suppression_recover", "generalsuppressioncap":"general_suppression_cap",
 	"generalsuppressionbuilds":"general_suppression_build", "generalsuppressionrecoverys":"general_suppression_recover",
+	"barrackslevel2kills":"barracks_l2_kills", "barrackslevel3kills":"barracks_l3_kills",
+	"barrackslevel2upgradecostg":"barracks_l2_cost", "barrackslevel3upgradecostg":"barracks_l3_cost",
+	"barrackslevel2upgradetimes":"barracks_l2_seconds", "barrackslevel3upgradetimes":"barracks_l3_seconds",
+	"trainingbonusperextraduration":"training_bonus_per_extra", "level2retrainingcostg":"training_l2_retrain_cost",
+	"level3retrainingcostg":"training_l3_retrain_cost", "barracksretrainingradius":"training_radius",
+	"ewpairbaselinedistance":"ew_pair_baseline", "eworiginreportradius":"ew_origin_radius",
+	"eworiginreportlifetimes":"ew_report_seconds",
 }
 const WORK_NAMES := {"wall":"wall", "walls":"wall", "bunker":"bunker", "bunkers":"bunker", "duginbunker":"bunker",
 	"duginbunkers":"bunker", "minefield":"minefield", "minefields":"minefield"}

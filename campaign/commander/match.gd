@@ -73,6 +73,7 @@ var blue_economy := Economy.new()
 var red_economy := Economy.new()
 var mining := Mining.new()
 var red_diplomacy := Diplomacy.new()
+var blue_diplomacy = null
 var knowledge := Knowledge.new()
 var orders := Orders.new()
 var defender: BlueDefender
@@ -81,6 +82,7 @@ var tick := 0
 var decision := 0
 var hashes: Array = [] # [tick, hash] at every decision point
 var result := ""
+var human_mode := false
 var replay_mismatches: Array = [] # Replays only: decisions that fell on a different tick than recorded.
 var _last_decision_tick := -100000
 var _pending_events: Array = []
@@ -97,13 +99,22 @@ func _init(config: Dictionary) -> void:
 	if "match_id" in provider:
 		provider.match_id = match_id # The external provider keys the model's memory by match.
 	blue_replay = config.get("blue_replay",null)
+	human_mode = config.has("world")
+	if human_mode:
+		var game = config.world
+		forces = game.forces
+		production = game.production_view.production
+		blue_economy = game.economy
+		mining = game.mining
+		blue_diplomacy = game.diplomacy
 	forces.theatre = true
 	forces.set_drone_economy(blue_economy)
 	forces.combat_rng.seed = match_seed
-	for spec: Array in BLUE_FORCE:
-		forces.add_product(spec[0],spec[1])
-	for spec: Array in BLUE_BUILDINGS:
-		production.add_building(spec[0],spec[1],true)
+	if not human_mode:
+		for spec: Array in BLUE_FORCE:
+			forces.add_product(spec[0],spec[1])
+		for spec: Array in BLUE_BUILDINGS:
+			production.add_building(spec[0],spec[1],true)
 	forces.set_world_buildings(production.buildings)
 	if scenario == "economy":
 		_set_up_red_economy()
@@ -130,6 +141,7 @@ func _set_up_red_economy() -> void:
 	for spec: Array in BLUE_ECONOMY_FORCE:
 		forces.add_product(spec[0],spec[1])
 	red_economy.gold = RED_START_GOLD
+	forces.red_drone_economy = red_economy
 	red_economy.income_per_minute = 0.0 # Red earns only from its Gold Mine and Miners.
 	# Red imports Steel and the rest through its Embassy under the player's rules.
 	red_diplomacy.side = "red"
@@ -151,7 +163,8 @@ func manifest(config: Dictionary) -> Dictionary:
 		"save_version":WorldSave.VERSION,"balance":"built-in defaults",
 		"tick_seconds":1.0/TICKS_PER_SECOND,"decision_seconds":DECISION_TICKS/float(TICKS_PER_SECOND),
 		"time_limit":time_limit_ticks/float(TICKS_PER_SECOND),
-		"commander":provider.describe(),"blue":blue_replay.describe() if blue_replay != null else defender.describe(),
+		"commander":provider.describe(),"blue":{"id":"human","input_format":"UI events and world checkpoints"} if human_mode else (blue_replay.describe() if blue_replay != null else defender.describe()),
+		"mode":"live" if human_mode else "headless",
 		"red_force":RED_FORCE if scenario == "economy" else PROBE_FORCE,"red_buildings":RED_BUILDINGS if scenario == "economy" else [],
 		"red_deposits":RED_DEPOSITS if scenario == "economy" else [],"red_sites":RED_SITES if scenario == "economy" else [],"red_start_gold":RED_START_GOLD if scenario == "economy" else 0.0,
 		"blue_force":BLUE_FORCE+(BLUE_ECONOMY_FORCE if scenario == "economy" else []),
@@ -172,6 +185,20 @@ func run() -> Dictionary:
 	return {"result":result,"decisions":decision,"hashes":hashes,"time":time(),"built":_built.duplicate(),"replay_mismatches":replay_mismatches}
 
 func _step() -> void:
+	_red_turn()
+	_blue()
+	if tick % OUTCOME_TICKS == 0:
+		_outcome(false)
+	_check_end()
+	if result != "":
+		return
+	var delta := 1.0/TICKS_PER_SECOND
+	if scenario == "economy":
+		_step_economy(delta)
+	forces.step(delta)
+	tick += 1
+
+func _red_turn() -> void:
 	if tick % KNOWLEDGE_TICKS == 0:
 		for id: String in knowledge.update(forces,time()):
 			_pending_events.append({"kind":"first_contact","id":id,"time":time()})
@@ -192,22 +219,12 @@ func _step() -> void:
 	var by_event := not _pending_events.is_empty() and tick-_last_decision_tick >= EVENT_GAP_TICKS
 	if scheduled or by_event:
 		_decide("tick" if scheduled else "event")
-	_blue()
-	if tick % OUTCOME_TICKS == 0:
-		_outcome(false)
-	_check_end()
-	if result != "":
-		return
-	var delta := 1.0/TICKS_PER_SECOND
-	if scenario == "economy":
-		_step_economy(delta)
-	forces.step(delta)
-	tick += 1
 
 # Income, Miners and both sides' production queues.
 func _step_economy(delta: float) -> void:
-	blue_economy.step(delta)
-	mining.step(delta,forces,production,blue_economy,"blue")
+	if not human_mode:
+		blue_economy.step(delta)
+		mining.step(delta,forces,production,blue_economy,"blue")
 	mining.step(delta,forces,red_production,red_economy,"red")
 	for notice: String in red_diplomacy.step(delta,forces,red_economy,red_production):
 		_pending_events.append({"kind":"trade","notice":notice,"time":time()})
@@ -220,6 +237,8 @@ func _step_economy(delta: float) -> void:
 			forces._assign_route(forces._enemies[id],done.rally)
 		orders.unit_built(done.building,id,time())
 		_pending_events.append({"kind":"unit_built","id":id,"product":done.product,"time":time()})
+	if human_mode:
+		return
 	for done: Dictionary in production.step(delta,null,blue_economy):
 		var id := forces.add_product(done.product,done.at)
 		if id == "":
@@ -229,18 +248,21 @@ func _step_economy(delta: float) -> void:
 		defender.posts[id] = done.rally
 
 # Red mobile formations (not its buildings).
-func _red_units() -> Dictionary:
+func _red_units(side := "red") -> Dictionary:
 	var out := {}
-	for id: String in forces._enemies:
-		if not forces._enemies[id].get("structure",false):
-			out[id] = forces._enemies[id]
+	var roster: Dictionary = forces._enemies if side == "red" else forces._units
+	for id: String in roster:
+		if not roster[id].get("structure",false):
+			out[id] = roster[id]
 	return out
 
 # ---------------------------------------------------------------- red decisions
 
-func observation() -> Dictionary:
+func observation(side := "red", faction_knowledge = null, faction_orders = null) -> Dictionary:
+	var known = knowledge if faction_knowledge == null else faction_knowledge
+	var issued = orders if faction_orders == null else faction_orders
 	var units := []
-	for unit: Dictionary in _red_units().values():
+	for unit: Dictionary in _red_units(side).values():
 		var role := "combat"
 		if unit.kind == "delivery_truck":
 			role = "truck"
@@ -255,32 +277,35 @@ func observation() -> Dictionary:
 		elif unit.get("unarmed",false):
 			role = "support"
 		units.append({"id":unit.id,"kind":unit.kind,"product":unit.get("variant",""),"role":role,"position":unit.position,
+			"has_drone":unit.get("has_drone",false),"drones":unit.get("drones",{}).duplicate(),"drone_role":unit.get("drone_role",""),
 			"hp":unit.hp,"max_hp":unit.max_hp,"moving":unit.destination != null,"suppression":float(unit.get("suppression",0.0)),
-			"order":orders.order_of(unit.id),"load":float(unit.get("mining",{}).get("load",0.0)),"cover":forces.cover_of(unit)})
+			"order":issued.order_of(unit.id),"load":float(unit.get("mining",{}).get("load",0.0)),"cover":forces.cover_of(unit)})
 	var contacts := []
 	var reports := []
-	for id: String in knowledge.reports:
-		var report: Dictionary = knowledge.reports[id]
+	for id: String in known.reports:
+		var report: Dictionary = known.reports[id]
 		var entry := report.duplicate()
 		entry["age"] = time()-float(report.last_seen)
 		reports.append(entry)
-		if knowledge.visible.has(id):
+		if known.visible.has(id):
 			contacts.append(id)
-	return {"time":time(),"side":"red","own":{"units":units,"economy":_red_economy_view(),"sites":_red_sites()},"contacts":contacts,"reports":reports,
-		"objectives":OBJECTIVES.duplicate(true),"home":RED_HOME}
+	return {"time":time(),"side":side,"own":{"units":units,"economy":_red_economy_view(side),"sites":_red_sites(side)},"contacts":contacts,"reports":reports,
+		"objectives":OBJECTIVES.duplicate(true) if side == "red" else [{"id":"enemy_base","kind":"base","position":RED_HOME}],"home":RED_HOME if side == "red" else BASE}
 
 # Red's named defensive sites: what stands or is being built there, and who holds a bunker.
-func _red_sites() -> Array:
+func _red_sites(side := "red") -> Array:
 	var out := []
 	if scenario != "economy":
 		return out
-	for spec: Dictionary in RED_SITES:
+	for original: Dictionary in RED_SITES:
+		var spec: Dictionary = original.duplicate(true)
+		if side == "blue": spec.position = BASE+Vector2(RED_HOME.x-spec.position.x,spec.position.y-RED_HOME.y)
 		var cell: Vector2i = forces.field.cell_at(spec.position)
 		var built: String = forces.field.structures.get(cell,"")
 		var site: Dictionary = forces.work_sites.get(cell,{})
 		var state := "built" if built != "" else ("under_way" if not site.is_empty() else "empty")
 		var occupant := ""
-		for unit: Dictionary in _red_units().values():
+		for unit: Dictionary in _red_units(side).values():
 			if built == "bunker" and forces.field.cell_at(unit.position) == cell and forces.in_bunker(unit):
 				occupant = unit.id
 		out.append({"id":spec.id,"position":spec.position,"works":spec.works.duplicate(),"state":state,
@@ -289,12 +314,15 @@ func _red_sites() -> Array:
 	return out
 
 # Red's own economy: gold, buildings and queues, what it can build now, deposits.
-func _red_economy_view() -> Dictionary:
+func _red_economy_view(side := "red") -> Dictionary:
 	if scenario != "economy":
 		return {}
+	var producer = red_production if side == "red" else production
+	var bank = red_economy if side == "red" else blue_economy
+	var trade_office = red_diplomacy if side == "red" else blue_diplomacy
 	var buildings := []
 	var makers := {}
-	for building: Dictionary in red_production.buildings.values():
+	for building: Dictionary in producer.buildings.values():
 		buildings.append({"id":building.id,"kind":building.kind,"position":building.position,"hp":building.hp,"max_hp":building.max_hp,
 			"queue":building.queue.map(func(q): return {"product":q.product,"remaining":q.remaining})})
 		for product: String in Data.BUILDINGS[building.kind].products:
@@ -305,7 +333,7 @@ func _red_economy_view() -> Dictionary:
 		var spec: Dictionary = Data.PRODUCTS[product]
 		var maker: Dictionary = makers.get(product,{})
 		var error := "No %s" % Data.BUILDINGS.get(spec.get("building",""),{}).get("name","building") if maker.is_empty() \
-			else red_production.queue_error(maker.id,product,red_economy.gold,red_economy.stockpiles)
+			else producer.queue_error(maker.id,product,bank.gold,bank.stockpiles)
 		catalogue.append({"product":product,"building":spec.get("building",""),"cost":float(spec.get("cost",0.0)),
 			"seconds":float(spec.get("seconds",0.0)),"error":error})
 	var deposits := []
@@ -315,15 +343,15 @@ func _red_economy_view() -> Dictionary:
 	for supplier: String in Diplomacy.SUPPLIERS:
 		var terms: Dictionary = Diplomacy.SUPPLIERS[supplier]
 		var pending := 0
-		for order: Dictionary in red_diplomacy.orders:
+		for order: Dictionary in trade_office.orders:
 			if order.supplier == supplier:
 				pending += int(order.quantity)
 		suppliers.append({"supplier":supplier,"resource":terms.resource,"meeting_fee":float(terms.meeting_fee),"unit_price":float(terms.unit_price),
-			"agreed":bool(red_diplomacy.agreements.get(supplier,false)),"in_transit":pending})
-	var embassy: bool = red_production.buildings.values().any(func(b): return b.kind == "embassy" and red_production.operational(b.id))
-	var trucks: Array = red_diplomacy.trucks(forces).values()
-	return {"gold":red_economy.gold,"baseline_per_second":mining.baseline_rate(red_production),"buildings":buildings,
-		"catalogue":catalogue,"deposits":deposits,"stockpiles":red_economy.stockpiles.duplicate(),
+			"agreed":bool(trade_office.agreements.get(supplier,false)),"in_transit":pending})
+	var embassy: bool = producer.buildings.values().any(func(b): return b.kind == "embassy" and producer.operational(b.id))
+	var trucks: Array = trade_office.trucks(forces).values()
+	return {"gold":bank.gold,"baseline_per_second":mining.baseline_rate(producer),"buildings":buildings,
+		"catalogue":catalogue,"deposits":deposits,"stockpiles":bank.stockpiles.duplicate(),
 		"trade":{"embassy":embassy,"suppliers":suppliers,"trucks":trucks.size(),
 			"idle_trucks":trucks.filter(func(t): return t.delivery_state == "idle").size()}}
 

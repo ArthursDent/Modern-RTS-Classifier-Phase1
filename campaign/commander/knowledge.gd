@@ -14,15 +14,18 @@ func update(forces, time: float) -> Array[String]:
 	var first: Array[String] = []
 	visible.clear()
 	var subjects: Array = []
-	for unit: Dictionary in forces._units.values():
-		subjects.append([unit,"unit"])
-	for building: Dictionary in forces._world_buildings.values():
+	var opposing: Dictionary = forces._units if side == "red" else forces._enemies
+	var observers: Array = forces._enemies.values() if side == "red" else forces._units.values()+forces._world_buildings.values()
+	for unit: Dictionary in opposing.values():
+		if unit.get("hp",0.0) <= 0.0: continue
+		subjects.append([unit,"building" if unit.get("structure",false) else "unit"])
+	for building: Dictionary in forces._world_buildings.values() if side == "red" else []:
 		if building.hp > 0.0:
 			subjects.append([building,"building"])
 	for entry: Array in subjects:
 		var subject: Dictionary = entry[0]
 		var seen := false
-		for observer: Dictionary in forces._enemies.values():
+		for observer: Dictionary in observers:
 			if forces._can_see(observer,subject):
 				seen = true
 				break
@@ -38,7 +41,7 @@ func update(forces, time: float) -> Array[String]:
 		if visible.has(id):
 			continue
 		var report: Dictionary = reports[id]
-		for observer: Dictionary in forces._enemies.values():
+		for observer: Dictionary in observers:
 			if observer.position.distance_to(report.position) <= 10.0 and forces._can_see(observer,{"id":id,"kind":report.kind,"position":report.position}):
 				reports.erase(id)
 				break

@@ -1,5 +1,15 @@
 # Building model sourcing option · 2026-11-13
 
+## Vehicle Factory CC0 shell trial · 2026-11-15
+
+Implemented for the existing Vehicle Factory only: Kenney City Kit Industrial 2.0 `building-p.glb`, a wide two-bay workshop. [Publisher](https://kenney.nl/assets/city-kit-industrial) and [Kenney's OpenGameArt upload](https://opengameart.org/content/city-kit-industrial) verified free CC0; bundled license and SHA-256 provenance retained in `assets/third_party/kenney_city_industrial/SOURCE.md`. Cost $0; spending remains $0 of $50. The downloaded archive has forty GLBs, including twenty building shells; only the chosen shell and palette are imported.
+
+`world/factory_visual.gd` fits the source shell uniformly inside the existing 32 x 20 m footprint and 10 m body height, turns its doors toward +Z (the existing production bay), and adds a foundation at the highest sampled terrain point. `world/production_view.gd` retains the existing construction ghost, rising construction, selection ring, label and queue display. No campaign rules, costs, durations, picking radius or save fields changed for this art trial.
+
+Verification: `test_factory_art.gd -- render` passes through the normal world Build card, mouse placement and mouse selection; factory charges 500g once and retains its 60s construction duration. A Technical queues for 100g/30s, appears once after completion and never duplicates. Existing `test_production.gd` passes. Compatibility rendering used NVIDIA GTX 1650 / OpenGL 3.3. Screenshots rendered and inspected: [close, 85m](media/world-factory-art-close.png), [distant, 450m](media/world-factory-art-distant.png), [fog enabled](media/world-factory-art-fog.png). Terrain contact and doors are readable close; the distant silhouette relies on its label, as expected at theatre scale. Logs: `%TEMP%/factory-art-render.log` and `%TEMP%/factory-production-regression.log`.
+
+Trial acceptance passed; user visual approval remains open before broader rollout. This is clean low-poly industrial art with pale walls and colored props, visibly simpler than the Hardpoint military reference. No other building appearance or upgrade mechanics changed. Next art action: user hand-check the factory appearance before extending this source to other buildings.
+
 ## Wider web comparison · 2026-11-13
 
 User requested free or other packages similar to Hardpoint. Acceptance: direct publisher/marketplace links, free versus paid distinguished, actual building coverage and available formats recorded. Source review complete; no assets downloaded, imported or purchased. Appearance and Godot performance remain untested. These alternatives do not replace the user's Hardpoint style reference.

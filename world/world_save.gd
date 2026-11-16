@@ -6,13 +6,15 @@ extends RefCounted
 # float round-trip exactly (the text format loses the last digit of some doubles).
 # Saves from older versions are rejected, never migrated (development build).
 const PATH := "user://world_save.dat"
-const VERSION := 18 # Hill combat, unarmored-vehicle suppression and artillery pacing. Development saves only.
+const VERSION := 22 # Two external commanders and spectator state. Development saves only.
 
 static func snapshot(game) -> Dictionary:
 	var forces = game.forces
 	var economy = game.economy
 	return {
 		"version": VERSION,
+		"spectator": {"paused":game.duel_paused,"speed":game.duel_speed} if "spectator_mode" in game and game.spectator_mode else {},
+		"commander":game.commander.export_live() if "commander" in game and game.commander != null else {},
 		"units": forces._units.duplicate(true),
 		"enemies": forces._enemies.duplicate(true),
 		"neutrals": forces._neutrals.duplicate(true),
@@ -21,6 +23,8 @@ static func snapshot(game) -> Dictionary:
 		"shell_effects": forces.shell_effects.duplicate(true),
 		"rounds": forces.rounds.duplicate(true),
 		"combat_clock": forces.combat_clock,
+		"player_kills": forces.player_kills,
+		"ew_reports": forces.ew_reports.duplicate(true),
 		"combat_rng": forces.combat_rng.state,
 		"work_sites": forces.work_sites.duplicate(true),
 		"road_cells": forces.field.road_cells.duplicate(true),
@@ -46,9 +50,18 @@ static func restore(game, data: Variant) -> String:
 		return "Not a world save"
 	if data.get("version",-1) != VERSION:
 		return "Save version %s is not supported" % data.get("version","?")
-	for key: String in ["units","enemies","neutrals","remembered","structures","shell_effects","rounds","combat_clock","combat_rng","work_sites","road_cells","hostile_buildings","next_number","economy","production","diplomacy","mining","fuel","camera"]:
+	for key: String in ["units","enemies","neutrals","remembered","structures","shell_effects","rounds","combat_clock","combat_rng","work_sites","road_cells","hostile_buildings","next_number","economy","production","diplomacy","mining","fuel","camera","player_kills"]:
 		if not data.has(key):
 			return "Save is missing %s" % key
+	if "commander" in game:
+		if game.commander != null:
+			game.commander.close()
+		game.commander = null
+		if not data.get("commander",{}).is_empty():
+			var live = load("res://campaign/commander/live_commander.gd")
+			var controller = load("res://campaign/commander/duel_commander.gd") if data.commander.has("duel") else live
+			var initial_provider = live.External.new({"non_blocking":true}) if data.commander.has("duel") else live.Scripted.new(data.commander.settings)
+			game.commander = controller.new({"scenario":"economy","world":game,"provider":initial_provider,"record":false})
 	var forces = game.forces
 	forces._units = data.units.duplicate(true)
 	forces._enemies = data.enemies.duplicate(true)
@@ -58,6 +71,8 @@ static func restore(game, data: Variant) -> String:
 	forces.shell_effects.assign(data.shell_effects.duplicate(true))
 	forces.rounds.assign(data.rounds.duplicate(true))
 	forces.combat_clock = data.combat_clock
+	forces.player_kills = data.player_kills
+	forces.ew_reports = data.get("ew_reports",{}).duplicate(true)
 	forces.combat_rng.state = data.combat_rng
 	forces.work_sites = data.work_sites.duplicate(true)
 	forces.field.road_cells.clear()
@@ -85,6 +100,25 @@ static func restore(game, data: Variant) -> String:
 	game.selected_id = data.get("selected","")
 	game.selected_group.assign(data.get("group",[]))
 	game.control_groups = data.get("control_groups",{}).duplicate(true)
+	if "commander" in game:
+		forces.red_drone_economy = null
+		forces.red_fuel_empty = false
+		forces.red_vehicle_fuel_seconds = 0.0
+		if game.commander != null:
+			game.commander.restore_live(data.commander)
+		if "spectator_mode" in game:
+			game.spectator_mode = data.get("commander",{}).has("duel")
+			game.duel_paused = data.get("spectator",{}).get("paused",false)
+			game.duel_speed = data.get("spectator",{}).get("speed",1.0)
+			game.duel_pause.visible = game.spectator_mode
+			game.duel_rate.visible = game.spectator_mode
+			game.duel_pause.text = "Resume" if game.duel_paused else "Pause"
+			game.duel_rate.select([0.5,1.0,2.0,4.0].find(game.duel_speed))
+			if game.spectator_mode:
+				game.duel_settings = data.commander.settings.merged({"port":data.commander.provider_state.port,"blue_port":data.commander.duel.provider.port})
+			game.set_fog(not game.spectator_mode)
+		game.raid_button.disabled = game.commander != null
+		game.commander_button.text = "Restart test" if game.commander != null else "Commander test"
 	forces._update_cover()
 	forces._update_observations()
 	game.refresh_after_load()

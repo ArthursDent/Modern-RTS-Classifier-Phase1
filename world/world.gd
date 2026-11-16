@@ -104,6 +104,8 @@ var unit_nodes := {} # id -> {"group","members","symbol","ring"}
 var enemy_nodes := {} # same shape; shown only while observed
 var neutral_nodes := {} # delivery trucks, visible and targetable while observed
 var stale_symbols := {} # id -> Label3D at the last observed position
+const EWReports = preload("res://world/ew_reports.gd")
+var ew_view
 var projectiles := ProjectileVisuals.new()
 var show_projectiles := true # Off only to compare combat with and without effects.
 var fog := Fog.new()
@@ -143,6 +145,21 @@ const ORDER_HINTS := {"move":"Move: left-click ground","attack":"Attack: left-cl
 var shell_nodes: Array[MeshInstance3D] = [] # Pool: one per live smoke cloud or HE burst.
 var load_button := Button.new()
 var status := Label.new()
+var controls_help := Label.new()
+const LiveCommander = preload("res://campaign/commander/live_commander.gd")
+const DuelCommander = preload("res://campaign/commander/duel_commander.gd")
+var commander = null
+var spectator_mode := false
+var duel_paused := false
+var duel_speed := 1.0
+var duel_settings := {}
+var duel_button := Button.new()
+var duel_pause := Button.new()
+var duel_rate := OptionButton.new()
+var commander_focus := OptionButton.new()
+var commander_style := OptionButton.new()
+var commander_button := Button.new()
+var commander_label := Label.new()
 
 func _ready() -> void:
 	name = "World"
@@ -199,6 +216,114 @@ func _ready() -> void:
 	_sync_units(0.0)
 	_update_camera()
 	_refresh()
+	if "--model-duel" in OS.get_cmdline_user_args():
+		var settings := {}
+		for arg: String in OS.get_cmdline_user_args():
+			if arg.begins_with("--blue-port="): settings["blue_port"] = int(arg.get_slice("=",1))
+			if arg.begins_with("--red-port="): settings["port"] = int(arg.get_slice("=",1))
+		start_model_duel(settings)
+	elif "--commander-test" in OS.get_cmdline_user_args():
+		start_commander_test({"provider":"external"} if "--external-commander" in OS.get_cmdline_user_args() else {})
+
+func start_commander_test(settings: Dictionary = {}, record := true) -> void:
+	if commander != null:
+		commander.close()
+	spectator_mode = false
+	duel_paused = false
+	duel_speed = 1.0
+	production_view.reset()
+	production_view.production = ProductionView.Production.new()
+	forces = Forces.new()
+	forces.theatre = true
+	economy = Economy.new()
+	economy.income_per_minute = 0.0
+	fuel = Fuel.new()
+	mining = Mining.new()
+	diplomacy = Diplomacy.new()
+	forces.set_drone_economy(economy)
+	diplomacy.initialize_trucks(forces)
+	selected_id = ""
+	selected_group.clear()
+	control_groups.clear()
+	box_from = null
+	pending_order = ""
+	forces.add_product("bulldozer",Vector2(235,330))
+	# Prepared test bases use the normal catalogue, queues, gold and stock rules.
+	var p = production_view.production
+	for spec: Array in LiveCommander.BLUE_BUILDINGS:
+		p.add_building(spec[0],spec[1],true)
+	for spec: Array in LiveCommander.BLUE_FORCE:
+		forces.add_product(spec[0],spec[1])
+	p.add_building("uav_factory",Vector2(250,285),true)
+	p.add_building("embassy",Vector2(275,315),true)
+	p.add_building("oil_well",Vector2(170,330),true)
+	p.add_building("refinery",Vector2(170,355),true)
+	forces.add_product("drone_infantry",Vector2(285,285))
+	var chosen := {"focus":commander_focus.get_item_text(commander_focus.selected).to_lower(),
+		"name":commander_style.get_item_text(commander_style.selected).to_lower()}
+	chosen.merge(settings,true)
+	for i in commander_focus.item_count:
+		if commander_focus.get_item_text(i).to_lower() == chosen.focus: commander_focus.select(i)
+	for i in commander_style.item_count:
+		if commander_style.get_item_text(i).to_lower() == chosen.name: commander_style.select(i)
+	var provider = LiveCommander.External.new({"non_blocking":true,"focus":chosen.focus,"personality":chosen.name,
+		"port":int(chosen.get("port",8765))}) if chosen.get("provider","") == "external" else LiveCommander.Scripted.new(chosen)
+	var config := {"scenario":"economy","world":self,"provider":provider,
+		"match_id":"live-%d-%d" % [Time.get_unix_time_from_system(),Time.get_ticks_msec()],"seed":1,"time_limit":1200,"record":record}
+	if chosen.get("duel",false):
+		config["blue_provider"] = LiveCommander.External.new({"non_blocking":true,"focus":chosen.focus,"personality":chosen.name,"port":int(chosen.get("blue_port",8766))})
+		commander = DuelCommander.new(config)
+		spectator_mode = true
+		duel_settings = chosen.duplicate(true)
+	else:
+		commander = LiveCommander.new(config)
+	for kind: String in ["oil_well","refinery"]:
+		var at := Vector2(940,365 if kind == "oil_well" else 395)
+		var id: String = commander.red_production.add_building(kind,at,true)
+		forces.add_enemy_structure(commander.red_production.buildings[id])
+	forces.add_enemy_product("drone_infantry",Vector2(865,290))
+	economy.stockpiles.fuel = Fuel.STARTING_FUEL
+	commander.red_economy.stockpiles.fuel = Fuel.STARTING_FUEL
+	forces.set_world_buildings(p.buildings)
+	commander._red_ids = commander._red_units().keys()
+	commander._start_counts = {"red":commander._red_ids.size(),"blue":forces._units.size(),
+		"red_hp":commander._hp(commander._red_units()),"blue_hp":commander._hp(forces._units)}
+	commander_button.text = "Restart test"
+	raid_button.disabled = true
+	focus = World.to_metres(Vector2(250,300))
+	altitude = 1300.0
+	if spectator_mode:
+		focus = World.to_metres((LiveCommander.BASE+LiveCommander.RED_HOME)*0.5)
+		altitude = 3800.0
+		set_fog(false)
+	else:
+		set_fog(true)
+	refresh_after_load()
+	_notify("%s %s / %s — destroy the enemy Construction Center; 20 minute limit" % ["External" if provider is LiveCommander.External else "Scripted",chosen.focus,chosen.name])
+	if commander.recorder != null:
+		# Rewrite the initial manifest after the complete prepared scenario exists.
+		var manifest: Dictionary = commander.manifest({})
+		manifest["balance"] = "current live settings"
+		manifest["balance_values"] = {"settings":ProductionView.Data.SETTINGS,"buildings":ProductionView.Data.BUILDINGS,"products":ProductionView.Data.PRODUCTS,"works":ProductionView.Data.WORKS}
+		manifest["victory"] = "enemy Construction Center destroyed; 1200 second draw"
+		manifest["initial_snapshot"] = "initial.dat"
+		manifest["live_replay"] = "UI events and binary checkpoints; not the deterministic headless replay format"
+		var file := FileAccess.open(commander.recorder.folder.path_join("manifest.json"),FileAccess.WRITE)
+		file.store_string(JSON.stringify(LiveCommander.Recorder.plain(manifest),"  ",false,true))
+		file.close()
+		WorldSave.save(self,commander.recorder.folder.path_join("initial.dat"))
+	duel_pause.visible = spectator_mode
+	duel_rate.visible = spectator_mode
+	duel_pause.text = "Pause"
+	duel_rate.select(1)
+	if spectator_mode: _notify("Spectating two external commanders. Camera: WASD / middle drag / wheel. Space pauses. Helpers must be running.")
+
+func start_model_duel(settings: Dictionary = {}, record := true) -> void:
+	start_commander_test(settings.merged({"duel":true,"provider":"external"},true),record)
+
+func _exit_tree() -> void:
+	if commander != null:
+		commander.close()
 
 # ---------------------------------------------------------------- scene
 
@@ -454,8 +579,43 @@ func _build_hud() -> void:
 	armored_button.size = Vector2(110,34)
 	armored_button.focus_mode = Control.FOCUS_NONE
 	armored_button.pressed.connect(func():
-		_notify("Armored raid inbound from the east" if forces.raid(true) else "A raid is already under way"))
+		if commander == null:
+			_notify("Armored raid inbound from the east" if forces.raid(true) else "A raid is already under way")
+		else:
+			_notify("Use Restart test for a fresh commander game"))
 	hud.add_child(armored_button)
+	commander_focus.position = Vector2(8,86)
+	for item: String in ["Drones","Infantry","Armor"]: commander_focus.add_item(item)
+	hud.add_child(commander_focus)
+	commander_style.position = Vector2(118,86)
+	for item: String in ["Balanced","Rush","Turtle"]: commander_style.add_item(item)
+	hud.add_child(commander_style)
+	commander_button.position = Vector2(236,86)
+	commander_button.text = "Commander test"
+	commander_button.pressed.connect(func():
+		if spectator_mode: start_model_duel(duel_settings)
+		else: start_commander_test())
+	hud.add_child(commander_button)
+	duel_button.position = Vector2(365,86)
+	duel_button.text = "Model duel"
+	duel_button.pressed.connect(func(): start_model_duel())
+	hud.add_child(duel_button)
+	duel_pause.position = Vector2(480,86)
+	duel_pause.text = "Pause"
+	duel_pause.visible = false
+	duel_pause.pressed.connect(func():
+		duel_paused = not duel_paused
+		duel_pause.text = "Resume" if duel_paused else "Pause")
+	hud.add_child(duel_pause)
+	duel_rate.position = Vector2(580,86)
+	for item: String in ["0.5x","1x","2x","4x"]: duel_rate.add_item(item)
+	duel_rate.select(1)
+	duel_rate.visible = false
+	duel_rate.item_selected.connect(func(index): duel_speed = [0.5,1.0,2.0,4.0][index])
+	hud.add_child(duel_rate)
+	commander_label.position = Vector2(8,124)
+	commander_label.add_theme_color_override("font_color",Color("#f2d16b"))
+	hud.add_child(commander_label)
 	save_button.text = "Save (F5)"
 	save_button.position = Vector2(8,48)
 	save_button.size = Vector2(86,30)
@@ -499,7 +659,7 @@ func _build_hud() -> void:
 	status.size = Vector2(footer_width-20,22)
 	status.clip_text = true
 	hud.add_child(status)
-	var help := Label.new()
+	var help := controls_help
 	help.text = "Click or drag to select · Right-click move/target · M T F C orders · Wheel zoom · Middle-drag pan · Ctrl+middle-drag tilt · F6 balance"
 	help.position = Vector2(10,720)
 	help.size = Vector2(footer_width-20,22)
@@ -605,6 +765,7 @@ func player_bulldozers() -> Array[String]:
 
 # Selects the Bulldozer after the current one (wrapping) and centres the camera on it.
 func cycle_bulldozer() -> String:
+	if spectator_mode: return ""
 	var ids := player_bulldozers()
 	if ids.is_empty():
 		_notify("No Bulldozers")
@@ -738,6 +899,7 @@ func zoom_at(screen: Vector2, factor: float) -> void:
 func _apply_detail() -> void:
 	symbol_alpha = smoothstep(SYMBOL_FADE.x,SYMBOL_FADE.y,altitude)
 	for label in map_symbols:
+		label.visible = not spectator_mode or (not "DISTRICT" in label.text and not "deposit" in label.text)
 		label.modulate.a = lerpf(0.35,1.0,symbol_alpha)
 		label.outline_modulate.a = label.modulate.a
 	var show_models := altitude < MODEL_CUTOFF
@@ -748,14 +910,14 @@ func _apply_detail() -> void:
 		view.symbol.outline_modulate.a = view.symbol.modulate.a
 	for id: String in enemy_nodes:
 		var view: Dictionary = enemy_nodes[id]
-		var seen: bool = forces._visible.has(id)
+		var seen: bool = spectator_mode or forces._visible.has(id)
 		view.group.visible = show_models and seen
 		view.symbol.visible = seen
 		view.symbol.modulate.a = lerpf(0.25,1.0,symbol_alpha)
 		view.symbol.outline_modulate.a = view.symbol.modulate.a
 	for id: String in neutral_nodes:
 		var view: Dictionary = neutral_nodes[id]
-		var seen: bool = forces._visible.has(id)
+		var seen: bool = spectator_mode or forces._visible.has(id)
 		view.group.visible = show_models and seen
 		view.symbol.visible = seen
 		view.symbol.modulate.a = lerpf(0.25,1.0,symbol_alpha)
@@ -837,7 +999,7 @@ func _create_view(unit: Dictionary, hostile := false, neutral := false) -> Dicti
 	group.name = unit.id
 	add_child(group)
 	var members: Array[Node3D] = []
-	for i in unit.get("members",MEMBERS.get(unit.kind,1)):
+	for i in (0 if unit.get("structure",false) else unit.get("members",MEMBERS.get(unit.kind,1))):
 		var member := _make_member(unit.kind,i,hostile,unit.get("variant",""))
 		group.add_child(member)
 		members.append(member)
@@ -859,6 +1021,21 @@ func _create_view(unit: Dictionary, hostile := false, neutral := false) -> Dicti
 	group.add_child(marker)
 	marker.visible = false
 	var view := {"group":group,"members":members,"symbol":symbol,"ring":ring,"suppression":marker}
+	if unit.get("structure",false):
+		var spec: Dictionary = ProductionView.Data.BUILDINGS[unit.kind]
+		var body := MeshInstance3D.new()
+		var box := BoxMesh.new()
+		box.size = spec.size
+		body.mesh = box
+		body.position.y = spec.size.y*0.5
+		body.material_override = _flat(spec.color.darkened(0.15))
+		group.add_child(body)
+		if unit.kind == "vehicle_factory":
+			preload("res://world/factory_visual.gd").create(group,spec.size,spec.size.y)
+			body.visible = false
+		else:
+			preload("res://world/building_details.gd").decorate(body,unit.kind,spec.size,spec.size.y)
+		view["structure"] = true
 	if unit.kind == "rifle":
 		var trench := preload("res://world/defensive_models.gd").make("trench",30.0)
 		trench.name = "Trench"
@@ -927,14 +1104,14 @@ func _sync_enemies(delta: float) -> void:
 		var enemy: Dictionary = forces._enemies[id]
 		if not enemy_nodes.has(id):
 			_create_view(enemy,true)
-		if forces._visible.has(id):
+		if spectator_mode or forces._visible.has(id):
 			_pose(enemy_nodes[id],enemy,delta)
 	for id: String in enemy_nodes.keys():
 		if not forces._enemies.has(id):
 			_free_view(enemy_nodes[id])
 			enemy_nodes.erase(id)
 	var stale := {}
-	for report: Dictionary in forces.contacts_last_seen():
+	for report: Dictionary in [] if spectator_mode else forces.contacts_last_seen():
 		stale[report.id] = report
 		if not stale_symbols.has(report.id):
 			stale_symbols[report.id] = _label("? "+report.id,Vector3.ZERO,26,STALE)
@@ -950,7 +1127,7 @@ func _sync_neutrals(delta: float) -> void:
 		if not neutral_nodes.has(id):
 			_create_view(truck,false,true)
 		var view: Dictionary = neutral_nodes[id]
-		var seen: bool = forces._visible.has(id)
+		var seen: bool = spectator_mode or forces._visible.has(id)
 		view.group.visible = seen and altitude < MODEL_CUTOFF
 		view.symbol.visible = seen
 		if seen:
@@ -995,6 +1172,9 @@ func alive_members(unit: Dictionary) -> int:
 	return clampi(ceili(count*unit.hp/maxf(unit.max_hp,0.001)),0,count)
 
 func _sync_units(delta: float) -> void:
+	if ew_view == null:
+		ew_view = EWReports.new(self)
+	ew_view.sync()
 	var roster := forces.snapshot_for("blue")
 	var present := {}
 	for unit: Dictionary in roster:
@@ -1028,7 +1208,7 @@ func _sync_units(delta: float) -> void:
 		fog.sync(revealers())
 	projectiles.size_scale = clampf(altitude/80.0,1.0,16.0)
 	if show_projectiles:
-		projectiles.update(forces.shots,func(shot): return shot.side == "blue" or forces._visible.has(shot.id),
+		projectiles.update(forces.shots,func(shot): return spectator_mode or shot.side == "blue" or forces._visible.has(shot.id),
 			func(point: Vector2, lift: float): return ground(point,lift),camera,delta)
 	_apply_detail()
 	_draw_route()
@@ -1066,6 +1246,7 @@ func is_selected(id: String) -> bool:
 	return id != "" and (id == selected_id or (selected_group.has(selected_id) and selected_group.has(id)))
 
 func select_unit(id: String) -> void:
+	if spectator_mode: return
 	selected_id = id
 	selected_group.clear()
 	if id != "":
@@ -1165,7 +1346,23 @@ func screen_position(theatre_point: Vector2) -> Vector2:
 # ---------------------------------------------------------------- simulation
 
 func _physics_process(delta: float) -> void:
+	# Camera remains responsive while paused and never scales with battle speed.
+	var pan := Vector2(float(Input.is_physical_key_pressed(KEY_D))-float(Input.is_physical_key_pressed(KEY_A)),float(Input.is_physical_key_pressed(KEY_S))-float(Input.is_physical_key_pressed(KEY_W)))
+	if pan != Vector2.ZERO:
+		focus += pan*delta*altitude*0.9
+		_update_camera()
+	if spectator_mode:
+		if duel_paused:
+			commander.poll_pending(self)
+			_sync_units(0.0)
+			return
+		delta *= duel_speed
 	notice_time = maxf(0.0,notice_time-delta)
+	if commander != null:
+		if commander.result != "":
+			_sync_units(0.0)
+			return
+		commander.advance(delta,self)
 	for vehicle in economy.advance_imports(delta,forces.raiding):
 		forces.add_unit("armored_car",_free_spawn(Forces.ASSEMBLY_POINTS[1]))
 		_notify("Armored car ready at the workshop")
@@ -1183,6 +1380,9 @@ func _physics_process(delta: float) -> void:
 			forces._units[id]["resource"] = Mining.resource_of_mine(done.get("kind","gold_mine")) # Mined by its Mine's resource.
 		if id != "" and done.get("upgrade","") == "javelin" and not forces.equip_javelin(id):
 			push_error("Failed to equip Javelin on newly trained Infantry %s" % id)
+		if id != "":
+			ProductionView.Production.Training.apply(forces._units[id],float(done.get("training",0.0)))
+			if spectator_mode: commander.blue_unit_built(done.building,id)
 		# New units leave the bay for the building's rally point. Miners go straight to work
 		# unless the player has set a rally point for their Gold Mine.
 		if id != "" and (done.rally_set or not forces._units[id].get("miner",false)):
@@ -1198,6 +1398,7 @@ func _physics_process(delta: float) -> void:
 	_advance_build_queues()
 	forces.step(delta)
 	production_view.production.step_javelin_training(delta,forces)
+	ProductionView.Production.Training.step_field(delta,forces,production_view.production)
 	# Pump/refine Fuel, then charge each formation for moving or idle time.
 	var had_fuel: bool = not forces.fuel_empty
 	forces.fuel_empty = not fuel.step(delta,production_view.production,economy,forces.vehicle_fuel_seconds)
@@ -1207,10 +1408,6 @@ func _physics_process(delta: float) -> void:
 		_notify("Out of Fuel: vehicles move at half speed")
 	for kind: String in forces.destroyed_buildings:
 		_notify("%s destroyed" % ProductionView.Data.BUILDINGS.get(kind,{}).get("name","Building"))
-	var pan := Vector2(float(Input.is_physical_key_pressed(KEY_D))-float(Input.is_physical_key_pressed(KEY_A)),float(Input.is_physical_key_pressed(KEY_S))-float(Input.is_physical_key_pressed(KEY_W)))
-	if pan != Vector2.ZERO:
-		focus += pan*delta*altitude*0.9
-		_update_camera()
 	_sync_units(delta)
 
 # A free spot at a rally point: rings of RALLY_SPACING around it, clear of other units'
@@ -1423,6 +1620,26 @@ func _print_balance() -> void:
 		print("  not in the game yet: ",line)
 
 func _refresh() -> void:
+	commander_label.text = ""
+	if commander != null:
+		var description: Dictionary = commander.provider.describe()
+		var profile: Dictionary = description.personality
+		var provider_name := "SCRIPTED"
+		if commander.provider is LiveCommander.External:
+			provider_name = "EXTERNAL %s %s" % [description.helper.backend,description.helper.model]
+		commander_label.text = "RED: %s | %s / %s | %02d:%02d / 20:00%s" % [provider_name,str(profile.get("focus","drones")).capitalize(),
+			str(profile.name).capitalize(),int(commander.time())/60,int(commander.time())%60,
+			" | "+commander.result if commander.result != "" else " | Destroy red Construction Center"]
+		if spectator_mode:
+			var bp = commander.blue_provider
+			duel_pause.text = "Resume" if duel_paused else "Pause"
+			commander_label.text = "SPECTATOR | %02d:%02d / 20:00 | %s | %s\nBLUE: %s %s | decisions %d | $%.4f | %s\nRED: %s %s | decisions %d | $%.4f | %s" % [
+				int(commander.time())/60,int(commander.time())%60,"PAUSED" if duel_paused else str(duel_speed)+"x",
+				commander.result if commander.result != "" else "Destroy opposing Construction Center",
+				bp.helper.get("backend","connecting"),bp.helper.get("model",""),commander.blue_decision,bp.spent,
+				bp.last_error if bp.last_error != "" else ("thinking" if not commander.blue_request.is_empty() else "ready"),
+				commander.provider.helper.get("backend","connecting"),commander.provider.helper.get("model",""),commander.decision,commander.provider.spent,
+				commander.provider.last_error if commander.provider.last_error != "" else ("thinking" if not commander._request.is_empty() else "ready")]
 	var income: float = economy.income_per_minute+mining.baseline_rate(production_view.production)*60.0
 	treasury.text = "Gold %d  ·  +%.1f/min  ·  Steel %d  ·  Fuel %d (+%.0f −%.1f/min)%s" % [floori(economy.gold),income,economy.stockpiles.get("steel",0),
 		economy.stockpiles.get("fuel",0),Fuel.production_per_minute(production_view.production),fuel.burn_rate*60.0," EMPTY" if forces.fuel_empty else ""]
@@ -1434,6 +1651,9 @@ func _refresh() -> void:
 	var dozers := player_bulldozers()
 	dozer_button.text = "Bulldozers (%d)  ▸" % dozers.size()
 	dozer_button.disabled = dozers.is_empty()
+	dozer_button.visible = not spectator_mode
+	fog_button.disabled = spectator_mode
+	controls_help.text = "Space pause/resume · Wheel zoom · WASD / middle-drag pan · Ctrl+middle-drag tilt · Minimap navigate" if spectator_mode else "Click or drag to select · Right-click move/target · M T F C orders · Wheel zoom · Middle-drag pan · Ctrl+middle-drag tilt · F6 balance"
 	_update_hover()
 	if not stock_labels.is_empty():
 		stock_labels.steel.text = str(int(stock.get("steel",0)))
@@ -1464,12 +1684,17 @@ func _refresh() -> void:
 		selection = "%s selected" % production_view.selected
 	status.text = "%s  |  Camera %s  |  %d units%s" % [selection,scale_text,forces.snapshot_for("blue").size(),
 		"  |  "+notice if notice_time > 0 else ""]
+	if spectator_mode:
+		status.text = "Watching | Camera %s | Blue %d formations / Red %d formations | Commanders control armies" % [scale_text,commander._red_units("blue").size(),commander._red_units().size()]
+		treasury.text = "BLUE Gold %d · Fuel %d  |  RED Gold %d · Fuel %d" % [floori(economy.gold),economy.stockpiles.get("fuel",0),floori(commander.red_economy.gold),commander.red_economy.stockpiles.get("fuel",0)]
 
 # ---------------------------------------------------------------- input
 
 # A selection drag that started on the map finishes here, before the HUD, so
 # releasing over the command bar still completes it.
 func _input(event: InputEvent) -> void:
+	if spectator_mode: return
+	if commander != null: commander.record_input(event)
 	if box_from == null:
 		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
@@ -1494,6 +1719,9 @@ func _input(event: InputEvent) -> void:
 		select_box.size = rect.size
 
 func _unhandled_input(event: InputEvent) -> void:
+	if spectator_mode:
+		_spectator_input(event)
+		return
 	if event is InputEventMouseButton and event.pressed:
 		match event.button_index:
 			MOUSE_BUTTON_WHEEL_UP:
@@ -1558,7 +1786,32 @@ func _unhandled_input(event: InputEvent) -> void:
 # Move / Attack / Suppress / Capture (user, 2026-11-14): pick an action from the command
 # bar or with M / T / F / C, then left-click the map. Right-click or Esc cancels.
 
+func _spectator_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		if event.button_index == MOUSE_BUTTON_MIDDLE:
+			dragging = event.pressed
+		elif event.pressed and event.button_index == MOUSE_BUTTON_WHEEL_UP:
+			zoom_at(event.position,1.0/ZOOM_STEP)
+		elif event.pressed and event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			zoom_at(event.position,ZOOM_STEP)
+	elif event is InputEventMouseMotion and dragging:
+		if event.ctrl_pressed:
+			tilt_camera(-event.relative.y*0.25)
+		else:
+			var before: Variant = screen_to_ground(event.position-event.relative)
+			var after: Variant = screen_to_ground(event.position)
+			if before != null and after != null:
+				focus += before-after
+				_update_camera()
+	elif event is InputEventKey and event.pressed and not event.echo:
+		match event.keycode:
+			KEY_SPACE: duel_pause.pressed.emit()
+			KEY_HOME: tilt_camera(-tilt)
+			KEY_F5: save_game()
+			KEY_F9: load_game()
+
 func begin_order(kind: String) -> bool:
+	if spectator_mode: return false
 	var units := selected_units()
 	if units.is_empty() or not ORDER_HINTS.has(kind):
 		return false

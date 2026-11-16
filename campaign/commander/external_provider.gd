@@ -27,35 +27,133 @@ var host := "127.0.0.1"
 var port := 8765
 var match_id := "match"
 var personality := "free"
+var focus := ""
+var non_blocking := false
+var timeout_ms := TIMEOUT_MS
 var helper := {} # the helper's /info: backend, model, version, effort
 var errors := 0
+var last_error := ""
 var spent := 0.0
 var _results: Array = [] # [order, execution] pairs from the last decision
+var _client: HTTPClient
+var _request_body := ""
+var _bytes := PackedByteArray()
+var _sent := false
+var _received_body := false
+var _deadline := 0
+var _async_result: Dictionary = {}
+var _route := ""
 
 func _init(settings: Dictionary = {}) -> void:
 	host = settings.get("host",host)
 	port = int(settings.get("port",port))
 	personality = settings.get("personality",personality)
-	helper = request("GET","/info")
+	focus = settings.get("focus","")
+	non_blocking = settings.get("non_blocking",false)
+	timeout_ms = maxi(100,int(settings.get("timeout_ms",TIMEOUT_MS)))
+	if not non_blocking:
+		helper = request("GET","/info")
+
+func style_brief() -> String:
+	var brief: String = BRIEFS.get(personality,personality)
+	if focus != "":
+		brief += " Force preference: %s. This is a preference, not an exclusive unit list; retain an economy and supporting forces." % focus
+	if focus == "drones":
+		brief += " Build Drone Infantry, position stopped operators behind an infantry screen, launch ISR UAVs to scout and FPV UAVs against current contacts. Use launch_line as a forward operator position."
+	return brief
 
 func describe() -> Dictionary:
-	return {"id":ID,"version":VERSION,"personality":{"name":personality,"brief":BRIEFS.get(personality,personality)},
+	return {"id":ID,"version":VERSION,"personality":{"name":personality,"focus":focus,"brief":style_brief()},
 		"helper":{"backend":helper.get("backend",""),"model":helper.get("model",""),"version":helper.get("version",""),
 			"effort":helper.get("effort",""),"error":helper.get("error","")}}
 
 func decide(observation: Dictionary, actions: Dictionary, context: Dictionary) -> Dictionary:
-	var reply := request("POST","/decide",{"match_id":match_id,"personality":BRIEFS.get(personality,personality),
+	var reply := request("POST","/decide",{"match_id":match_id,"personality":style_brief(),
 		"observation":Recorder.plain(observation),"actions":Recorder.plain(actions),"context":Recorder.plain(context),"results":_results})
 	_results = []
+	return _choice(reply)
+
+func _choice(reply: Dictionary) -> Dictionary:
 	if reply.has("error"):
+		last_error = str(reply.error)
 		errors += 1
 		return {"orders":[],"annotation":"helper error: %s" % reply.error,"meta":{"error":reply.error}}
+	last_error = ""
 	var orders: Array = reply.get("orders",[]).filter(func(o): return o is Dictionary)
 	var usage: Dictionary = reply.get("usage",{})
 	spent += float(usage.get("cost",0.0))
 	return {"orders":orders,"annotation":reply.get("annotation",""),
 		"meta":{"notes":reply.get("notes",""),"backend":reply.get("backend",""),"model":reply.get("model",""),
 			"usage":usage,"seconds":reply.get("seconds",0.0)}}
+
+# Live transport: every poll does bounded work and never sleeps or waits for a
+# socket. Headless decide() remains blocking for deterministic record/replay.
+func begin_decision(observation: Dictionary, actions: Dictionary, context: Dictionary) -> bool:
+	if _client != null:
+		return false
+	_request_body = JSON.stringify({"match_id":match_id,"personality":style_brief(),"observation":Recorder.plain(observation),
+		"actions":Recorder.plain(actions),"context":Recorder.plain(context),"results":_results})
+	_results = []
+	_async_result.clear()
+	_start_async("/info" if helper.is_empty() else "/decide")
+	return true
+
+func _start_async(route: String) -> void:
+	_route = route
+	_client = HTTPClient.new()
+	_bytes.clear()
+	_sent = false
+	_received_body = false
+	_deadline = Time.get_ticks_msec()+timeout_ms
+	if _client.connect_to_host(host,port) != OK:
+		_finish_async({"error":"cannot connect to commander helper"})
+
+func poll_decision() -> Dictionary:
+	if _client != null:
+		# A final body read can already transition to CONNECTED. Polling that
+		# idle HTTP/1.0 socket again would turn a complete reply into an EOF error.
+		if not (_received_body and _client.get_status() == HTTPClient.STATUS_CONNECTED):
+			_client.poll()
+		var status := _client.get_status()
+		if Time.get_ticks_msec() >= _deadline:
+			_finish_async({"error":"helper reply timed out"})
+		elif _received_body and status in [HTTPClient.STATUS_CONNECTED,HTTPClient.STATUS_DISCONNECTED]:
+			# HTTP/1.0 closes after a complete body; that is normal completion,
+			# just like returning to CONNECTED on a keep-alive connection.
+			var parsed: Variant = JSON.parse_string(_bytes.get_string_from_utf8())
+			var reply: Dictionary = parsed if parsed is Dictionary else {"error":"helper reply was not JSON"}
+			if _route == "/info" and not reply.has("error"):
+				helper = reply
+				_client.close()
+				_start_async("/decide")
+			else:
+				_finish_async(reply)
+		elif status in [HTTPClient.STATUS_CANT_CONNECT,HTTPClient.STATUS_CANT_RESOLVE,HTTPClient.STATUS_CONNECTION_ERROR,HTTPClient.STATUS_TLS_HANDSHAKE_ERROR,HTTPClient.STATUS_DISCONNECTED]:
+			_finish_async({"error":"commander helper unavailable at %s:%d%s (HTTPClient status %d)" % [host,port,_route,status]})
+		elif status == HTTPClient.STATUS_CONNECTED and not _sent:
+			var verb := HTTPClient.METHOD_GET if _route == "/info" else HTTPClient.METHOD_POST
+			var error := _client.request(verb,_route,["Content-Type: application/json"],"" if _route == "/info" else _request_body)
+			_sent = true
+			if error != OK: _finish_async({"error":"helper request failed"})
+		elif status == HTTPClient.STATUS_BODY:
+			_received_body = true
+			var chunk := _client.read_response_body_chunk()
+			_bytes.append_array(chunk)
+	if not _async_result.is_empty():
+		var result := _async_result
+		_async_result = {}
+		return result
+	return {}
+
+func _finish_async(reply: Dictionary) -> void:
+	if _client != null: _client.close()
+	_client = null
+	_async_result = _choice(reply)
+
+func cancel_pending() -> void:
+	if _client != null: _client.close()
+	_client = null
+	_async_result.clear()
 
 # The match reports what happened to the orders it was given (accepted or rejected
 # with a reason); the model sees this at its next decision.

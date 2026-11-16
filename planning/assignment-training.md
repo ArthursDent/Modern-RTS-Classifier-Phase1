@@ -1,4 +1,4 @@
-> DRAFT ONLY: implementation preserved at `planning/drafts/training.gd.txt`; not integrated, not tested. Resume by reviewing the draft against the approved rules and adding focused tests before connecting it to production/world code.
+> Historical rules assignment. The preserved draft at `planning/drafts/training.gd.txt` is inactive; integrated implementation now lives in `campaign/training.gd`. See `assignment-training-integration.md` and M1.md for current verification.
 
 # Barracks training rules
 

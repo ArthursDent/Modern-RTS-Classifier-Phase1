@@ -161,6 +161,12 @@ static var WORKS: Dictionary = DEFAULT_WORKS.duplicate(true)
 
 # Placeholder game settings, from the workbook's "Game Placeholders" tab when it has them.
 const DEFAULT_SETTINGS := {
+	"ew_pair_baseline":20.0, "ew_origin_radius":40.0, "ew_report_seconds":30.0,
+	"barracks_l2_kills":5.0, "barracks_l3_kills":15.0,
+	"barracks_l2_cost":250.0, "barracks_l3_cost":500.0,
+	"barracks_l2_seconds":60.0, "barracks_l3_seconds":90.0,
+	"training_bonus_per_extra":0.1, "training_l2_retrain_cost":25.0,
+	"training_l3_retrain_cost":50.0, "training_radius":100.0,
 	"hill_accuracy":1.15, "hill_cover":0.2, "vehicle_suppression_weight":0.5, "artillery_rate_scale":0.5,
 	"moving_target_accuracy":0.7, "max_hit_chance":0.98, "near_miss_m":5.0, "miss_scatter_m":15.0, "suppression_window":5.0,
 	"infantry_suppression_cap":50.0, "infantry_suppression_build":2.5, "infantry_suppression_recover":5.0,

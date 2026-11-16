@@ -1,5 +1,76 @@
 # Enemy commander as a recorded decision system
 
+## Restart brief - 2026-11-16
+
+Read the active handoff in planning/M1.md. The selected priority is now visible
+two-model play. The two strategy axes remain settled; do not reopen that interview.
+The user authorized committing the integrated training/art/EW and commander work
+on 2026-11-16. Preserve remaining user-owned notes and unrelated UID files.
+Save version is 22, with no migration. No paid model call has been made.
+
+`PlayModelDuel.cmd` now starts two free labeled mock helpers and the normal visible
+world in spectator mode. Both external controllers receive independent faction
+observations, legal orders, memory namespaces and async connections. They produce
+forces and attack through the ordinary world simulation. Spectator visibility is
+render-only; it does not reveal hidden enemies to either commander.
+
+Space/Pause, 0.5x-4x speed, camera/minimap navigation, dual provider/cost/status HUD,
+victory, restart and both commanders' save/load state are implemented. Human army
+input and selection/production controls are disabled in spectator mode. The
+existing human-blue/scripted-red game remains available. `Model duel` in the world
+connects to existing helpers; it does not configure or start them.
+
+Full Godot regression passed 58/58. Final HUD changes were checked with focused
+human/world/async tests and rendered duel acceptance; the screenshot was inspected
+at planning/media/world-model-duel.png. Four Python provider-pinning tests pass.
+The actual launcher smoke check also passes with both mocks completing decisions,
+then automatic helper cleanup. See M1 for log paths and exact acceptance limits.
+
+The async HTTP/1.0 completion repair is retained. Explicit helper backends
+`--backend openrouter|anthropic --model <verified-model-id>` pin one provider/model
+instead of switching providers on credit exhaustion. Legacy auto retains fallback.
+No hard spending cap is enforced yet, so real-model calls remain a separate step.
+
+Next: user review of the free spectator match; add enforced request/token/spend
+limits and verify explicit Haiku/comparison model IDs and configuration before
+approval of a concrete capped paid run. Haiku versus GPT-5.4 mini is the proposed
+pair, not an already-verified paid configuration. Current bases/native faction
+combat and model latency are asymmetric; paired side swaps and timing policy are
+needed for a controlled comparison.
+
+Duel recordings label both factions and retain binary snapshots/checkpoints;
+deterministic replay still supports headless matches only. Loading resumes with
+recording off and reissues fresh observations rather than serializing pending
+HTTP calls. Helper history remains process-local. Windows computer-use has no
+connected native pipe in this VS Code session; sandboxed shell startup is repaired.
+
+## Agreed strategy refinement - 2026-11-15
+
+The user selected two independent axes, giving nine combinations:
+
+| Force preference | Rush | Turtle | Balanced |
+|---|---|---|---|
+| Drones | Early reconnaissance and repeated attack-drone raids; infantry screens operators. | Defended launch positions, surveillance and strikes against approaching forces. | Reconnaissance and strikes support ground advances when an opening appears. |
+| Infantry | Frequent infantry waves with anti-armor support. | Garrisoned bunkers and reserves for counterattacks. | Infantry holds ground; specialists and vehicles support deliberate attacks. |
+| Armor | Affordable armor prioritized for an early concentrated attack. | Protect the economy, accumulate tanks, then counterattack. | Armor leads attacks with infantry protection and reconnaissance. |
+
+These are preferences, not exclusive catalogues. All need an economy and supporting
+forces. Rush commits earlier with smaller forces; turtle invests more in defence
+and preparation; balanced divides investment between pressure and security.
+Difficulty and decision provider remain separate from both axes.
+
+**First visible test: scripted Drones + Balanced**, confirmed by the user. The
+second run will use the external model, after checking configuration and making
+live requests non-blocking. No external calls are part of the first test.
+
+Acceptance: launch the normal visible world into a blue-human/red-commander game;
+red legally produces supporting forces, launches reconnaissance and attack UAVs
+from its own stock, uses only faction knowledge, and operates while blue moves,
+builds and fights. Identify the provider and provide an end/restart path. Preserve
+the existing training, factory art, EW and headless recording/replay architecture.
+
+## Historical decisions and implementation
+
 Agreed with the user 2026-11-14. The game is both a playable RTS and a source of
 training data for a learned commander.
 

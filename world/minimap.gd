@@ -107,6 +107,9 @@ func visible_enemy_positions() -> Array[Dictionary]:
 	var forces: Variant = world.get("forces")
 	var visible: Dictionary = forces.get("_visible")
 	var enemies: Dictionary = forces.get("_enemies")
+	if "spectator_mode" in world and world.spectator_mode:
+		for enemy: Dictionary in enemies.values(): result.append({"id":enemy.id,"position":enemy.position})
+		return result
 	for id: String in visible:
 		if not enemies.has(id):
 			continue
@@ -159,6 +162,9 @@ func _draw() -> void:
 		_draw_marker(unit.position,FRIEND_COLOR,2.4)
 	for contact: Dictionary in visible_enemy_positions():
 		_draw_marker(contact.position,ENEMY_COLOR,2.8)
+	for report: Dictionary in world.forces.ew_reports.values():
+		var radius: float = float(report.radius)/World.BOUNDS.size.x*rect.size.x
+		draw_arc(theatre_to_local(report.position),maxf(3,radius),0,TAU,32,Color("#dfabed"),1.5)
 	for position: Vector2 in building_positions():
 		if World.BOUNDS.has_point(position):
 			var at := theatre_to_local(position)

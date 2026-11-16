@@ -26,7 +26,7 @@ extends RefCounted
 # - waves: the slice 2 default (no works or trade, so no Steel: light vehicles only).
 
 const ID := "scripted-commander"
-const VERSION := "0.3"
+const VERSION := "0.4"
 const BUILDS_PER_DECISION := 2
 const HOME_RADIUS := 60.0
 
@@ -37,7 +37,7 @@ const PERSONALITIES := {
 		"works":[["north_bunker","bunker"],["south_bunker","bunker"],["north_wall","wall"],["south_wall","wall"]],
 		"garrison":["north_bunker","south_bunker"],"trade":{"supplier":"steel","batch":4},
 		"mix":{"infantry":3,"abrams":2,"bradley":1,"artillery_105":1}},
-	"balanced": {"builds":3,"miners":3,"engineers":1,"attack_at":800.0,"push_after":150.0,"withdraw_at":0.5,
+	"balanced": {"builds":3,"miners":3,"engineers":1,"attack_at":600.0,"push_after":150.0,"withdraw_at":0.5,
 		"works":[["north_bunker","bunker"],["south_bunker","bunker"]],
 		"garrison":["north_bunker"],"trade":{"supplier":"steel","batch":3},
 		"mix":{"infantry":3,"technical":1,"bmp2":1,"bradley":1,"artillery_105":1}},
@@ -54,6 +54,18 @@ var _wave_strength := 0.0
 
 func _init(settings: Dictionary = {}) -> void:
 	personality.merge(PERSONALITIES.get(settings.get("name",""),{}).duplicate(true),true)
+	var focus: String = settings.get("focus","")
+	if focus in ["drones","infantry","armor"]:
+		var style: String = settings.get("name","balanced")
+		if focus == "drones":
+			personality.mix = {"drone_infantry":3,"infantry":3,"technical":1,"anti_armor":1}
+			personality.trade = {} # Small UAVs use the factory's normal automatic production.
+		elif focus == "infantry":
+			personality.mix = {"infantry":6,"anti_armor":1,"technical":1}
+			personality.trade = {}
+		else:
+			personality.mix = {"infantry":2,"bmp2":3,"bradley":1} if style == "rush" else {"infantry":3,"bmp2":1,"bradley":2,"abrams":2}
+			personality.trade = {"supplier":"steel","batch":4}
 	personality.merge(settings,true)
 
 func describe() -> Dictionary:
@@ -115,6 +127,8 @@ func _waves(observation: Dictionary, actions: Dictionary, context: Dictionary) -
 	var orders := _trade(observation,budget,notes)
 	orders.append_array(_works(observation,budget,notes))
 	orders.append_array(_builds(observation,actions,budget,notes))
+	if personality.get("focus","") == "drones":
+		orders.append_array(_drones(observation,notes))
 	var garrisoned := {}
 	orders.append_array(_garrison(observation,garrisoned,notes))
 	var combat := own.filter(func(u): return u.role == "combat" and not garrisoned.has(u.id))
@@ -130,6 +144,9 @@ func _waves(observation: Dictionary, actions: Dictionary, context: Dictionary) -
 			and (observation.reports.any(func(r): return r.type == "unit") or context.events.any(func(e): return e.get("order","") == by_id[scout].order.get("order",""))):
 		orders.append({"type":"withdraw","units":[scout],"target":"home"})
 		notes.append("Scout reported %d contacts: bring it home." % observation.reports.size())
+	if scout != "" and by_id.has(scout) and by_id[scout].order.get("type","") == "withdraw" \
+			and by_id[scout].order.get("status","") == "completed":
+		scout = "" # The returned scout can join subsequent waves.
 	var at_home := combat.filter(func(u): return u.id != scout and u.position.distance_to(observation.home) <= HOME_RADIUS \
 		and u.order.get("type","") != "attack_objective")
 	var home_strength := 0.0
@@ -161,6 +178,45 @@ func _waves(observation: Dictionary, actions: Dictionary, context: Dictionary) -
 				phase = "massing"
 				notes.append("Wave home: regroup and mass again.")
 	return {"orders":orders,"annotation":" ".join(notes)}
+
+# Operators remain behind the infantry screen. Only current faction contacts can
+# receive attack UAVs; reconnaissance can search the known objective without one.
+func _drones(observation: Dictionary, notes: Array) -> Array:
+	var out := []
+	var stocks: Dictionary = observation.own.economy.get("stockpiles",{}).duplicate()
+	var base: Vector2 = observation.objectives[0].position
+	var front: Vector2 = base+base.direction_to(observation.home)*220.0
+	for unit: Dictionary in observation.own.units:
+		if not unit.get("has_drone",false) or unit.get("drone_role","") != "":
+			continue
+		var airborne: Dictionary = unit.get("drones",{})
+		if personality.name != "turtle" and unit.position.distance_to(front) > 30.0 \
+				and float(observation.time) < float(personality.get("push_after",0.0))*0.5:
+			continue
+		if airborne.is_empty() and not unit.moving and unit.position.distance_to(front) > 30.0 \
+				and float(observation.time) >= float(personality.get("push_after",0.0))*0.5 \
+				and personality.name != "turtle":
+			out.append({"type":"defend_position","units":[unit.id],"target":"launch_line"})
+			continue
+		if unit.moving:
+			continue
+		var target := ""
+		var nearest := 270.0
+		for report: Dictionary in observation.reports:
+			var distance: float = unit.position.distance_to(report.position)
+			if observation.contacts.has(report.id) and distance < nearest:
+				nearest = distance
+				target = "contact:"+report.id
+		for role: String in ["isr","fpv"]:
+			var key := Data.uav_stock_key("small","isr" if role == "isr" else "attack")
+			if airborne.has(role) or int(stocks.get(key,0)) < 1 or (role == "fpv" and target == ""):
+				continue
+			stocks[key] -= 1
+			out.append({"type":"launch_uav","units":[unit.id],"role":role,"size":"small",
+				"target":"enemy_base" if role == "isr" else target})
+	if not out.is_empty():
+		notes.append("Position drone operators; scout the objective and strike observed targets.")
+	return out
 
 # Meet the supplier once, then keep a batch in stock or on the road.
 func _trade(observation: Dictionary, budget: Array, notes: Array) -> Array:

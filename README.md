@@ -6,6 +6,14 @@ A real-time strategy prototype in Godot 4.7.2 (GDScript, GL Compatibility render
 
 Double-click **Play.cmd**, or run `godot --path .` from this folder. To edit, import `project.godot` in the Godot 4.7.2 project manager. In VS Code, **Ctrl+Shift+B** plays the world ([VS Code guide](planning/VSCODE.md)).
 
+**Watch two commanders:** double-click **PlayModelDuel.cmd**. This starts two local mock helpers and the normal visible world in spectator mode, with no API calls or charges. Both mocks produce infantry and issue attacks; they are plumbing opponents, not AI models. Close the game to stop the helpers. The launch fails clearly if its ports (8765/8766) are already in use.
+
+The spectator HUD identifies both helpers, decision counts, request/error state and reported cost. Use **Space / Pause**, the **0.5x–4x** selector, WASD / middle-drag / wheel, Ctrl+middle-drag and the minimap. Army input is disabled. **Restart test** retains the two endpoints. Save/load preserves both commanders (development save version 22; older saves are rejected).
+
+For separately configured external helpers, run `godot --path . -- --model-duel --blue-port=8766 --red-port=8765`, or use **Model duel** in the world. That button connects to existing helpers; it does not start or configure them. Real-model use still requires verified model IDs, provider configuration and an agreed budget. The initial theatre/bases and some faction combat behavior are asymmetric; asynchronous model latency also affects play, so a single match is not a controlled model benchmark.
+
+Helpers accept `--backend openrouter --model <verified-model-id> --port <port>`, or `--backend anthropic --model <verified-model-id> --port <port>`. Explicit backends disable cross-provider fallback for comparisons; `auto` retains the older fallback behavior. Keys stay in environment variables. No hard spending cap is enforced yet; add that safeguard before the paid comparison.
+
 ### Controls
 
 | Action | Input |
@@ -29,6 +37,8 @@ Double-click **Play.cmd**, or run `godot --path .` from this folder. To edit, im
 
 - **Base:** start with 500g, 100 Fuel, one Construction Center, Infantry and a Bulldozer. The command bar follows the selection. Operational buildings offer recruitment and a five-order queue; click a queued order to cancel and refund it.
 - **Units:** Barracks train infantry variants and Javelin Infantry. Vehicle Factory makes vehicles and EW; Artillery Facility makes both artillery types. Construction Center makes Bulldozers; resource mines include and recruit Miners. UAV Factory upgrades unlock Medium and Long Range teams and UAV stock progression.
+- **Training:** 5/15 player kills unlock Barracks upgrades. Choose longer recruitment for accuracy, damage and range bonuses; stopped squads can pay to retrain near a suitable Barracks.
+- **EW:** two separated, stopped EW vehicles estimate an observed UAV's launch area. Purple uncertainty rings preserve the pilot's fog and targeting rules; Small-UAV interception remains automatic.
 - **Construction:** a stopped Bulldozer works only on its assigned project, one at a time. Ctrl+click queues sites. Repair explicitly assigns one damaged building. Cancelled sites refund their cost.
 - **Engineer works:** Engineer Infantry and Engineer Technicals build walls, bunkers and minefields in Stonecross. Dug-in infantry show trenches; Bulldozers build mountain roads.
 - **Combat:** sheet-driven weapons use armor, penetration, accuracy, cover, suppression and experience. Enemies show while observed, with last-seen markers. UAV controllers offer launch, recall and Go to UAV controls.
@@ -70,4 +80,4 @@ godot --headless --path . --script res://tests/test_world_theatre.gd
 | Production and save | `test_production`, `test_world_save`, `test_world_relaunch` |
 | Simulation rules | `test_forces`, `test_battlefield`, `test_movement`, `test_woodline`, `test_landforms`, `test_campaign_atlas`, `test_economy`, `test_trade`, `test_defense`, `test_engineers`, `test_fire_support` |
 
-The table lists entry points; all suites are in `tests/test_*.gd`. Economy/UAV checks include `test_fuel`, `test_mining`, `test_iron_steel`, `test_rare_earth`, `test_uas_progression`, `test_uas_teams` and `test_review_fixes`. See the handoff for the laptop Godot path and current regression status. Commander work is paused; its known failing personality suite stays visible. The balance harness overwrites user-owned `planning/balance-data.md`, so run it only for an intentional balance task.
+The table lists entry points; all suites are in `tests/test_*.gd`. Economy/UAV checks include `test_fuel`, `test_mining`, `test_iron_steel`, `test_rare_earth`, `test_uas_progression`, `test_uas_teams` and `test_review_fixes`. Commander entry points include `test_commander_live`, `test_commander_async` and `test_commander_duel`; external tests start free local mocks. See the handoff for the laptop Godot path and current regression status. The balance harness overwrites user-owned `planning/balance-data.md`, so run it only for an intentional balance task.

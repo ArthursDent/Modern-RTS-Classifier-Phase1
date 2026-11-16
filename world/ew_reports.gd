@@ -1,0 +1,43 @@
+extends RefCounted
+
+const World = preload("res://shared/world.gd")
+const COLOR := Color("#dfabed")
+var world
+var nodes := {}
+
+func _init(owner_world) -> void:
+	world = owner_world
+
+func sync() -> void:
+	var reports: Dictionary = world.forces.ew_reports
+	for id: String in nodes.keys():
+		if not reports.has(id):
+			nodes[id].root.queue_free()
+			nodes[id].label.queue_free()
+			nodes.erase(id)
+	for id: String in reports:
+		var report: Dictionary = reports[id]
+		if not nodes.has(id):
+			var root := Node3D.new()
+			root.name = "EWLaunchArea"
+			world.add_child(root)
+			var ring := MeshInstance3D.new()
+			ring.mesh = ImmediateMesh.new()
+			ring.material_override = world._flat(COLOR)
+			ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			root.add_child(ring)
+			var label: Label3D = world._label("",Vector3.ZERO,24,COLOR)
+			nodes[id] = {"root":root,"ring":ring,"label":label}
+		var view: Dictionary = nodes[id]
+		var mesh: ImmediateMesh = view.ring.mesh
+		mesh.clear_surfaces()
+		mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+		for i in 64:
+			var a := float(i)*TAU/64
+			var b := float(i+1)*TAU/64
+			for corner: Vector2 in [Vector2(a,-0.6),Vector2(a,0.6),Vector2(b,0.6),Vector2(a,-0.6),Vector2(b,0.6),Vector2(b,-0.6)]:
+				var point: Vector2 = report.position+Vector2.from_angle(corner.x)*(float(report.radius)+corner.y)
+				mesh.surface_add_vertex(world.ground(point,1.2))
+		mesh.surface_end()
+		view.label.position = world.ground(report.position,15)
+		view.label.text = "EW · estimated UAV launch area\n±%d units · %ds" % [report.radius,ceili(report.remaining)]

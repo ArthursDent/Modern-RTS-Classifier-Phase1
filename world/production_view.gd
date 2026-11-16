@@ -9,10 +9,13 @@ extends Node
 const SteelTheme = preload("res://world/steel_theme.gd")
 const Data = preload("res://campaign/production_data.gd")
 const Production = preload("res://campaign/production.gd")
+const TrainingControls = preload("res://world/training_controls.gd")
+var training_controls
 const Economy = preload("res://campaign/economy.gd")
 const Diplomacy = preload("res://campaign/diplomacy.gd")
 const World = preload("res://shared/world.gd")
 const BuildingDetails = preload("res://world/building_details.gd")
+const FactoryVisual = preload("res://world/factory_visual.gd")
 const Icons = preload("res://world/product_icons.gd")
 const Field = preload("res://campaign/battlefield.gd")
 const CELL_METRES := Field.CELL_SIZE*World.METRES_PER_UNIT # One engineer work fills one field cell.
@@ -112,6 +115,7 @@ func _ready() -> void:
 	panel_box.add_child(VSeparator.new())
 	cards.add_theme_constant_override("separation",4)
 	panel_box.add_child(cards)
+	training_controls = TrainingControls.new(self)
 	world.hud.add_child(panel)
 	hint.position = Vector2(300,48)
 	hint.visible = false
@@ -340,6 +344,11 @@ func _update_orders() -> void:
 		name += " + Javelin"
 	title.text = "%s  (%s)" % [name,lead.id]
 	detail.text = "Pick an action, then click the map.\nRight-click still moves or attacks directly."
+	if lead.get("electronic_warfare",false):
+		detail.text = "Pair: stopped, %d+ units apart.\nLaunch reports: %d" % [Data.SETTINGS.get("ew_pair_baseline",20),world.forces.ew_reports.size()]
+		detail.tooltip_text = "Both EW vehicles must be in range of the same observed UAV. Purple rings estimate its original launch area and do not reveal its pilot."
+	else:
+		detail.tooltip_text = ""
 	javelin_button.visible = lead.get("variant","") == "infantry"
 	if not javelin_button.visible:
 		return
@@ -558,6 +567,7 @@ func pick(screen: Vector2) -> String:
 	return best
 
 func select(id: String) -> void:
+	if "spectator_mode" in world and world.spectator_mode: return
 	selected = id
 	if id != "":
 		world.select_unit("")
@@ -621,6 +631,9 @@ func sync(_delta: float) -> void:
 		var done := 1.0 if production.operational(id) else maxf(0.12,production.progress(id))
 		# A site not yet started is a future building: a full-height translucent ghost.
 		var future: bool = not production.operational(id) and production.progress(id) <= 0.0
+		view.body.visible = view.model == null or future
+		if view.model != null:
+			view.model.visible = not future
 		if future:
 			done = 1.0
 		view.body.scale.y = done
@@ -660,11 +673,13 @@ func _create(building: Dictionary) -> void:
 	root.name = building.id
 	# Level pad: the box rests on the lowest ground under its footprint, deep enough to bury slopes.
 	var lowest := INF
+	var highest := -INF
 	var half: Vector3 = spec.size*0.5
 	for dx in [-1,0,1]:
 		for dz in [-1,0,1]:
 			var sample: Vector2 = World.to_metres(building.position)+Vector2(dx*half.x,dz*half.z)
 			lowest = minf(lowest,world.height_at(sample))
+			highest = maxf(highest,world.height_at(sample))
 	var m := World.to_metres(building.position)
 	root.position = Vector3(m.x,lowest-0.3,m.y)
 	world.add_child(root)
@@ -678,7 +693,10 @@ func _create(building: Dictionary) -> void:
 	body.material_override = material
 	root.add_child(body)
 	var model: Node3D = null
-	BuildingDetails.decorate(body,building.kind,spec.size,box.size.y)
+	if building.kind == "vehicle_factory":
+		model = FactoryVisual.create(root,spec.size,highest-root.position.y)
+	else:
+		BuildingDetails.decorate(body,building.kind,spec.size,box.size.y)
 	var ring := MeshInstance3D.new()
 	var torus := TorusMesh.new()
 	torus.inner_radius = spec.size.x*0.62
@@ -735,6 +753,7 @@ func set_rally_at_screen(screen: Vector2) -> bool:
 # "building" while a building is selected, "dozer" while a Bulldozer leads the
 # unit selection, "engineer" while an engineer does, otherwise "" (bar hidden).
 func mode() -> String:
+	if "spectator_mode" in world and world.spectator_mode: return ""
 	if selected != "" and production.buildings.has(selected):
 		if production.buildings[selected].kind == "embassy":
 			return "embassy"
@@ -798,6 +817,8 @@ func refresh() -> void:
 		"miner":
 			_update_miner()
 	_sync_order_cards()
+	if training_controls != null:
+		training_controls.refresh()
 
 func _card(node_name: String, icon: String, on_press: Callable) -> Button:
 	var card := Button.new()
@@ -1316,7 +1337,8 @@ func _update_building() -> void:
 		var button: Button = product_buttons[product]
 		if product == "infantry_javelin":
 			var javelin_error := production.javelin_queue_error(selected,world.economy.gold,world.economy.stockpiles)
-			button.text = "Infantry + Javelin\n100g · 50s%s" % ["" if javelin_error == "" else "\n"+javelin_error]
+			var profile := production.training_profile(selected,"infantry")
+			button.text = "Infantry + Javelin\n%dg · %ds%s" % [Data.PRODUCTS.infantry.cost+Data.JAVELIN_UPGRADE.cost,profile.duration+Data.JAVELIN_UPGRADE.seconds,"" if javelin_error == "" else "\n"+javelin_error]
 			button.disabled = javelin_error != ""
 			button.tooltip_text = "Standard Infantry plus a Javelin launcher. Upgrade surcharge: 50g and 30s."
 			continue
@@ -1326,7 +1348,7 @@ func _update_building() -> void:
 			button.disabled = true
 			continue
 		var error := production.queue_error(selected,product,world.economy.gold,world.economy.stockpiles)
-		button.text = "%s\n%dg · %ds%s" % [item.name,item.cost,item.seconds,"" if error == "" else "\n"+error]
+		button.text = "%s\n%dg · %ds%s" % [item.name,item.cost,production.training_profile(selected,product).duration,"" if error == "" else "\n"+error]
 		button.disabled = error != ""
 		button.tooltip_text = "%s\n%d members · %d HP · range %d · observation %d · armor-pen %d%%\nTargets: %s\nInputs: %s (one imported unit per production order)" % [
 			item.name,item.members,item.health,item.sheet.range,item.sheet.observation,item.sheet.armor_pen,item.sheet.targets,", ".join(spec.inputs)]
@@ -1341,6 +1363,7 @@ func _update_building() -> void:
 			item_name = Data.PRODUCTS[building.queue[i].product].name
 			if building.queue[i].get("upgrade","") == "javelin":
 				item_name += " + Javelin"
+			item_name += " · training +%d%%" % roundi(float(building.queue[i].get("training",0.0))*100)
 		button.tooltip_text = "%s · click to cancel and refund" % item_name if used else ""
 		queue_labels[i].text = ("%ds" % ceili(building.queue[i].remaining)) if used else ""
 		var duration: float = float(building.queue[0].get("duration",Data.PRODUCTS[building.queue[0].product].seconds)) if i == 0 and used else 1.0

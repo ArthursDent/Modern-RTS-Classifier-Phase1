@@ -71,25 +71,25 @@ func _red_works_and_bunkers() -> void:
 func _red_artillery() -> void:
 	# Seen by a red observer, in range, not danger close: it fires.
 	var forces := _forces()
-	var target := forces.add_product("infantry",Vector2(600,300))
-	var battery := forces.add_enemy_product("artillery_105",Vector2(850,300))
-	forces.add_enemy_product("technical",Vector2(660,300))
+	var target := forces.add_product("infantry",Vector2(300,333))
+	var battery := forces.add_enemy_product("artillery_105",Vector2(450,333))
+	forces.add_enemy_product("technical",Vector2(350,333))
 	var start: float = forces._units[target].hp
 	_run(forces,8.0)
 	var gun: Dictionary = forces._enemies[battery]
-	check(int(gun.get("volleys",0)) >= 1 and gun.get("aim",Vector2.ZERO).distance_to(Vector2(600,300)) < 20.0,"Red artillery fires at blue a red unit sees (%d volleys)" % int(gun.get("volleys",0)))
+	check(int(gun.get("volleys",0)) >= 1 and gun.get("aim",Vector2.ZERO).distance_to(Vector2(300,333)) < 20.0,"Red artillery fires at blue a red unit sees (%d volleys)" % int(gun.get("volleys",0)))
 	check(forces._units.has(target) == false or forces._units[target].hp < start,"Its HE hurts the blue formation")
 	# Unseen: no fire.
 	forces = _forces()
-	forces.add_product("infantry",Vector2(600,300))
-	battery = forces.add_enemy_product("artillery_105",Vector2(850,300))
+	forces.add_product("infantry",Vector2(300,333))
+	battery = forces.add_enemy_product("artillery_105",Vector2(450,333))
 	_run(forces,8.0)
 	check(int(forces._enemies[battery].get("volleys",0)) == 0,"Red artillery holds fire at blue nobody red sees")
 	# Danger close: a red formation beside the target.
 	forces = _forces()
-	forces.add_product("infantry",Vector2(600,300))
-	battery = forces.add_enemy_product("artillery_105",Vector2(850,300))
-	var close := forces.add_enemy_product("technical",Vector2(603,300))
+	forces.add_product("infantry",Vector2(300,333))
+	battery = forces.add_enemy_product("artillery_105",Vector2(450,333))
+	var close := forces.add_enemy_product("technical",Vector2(303,333))
 	forces._enemies[close].disengage = true
 	_run(forces,3.0)
 	check(int(forces._enemies[battery].get("volleys",0)) == 0,"Red artillery holds fire when red is inside the blast")

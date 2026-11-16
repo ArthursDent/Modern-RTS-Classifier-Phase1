@@ -6,6 +6,8 @@ const World = preload("res://shared/world.gd")
 const ProductionData = preload("res://campaign/production_data.gd")
 const Fuel = preload("res://campaign/fuel.gd")
 const Combat = preload("res://campaign/combat.gd")
+const ElectronicWarfare = preload("res://campaign/electronic_warfare.gd")
+var ew_reports := {} # Approximate launch areas; never visual contacts or attack targets.
 const BATTERIES := {"mortar":190.0,"105mm":300.0,"M777":460.0}
 # Import convoys crawl at almost infantry pace (user, 2026-11-15); infantry is 48.
 const CONVOY_SPEED := 44.0
@@ -36,6 +38,7 @@ var terrain_district := "central"
 # districts. Encounters keep the default single-district local frame.
 var theatre := false
 var drone_economy = null
+var red_drone_economy = null
 # Theatre combat resolves discrete volleys at the same damage per second as the
 # continuous encounter model, so each volley is a shot event for presentation.
 const FIRE_INTERVAL := 0.8
@@ -46,6 +49,7 @@ var shots: Array[Dictionary] = []
 # Direct-fire projectiles in flight (theatre): damage and suppression land on arrival.
 var rounds: Array[Dictionary] = []
 var combat_clock := 0.0
+var player_kills := 0 # Global enemy formation kills; independent of individual XP eligibility.
 var combat_rng := RandomNumberGenerator.new()
 var raiding := false
 var raid_status := "Ready"
@@ -310,7 +314,7 @@ func equip_javelin(id: String) -> bool:
 	unit["javelin"] = true
 	unit["secondary"] = {
 		"dps":float(upgrade.attack)*float(upgrade.shots_per_second),
-		"range":float(upgrade.range)/ProductionData.SHEET_UNITS_PER_MAP_UNIT*range_scale(),
+		"range":float(upgrade.range)/ProductionData.SHEET_UNITS_PER_MAP_UNIT*range_scale()*(1.0+float(unit.get("training",0.0))),
 		"targets":parse_targets(upgrade.targets),
 		"armor_pen":float(upgrade.armor_pen)/100.0,
 	}
@@ -399,7 +403,7 @@ const FPV_PENETRATION := 0.5 # Sheet: armor-piercing, 50.
 
 # Empty string when the squad can launch `role` now, otherwise why not.
 func launch_error(id: String, role: String, size := "small") -> String:
-	var unit: Dictionary = _units.get(id,{})
+	var unit: Dictionary = _units.get(id,_enemies.get(id,{}))
 	if unit.is_empty() or not unit.get("has_drone",false):
 		return "No drones"
 	var spec := drone_spec(role,size)
@@ -411,7 +415,8 @@ func launch_error(id: String, role: String, size := "small") -> String:
 		return "%s already up" % DRONE_ROLES[role].name
 	if unit.destination != null:
 		return "Stop the squad to launch"
-	if drone_economy != null and int(drone_economy.stockpiles.get(spec.stock,0)) < 1:
+	var bank = drone_economy if _units.has(id) else red_drone_economy
+	if bank != null and int(bank.stockpiles.get(spec.stock,0)) < 1:
 		return "No %s in stock" % spec.name
 	return ""
 
@@ -420,19 +425,25 @@ func launch_drone(id: String, role: String, size := "small") -> String:
 	if launch_error(id,role,size) != "":
 		return ""
 	var spec := drone_spec(role,size)
-	if drone_economy != null and not drone_economy.spend_stockpile({spec.stock:1}):
+	var red := _enemies.has(id)
+	var bank = red_drone_economy if red else drone_economy
+	if bank != null and not bank.spend_stockpile({spec.stock:1}):
 		return ""
-	var squad: Dictionary = _units[id]
+	var squad: Dictionary = _enemies[id] if red else _units[id]
 	var drone_id := add_unit("scout",squad.position)
-	if drone_id == "" and drone_economy != null:
-		drone_economy.refund_stockpile({spec.stock:1})
+	if drone_id == "" and bank != null:
+		bank.refund_stockpile({spec.stock:1})
 	if drone_id == "":
 		return ""
 	var drone: Dictionary = _units[drone_id]
+	if red:
+		_units.erase(drone_id)
+		_enemies[drone_id] = drone
 	drone.drone_role = role
 	drone["drone_size"] = size
 	drone["drone_stock"] = spec.stock
 	drone["operator"] = id
+	drone["launch_origin"] = squad.position # Immutable even if the pilot later moves.
 	drone["time_left"] = spec.seconds
 	drone["mode"] = "out"
 	drone["unarmed"] = true
@@ -448,13 +459,16 @@ func launch_drone(id: String, role: String, size := "small") -> String:
 			drone["strike_damage"] = squad.drone_attack
 			drone["strike_pen"] = squad.armor_pen
 			drone["strike_blast"] = squad.drone_blast
+	var quality := 1.0+float(squad.get("training",0.0))
+	drone.mission_range *= quality
+	drone.damage_scale *= quality
 	squad.drones[role] = drone_id
 	_update_observations()
 	return drone_id
 
 # Fly the drone back to its squad and land it.
 func recall_drone(id: String) -> bool:
-	var drone: Dictionary = _units.get(id,{})
+	var drone: Dictionary = _units.get(id,_enemies.get(id,{}))
 	if drone.get("drone_role","") == "":
 		return false
 	drone.mode = "returning"
@@ -462,26 +476,30 @@ func recall_drone(id: String) -> bool:
 	return true
 
 func _land(drone: Dictionary, returned := false) -> void:
-	var squad: Dictionary = _units.get(drone.get("operator",""),{})
+	var red := _enemies.has(drone.id)
+	var roster: Dictionary = _enemies if red else _units
+	var bank = red_drone_economy if red else drone_economy
+	var squad: Dictionary = roster.get(drone.get("operator",""),{})
 	if not squad.is_empty():
 		squad.drones.erase(drone.drone_role)
-		if returned and drone_economy != null:
-			drone_economy.add_stock(drone.get("drone_stock",""),1)
-	_units.erase(drone.id)
+		if returned and bank != null:
+			bank.add_stock(drone.get("drone_stock",""),1)
+	roster.erase(drone.id)
 	_update_observations()
 
 func lose_drone(id: String) -> bool:
-	var drone: Dictionary = _units.get(id,{})
+	var drone: Dictionary = _units.get(id,_enemies.get(id,{}))
 	if drone.get("drone_role","") == "":
 		return false
 	_land(drone)
 	return true
 
 func _step_drones(delta: float) -> void:
-	for drone: Dictionary in _units.values():
+	for drone: Dictionary in _units.values()+_enemies.values():
 		if drone.drone_role == "":
 			continue
-		var squad: Dictionary = _units.get(drone.operator,{})
+		var red := _enemies.has(drone.id)
+		var squad: Dictionary = (_enemies if red else _units).get(drone.operator,{})
 		if squad.is_empty():
 			_land(drone)
 			continue
@@ -494,8 +512,12 @@ func _step_drones(delta: float) -> void:
 			else:
 				_assign_route(drone,squad.position)
 			continue
-		var target: Dictionary = _enemies.get(drone.get("target",""),
-			_neutrals.get(drone.get("target",""),_world_buildings.get(drone.get("target",""),{})))
+		var target_id: String = drone.get("target","")
+		var target: Dictionary = _units.get(target_id,_world_buildings.get(target_id,{})) if red else _enemies.get(target_id,_neutrals.get(target_id,_world_buildings.get(target_id,{})))
+		# Pursue only while the owning faction can still see the target.
+		if red and not target.is_empty() and not red_sees(target):
+			drone.erase("target")
+			target = {}
 		if drone.has("target") and target.is_empty():
 			drone.erase("target") # Destroyed by someone else: the drone holds where it is.
 			drone.destination = null
@@ -517,7 +539,7 @@ func _strike(drone: Dictionary, target: Dictionary) -> void:
 	var operator: String = drone.get("operator","")
 	_strike_damage(target,base*armor_factor(armor_of(target),pen),operator)
 	if blast > 0.0:
-		for other: Dictionary in _enemies.values():
+		for other: Dictionary in (_units.values() if _enemies.has(drone.id) else _enemies.values()):
 			var distance: float = other.position.distance_to(at)
 			if other.id == target.id or distance > blast or other.kind == "large_drone":
 				continue
@@ -534,6 +556,8 @@ func _strike_damage(target: Dictionary, amount: float, source := "") -> void:
 			_remove_world_building(target.id)
 		elif _neutrals.has(target.id):
 			_neutrals.erase(target.id)
+		elif _units.has(target.id):
+			_units.erase(target.id)
 		else:
 			_enemies.erase(target.id)
 			_remembered.erase(target.id)
@@ -546,6 +570,7 @@ func _shoot_down_drone(drone: Dictionary, roster: Dictionary, operators: Diction
 	_update_observations()
 
 func _step_electronic_warfare(delta: float) -> void:
+	ElectronicWarfare.step(delta,self) # Capture the signal before Small-UAV interception.
 	for side: String in ["blue","red"]:
 		var shooters: Dictionary = _units if side == "blue" else _enemies
 		var targets: Dictionary = _enemies if side == "blue" else _units
@@ -572,6 +597,9 @@ func _step_electronic_warfare(delta: float) -> void:
 			if best.is_empty():
 				continue
 			shooter["ew_cooldown"] = 1.0
+			if side == "blue":
+				best.hp = 0.0
+				_award_kill_xp(best,shooter.id)
 			_shoot_down_drone(best,targets,targets)
 
 func visible_targets() -> Array:
@@ -1178,6 +1206,8 @@ var _building_keys_hash := 0
 const FUEL_KINDS := ["technical","armored_car","105mm","M777"]
 var vehicle_fuel_seconds := 0.0 # Formation time weighted by its moving/stationary Fuel/min rate.
 var fuel_empty := false
+var red_fuel_empty := false
+var red_vehicle_fuel_seconds := 0.0
 var empty_fuel_speed := 0.5
 
 func burns_fuel(unit: Dictionary) -> bool:
@@ -1282,6 +1312,8 @@ func _step_once(delta: float) -> void:
 func _advance(unit: Dictionary, delta: float) -> void:
 	if unit.destination == null:
 		return
+	if not unit.get("drones",{}).is_empty():
+		return # Either faction's operator must stay stopped until its UAVs land.
 	var points: PackedVector2Array = unit.route
 	var remaining := delta
 	while remaining > 0.0 and not points.is_empty():
@@ -1302,6 +1334,8 @@ func _advance(unit: Dictionary, delta: float) -> void:
 			speed *= move_scale()
 		if fuel_empty and _units.has(unit.get("id","")) and burns_fuel(unit):
 			speed *= empty_fuel_speed # Out of Fuel: blue vehicles crawl.
+		if red_fuel_empty and _enemies.has(unit.get("id","")) and burns_fuel(unit):
+			speed *= empty_fuel_speed
 		var distance := point.distance_to(points[0])
 		if distance > 0:
 			unit.watch_direction = point.direction_to(points[0])
@@ -1440,7 +1474,7 @@ func _fire_area(shooter: Dictionary, point: Vector2) -> void:
 			var covered := strength if cover in Combat.BUILT_COVER or combat_rng.randf() < Combat.cover_use(target) else 0.0
 			hit = combat_rng.randf() < Combat.hit_chance(shooter,target.get("destination") != null,covered,terrain_accuracy(shooter,target))*AREA_HIT_SHARE
 			var multiplier: float = armor_factor(armor_of(target),shooter.get("armor_pen",0.0))*type_factor(shooter.get("targets",[]),target)
-			rounds.append({"shooter":shooter.id,"target":target.id,"remaining":flight,"per_hit":per_hit*multiplier,
+			rounds.append({"shooter":shooter.id,"blue_credit":true,"target":target.id,"remaining":flight,"per_hit":per_hit*multiplier,
 				"damage":per_hit*multiplier if hit else 0.0,"suppress":weight*(1.0-covered)})
 			if hit:
 				land = target.position
@@ -1533,7 +1567,7 @@ func terrain_accuracy(shooter: Dictionary, target: Dictionary) -> float:
 	return Combat.HILL_ACCURACY if high and low and shooter.kind != "large_drone" and target.get("kind","") != "large_drone" else 1.0
 
 
-func _he_salvo(battery: Dictionary, target: Vector2, damage: Dictionary, credit: Dictionary = {}) -> void:
+func _he_salvo(battery: Dictionary, target: Vector2, damage: Dictionary, credit: Dictionary = {}, blue_credit: Dictionary = {}) -> void:
 	var blast: float = battery.artillery.blast
 	_shell(battery, target, "HE", blast, SHELL_LIFE)
 	var salvo: float = battery.artillery.salvo * battery.hp / battery.max_hp
@@ -1547,6 +1581,7 @@ func _he_salvo(battery: Dictionary, target: Vector2, damage: Dictionary, credit:
 			_hit(damage, victim.id, amount)
 			if amount > 0.0:
 				credit[victim.id] = battery.id
+				blue_credit[victim.id] = _units.has(battery.id)
 
 
 # Manual smoke mission (theatre mode). Empty string on success, otherwise why not.
@@ -1639,7 +1674,7 @@ func _fire(shooter: Dictionary, target: Dictionary, side: String, per_hit: float
 		var spread_m := combat_rng.randf_range(0.0,Combat.HIT_SPREAD_M) if hit else miss_m
 		var near := not hit and miss_m <= Combat.NEAR_MISS_M
 		var land: Vector2 = target.position+Vector2.from_angle(combat_rng.randf()*TAU)*spread_m/World.METRES_PER_UNIT
-		rounds.append({"shooter":shooter.id,"target":target.id,"remaining":flight,"per_hit":per_hit,
+		rounds.append({"shooter":shooter.id,"blue_credit":side == "blue","target":target.id,"remaining":flight,"per_hit":per_hit,
 			"damage":per_hit if hit else 0.0,"suppress":weight*(1.0-covered) if hit or near else 0.0})
 		landed.append({"to":land,"hit":hit})
 	_volley(shooter,target,side,landed,flight)
@@ -1729,9 +1764,13 @@ func _combatant(id: String) -> Dictionary:
 
 # Only a defeated enemy formation grants XP, to its surviving blue attacker.
 # Attack UAVs pass their operator id before the expendable drone is removed.
-func _award_kill_xp(victim: Dictionary, source: String) -> void:
+func _award_kill_xp(victim: Dictionary, source: String, blue_credit := false) -> void:
 	var killer: Dictionary = _units.get(source,{})
-	if _enemies.has(victim.id) and victim.hp <= 0.0 and Combat.has_level(killer) and float(killer.get("hp",0.0)) > 0.0:
+	if not _enemies.has(victim.id) or victim.hp > 0.0 or victim.get("kill_credited",false) or (killer.is_empty() and not blue_credit):
+		return
+	victim["kill_credited"] = true
+	player_kills += 1
+	if Combat.has_level(killer) and float(killer.get("hp",0.0)) > 0.0:
 		killer.xp = float(killer.xp)+Combat.KILL_XP[target_class(victim)]
 
 
@@ -1744,6 +1783,7 @@ func _theatre_combat(delta: float) -> void:
 	combat_clock += delta
 	var damage := {}
 	var credit := {} # victim id -> last damaging attacker this tick (direct fire or HE)
+	var blue_credit := {} # Provenance survives the shooter; global kills do not require surviving XP recipients.
 	for i in range(rounds.size()-1,-1,-1):
 		var flying: Dictionary = rounds[i]
 		flying.remaining -= delta
@@ -1756,6 +1796,7 @@ func _theatre_combat(delta: float) -> void:
 		if flying.damage > 0.0:
 			_hit(damage,flying.target,flying.damage)
 			credit[flying.target] = flying.shooter
+			blue_credit[flying.target] = flying.get("blue_credit",_units.has(flying.shooter))
 		Combat.add_event(victim,combat_clock,flying.suppress)
 	for roster: Dictionary in [_units,_enemies,_neutrals]:
 		for unit: Dictionary in roster.values():
@@ -1770,6 +1811,8 @@ func _theatre_combat(delta: float) -> void:
 		red_targets[id] = _world_buildings[id]
 	for enemy: Dictionary in _enemies.values():
 		enemy.reload = maxf(0.0,enemy.reload-delta)
+		if burns_fuel(enemy):
+			red_vehicle_fuel_seconds += delta*(Fuel.FUEL_PER_MIN if enemy.destination != null else Fuel.FUEL_IDLE_PER_MIN)
 		if enemy.kind == "delivery_truck":
 			continue # Diplomacy drives red trucks.
 		if enemy.has("artillery"):
@@ -1777,7 +1820,7 @@ func _theatre_combat(delta: float) -> void:
 			if enemy.destination == null and enemy.reload <= 0.000001 and not enemy.get("disengage",false):
 				var aim := _red_artillery_target(enemy)
 				if not aim.is_empty():
-					_he_salvo(enemy, aim.position, damage, credit)
+					_he_salvo(enemy, aim.position, damage, credit, blue_credit)
 				else:
 					enemy.reload = RED_ARTILLERY_LOOK # Look again shortly, not every tick.
 			_advance(enemy, delta)
@@ -1825,6 +1868,7 @@ func _theatre_combat(delta: float) -> void:
 		if field.structures.get(cell, "") == "minefield":
 			field.structures.erase(cell)
 			_hit(damage, enemy.id, MINE_DAMAGE)
+			blue_credit[enemy.id] = true
 	for unit: Dictionary in _units.values():
 		if unit.special_forces and not unit.spotted:
 			continue
@@ -1856,14 +1900,14 @@ func _theatre_combat(delta: float) -> void:
 		if unit.has("artillery") and unit.destination == null and unit.reload <= 0.000001:
 			var aim := _artillery_target(unit)
 			if not aim.is_empty():
-				_he_salvo(unit, aim.position, damage, credit)
+				_he_salvo(unit, aim.position, damage, credit, blue_credit)
 	for id: String in damage:
 		var victim := _combatant(id)
 		if victim.is_empty():
 			continue
 		victim.hp = maxf(0, victim.hp - float(damage[id]))
 		if victim.hp <= 0.0:
-			_award_kill_xp(victim,credit.get(id,""))
+			_award_kill_xp(victim,credit.get(id,""),blue_credit.get(id,false))
 			if _world_buildings.has(id):
 				_remove_world_building(id)
 			elif _enemies.has(id):

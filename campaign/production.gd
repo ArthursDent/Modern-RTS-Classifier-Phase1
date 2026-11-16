@@ -4,6 +4,7 @@ extends RefCounted
 # Gold is charged when a building is placed or a unit is queued and refunded in
 # full on cancel (provisional). Imported building inputs are charged per order.
 const Data = preload("res://campaign/production_data.gd")
+const Training = preload("res://campaign/training.gd")
 const World = preload("res://shared/world.gd")
 const Diplomacy = preload("res://campaign/diplomacy.gd")
 const Battlefield = preload("res://campaign/battlefield.gd")
@@ -190,7 +191,24 @@ func queue(id: String, product: String, economy) -> bool:
 	if not economy.spend_stockpile(inputs):
 		economy.gold += Data.PRODUCTS[product].cost
 		return false
-	buildings[id].queue.append({"product":product,"remaining":Data.PRODUCTS[product].seconds,"inputs":inputs})
+	var profile := training_profile(id,product)
+	buildings[id].queue.append({"product":product,"remaining":profile.duration,"duration":profile.duration,
+		"training":profile.bonus,"inputs":inputs})
+	return true
+
+# Snapshot duration/quality when ordered; later selector changes never alter queues.
+func training_profile(id: String, product: String) -> Dictionary:
+	var building: Dictionary = buildings.get(id,{})
+	var factor := 1.0
+	if building.get("kind","") == "barracks" and product in Training.PRODUCTS:
+		factor = clampf(float(building.get("training_factor",1.0)),1.0,Training.maximum_factor(building))
+	return {"duration":float(Data.PRODUCTS[product].seconds)*factor,"bonus":Training.bonus(factor)}
+
+func set_training_factor(id: String, factor: float) -> bool:
+	var building: Dictionary = buildings.get(id,{})
+	if building.get("kind","") != "barracks" or not operational(id) or not is_finite(factor) or factor < 1.0 or factor > Training.maximum_factor(building):
+		return false
+	building["training_factor"] = factor
 	return true
 
 func javelin_queue_error(id: String, gold: float, stockpiles: Dictionary = {}) -> String:
@@ -218,9 +236,10 @@ func queue_javelin_infantry(id: String, economy) -> bool:
 	if not economy.spend_stockpile(inputs):
 		economy.gold += total_cost
 		return false
-	var duration := float(base.seconds)+float(upgrade.seconds)
+	var profile := training_profile(id,"infantry")
+	var duration := float(profile.duration)+float(upgrade.seconds)
 	buildings[id].queue.append({"product":"infantry","upgrade":"javelin","remaining":duration,
-		"duration":duration,"gold_cost":total_cost,"inputs":inputs})
+		"duration":duration,"training":profile.bonus,"gold_cost":total_cost,"inputs":inputs})
 	return true
 
 func cancel(id: String, index: int, economy) -> bool:
@@ -261,6 +280,7 @@ func step(delta: float, builders: Variant = null, economy = null) -> Array:
 	var finished := []
 	if delta <= 0.0 or not is_finite(delta):
 		return finished
+	Training.step_buildings(delta,self)
 	if economy != null:
 		_step_munitions(delta,economy)
 	# Each stopped worker may attend exactly one assigned project. Vector positions
@@ -311,7 +331,7 @@ func step(delta: float, builders: Variant = null, economy = null) -> Array:
 			building.queue.pop_front()
 			finished.append({"building":building.id,"kind":building.kind,"product":item.product,"at":bay_point(building.kind,building.position),
 				"rally":building.rally,"rally_set":building.rally_set,"inputs":item.get("inputs",{}),
-				"upgrade":item.get("upgrade","")})
+				"upgrade":item.get("upgrade",""),"training":item.get("training",0.0)})
 	return finished
 
 func munitions_supply_running() -> bool:
@@ -344,6 +364,8 @@ func _step_munitions(delta: float, economy) -> void:
 
 func javelin_training_error(unit_id: String, forces, gold: float) -> String:
 	var unit: Dictionary = forces._units.get(unit_id,{})
+	if float(unit.get("training_remaining",0.0)) > EPSILON:
+		return "Squad training in progress"
 	if unit.is_empty() or unit.get("variant","") != "infantry":
 		return "Only standard Infantry can equip Javelin"
 	if unit.get("javelin",false):

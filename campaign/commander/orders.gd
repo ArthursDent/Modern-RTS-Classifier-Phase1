@@ -22,7 +22,7 @@ extends RefCounted
 const Data = preload("res://campaign/production_data.gd")
 const Diplomacy = preload("res://campaign/diplomacy.gd")
 
-const TYPES := ["scout_area","attack_objective","defend_position","withdraw","hold","build_unit","build_work","trade"]
+const TYPES := ["scout_area","attack_objective","defend_position","withdraw","hold","build_unit","build_work","trade","launch_uav"]
 const MOVES := ["scout_area","attack_objective","defend_position","withdraw","hold"]
 const UNAVAILABLE := {} # Order types the faction cannot use at all.
 const RED_WORKS := ["wall","bunker"]
@@ -30,6 +30,11 @@ const ARRIVED := 8.0 # Map units: a unit this close to its order's point has arr
 const ARTILLERY_STANDOFF := 0.8 # Artillery sent at a target stops this share of its range short.
 
 var next_id := 1
+var faction := "red"
+
+func _roster(forces) -> Dictionary:
+	return forces._enemies if faction == "red" else forces._units
+
 var orders := {} # order id -> {"id","type","units","target","point","status","issued","ended","reason"}
 var assigned := {} # unit id -> order id
 var events: Array[Dictionary] = [] # {"order","status","reason","time"} since the last drain
@@ -41,7 +46,7 @@ static func _movable(observation: Dictionary) -> Array:
 # The legal orders now: eligible units, valid targets, costs and constraints.
 static func available(observation: Dictionary) -> Dictionary:
 	var units := _movable(observation)
-	var targets: Array = observation.objectives.map(func(o): return o.id)
+	var targets: Array = observation.objectives.map(func(o): return o.id)+["launch_line"]
 	var contacts: Array = observation.reports.map(func(r): return "contact:"+r.id)
 	var sites: Array = observation.own.get("sites",[])
 	var site_targets: Array = sites.map(func(s): return "site:"+s.id)
@@ -53,6 +58,10 @@ static func available(observation: Dictionary) -> Dictionary:
 		legal.append({"type":"withdraw","units":units,"targets":["home"],"cost":{},"constraints":"Returns home without stopping to fire"})
 		legal.append({"type":"hold","units":units,"targets":[],"cost":{},"constraints":"Stops and fires at anything in reach"})
 	var unavailable := []
+	for unit: Dictionary in observation.own.units:
+		if unit.get("has_drone",false):
+			legal.append({"type":"launch_uav","units":[unit.id],"roles":["isr","fpv"],"sizes":["small"],
+				"targets":targets+contacts,"constraints":"Stopped operator; one of each role airborne; consumes own UAV stock; attacks require current contacts within flight range"})
 	for type: String in UNAVAILABLE:
 		unavailable.append({"type":type,"reason":UNAVAILABLE[type]})
 	var economy: Dictionary = observation.own.economy
@@ -111,6 +120,9 @@ static func site_of(id: String, observation: Dictionary) -> Dictionary:
 static func resolve(target: String, observation: Dictionary) -> Variant:
 	if target == "home":
 		return observation.home
+	if target == "launch_line":
+		var base: Vector2 = observation.objectives[0].position
+		return base+base.direction_to(observation.home)*220.0
 	for objective: Dictionary in observation.objectives:
 		if objective.id == target:
 			return objective.position
@@ -157,6 +169,21 @@ static func validate(order: Dictionary, observation: Dictionary) -> String:
 	for id in units:
 		if not own.has(id):
 			return "Unit %s is not available" % id
+	if type == "launch_uav":
+		if units.size() != 1 or order.get("role","") not in ["isr","fpv"] or order.get("size","small") != "small":
+			return "Launch needs one operator, a role and Small size"
+		var operators: Array = observation.own.units.filter(func(u): return u.id == units[0] and u.get("has_drone",false))
+		if operators.is_empty():
+			return "No drone operator"
+		if resolve(order.get("target",""),observation) == null:
+			return "Unknown UAV target"
+		if order.role == "fpv":
+			var target: String = order.get("target","")
+			if not target.begins_with("contact:") or not observation.contacts.has(target.substr(8)):
+				return "Attack UAV needs a currently observed target"
+			if operators[0].position.distance_to(resolve(target,observation)) > 270.0:
+				return "Target beyond attack mission range"
+		return ""
 	if type == "build_work":
 		var roles := {}
 		for unit: Dictionary in observation.own.units:
@@ -196,6 +223,19 @@ func execute(order: Dictionary, observation: Dictionary, forces, time: float, si
 				error = _trade(id,order,side,forces,time)
 			"build_work":
 				error = _work(id,order,observation,side,forces,time)
+			"launch_uav":
+				error = forces.launch_error(order.units[0],order.role,"small")
+				if error == "":
+					var aircraft: String = forces.launch_drone(order.units[0],order.role,"small")
+					if aircraft == "":
+						error = "Could not launch UAV"
+					else:
+						var drone: Dictionary = _roster(forces)[aircraft]
+						var point: Vector2 = resolve(order.target,observation)
+						point = drone.position.move_toward(point,270.0)
+						forces._assign_route(drone,point)
+						if order.role == "fpv":
+							drone["target"] = order.target.substr(8)
 	if error != "":
 		return {"order":id,"status":"rejected","reason":error,"time":time}
 	if not MOVES.has(order.type):
@@ -207,7 +247,9 @@ func execute(order: Dictionary, observation: Dictionary, forces, time: float, si
 	for unit_id: String in order.units:
 		_release(unit_id,time)
 		assigned[unit_id] = id
-		var unit: Dictionary = forces._enemies[unit_id]
+		var unit: Dictionary = _roster(forces)[unit_id]
+		unit.erase("focus")
+		unit.erase("suppress_at")
 		unit["disengage"] = type in ["scout_area","withdraw"]
 		var goal: Variant = point
 		if point != null and type == "attack_objective" and unit.has("artillery"):
@@ -251,7 +293,7 @@ func track(forces, time: float) -> void:
 		var order: Dictionary = orders[id]
 		if order.status != "accepted" or order.type in ["build_unit","trade"]:
 			continue
-		var alive: Array = order.units.filter(func(u): return forces._enemies.has(u))
+		var alive: Array = order.units.filter(func(u): return _roster(forces).has(u))
 		if order.type == "build_work":
 			if forces.field.structures.get(forces.field.cell_at(order.point),"") == order.work:
 				_end(id,"completed","",time)
@@ -264,11 +306,11 @@ func track(forces, time: float) -> void:
 		if order.point == null:
 			continue
 		var goals: Dictionary = order.get("goals",{})
-		var stopped: bool = alive.all(func(u): return forces._enemies[u].destination == null)
-		var arrived: bool = alive.all(func(u): return forces._enemies[u].position.distance_to(goals.get(u,order.point)) <= ARRIVED)
+		var stopped: bool = alive.all(func(u): return _roster(forces)[u].destination == null)
+		var arrived: bool = alive.all(func(u): return _roster(forces)[u].position.distance_to(goals.get(u,order.point)) <= ARRIVED)
 		if stopped and arrived:
 			_end(id,"completed","",time)
-		elif stopped and alive.all(func(u): return forces._enemies[u].position.distance_to(goals.get(u,order.point)) > ARRIVED):
+		elif stopped and alive.all(func(u): return _roster(forces)[u].position.distance_to(goals.get(u,order.point)) > ARRIVED):
 			_end(id,"interrupted","no route",time)
 
 # Queue one unit at the building that makes it. Returns an error text or "".
@@ -310,7 +352,7 @@ func _work(id: String, order: Dictionary, observation: Dictionary, side: Diction
 	var point: Vector2 = site.position
 	var cost := 0.0
 	if site.state == "empty":
-		var blocked: String = forces.work_error(order.work,point,"red")
+		var blocked: String = forces.work_error(order.work,point,faction)
 		if blocked != "":
 			return blocked
 		cost = float(Data.WORKS[order.work].cost)
@@ -325,7 +367,7 @@ func _work(id: String, order: Dictionary, observation: Dictionary, side: Diction
 			continue
 		_release(unit_id,time)
 		assigned[unit_id] = id
-		forces._enemies[unit_id]["disengage"] = false
+		_roster(forces)[unit_id]["disengage"] = false
 		started += 1
 	if started == 0:
 		side.economy.gold += cost
