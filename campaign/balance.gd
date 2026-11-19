@@ -45,8 +45,11 @@ const BUILDING_NAMES := {"barracks":"barracks", "vehiclefactory":"vehicle_factor
 	"oilwell":"oil_well", "refinery":"refinery", "oilrefinery":"refinery",
 	"antiairbattery":"antiair_battery", "helofactory":"helo_factory", "airfactory":"air_factory",
 	"artilleryfacility":"artillery_factory", "advancedmunitionsfoundry":"munitions_foundry"}
-# "Game Placeholders" tab: row label (normalised) -> setting id.
-const SETTING_TAB := "gameplaceholders"
+# Setting rows: label in column A, number in column B. Since 2026-11-19 they may sit on any sheet under the line item they
+# belong to (e.g. "Ore per Steel" under the Steel Mill); settings with no single item stay on the general tab
+# ("Global Settings", formerly "Game Placeholders"). Row label (normalised) -> setting id; each label may appear once.
+const SETTING_TABS := ["gameplaceholders","globalsettings"]
+static var setting_rows := {} # setting id -> "Tab!A<row>" where the last load read it
 const SETTING_LABELS := {
 	"uavsmallcapacitypermin":"uav_small_per_min", "uavmediumcapacitypermin":"uav_medium_per_min",
 	"uavlongrangecapacitypermin":"uav_large_per_min",
@@ -86,6 +89,8 @@ const SETTING_LABELS := {
 	"f18cannonshotspersecond":"f18_cannon_rate", "f18cannonrangeunits":"f18_cannon_range",
 	"aircraftrepairtimes":"aircraft_repair_seconds", "aircraftrearmtimes":"aircraft_rearm_seconds",
 	"chinookinfantrycapacity":"chinook_capacity", "apcinfantrycapacity":"apc_capacity",
+	"startingpopulation":"population_start", "populationgrowthpermin":"population_growth", "defaulteconomyshare":"population_economy_share",
+	"workersper1output":"population_workers_per_percent", "maxworkeroutputbonus":"population_bonus_cap",
 	"ewpairbaselinedistance":"ew_pair_baseline", "eworiginreportradius":"ew_origin_radius",
 	"eworiginreportlifetimes":"ew_report_seconds",
 }
@@ -130,10 +135,11 @@ static func load_workbook(path := PATH) -> bool:
 		warnings.append(book.error)
 		return false
 	var seen := {}
+	setting_rows.clear()
 	for tab: String in book.order:
-		var rows: Dictionary = book.sheets[tab]
-		if key(tab) == SETTING_TAB:
-			_read_settings(tab,rows)
+		var rows: Dictionary = _read_settings(tab,book.sheets[tab],setting_rows)
+		if SETTING_TABS.has(key(tab)):
+			continue
 		elif key(tab) == "diplomacy":
 			_read_diplomacy(tab,rows)
 		elif _header_row(rows,"buildtime") > 0:
@@ -159,20 +165,29 @@ static func load_workbook(path := PATH) -> bool:
 	source = path
 	return true
 
-# Label in column A, number in column B; other rows (notes, text values) are ignored.
-static func _read_settings(tab: String, rows: Dictionary) -> void:
+# Reads every setting row (a known label in column A, number in column B) on `tab` and returns the tab's other rows
+# for the table readers. Other rows on the general tab (notes, text values) are ignored. A label found a second time
+# is reported and the first value kept.
+static func _read_settings(tab: String, rows: Dictionary, found: Dictionary) -> Dictionary:
+	var rest := {}
 	var numbered: Array = rows.keys()
 	numbered.sort()
 	for r: int in numbered:
 		var id: String = SETTING_LABELS.get(key(rows[r].get("A","")),"")
 		if id == "":
+			rest[r] = rows[r]
 			continue
+		if found.has(id):
+			warnings.append("%s!A%d (%s) repeats the setting already read at %s - ignored" % [tab,r,rows[r].get("A",""),found[id]])
+			continue
+		found[id] = "%s!A%d" % [tab,r]
 		var text: String = rows[r].get("B","")
 		var value: Variant = number(text)
 		if value == null or float(value) < 0.0:
 			warnings.append("%s!B%d (%s): \"%s\" is not usable - kept %s" % [tab,r,rows[r].get("A",""),text,_show(Data.SETTINGS[id])])
 			continue
 		_assign(Data.SETTINGS,id,float(value),"Setting")
+	return rest
 
 static func _read_diplomacy(tab: String, rows: Dictionary) -> void:
 	var header_row := _header_row(rows,"resource")

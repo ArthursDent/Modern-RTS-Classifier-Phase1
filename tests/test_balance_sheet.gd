@@ -150,13 +150,34 @@ func _fixture() -> void:
 	check_combat_settings(Data.DEFAULT_SETTINGS,"Missing workbook reset")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(FIXTURE))
 
+# Where each item setting lives after the 2026-11-19 cleanup; every other setting is on Global Settings.
+const SETTING_HOME := {
+	"gold_mine_income":"Buildings","ore_per_steel":"Buildings","steel_seconds":"Buildings","ree_per_chip":"Buildings","chip_seconds":"Buildings",
+	"crude_rate":"Buildings","pipeline_section_cost":"Buildings","crude_per_fuel":"Buildings","fuel_seconds":"Buildings",
+	"munitions_seconds":"Buildings","munitions_steel":"Buildings","munitions_chips":"Buildings","munitions_fuel":"Buildings",
+	"barracks_l2_kills":"Buildings","barracks_l3_kills":"Buildings","barracks_l2_cost":"Buildings","barracks_l3_cost":"Buildings",
+	"barracks_l2_seconds":"Buildings","barracks_l3_seconds":"Buildings","training_bonus_per_extra":"Buildings",
+	"training_l2_retrain_cost":"Buildings","training_l3_retrain_cost":"Buildings","training_radius":"Buildings",
+	"uav_small_per_min":"Buildings","uav_medium_per_min":"Buildings","uav_large_per_min":"Buildings",
+	"aircraft_repair_seconds":"Buildings","aircraft_rearm_seconds":"Buildings",
+	"miner_load_rate":"Vehicle Information Sheet","miner_capacity":"Vehicle Information Sheet","ore_load_rate":"Vehicle Information Sheet",
+	"ew_pair_baseline":"Vehicle Information Sheet","ew_origin_radius":"Vehicle Information Sheet","ew_report_seconds":"Vehicle Information Sheet",
+	"apc_capacity":"Vehicle Information Sheet","air_chinook_fuel":"Vehicle Information Sheet","chinook_capacity":"Vehicle Information Sheet",
+	"air_apache_fuel":"Vehicle Information Sheet","apache_hellfire_ammo":"Vehicle Information Sheet","apache_hellfire_damage":"Vehicle Information Sheet",
+	"apache_hellfire_rate":"Vehicle Information Sheet","apache_hellfire_range":"Vehicle Information Sheet",
+	"air_f18_fuel":"Vehicle Information Sheet","f18_bomb_ammo":"Vehicle Information Sheet","f18_bomb_blast_m":"Vehicle Information Sheet",
+	"f18_cannon_damage":"Vehicle Information Sheet","f18_cannon_rate":"Vehicle Information Sheet","f18_cannon_range":"Vehicle Information Sheet",
+	"isr_seconds":"Infantry","isr_cost":"Infantry","isr_speed":"Infantry","fpv_seconds":"Infantry","fpv_cost":"Infantry","fpv_speed":"Infantry",
+	"export_agreement_cost":"Diplomacy","export_low_price":"Diplomacy","export_middle_price":"Diplomacy","export_high_price":"Diplomacy",
+	"munitions_export_price":"Diplomacy","diplomacy_truck_count":"Diplomacy","diplomacy_truck_health":"Diplomacy",
+}
+
 func _real_workbook() -> void:
 	check(FileAccess.file_exists(Balance.PATH),"Balance workbook is in the project: %s" % Balance.PATH)
 	check(Balance.load_workbook(),"Real workbook loads: %s" % [Balance.warnings])
 	check_combat_settings(Data.SETTINGS,"Real workbook")
-	var settings_rows: Dictionary = Reader.read(Balance.PATH).sheets["Game Placeholders"]
 	for id: String in COMBAT_KEYS:
-		check(settings_rows.values().any(func(row): return Balance.SETTING_LABELS.get(Balance.key(row.get("A","")),"") == id and Balance.number(row.get("B","")) != null),"Real workbook contains numeric combat setting %s" % id)
+		check(Balance.setting_rows.has(id),"Real workbook contains numeric combat setting %s" % id)
 	check(Data.BUILDINGS.embassy.cost == 250.0 and Data.BUILDINGS.embassy.seconds == 30.0 and Data.BUILDINGS.embassy.health == 300.0,
 		"Embassy balance is loaded from the Buildings tab")
 	# Current commodity agreements are 100g; imports 10g except Munitions at 30g.
@@ -186,8 +207,15 @@ func _real_workbook() -> void:
 	for id: String in Data.BUILDINGS:
 		var building: Dictionary = Data.BUILDINGS[id]
 		check(building.cost > 0 and building.seconds > 0 and building.health > 0,"%s has usable numbers" % building.name)
-	# The "Game Placeholders" tab is read: every setting is found and none was unusable.
-	check(not Balance.warnings.any(func(w): return w.begins_with("Game Placeholders")),"Game Placeholders tab has no unusable cells")
+	# Every setting row is read, none was unusable or repeated, and each sits on its planned sheet (2026-11-19 cleanup:
+	# item settings under their line item, the rest on Global Settings).
+	var setting_warnings: Array = Balance.warnings.filter(func(w): return w.contains("repeats the setting") 		or (w.contains(" is not usable") and Balance.SETTING_LABELS.has(Balance.key(w.get_slice("(",1).get_slice(")",0)))))
+	check(setting_warnings.is_empty(),"Setting rows have no unusable or repeated cells: %s" % [setting_warnings])
+	for id: String in Data.DEFAULT_SETTINGS:
+		var where: String = Balance.setting_rows.get(id,"")
+		check(where != "","Setting %s is in the workbook" % id)
+		var tab: String = SETTING_HOME.get(id,"Global Settings")
+		check(where.begins_with(tab+"!"),"Setting %s sits on %s (found at %s)" % [id,tab,where])
 	check(Data.SETTINGS.uav_small_per_min == 10.0 and Data.SETTINGS.uav_medium_per_min == 3.0 and Data.SETTINGS.uav_large_per_min == 1.0,"Workbook carries independent UAV pool capacities: 10 Small / 3 Medium / 1 Long per minute")
 	for setting: String in Data.DEFAULT_SETTINGS:
 		check(Data.SETTINGS.get(setting,-1.0) >= 0.0 and Balance.SETTING_LABELS.values().has(setting),"Setting %s is readable from the workbook" % setting)

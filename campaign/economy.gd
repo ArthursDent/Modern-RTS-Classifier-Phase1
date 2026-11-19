@@ -17,6 +17,43 @@ var stockpiles := {
 	"uas_large_isr":0,"uas_large_attack":0,
 }
 
+# Population (planning/population.md): an uncommitted pool that grows at a fixed rate. `economy_share` of it works
+# in the economy (re-assignable at any time) and raises resource output; recruiting draws only on the rest.
+const Data = preload("res://campaign/production_data.gd")
+var population := float(Data.SETTINGS.get("population_start",150.0))
+var economy_share := float(Data.SETTINGS.get("population_economy_share",25.0))/100.0
+
+func workers() -> int:
+	return floori(population*economy_share+0.000001)
+
+func war_population() -> int:
+	return floori(population+0.000001)-workers()
+
+# Multiplier on every resource output: +1% per `population_workers_per_percent` workers, capped.
+func output_factor() -> float:
+	var per := maxf(0.001,float(Data.SETTINGS.get("population_workers_per_percent",10.0)))
+	var cap := maxf(0.0,float(Data.SETTINGS.get("population_bonus_cap",50.0)))
+	return 1.0+minf(cap,workers()/per)/100.0
+
+func set_economy_share(share: float) -> bool:
+	if not is_finite(share) or share < 0.0 or share > 1.0:
+		return false
+	economy_share = share
+	return true
+
+func spend_population(amount: int) -> bool:
+	if amount < 0 or war_population() < amount:
+		return false
+	population -= amount
+	return true
+
+func refund_population(amount: int) -> void:
+	population += maxi(0,amount)
+
+func step_population(delta: float) -> void:
+	if delta > 0.0 and is_finite(delta):
+		population += maxf(0.0,float(Data.SETTINGS.get("population_growth",20.0)))*delta/60.0
+
 func spend(amount: float) -> bool:
 	if not is_finite(amount) or amount < 0 or gold < amount:
 		return false
@@ -47,6 +84,7 @@ func step(delta: float) -> void:
 	if delta <= 0.0 or not is_finite(delta):
 		return
 	_accrue_income(delta)
+	step_population(delta)
 
 
 func _accrue_income(delta: float) -> void:

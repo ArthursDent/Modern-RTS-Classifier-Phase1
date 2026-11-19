@@ -26,9 +26,11 @@ extends RefCounted
 # - waves: the slice 2 default (no works or trade, so no Steel: light vehicles only).
 
 const ID := "scripted-commander"
-const VERSION := "0.4"
+const VERSION := "0.5"
 const BUILDS_PER_DECISION := 2
 const HOME_RADIUS := 60.0
+const PAD_RADIUS := 30.0
+const CHAIN_AFTER := 30.0 # Seconds before an air personality starts saving for the next link of its air chain.
 
 const PERSONALITIES := {
 	"waves": {"miners":2,"attack_at":450.0,"withdraw_at":0.55,"mix":{"infantry":3,"technical":1,"anti_armor":1}},
@@ -51,6 +53,8 @@ var scout := ""
 var wave: Array = []
 var _initial_strength := 0.0
 var _wave_strength := 0.0
+var _boarding := {} # rider id -> Chinook id while the company walks to it
+var _sent_home := {} # aircraft id -> true until it lands
 
 func _init(settings: Dictionary = {}) -> void:
 	personality.merge(PERSONALITIES.get(settings.get("name",""),{}).duplicate(true),true)
@@ -67,6 +71,9 @@ func _init(settings: Dictionary = {}) -> void:
 			personality.mix = {"infantry":2,"bmp2":3,"bradley":1} if style == "rush" else {"infantry":3,"bmp2":1,"bradley":2,"abrams":2}
 			personality.trade = {"supplier":"steel","batch":4}
 	personality.merge(settings,true)
+	if personality.get("air",false):
+		personality.mix = personality.mix.duplicate()
+		personality.mix.merge({"apache":1,"chinook":1},false)
 
 func describe() -> Dictionary:
 	return {"id":ID,"version":VERSION,"personality":personality.duplicate(true),"difficulty":difficulty}
@@ -125,13 +132,15 @@ func _waves(observation: Dictionary, actions: Dictionary, context: Dictionary) -
 	var notes := []
 	var budget := [float(observation.own.economy.gold)]
 	var orders := _trade(observation,budget,notes)
+	orders.append_array(_structures(observation,budget,notes))
 	orders.append_array(_works(observation,budget,notes))
 	orders.append_array(_builds(observation,actions,budget,notes))
 	if personality.get("focus","") == "drones":
 		orders.append_array(_drones(observation,notes))
 	var garrisoned := {}
 	orders.append_array(_garrison(observation,garrisoned,notes))
-	var combat := own.filter(func(u): return u.role == "combat" and not garrisoned.has(u.id))
+	var combat := own.filter(func(u): return u.role == "combat" and not u.get("aircraft",false) and not garrisoned.has(u.id))
+	orders.append_array(_air(observation,by_id,garrisoned,notes))
 	# Scout once with the first technical.
 	if phase == "start":
 		var technicals := combat.filter(func(u): return u.product == "technical")
@@ -147,7 +156,7 @@ func _waves(observation: Dictionary, actions: Dictionary, context: Dictionary) -
 	if scout != "" and by_id.has(scout) and by_id[scout].order.get("type","") == "withdraw" \
 			and by_id[scout].order.get("status","") == "completed":
 		scout = "" # The returned scout can join subsequent waves.
-	var at_home := combat.filter(func(u): return u.id != scout and u.position.distance_to(observation.home) <= HOME_RADIUS \
+	var at_home := combat.filter(func(u): return u.id != scout and not _boarding.has(u.id) and u.position.distance_to(observation.home) <= HOME_RADIUS \
 		and u.order.get("type","") != "attack_objective")
 	var home_strength := 0.0
 	for unit: Dictionary in at_home:
@@ -178,6 +187,105 @@ func _waves(observation: Dictionary, actions: Dictionary, context: Dictionary) -
 				phase = "massing"
 				notes.append("Wave home: regroup and mass again.")
 	return {"orders":orders,"annotation":" ".join(notes)}
+
+# An air personality builds its own supply chain with one Bulldozer, one building at a time: Iron Mine, Steel Mill, Oil Well,
+# Refinery, Helo Factory. It saves gold for the next link from CHAIN_AFTER seconds, and sends a free Bulldozer back to an unfinished one.
+const CHAIN := ["iron_mine","steel_mill","oil_well","refinery","helo_factory"]
+func _structures(observation: Dictionary, budget: Array, notes: Array) -> Array:
+	if not personality.get("air",false):
+		return []
+	var dozers: Array = observation.own.units.filter(func(u): return u.role == "builder" and not u.moving 		and not (u.order.get("type","") == "build_structure" and u.order.get("status","") == "accepted"))
+	var attended := {}
+	for unit: Dictionary in observation.own.units:
+		if unit.order.get("type","") == "build_structure" and unit.order.get("status","") == "accepted":
+			attended[str(unit.order.target).substr(10)] = true
+	var unfinished := false
+	for building: Dictionary in observation.own.economy.buildings:
+		if float(building.get("build_remaining",0.0)) > 0.0:
+			unfinished = true
+			if not attended.has(building.id) and not dozers.is_empty():
+				notes.append("%s goes back to the unfinished %s." % [dozers[0].id,building.kind])
+				return [{"type":"build_structure","units":[dozers[0].id],"kind":building.kind,"rejoin":building.id}]
+	if unfinished:
+		return []
+	for item: Dictionary in observation.own.economy.get("structures",[]):
+		if not CHAIN.has(item.kind) or item.error == "Already built":
+			continue
+		if item.error == "" and budget[0] >= float(item.cost) and not dozers.is_empty():
+			budget[0] -= float(item.cost)
+			notes.append("%s builds a %s (%dg)." % [dozers[0].id,item.kind,roundi(item.cost)])
+			return [{"type":"build_structure","units":[dozers[0].id],"kind":item.kind}]
+		if (item.error == "" or (str(item.error).begins_with("Needs ") and str(item.error).ends_with("g"))) and float(observation.time) >= CHAIN_AFTER:
+			budget[0] = 0.0 # Save for the next link before buying more units.
+			notes.append("Save for the %s." % item.kind)
+		break
+	return []
+
+# The air wing. Apaches sortie with a wave and go home to repair and rearm when hurt or empty; a Chinook ferries a company
+# from home to the launch line (board, fly, land, unload) and goes back to its pad for the next one.
+func _air(observation: Dictionary, by_id: Dictionary, garrisoned: Dictionary, notes: Array) -> Array:
+	var out := []
+	if not personality.get("air",false):
+		return out
+	var home: Vector2 = observation.home
+	var front: Vector2 = observation.objectives[0].position
+	front = front+front.direction_to(home)*220.0
+	# return_to_base and board are not followed as orders, so remember them: an aircraft sent home until it lands,
+	# a company walking to a Chinook until it is aboard (gone from the roster) or the Chinook leaves.
+	for id: String in _sent_home.keys():
+		if not by_id.has(id) or by_id[id].landed:
+			_sent_home.erase(id)
+	for rider: String in _boarding.keys():
+		var carrier: Dictionary = by_id.get(_boarding[rider],{})
+		if not by_id.has(rider) or carrier.is_empty() or not carrier.landed:
+			_boarding.erase(rider)
+	for unit: Dictionary in observation.own.units:
+		if not unit.get("aircraft",false):
+			continue
+		var order_type: String = unit.order.get("type","")
+		if unit.product == "apache":
+			var hurt: bool = unit.hp < 0.4*unit.max_hp or int(unit.ammo.get("hellfire",0)) == 0
+			if not unit.landed and (hurt or phase != "attacking"):
+				if not _sent_home.has(unit.id):
+					_sent_home[unit.id] = true
+					out.append({"type":"return_to_base","units":[unit.id]})
+					notes.append("%s returns to base (%s)." % [unit.id,"hurt or empty" if hurt else "no wave"])
+			elif unit.landed and phase == "attacking" and not hurt and order_type != "attack_objective":
+				out.append({"type":"attack_objective","units":[unit.id],"target":"enemy_base"})
+				notes.append("%s sorties with the wave." % unit.id)
+		elif unit.product == "chinook":
+			var load := float(unit.cargo_load)
+			var at_pad := false # Within the factory's landing pad.
+			for building: Dictionary in observation.own.economy.buildings:
+				if building.kind == "helo_factory" and unit.position.distance_to(building.position) <= PAD_RADIUS:
+					at_pad = true
+			var walking: bool = _boarding.values().has(unit.id)
+			if load > 0.0 and unit.landed and not at_pad and unit.position.distance_to(front) <= 40.0:
+				out.append({"type":"unload","units":[unit.id]})
+				notes.append("%s unloads at the launch line." % unit.id)
+			elif load > 0.0 and not unit.landed and unit.position.distance_to(front) <= 20.0:
+				out.append({"type":"land","units":[unit.id]})
+			elif load > 0.0 and unit.landed and at_pad and not walking:
+				out.append({"type":"defend_position","units":[unit.id],"target":"launch_line"})
+				notes.append("%s lifts a company to the launch line." % unit.id)
+			elif load <= 0.0 and not at_pad and not _sent_home.has(unit.id) and order_type != "defend_position":
+				_sent_home[unit.id] = true
+				out.append({"type":"return_to_base","units":[unit.id]})
+				notes.append("%s returns to base." % unit.id)
+			elif load <= 0.0 and unit.landed and at_pad and not walking:
+				var riders: Array = observation.own.units.filter(func(u): return u.product == "infantry" and u.role == "combat" \
+					and not garrisoned.has(u.id) and not wave.has(u.id) and not _boarding.has(u.id) and u.position.distance_to(home) <= HOME_RADIUS)
+				if not riders.is_empty():
+					_boarding[riders[0].id] = unit.id
+					out.append({"type":"board","units":[riders[0].id],"carrier":unit.id})
+					notes.append("%s boards %s." % [riders[0].id,unit.id])
+	# Companies set down at the launch line join the next push.
+	for unit: Dictionary in observation.own.units:
+		if unit.product == "infantry" and unit.role == "combat" and not garrisoned.has(unit.id) and not wave.has(unit.id) \
+				and unit.position.distance_to(front) <= 60.0 and unit.order.get("type","") not in ["attack_objective","scout_area"] and not unit.moving:
+			out.append({"type":"attack_objective","units":[unit.id],"target":"enemy_base"})
+			notes.append("%s, lifted forward, attacks." % unit.id)
+	return out
 
 # Operators remain behind the infantry screen. Only current faction contacts can
 # receive attack UAVs; reconnaissance can search the known objective without one.
@@ -328,6 +436,8 @@ func _builds(observation: Dictionary, actions: Dictionary, budget: Array, notes:
 			choice = "miner"
 		elif int(counts.get("engineer",0)) < int(personality.get("engineers",0)) and legal.has("engineer"):
 			choice = "engineer"
+		elif personality.get("air",false) and int(counts.get("bulldozer",0)) < 1 and legal.has("bulldozer"):
+			choice = "bulldozer"
 		else:
 			choice = _gap(counts,legal,waiting)
 		if choice == "" or not legal.has(choice) or legal[choice] > budget[0]:

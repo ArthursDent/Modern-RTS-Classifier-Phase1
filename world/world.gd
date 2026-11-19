@@ -137,6 +137,10 @@ var notice_time := 0.0
 
 var hud := CanvasLayer.new()
 var treasury := Label.new()
+# Population (planning/population.md): pool readout and the War/Economy split slider under the top bar.
+var population_label := Label.new()
+var economy_slider := HSlider.new()
+var economy_share_label := Label.new()
 var dozer_button := Button.new()
 var hover_panel := PanelContainer.new()
 var hover_label := Label.new()
@@ -190,6 +194,8 @@ func _ready() -> void:
 	forces.add_product("infantry",Vector2(196,257))
 	forces.add_product("bulldozer",Vector2(235,330))
 	economy.gold = ProductionView.Data.SETTINGS.starting_gold
+	economy.population = float(ProductionView.Data.SETTINGS.population_start)
+	economy.economy_share = float(ProductionView.Data.SETTINGS.population_economy_share)/100.0
 	economy.stockpiles.fuel = Fuel.STARTING_FUEL
 	for post: Dictionary in GARRISONS:
 		var at := World.to_theatre(post.district,post.pos)
@@ -582,6 +588,23 @@ func _build_hud() -> void:
 	hud.add_child(title)
 	treasury.position = Vector2(260,8)
 	hud.add_child(treasury)
+	population_label.position = Vector2(260,46)
+	population_label.add_theme_color_override("font_outline_color",Color.BLACK)
+	population_label.add_theme_constant_override("outline_size",4)
+	hud.add_child(population_label)
+	economy_slider.min_value = 0.0
+	economy_slider.max_value = 100.0
+	economy_slider.step = 5.0
+	economy_slider.position = Vector2(790,50)
+	economy_slider.size = Vector2(150,16)
+	economy_slider.focus_mode = Control.FOCUS_NONE
+	economy_slider.tooltip_text = "Share of the uncommitted population working in the economy. Workers raise every resource output (+1% per 10, up to +50%); recruiting uses only the War share. Re-assignable at any time."
+	economy_slider.value_changed.connect(func(value: float): economy.set_economy_share(value/100.0))
+	hud.add_child(economy_slider)
+	economy_share_label.position = Vector2(948,46)
+	economy_share_label.add_theme_color_override("font_outline_color",Color.BLACK)
+	economy_share_label.add_theme_constant_override("outline_size",4)
+	hud.add_child(economy_share_label)
 	fit_button.text = "Whole theatre"
 	fit_button.position = Vector2(760,3)
 	fit_button.size = Vector2(130,34)
@@ -1772,6 +1795,7 @@ func _refresh() -> void:
 	var income: float = economy.income_per_minute+mining.baseline_rate(production_view.production)*60.0
 	treasury.text = "Gold %d  ·  +%.1f/min  ·  Steel %d  ·  Fuel %d (+%.0f −%.1f/min)%s" % [floori(economy.gold),income,economy.stockpiles.get("steel",0),
 		economy.stockpiles.get("fuel",0),Fuel.production_per_minute(production_view.production),fuel.burn_rate*60.0," EMPTY" if forces.fuel_empty else ""]
+	_update_population()
 	var stock: Dictionary = economy.stockpiles
 	var drones := 0
 	for key: String in stock:
@@ -1859,6 +1883,15 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
 		ranges_held = false
 		if range_rings != null: range_rings.sync(false)
+
+func _update_population() -> void:
+	population_label.visible = not spectator_mode
+	economy_slider.visible = not spectator_mode
+	economy_slider.set_value_no_signal(roundf(economy.economy_share*100.0))
+	economy_share_label.visible = not spectator_mode
+	population_label.text = "Population %d (+%.0f/min)  ·  War %d  ·  Economy %d (+%.1f%% output)" % [floori(economy.population+0.000001),
+		float(ProductionView.Data.SETTINGS.get("population_growth",20.0)),economy.war_population(),economy.workers(),(economy.output_factor()-1.0)*100.0]
+	economy_share_label.text = "%d%%" % roundi(economy.economy_share*100.0)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if spectator_mode:

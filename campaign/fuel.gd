@@ -79,7 +79,7 @@ func step(delta: float, production, economy, vehicle_seconds: float) -> bool:
 			refinery["refining"] = 0.0
 			crude += stored
 			continue
-		refinery["refining"] = refinery.get("refining",0.0)+delta
+		refinery["refining"] = refinery.get("refining",0.0)+delta*(economy.output_factor() if economy.has_method("output_factor") else 1.0)
 		if refinery.refining >= FUEL_SECONDS - 0.000001:
 			refinery.refining = 0.0
 			stored -= CRUDE_PER_FUEL

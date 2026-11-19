@@ -62,8 +62,9 @@ destroyed, or at their configured time limit.
   220 map units from the opposing base toward home, suitable for a forward launch site.
 - The commander's current launch order supports Small UAVs. Do not buy Medium or
   Long Range teams expecting a usable launch command yet.
-- Engineer Technical can build works. Bulldozers cannot place new buildings through
-  the current commander vocabulary. Use the existing base and legal catalogue.
+- Engineer Technical can build works. A Construction Bulldozer (150g) also builds works and is the only
+  unit that constructs buildings: `build_structure` (see Orders). Population: each unit costs its crew from
+  your faction's population, which grows over time; "Needs N population" means wait or build fewer.
 - Fuel is consumed by vehicles in the visible test; the prepared base includes a
   Well and Refinery. Imported Steel still needs paid trade and a surviving truck.
 
@@ -113,6 +114,12 @@ Each order has every field. Use null for the fields its type does not use:
 - `return_to_base`, `land`: `units` (aircraft; only helicopters can `land` in the field). Aircraft burn extra Fuel, fire only while
   airborne, and are repaired and rearmed only on the pad of their Helo Factory (Chinook, Apache) or Air Factory (F-18).
 - `board`: `units` (infantry), `carrier` (an APC or landed Chinook id); `unload`: `units` (carriers). Capacity 12 (APC) or 24 (Chinook).
+  A Chinook must be landed to load or unload: a move order takes it off, `land` sets it down where it is.
+- `build_structure`: `units` (one Bulldozer), `kind` (from `economy.can_construct`: Iron Mine, Steel Mill, Oil Well,
+  Refinery, Helo Factory, Air Factory, one of each, in that dependency order). Paid when placed; the site is chosen for
+  you; it rises only while the Bulldozer stands at it. To send a Bulldozer back to an unfinished building, give its
+  `kind` and `rejoin` (the building id from `economy.buildings` with `under_construction_s`). The Helo Factory makes
+  Chinooks and Apaches with `build_unit`.
 - `launch_uav`: `units` (one stopped operator), `role` (`isr` or `fpv`),
   `size` (`small`), `target` (a known objective for ISR; `contact:<id>` currently
   in `seen_now` for an attack). Never target a stale report with an attack UAV.

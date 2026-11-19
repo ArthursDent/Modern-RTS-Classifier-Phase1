@@ -182,7 +182,7 @@ func _run() -> void:
 	forces = game.forces
 	var restored: Dictionary = forces._units[apache]
 	check(restored.has("returning") and restored.ammo.hellfire == 1 and not restored.landed and is_equal_approx(restored.hp,40.0) and restored.fuel_scale == 4.0,"Save restores the mid-flight return, ammo and damage")
-	check(Save.VERSION == 33,"Save version bumped")
+	check(Save.VERSION == 34,"Save version bumped")
 
 	# Bulldozer build tabs: Military / Economy / Defense show their own buildings; clicking a tab switches.
 	var dozer: String = forces.add_product("bulldozer",Vector2(250,330))

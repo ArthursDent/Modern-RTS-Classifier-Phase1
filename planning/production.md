@@ -26,7 +26,7 @@ Select an operational building to recruit. Five orders fit in its queue; cancell
 | Advanced Munitions Foundry | Convert Steel, Chips and Fuel into Advanced Munitions |
 | Embassy | Supplier agreements, imports and standing Fuel orders; needs a Gold Mine |
 
-Gold and supported materials are charged per recruitment order. Technical variants, Bulldozers and Miners need no imported materials. Personnel is recorded but not consumed. See `Diplomacy.production_inputs` for exact material costs.
+Gold and supported materials are charged per recruitment order. Technical variants, Bulldozers and Miners need no imported materials. Personnel is consumed from the population pool when a unit is queued (refunded on cancel; casualties are lost); see [population.md](population.md). See `Diplomacy.production_inputs` for exact material costs.
 
 ## Resource chains
 

@@ -285,10 +285,14 @@ func trip_estimate(deposit: Vector2, mine: Vector2, speed: float) -> float:
 
 # `side` "red" runs the enemy commander's economy (slice 2): red Miners in
 # `forces._enemies`, red's Gold Mines in `production`, red-owned deposits, red gold.
+# Economy workers raise every resource output (planning/population.md); 1.0 for economies without population.
+static func output_factor(economy) -> float:
+	return economy.output_factor() if economy != null and economy.has_method("output_factor") else 1.0
+
 func step(delta: float, forces, production, economy, side := "blue") -> void:
 	if delta <= 0.0 or not is_finite(delta):
 		return
-	var earned := baseline_rate(production)*delta
+	var earned := baseline_rate(production)*delta*output_factor(economy)
 	economy.gold += earned
 	if side == "blue":
 		baseline_earned += earned
@@ -312,7 +316,7 @@ func _step_mills(delta: float, production, economy) -> void:
 		if building.get("ore",0.0) < per - 0.000001:
 			building["refining"] = 0.0
 			continue
-		building["refining"] = building.get("refining",0.0)+delta
+		building["refining"] = building.get("refining",0.0)+delta*output_factor(economy)
 		if building.refining >= seconds - 0.000001:
 			building.refining = 0.0
 			building.ore -= per
@@ -366,8 +370,9 @@ func _deliver(unit: Dictionary, job: Dictionary, production, economy, resource: 
 		else:
 			ore_delivered += job.load
 	else:
-		economy.gold += job.load
-		delivered += job.load
+		var paid: float = job.load*output_factor(economy)
+		economy.gold += paid
+		delivered += paid
 	job.load = 0.0
 
 # Player order: haul the current partial load to the nearest sink now. Returns an error text or "".

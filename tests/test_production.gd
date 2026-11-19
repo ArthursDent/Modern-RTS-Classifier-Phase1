@@ -44,6 +44,7 @@ func _rules() -> void:
 	check(not Data.BUILDINGS.has("mining_facility") and Data.BUILDINGS.gold_mine.inputs == ["Gold"] and Data.BUILDINGS.gold_mine.products == ["miner"] and Data.PRODUCTS.miner.building == "gold_mine" and Data.PRODUCTS.miner.cost == 100.0 and Data.PRODUCTS.miner.health == 150.0 and Data.PRODUCTS.bulldozer.cost == 150.0 and Data.PRODUCTS.bulldozer.health == 250.0 and Data.PRODUCTS.bulldozer.requires.is_empty(),"Bulldozer and Miner Vehicle match the sheet")
 	# Placement rules.
 	var economy := Economy.new()
+	economy.population = 1000.0 # Population limits are covered by test_population.
 	var p := Production.new()
 	check(p.requirement_error("embassy") == "Needs Gold Mine","Embassy needs an operational Gold Mine")
 	p.add_building("gold_mine",Production.OUTPOST+Vector2(20,0),true)

@@ -6,7 +6,7 @@ extends RefCounted
 # float round-trip exactly (the text format loses the last digit of some doubles).
 # Saves from older versions are rejected, never migrated (development build).
 const PATH := "user://world_save.dat"
-const VERSION := 33 # Manned aircraft: flight, landing, ammo and Fuel. No migration.
+const VERSION := 34 # Population pool and War/Economy split. No migration.
 
 static func snapshot(game) -> Dictionary:
 	var forces = game.forces
@@ -34,7 +34,7 @@ static func snapshot(game) -> Dictionary:
 		"raiding": forces.raiding,
 		"raid_status": forces.raid_status,
 		"economy": {"gold":economy.gold,"income":economy.income_per_minute,"epoch":economy._epoch_remaining,
-			"stockpiles":economy.stockpiles.duplicate(true)},
+			"stockpiles":economy.stockpiles.duplicate(true),"population":economy.population,"economy_share":economy.economy_share},
 		"production": game.production_view.production.export_state(),
 		"diplomacy": game.diplomacy.export_state(),
 		"mining": game.mining.export_state(),
@@ -90,6 +90,8 @@ static func restore(game, data: Variant) -> String:
 	economy.income_per_minute = saved.income
 	economy._epoch_remaining = saved.epoch
 	economy.stockpiles = saved.stockpiles.duplicate(true)
+	economy.population = float(saved.population)
+	economy.economy_share = float(saved.economy_share)
 	game.production_view.reset()
 	game.production_view.production.import_state(data.production)
 	game.diplomacy.import_state(data.diplomacy)

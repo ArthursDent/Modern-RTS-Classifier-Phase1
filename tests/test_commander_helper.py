@@ -114,5 +114,51 @@ class BudgetTests(unittest.TestCase):
                 send.assert_not_called()
 
 
+class NewerOrders(unittest.TestCase):
+    """Aircraft, transport and construction orders reach the model's schema, prompt and reply handling."""
+
+    def test_schema_offers_all_fourteen_order_types_with_every_field_required(self):
+        item = helper.SCHEMA["properties"]["orders"]["items"]
+        for kind in ("return_to_base", "land", "board", "unload", "build_structure"):
+            self.assertIn(kind, item["properties"]["type"]["enum"])
+        self.assertEqual(len(helper.ORDER_TYPES), 14)
+        self.assertEqual(sorted(item["required"]), sorted(k for k in item["properties"]))  # strict schemas need every field
+        for key in ("carrier", "kind", "rejoin", "price"):
+            self.assertIn(key, item["properties"])
+
+    def test_legal_summary_lists_carriers_bulldozers_and_structures(self):
+        actions = {"orders": [
+            {"type": "board", "units": ["E-1"], "carriers": ["E-9"]},
+            {"type": "unload", "units": ["E-9"]},
+            {"type": "return_to_base", "units": ["E-9"], "targets": []},
+            {"type": "build_structure", "units": ["E-4"], "targets": [], "structures": [{"kind": "steel_mill", "cost": {"gold": 250.0}, "seconds": 45.0}]},
+        ], "unavailable": [{"type": "build_structure", "kind": "helo_factory", "reason": "Needs Steel Mill"}]}
+        out = helper.legal_summary(actions)
+        self.assertEqual(out["board"], {"infantry": ["E-1"], "carriers": ["E-9"]})
+        self.assertEqual(out["unload"], {"units": ["E-9"]})
+        self.assertEqual(out["return_to_base"], {"units": ["E-9"]})
+        self.assertEqual(out["build_structure"], {"bulldozers": ["E-4"], "structures": {"steel_mill": 250.0}})
+        self.assertIn("build_structure: Needs Steel Mill", out["unavailable"])
+
+    def test_observation_shows_aircraft_cargo_and_construction(self):
+        unit = {"id": "E-9", "product": "chinook", "kind": "large_drone", "role": "combat", "position": [1.0, 2.0], "hp": 50.0,
+                "max_hp": 100.0, "aircraft": True, "helicopter": True, "landed": True, "capacity": 24, "cargo_load": 12, "ammo": {}}
+        economy = {"gold": 300.0, "baseline_per_second": 0.25, "stockpiles": {}, "catalogue": [], "deposits": [], "trade": {},
+                   "buildings": [{"id": "R-1", "kind": "steel_mill", "hp": 400.0, "max_hp": 400.0, "queue": [], "build_remaining": 20.0}],
+                   "structures": [{"kind": "refinery", "cost": 250.0, "seconds": 45.0, "error": ""},
+                                  {"kind": "helo_factory", "cost": 600.0, "seconds": 60.0, "error": "Needs Steel Mill"}]}
+        observation = {"time": 1.0, "side": "red", "home": [0.0, 0.0], "own": {"units": [unit], "economy": economy, "sites": []},
+                       "contacts": [], "reports": [], "objectives": [{"id": "enemy_base", "position": [9.0, 9.0]}]}
+        out = helper.compact(observation, {"decision": 1})
+        self.assertEqual((out["units"][0]["aircraft"], out["units"][0]["landed"], out["units"][0]["carrying"]), ("helicopter", True, "12/24"))
+        self.assertEqual(out["economy"]["buildings"][0]["under_construction_s"], 20)
+        self.assertEqual(out["economy"]["can_construct"], {"refinery": 250})
+        self.assertEqual(out["economy"]["cannot_construct"], {"helo_factory": "Needs Steel Mill"})
+
+    def test_reply_drops_unused_null_fields(self):
+        order = helper._order("board", units=["E-1"], carrier="E-9")
+        self.assertEqual({k: v for k, v in order.items() if v is not None}, {"type": "board", "units": ["E-1"], "carrier": "E-9"})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -43,7 +43,8 @@ MAX_TOKENS = 16000
 HISTORY = 5  # previous decisions shown to the model
 
 ORDER_TYPES = ["scout_area", "attack_objective", "defend_position", "withdraw", "hold",
-               "build_unit", "build_work", "trade", "launch_uav"]
+               "build_unit", "build_work", "trade", "launch_uav",
+               "return_to_base", "land", "board", "unload", "build_structure"]
 NULLABLE_STRING = {"anyOf": [{"type": "string"}, {"type": "null"}]}
 SCHEMA = {
     "type": "object",
@@ -64,8 +65,13 @@ SCHEMA = {
                     "quantity": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
                     "role": NULLABLE_STRING,
                     "size": NULLABLE_STRING,
+                    "price": {"anyOf": [{"type": "number"}, {"type": "null"}]},
+                    "carrier": NULLABLE_STRING,
+                    "kind": NULLABLE_STRING,
+                    "rejoin": NULLABLE_STRING,
                 },
-                "required": ["type", "units", "target", "product", "work", "site", "action", "supplier", "quantity", "role", "size"],
+                "required": ["type", "units", "target", "product", "work", "site", "action", "supplier", "quantity", "role", "size",
+                             "price", "carrier", "kind", "rejoin"],
                 "additionalProperties": False,
             },
         },
@@ -260,6 +266,13 @@ def compact(observation, context):
             entry["suppressed"] = round(unit["suppression"])
         if unit.get("cover") and unit["cover"] != "Open":
             entry["cover"] = unit["cover"]
+        if unit.get("aircraft"):
+            entry["aircraft"] = "helicopter" if unit.get("helicopter") else "jet"
+            entry["landed"] = bool(unit.get("landed"))
+            if unit.get("ammo"):
+                entry["ammo"] = unit["ammo"]
+        if unit.get("capacity"):
+            entry["carrying"] = "%d/%d" % (round(unit.get("cargo_load", 0)), unit["capacity"])
         units.append(entry)
     out = {"time": round(observation["time"], 1), "side": observation.get("side", "red"), "decision": context.get("decision", 0), "home": _xy(observation["home"]),
            "units": units,
@@ -272,14 +285,20 @@ def compact(observation, context):
             "gold": round(economy["gold"]),
             "gold_per_second_from_mine": round(economy["baseline_per_second"], 2),
             "stockpiles": economy.get("stockpiles", {}),
-            "buildings": [{"id": b["id"], "kind": b["kind"], "hp": round(100 * b["hp"] / max(b["max_hp"], 0.001)),
-                           "queue": [q["product"] for q in b["queue"]]} for b in economy["buildings"]],
+            "buildings": [dict({"id": b["id"], "kind": b["kind"], "hp": round(100 * b["hp"] / max(b["max_hp"], 0.001)),
+                                "queue": [q["product"] for q in b["queue"]]},
+                               **({"under_construction_s": round(b["build_remaining"])} if b.get("build_remaining", 0) > 0 else {}))
+                          for b in economy["buildings"]],
             "can_build": {c["product"]: round(c["cost"]) for c in economy["catalogue"] if c["error"] == ""},
             "cannot_build": {c["product"]: c["error"] for c in economy["catalogue"]
                              if c["error"] not in ("", "Stats pending")},
             "deposits": [{"id": d["id"], "at": _xy(d["position"]), "owner": d["owner"]} for d in economy["deposits"]],
             "trade": economy.get("trade", {}),
         }
+        structures = economy.get("structures", [])
+        if structures:
+            out["economy"]["can_construct"] = {s["kind"]: round(s["cost"]) for s in structures if s["error"] == ""}
+            out["economy"]["cannot_construct"] = {s["kind"]: s["error"] for s in structures if s["error"] != ""}
         out["sites"] = [{"id": s["id"], "state": s["state"], "work": s["work"], "occupant": s["occupant"],
                          "allowed": s["works"]} for s in observation["own"].get("sites", [])]
     return out
@@ -297,6 +316,12 @@ def legal_summary(actions):
             out[kind] = entry["actions"]
         elif kind == "launch_uav":
             out.setdefault(kind, []).append(entry)
+        elif kind == "build_structure":
+            out[kind] = {"bulldozers": entry["units"], "structures": {s["kind"]: s["cost"]["gold"] for s in entry["structures"]}}
+        elif kind == "board":
+            out[kind] = {"infantry": entry["units"], "carriers": entry["carriers"]}
+        elif kind in ("return_to_base", "land", "unload"):
+            out[kind] = {"units": entry["units"]}
         else:
             out[kind] = {"units": len(entry["units"]), "targets": entry["targets"]}
     out["unavailable"] = sorted({"%s: %s" % (u["type"], u["reason"]) for u in actions["unavailable"]
@@ -335,7 +360,8 @@ def build_user(memory, observation, actions, context, results):
 
 def _describe(order):
     parts = [order.get("type", "?")]
-    for key in ("units", "target", "product", "work", "site", "action", "supplier", "quantity", "role", "size"):
+    for key in ("units", "target", "product", "work", "site", "action", "supplier", "quantity", "role", "size",
+                "price", "carrier", "kind", "rejoin"):
         if order.get(key) not in (None, [], ""):
             parts.append("%s=%s" % (key, order[key]))
     return " ".join(str(p) for p in parts)

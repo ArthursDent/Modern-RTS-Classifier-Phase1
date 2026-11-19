@@ -171,7 +171,7 @@ func progress(id: String) -> float:
 	return 1.0-building.build_remaining/Data.BUILDINGS[building.kind].seconds
 
 # Why a product cannot be queued at a building ("" if it can).
-func queue_error(id: String, product: String, gold: float, stockpiles: Dictionary = {}) -> String:
+func queue_error(id: String, product: String, gold: float, stockpiles: Dictionary = {}, population: float = INF) -> String:
 	if not buildings.has(id) or not Data.PRODUCTS.has(product):
 		return "Unknown"
 	var building: Dictionary = buildings[id]
@@ -191,6 +191,9 @@ func queue_error(id: String, product: String, gold: float, stockpiles: Dictionar
 		return "Queue full"
 	if gold < spec.cost:
 		return "Needs %dg" % ceili(spec.cost)
+	var crew := int(spec.get("personnel",0))
+	if population < crew:
+		return "Needs %d population" % crew
 	var material_costs := Diplomacy.production_inputs(building.kind,product)
 	for resource: String in material_costs:
 		var required: int = material_costs[resource]
@@ -201,15 +204,26 @@ func queue_error(id: String, product: String, gold: float, stockpiles: Dictionar
 func queue(id: String, product: String, economy) -> bool:
 	var building: Dictionary = buildings.get(id,{})
 	var inputs: Dictionary = Diplomacy.production_inputs(building.get("kind",""),product)
-	if queue_error(id,product,economy.gold,economy.stockpiles) != "" or not economy.spend(Data.PRODUCTS[product].cost):
+	if queue_error(id,product,economy.gold,economy.stockpiles,population_of(economy)) != "" or not economy.spend(Data.PRODUCTS[product].cost):
 		return false
 	if not economy.spend_stockpile(inputs):
 		economy.gold += Data.PRODUCTS[product].cost
 		return false
+	var crew := _take_crew(product,economy)
 	var profile := training_profile(id,product)
 	buildings[id].queue.append({"product":product,"remaining":profile.duration,"duration":profile.duration,
-		"training":profile.bonus,"inputs":inputs})
+		"training":profile.bonus,"inputs":inputs,"personnel":crew})
 	return true
+
+# The recruit (war) share of an economy's population; INF for isolated rule callers without population.
+static func population_of(economy) -> float:
+	return float(economy.war_population()) if economy != null and economy.has_method("war_population") else INF
+
+static func _take_crew(product: String, economy) -> int:
+	var crew := int(Data.PRODUCTS[product].get("personnel",0))
+	if economy.has_method("spend_population") and economy.spend_population(crew):
+		return crew
+	return 0
 
 # Snapshot duration/quality when ordered; later selector changes never alter queues.
 func training_profile(id: String, product: String) -> Dictionary:
@@ -226,12 +240,12 @@ func set_training_factor(id: String, factor: float) -> bool:
 	building["training_factor"] = factor
 	return true
 
-func javelin_queue_error(id: String, gold: float, stockpiles: Dictionary = {}) -> String:
+func javelin_queue_error(id: String, gold: float, stockpiles: Dictionary = {}, population: float = INF) -> String:
 	var building: Dictionary = buildings.get(id,{})
 	if building.is_empty() or building.kind != "barracks":
 		return "Wrong building"
 	var base_cost: float = Data.PRODUCTS.infantry.cost
-	var error := queue_error(id,"infantry",maxf(gold,base_cost),stockpiles)
+	var error := queue_error(id,"infantry",maxf(gold,base_cost),stockpiles,population)
 	if error != "":
 		return error
 	var total_cost := base_cost+Data.JAVELIN_UPGRADE.cost
@@ -240,7 +254,7 @@ func javelin_queue_error(id: String, gold: float, stockpiles: Dictionary = {}) -
 	return ""
 
 func queue_javelin_infantry(id: String, economy) -> bool:
-	if javelin_queue_error(id,economy.gold,economy.stockpiles) != "":
+	if javelin_queue_error(id,economy.gold,economy.stockpiles,population_of(economy)) != "":
 		return false
 	var base: Dictionary = Data.PRODUCTS.infantry
 	var upgrade: Dictionary = Data.JAVELIN_UPGRADE
@@ -254,15 +268,15 @@ func queue_javelin_infantry(id: String, economy) -> bool:
 	var profile := training_profile(id,"infantry")
 	var duration := float(profile.duration)+float(upgrade.seconds)
 	buildings[id].queue.append({"product":"infantry","upgrade":"javelin","remaining":duration,
-		"duration":duration,"training":profile.bonus,"gold_cost":total_cost,"inputs":inputs})
+		"duration":duration,"training":profile.bonus,"gold_cost":total_cost,"inputs":inputs,"personnel":_take_crew("infantry",economy)})
 	return true
 
-func sa7_queue_error(id: String, gold: float, stockpiles: Dictionary = {}) -> String:
+func sa7_queue_error(id: String, gold: float, stockpiles: Dictionary = {}, population: float = INF) -> String:
 	var building: Dictionary = buildings.get(id,{})
 	if building.is_empty() or building.kind != "barracks":
 		return "Wrong building"
 	var base_cost: float = Data.PRODUCTS.infantry.cost
-	var error := queue_error(id,"infantry",maxf(gold,base_cost),stockpiles)
+	var error := queue_error(id,"infantry",maxf(gold,base_cost),stockpiles,population)
 	if error != "":
 		return error
 	if int(stockpiles.get("advanced_munitions",0)) < 1:
@@ -273,7 +287,7 @@ func sa7_queue_error(id: String, gold: float, stockpiles: Dictionary = {}) -> St
 	return ""
 
 func queue_sa7_infantry(id: String, economy) -> bool:
-	if sa7_queue_error(id,economy.gold,economy.stockpiles) != "":
+	if sa7_queue_error(id,economy.gold,economy.stockpiles,population_of(economy)) != "":
 		return false
 	var base: Dictionary = Data.PRODUCTS.infantry
 	var upgrade: Dictionary = Data.SA7_UPGRADE
@@ -288,7 +302,7 @@ func queue_sa7_infantry(id: String, economy) -> bool:
 	var profile := training_profile(id,"infantry")
 	var duration := float(profile.duration)+float(upgrade.seconds)
 	buildings[id].queue.append({"product":"infantry","upgrade":"sa7","remaining":duration,
-		"duration":duration,"training":profile.bonus,"gold_cost":total_cost,"inputs":inputs})
+		"duration":duration,"training":profile.bonus,"gold_cost":total_cost,"inputs":inputs,"personnel":_take_crew("infantry",economy)})
 	return true
 
 func cancel(id: String, index: int, economy) -> bool:
@@ -298,6 +312,8 @@ func cancel(id: String, index: int, economy) -> bool:
 	buildings[id].queue.remove_at(index)
 	economy.gold += float(item.get("gold_cost",Data.PRODUCTS[item.product].cost))
 	economy.refund_stockpile(item.get("inputs",{}))
+	if economy.has_method("refund_population"):
+		economy.refund_population(int(item.get("personnel",0)))
 	return true
 
 # Advance every building; returns finished units as {"building","product","at" (the bay),"rally","rally_set","inputs"}.

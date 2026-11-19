@@ -17,6 +17,8 @@ extends RefCounted
 # from red's own map edge).
 # aircraft and transports (same for both factions): {"type":"return_to_base"|"land","units":[aircraft ids]}; {"type":"board","units":[infantry ids],
 # "carrier": id} walks companies to an APC (or a landed Chinook) and boards them; {"type":"unload","units":[carrier ids]} drops everyone.
+# build_structure (red): {"type":"build_structure","units":[one Bulldozer id],"kind":building kind} places and pays for an offered building
+# (observation economy.structures); {"rejoin": building id} sends a Bulldozer back to an unfinished one.
 # trade also offers "negotiate_export" and {"action":"export","supplier":id,"quantity":n,"price":p} (the Embassy export rules).
 # Target names: an objective id ("enemy_base"), "home", "contact:<id>" for a dated
 # report the faction holds, or "site:<id>" for a named defensive site (defend_position
@@ -24,8 +26,9 @@ extends RefCounted
 
 const Data = preload("res://campaign/production_data.gd")
 const Diplomacy = preload("res://campaign/diplomacy.gd")
+const World = preload("res://shared/world.gd")
 
-const TYPES := ["scout_area","attack_objective","defend_position","withdraw","hold","build_unit","build_work","trade","launch_uav","return_to_base","land","board","unload"]
+const TYPES := ["scout_area","attack_objective","defend_position","withdraw","hold","build_unit","build_work","trade","launch_uav","return_to_base","land","board","unload","build_structure"]
 const MOVES := ["scout_area","attack_objective","defend_position","withdraw","hold"]
 const UNAVAILABLE := {} # Order types the faction cannot use at all.
 const RED_WORKS := ["wall","bunker"]
@@ -110,6 +113,14 @@ static func available(observation: Dictionary) -> Dictionary:
 			unavailable.append({"type":"build_work","reason":"Every site is built"})
 		else:
 			legal.append({"type":"build_work","units":engineers,"sites":open,"constraints":"Paid when the site starts; builds only while an engineer stands at the site"})
+	# Aircraft factories (the only buildings a commander constructs itself; the rest of the chain is set up with the scenario).
+	var structures: Array = economy.get("structures",[])
+	var buildable := structures.filter(func(s): return s.error == "")
+	for blocked: Dictionary in structures.filter(func(s): return s.error != ""):
+		unavailable.append({"type":"build_structure","kind":blocked.kind,"reason":blocked.error})
+	if not buildable.is_empty():
+		legal.append({"type":"build_structure","structures":buildable.map(func(s): return {"kind":s.kind,"cost":{"gold":s.cost},"seconds":s.seconds}),
+			"targets":[],"units":observation.own.units.filter(func(u): return u.role == "builder").map(func(u): return u.id),"constraints":"Paid when placed; one Bulldozer in \"units\" walks to the site and builds while it stands there"})
 	# Trade.
 	var trade: Dictionary = economy.get("trade",{})
 	if trade.is_empty():
@@ -172,6 +183,20 @@ static func validate(order: Dictionary, observation: Dictionary) -> String:
 			if item.product == order.get("product",""):
 				return item.error
 		return "Cannot build %s" % order.get("product","")
+	if type == "build_structure":
+		var given: Array = order.get("units",[]) if order.get("units",[]) is Array else []
+		if given.size() != 1:
+			return "build_structure needs exactly one Bulldozer in units"
+		var builders: Array = observation.own.units.filter(func(u): return u.id == given[0] and u.role == "builder")
+		if builders.is_empty():
+			return "A Bulldozer must build it"
+		if order.get("rejoin","") != "":
+			var open: Array = observation.own.economy.buildings.filter(func(b): return b.id == order.rejoin and b.build_remaining > 0.0)
+			return "" if not open.is_empty() else "%s is not under construction" % order.rejoin
+		for item: Dictionary in observation.own.economy.get("structures",[]):
+			if item.kind == order.get("kind",""):
+				return item.error
+		return "Cannot build %s" % order.get("kind","")
 	if type == "trade":
 		var trade: Dictionary = observation.own.economy.get("trade",{})
 		if trade.is_empty():
@@ -265,6 +290,8 @@ func execute(order: Dictionary, observation: Dictionary, forces, time: float, si
 				error = _queue(id,order.product,side,time)
 			"trade":
 				error = _trade(id,order,side,forces,time)
+			"build_structure":
+				error = _structure(id,order,observation,side,forces,time)
 			"build_work":
 				error = _work(id,order,observation,side,forces,time)
 			"return_to_base", "land", "board", "unload":
@@ -339,7 +366,7 @@ func _end(id: String, status: String, reason: String, time: float) -> void:
 func track(forces, time: float) -> void:
 	for id: String in orders:
 		var order: Dictionary = orders[id]
-		if order.status != "accepted" or order.type in ["build_unit","trade"]:
+		if order.status != "accepted" or order.type in ["build_unit","trade","build_structure"]:
 			continue
 		var alive: Array = order.units.filter(func(u): return _roster(forces).has(u))
 		if order.type == "build_work":
@@ -367,7 +394,7 @@ func _queue(id: String, product: String, side: Dictionary, time: float) -> Strin
 	if production == null:
 		return "No economy"
 	for building: Dictionary in production.buildings.values():
-		if production.queue_error(building.id,product,side.economy.gold,side.economy.stockpiles) == "":
+		if production.queue_error(building.id,product,side.economy.gold,side.economy.stockpiles,production.population_of(side.economy)) == "":
 			if not production.queue(building.id,product,side.economy):
 				return "Could not queue %s" % product
 			if not queued.has(building.id):
@@ -377,6 +404,52 @@ func _queue(id: String, product: String, side: Dictionary, time: float) -> Strin
 				"status":"accepted","issued":time,"ended":-1.0,"reason":""}
 			return ""
 	return "No building can queue %s now" % product
+
+# Place a building at the site the observation offers, pay for it and send a Bulldozer to build it: construction advances only
+# while the Bulldozer stands within reach (Match passes red's stopped builders to the production step).
+func _structure(id: String, order: Dictionary, observation: Dictionary, side: Dictionary, forces, time: float) -> String:
+	var production = side.get("production")
+	if production == null or side.get("economy") == null:
+		return "No economy"
+	var unit: Dictionary = _roster(forces).get(order.units[0],{})
+	var building: Dictionary
+	if order.get("rejoin","") != "":
+		building = production.buildings.get(order.rejoin,{})
+		if building.is_empty():
+			return "%s is gone" % order.rejoin
+	else:
+		var item: Dictionary = {}
+		for candidate: Dictionary in observation.own.economy.get("structures",[]):
+			if candidate.kind == order.kind:
+				item = candidate
+		if production.requirement_error(order.kind) != "":
+			return production.requirement_error(order.kind)
+		if not side.economy.spend(Data.BUILDINGS[order.kind].cost):
+			return "Needs %dg" % ceili(Data.BUILDINGS[order.kind].cost)
+		building = production.buildings[production.add_building(order.kind,item.position)]
+		building.rally = observation.home
+		building.rally_set = true
+		var mining = side.get("mining")
+		if mining != null and Data.BUILDINGS[order.kind].get("deposit","") != "":
+			var deposit: Dictionary = mining.free_deposit(Data.BUILDINGS[order.kind].deposit,item.position)
+			if not deposit.is_empty():
+				deposit.owner = faction
+		forces.add_enemy_structure(building)
+	_release(unit.id,time)
+	var stand: Vector2 = building.position+Vector2(0,Data.BUILDINGS[building.kind].size.z*0.5/World.METRES_PER_UNIT+6.0)
+	forces._assign_route(unit,stand)
+	unit["red_project"] = building.id
+	unit["disengage"] = false
+	orders[id] = {"id":id,"type":"build_structure","units":[unit.id],"target":"structure:"+building.id,"point":null,"building":building.id,
+		"status":"accepted","issued":time,"ended":-1.0,"reason":""}
+	assigned[unit.id] = id
+	return ""
+
+# Match calls this once a placed building is finished, destroyed or abandoned.
+func structure_ended(building: String, status: String, reason: String, time: float) -> void:
+	for id: String in orders:
+		if orders[id].type == "build_structure" and orders[id].status == "accepted" and orders[id].building == building:
+			_end(id,status,reason,time)
 
 # Negotiate with a supplier or order an import, as the player does at the Embassy.
 func _trade(id: String, order: Dictionary, side: Dictionary, forces, time: float) -> String:

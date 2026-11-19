@@ -840,7 +840,7 @@ func queue_product(product: String) -> void:
 	if production.queue(selected,product,world.economy):
 		world.notify("%s queued" % Data.PRODUCTS[product].name)
 	else:
-		world.notify(production.queue_error(selected,product,world.economy.gold,world.economy.stockpiles))
+		world.notify(production.queue_error(selected,product,world.economy.gold,world.economy.stockpiles,world.economy.war_population()))
 	refresh()
 
 func queue_javelin_infantry() -> void:
@@ -849,7 +849,7 @@ func queue_javelin_infantry() -> void:
 	if production.queue_javelin_infantry(selected,world.economy):
 		world.notify("Infantry with Javelin queued")
 	else:
-		world.notify(production.javelin_queue_error(selected,world.economy.gold,world.economy.stockpiles))
+		world.notify(production.javelin_queue_error(selected,world.economy.gold,world.economy.stockpiles,world.economy.war_population()))
 	refresh()
 
 func begin_javelin_training() -> void:
@@ -866,7 +866,7 @@ func queue_sa7_infantry() -> void:
 	if production.queue_sa7_infantry(selected,world.economy):
 		world.notify("Infantry with SA-7 queued")
 	else:
-		world.notify(production.sa7_queue_error(selected,world.economy.gold,world.economy.stockpiles))
+		world.notify(production.sa7_queue_error(selected,world.economy.gold,world.economy.stockpiles,world.economy.war_population()))
 	refresh()
 
 func begin_sa7_training() -> void:
@@ -1820,14 +1820,14 @@ func _update_building() -> void:
 	for product: String in product_buttons:
 		var button: Button = product_buttons[product]
 		if product == "infantry_sa7":
-			var sa7_error := production.sa7_queue_error(selected,world.economy.gold,world.economy.stockpiles)
+			var sa7_error := production.sa7_queue_error(selected,world.economy.gold,world.economy.stockpiles,world.economy.war_population())
 			var profile := production.training_profile(selected,"infantry")
 			button.text = "Infantry + SA-7\n%dg · %ds%s" % [Data.PRODUCTS.infantry.cost+Data.SA7_UPGRADE.cost,profile.duration+Data.SA7_UPGRADE.seconds,"" if sa7_error == "" else "\n"+sa7_error]
 			button.disabled = sa7_error != ""
 			button.tooltip_text = "Standard Infantry plus a SA-7 launcher. Consumes 1 Advanced Munition. Exclusive equipment; all UAV sizes, largest first."
 			continue
 		if product == "infantry_javelin":
-			var javelin_error := production.javelin_queue_error(selected,world.economy.gold,world.economy.stockpiles)
+			var javelin_error := production.javelin_queue_error(selected,world.economy.gold,world.economy.stockpiles,world.economy.war_population())
 			var profile := production.training_profile(selected,"infantry")
 			button.text = "Infantry + Javelin\n%dg · %ds%s" % [Data.PRODUCTS.infantry.cost+Data.JAVELIN_UPGRADE.cost,profile.duration+Data.JAVELIN_UPGRADE.seconds,"" if javelin_error == "" else "\n"+javelin_error]
 			button.disabled = javelin_error != ""
@@ -1838,7 +1838,7 @@ func _update_building() -> void:
 			button.text = "%s\nstats pending" % item.name
 			button.disabled = true
 			continue
-		var error := production.queue_error(selected,product,world.economy.gold,world.economy.stockpiles)
+		var error := production.queue_error(selected,product,world.economy.gold,world.economy.stockpiles,world.economy.war_population())
 		button.text = "%s\n%dg · %ds%s" % [item.name,item.cost,production.training_profile(selected,product).duration,"" if error == "" else "\n"+error]
 		button.disabled = error != ""
 		button.tooltip_text = "%s\n%d members · %d HP · range %d · observation %d · armor-pen %d%%\nTargets: %s\nInputs: %s (one imported unit per production order)" % [

@@ -68,11 +68,11 @@ func run() -> void:
 	check(not Balance.load_workbook("user://missing_training_balance.xlsx"),"Missing workbook reports fallback")
 	check_live(Data.DEFAULT_SETTINGS,"Missing workbook reset")
 	check(Balance.load_workbook(),"Real workbook loads")
-	var actual: Dictionary = Reader.read(Balance.PATH).sheets["Game Placeholders"]
+	# Settings may sit under their line item on any sheet; the reader records where each numeric one was read.
 	for id: String in KEYS:
-		check(actual.values().any(func(row): return Balance.SETTING_LABELS.get(Balance.key(row.get("A","")),"") == id and Balance.number(row.get("B","")) != null),"Numeric workbook setting: "+id)
+		check(Balance.setting_rows.has(id),"Numeric workbook setting: "+id)
 	for id: String in EW_KEYS+OIL_KEYS:
-		check(actual.values().any(func(row): return Balance.SETTING_LABELS.get(Balance.key(row.get("A","")),"") == id and Balance.number(row.get("B","")) != null),"Numeric EW workbook setting: "+id)
+		check(Balance.setting_rows.has(id),"Numeric EW workbook setting: "+id)
 	check_live(Data.SETTINGS.duplicate(true),"Real workbook")
 	var expected := Data.SETTINGS.duplicate(true)
 	var game = load(ProjectSettings.get_setting("application/run/main_scene")).instantiate()
