@@ -234,7 +234,7 @@ func _trade(observation: Dictionary, budget: Array, notes: Array) -> Array:
 			notes.append("Meet the %s supplier (%dg)." % [supplier.resource,roundi(supplier.meeting_fee)])
 			return [{"type":"trade","action":"negotiate","supplier":supplier.supplier}]
 		var have := int(observation.own.economy.stockpiles.get(supplier.supplier,0))+int(supplier.in_transit)
-		var batch := int(plan.batch)
+		var batch := maxi(int(plan.batch),int(supplier.get("minimum_order",10)))
 		var price: float = batch*float(supplier.unit_price)
 		if have < batch and trade.idle_trucks > 0 and budget[0] >= price:
 			budget[0] -= price

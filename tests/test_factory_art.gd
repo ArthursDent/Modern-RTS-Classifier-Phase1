@@ -45,12 +45,23 @@ func _run() -> void:
 	game.focus = World.to_metres(factory.position)
 	game.altitude = 170.0
 	game._update_camera()
-	var factory_click: Vector2 = game.screen_position(factory.position)
-	for offset in [Vector2(-35,0),Vector2(35,0),Vector2(0,-35),Vector2.ZERO]:
-		var candidate: Vector2 = game.screen_position(factory.position)+offset
-		if game.pick_unit(candidate) == "" and view.pick(candidate) == factory.id and not on_hud(candidate):
-			factory_click = candidate
-			break
+	var builder_member: Node3D = game.unit_nodes[dozer.id].members[0]
+	check(Vector2(builder_member.position.x,builder_member.position.z).is_zero_approx(),"Single builder model is centred on its own underlay")
+	var factory_click := Vector2.INF
+	# Enlarged formation underlays can overlap the original four click samples.
+	# Find an exposed point on the factory using the normal world hit tests.
+	for dy in range(-100,101,10):
+		for dx in range(-100,101,10):
+			var candidate: Vector2 = game.screen_position(factory.position)+Vector2(dx,dy)
+			if game.pick_unit(candidate) == "" and view.pick(candidate) == factory.id and not on_hud(candidate):
+				factory_click = candidate
+				break
+		if factory_click.is_finite(): break
+	check(factory_click.is_finite(),"Factory has an exposed selectable point beside the larger builder")
+	if not factory_click.is_finite():
+		game.free()
+		quit(1)
+		return
 	mouse(factory_click,MOUSE_BUTTON_LEFT)
 	check(view.selected == factory.id and visual.ring.visible,"Normal world click selects imported factory and its ring")
 	game.economy.gold = 500.0

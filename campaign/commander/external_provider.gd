@@ -74,17 +74,19 @@ func decide(observation: Dictionary, actions: Dictionary, context: Dictionary) -
 	return _choice(reply)
 
 func _choice(reply: Dictionary) -> Dictionary:
+	var budget: Dictionary = reply.get("budget",{})
+	if not budget.is_empty(): spent = maxf(spent,float(budget.get("charged",0.0)))
 	if reply.has("error"):
 		last_error = str(reply.error)
 		errors += 1
-		return {"orders":[],"annotation":"helper error: %s" % reply.error,"meta":{"error":reply.error}}
+		return {"orders":[],"annotation":"helper error: %s" % reply.error,"meta":{"error":reply.error,"budget":budget}}
 	last_error = ""
 	var orders: Array = reply.get("orders",[]).filter(func(o): return o is Dictionary)
 	var usage: Dictionary = reply.get("usage",{})
-	spent += float(usage.get("cost",0.0))
+	if budget.is_empty(): spent += float(usage.get("cost",0.0))
 	return {"orders":orders,"annotation":reply.get("annotation",""),
 		"meta":{"notes":reply.get("notes",""),"backend":reply.get("backend",""),"model":reply.get("model",""),
-			"usage":usage,"seconds":reply.get("seconds",0.0)}}
+			"usage":usage,"seconds":reply.get("seconds",0.0),"budget":budget}}
 
 # Live transport: every poll does bounded work and never sleeps or waits for a
 # socket. Headless decide() remains blocking for deterministic record/replay.

@@ -66,8 +66,9 @@ func _rules() -> void:
 	var structures := Production.new()
 	var building_id := structures.add_building("barracks",at+Vector2(150,0),true)
 	var building_forces := theatre()
-	building_forces.set_world_buildings(structures.buildings)
+	building_forces.add_enemy_structure(structures.buildings[building_id])
 	var building_gun := building_forces.add_product("artillery_105",at)
+	building_forces.add_product("drone_infantry",at+Vector2(120,20)) # A real observer sees the enemy building.
 	check(building_forces.submit_attack(building_gun,building_id) == "","Artillery accepts a building target")
 	ticks(building_forces,1)
 	check(is_equal_approx(structures.buildings[building_id].hp,250.0),

@@ -2,11 +2,42 @@
 
 ## Restart brief - 2026-11-16
 
+Handover prepared after the user's match summary request. No passivity correction
+or second paid run has been requested. Resume the existing uncommitted tree; do
+not reset to the committed baseline. The concrete next action is to audit the
+brief and compact legal-action feedback against saved decisions, then propose a
+small correction. Relevant entry points: primer.md and helper.py (compact,
+legal_summary, build_user), shared orders.gd, and this run's decisions/execution.
+Free acceptance should distinguish legal ground advance from current-contact
+requirements for FPV strikes, and expose operator range/position requirements.
+Do not force a scripted attack to make the models appear more competent.
+
 Read the active handoff in planning/M1.md. The selected priority is now visible
 two-model play. The two strategy axes remain settled; do not reopen that interview.
 The user authorized committing the integrated training/art/EW and commander work
 on 2026-11-16. Preserve remaining user-owned notes and unrelated UID files.
-Save version is 22, with no migration. No paid model call has been made.
+Save version is 22, with no migration. Baseline is committed as 38b17e3; subsequent
+budget/preflight changes are uncommitted. The user authorized $3 total for the
+real match. The user now reports it complete and asks why the armies did not attack.
+
+Reviewed run: outputs/real-duel-47f8970ab2; match live-1794845953-10300.
+Red is anthropic/claude-haiku-5.5; blue is openai/gpt-5.4-mini, both pinned to
+OpenRouter. Read-only key/catalogue checks passed. Both models have returned
+decisions and executed accepted orders, with no provider errors at initial check.
+Final local ledgers total $1.27159705: red $0.23385730, blue $1.03773975.
+The game auto-paused near 18:55 on red's 200-request limit, not its dollar guard;
+blue made 171 calls. No terminal victory/draw was recorded.
+
+Post-match: blue never issued attack_objective; it kept its main army at home.
+Red's first accepted ground attack was at 1086.6s against a blue Technical. Five
+attacks retargeted the same Bradley group, superseding previous orders; the first
+base assault was at 1128.5s, seconds before pause. Both models repeatedly justified
+holding a home screen while waiting for contacts/gold. Those conditions do not
+prevent ground movement to the public enemy_base objective. Operators largely
+stayed near home, causing repeated invalid strike attempts (red 27 rejected FPV,
+1 accepted; blue 25 rejected, 15 accepted). The transport was functioning, but the
+real-model decisions formed a passive defence/ISR loop. Do not substitute scripted
+assaults or reopen the settled strategy classification to hide this behavior.
 
 `PlayModelDuel.cmd` now starts two free labeled mock helpers and the normal visible
 world in spectator mode. Both external controllers receive independent faction
@@ -20,7 +51,7 @@ input and selection/production controls are disabled in spectator mode. The
 existing human-blue/scripted-red game remains available. `Model duel` in the world
 connects to existing helpers; it does not configure or start them.
 
-Full Godot regression passed 58/58. Final HUD changes were checked with focused
+The last full Godot regression passed 58/58 before the budget changes. Final HUD changes were checked with focused
 human/world/async tests and rendered duel acceptance; the screenshot was inspected
 at planning/media/world-model-duel.png. Four Python provider-pinning tests pass.
 The actual launcher smoke check also passes with both mocks completing decisions,
@@ -29,12 +60,25 @@ then automatic helper cleanup. See M1 for log paths and exact acceptance limits.
 The async HTTP/1.0 completion repair is retained. Explicit helper backends
 `--backend openrouter|anthropic --model <verified-model-id>` pin one provider/model
 instead of switching providers on credit exhaustion. Legacy auto retains fallback.
-No hard spending cap is enforced yet, so real-model calls remain a separate step.
+The real launcher splits the authorized $3 local guard equally. Per-helper limits
+are $1.50, 200 outbound attempts, 4096 output tokens, 60000 request bytes and low
+reasoning effort. Conservative cost is reserved before sending and persisted in
+a ledger; uncertain failures retain reservations, successful cost reports settle
+them, and price ceilings constrain routing. These are local controls, not changes
+to the account's provider-side credit limit. A limit pauses the spectator game.
+Restart in the same game shares the allowance; a new launch creates a new run.
+The 11 Python limit/pinning tests and four focused Godot budget/external/duel
+checks pass. The real provider readiness check made no model calls before launch.
 
-Next: user review of the free spectator match; add enforced request/token/spend
-limits and verify explicit Haiku/comparison model IDs and configuration before
-approval of a concrete capped paid run. Haiku versus GPT-5.4 mini is the proposed
-pair, not an already-verified paid configuration. Current bases/native faction
+Uncommitted budget files: new tools/commander_helper/budget.py, preflight.py,
+PlayRealModelDuel.cmd and tests/test_commander_budget.gd; modified helper.py,
+launch_duel.py, provider/duel controller, Python tests and docs. M1 lists all paths
+and verification logs. Do not stage user-owned planning/balance-data.md or unrelated
+UID/import files. Ignored local match/ledger evidence must remain available.
+
+Next: audit the brief/action feedback and propose a correction; implement only
+when requested, with free verification before any new paid run. Do not start
+another paid game automatically. Current bases/native faction
 combat and model latency are asymmetric; paired side swaps and timing policy are
 needed for a controlled comparison.
 
@@ -139,7 +183,7 @@ Observation → commander → structured order → simulation → outcome.
 Files: `campaign/commander/` — `match.gd` (headless runner: fixed 1/60 s ticks, one seed for the combat dice, built-in balance values, the decision schedule, blue, outcome, state hash), `knowledge.gd` (red's view: what red units see now via `Forces._can_see`, plus dated reports; a report is dropped when a red unit looks at the spot and finds nothing), `orders.gd` (vocabulary, legal actions, validation, execution, tracking to completed or interrupted), `scripted_commander.gd`, `replay_provider.gd`, `blue_defender.gd`, `recorder.gd`. Runner: `tools/commander_match.gd` (`-- seeds=1-5 withdraw_at=0.55`, or `-- replay=<match id>`). Test: `tests/test_commander_replay.gd`.
 
 - **Scenario:** blue has the starting base (Barracks, Vehicle Factory, Construction Center) with an infantry company and a technical. Red has a scout technical and two rifle formations at (900, 250 to 330), home (900, 290). The one known objective is `enemy_base`, at the centre of the blue buildings. A match ends when red is destroyed, the blue buildings are destroyed, every surviving red unit has finished a withdraw home, or after 480 s.
-- **Orders:** targets are names (`enemy_base`, `home`, `contact:<id>` for a report red holds), so the action space is finite and a commander cannot aim at what it has not seen. Scout and withdraw set `disengage` on the formation (new in `Forces`: it keeps moving instead of stopping to fire); attack and defend stop to fire at anything in reach. A unit given a new order leaves its old one; an order left with no units is `interrupted` (superseded).
+- **Orders (updated 2026-11-16):** targets are names (`enemy_base`, `home`, `contact:<id>` for a report red holds), so the action space is finite and a commander cannot aim at what it has not seen. Scout and withdraw set `disengage` on either faction and hold fire until replaced, including after arrival. Recruited direct-fire formations attack/defend while continuing along their route, like human-controlled blue; artillery fires only when stopped. A unit given a new order leaves its old one; an order left with no units is `interrupted` (superseded).
 - **Decisions:** every 10 s, and on events (first contact, unit lost, order completed or interrupted) at most once a second. A decision may contain several orders, or none (carry on).
 - **Scripted commander `scripted-probe` 0.1:** scout with the technical; on first contact (or when the scout's order ends) attack with the rifles and pull the scout home; withdraw everyone when strength falls below `withdraw_at` (personality, default 0.55). Annotations say why.
 - **Blue defender `scripted-defender` 0.1:** every 2 s; when blue observes red within 160 of the base, each armed unit targets the nearest and closes to 80% of its reach; otherwise it walks back to its post. Its orders go into `inputs.jsonl`.
@@ -173,7 +217,7 @@ Reference datasets (for format and personalities, not training data): StarData (
 **Rules, shared with the player (`campaign/forces.gd`, `campaign/diplomacy.gd`).**
 - **Engineer works.** `order_work`, `work_error`, `_engineers_at` and `_step_works` take either side. A site records its side, and the other side cannot take it over.
 - **Bunkers.** One infantry company per bunker, either side. Red sheet formations get the player's bunker cover, armor and range bonus.
-- **Red artillery.** It fires HE at the nearest blue formation or building in range that some red unit sees now (`red_sees`). It holds fire when a red formation is inside the blast. When it has no target, it looks again every 0.5 s.
+- **Artillery (parity update 2026-11-16).** Both sides use one selector: prefer a named contact if currently seen, alive, in range and clear of friendly ground formations; otherwise use the nearest eligible opposing ground formation/building. Commander `attack_objective` on a contact sets that preference. UAVs do not block friendly artillery or become its targets; neutral trucks and friendly buildings are not targets. No extra idle reload delay. HE still damages all objects in its blast; the safety guard protects ground formations.
 - **Red trade.** `Diplomacy` with `side = "red"`. Its four trucks are red formations (`add_enemy_truck`) waiting off the east edge. They enter at (959, 290) and deliver to the red Construction Center. Blue can see and destroy them, and a destroyed truck's paid cargo is lost.
 
 **Orders (`orders.gd`).**

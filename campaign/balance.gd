@@ -33,6 +33,7 @@ const UNIT_TITLES := {
 	"bulldozer":"bulldozer", "constructionbulldozer":"bulldozer",
 	"miner":"miner", "minervehicle":"miner", "miningunit1":"miner",
 	"electronicwarfareewvehicle":"ew_vehicle", "ewvehicle":"ew_vehicle",
+	"antiairvehicles300":"s300", "s300":"s300",
 	"105mmartillery":"artillery_105", "155mmartillery":"artillery_155",
 }
 const TEAM_PARTS := {"mediumreconuavteam":["uas_team_medium","recon"], "mediumattackuavteam":["uas_team_medium","attack"],
@@ -41,10 +42,17 @@ const BUILDING_NAMES := {"barracks":"barracks", "vehiclefactory":"vehicle_factor
 	"constructioncenter":"construction_center", "uavfactory":"uav_factory", "embassy":"embassy",
 	"ironmine":"iron_mine", "steelmill":"steel_mill", "rareearthmine":"rare_earth_mine", "chipfactory":"chip_factory",
 	"oilwell":"oil_well", "refinery":"refinery", "oilrefinery":"refinery",
+	"antiairbattery":"antiair_battery",
 	"artilleryfacility":"artillery_factory", "advancedmunitionsfoundry":"munitions_foundry"}
 # "Game Placeholders" tab: row label (normalised) -> setting id.
 const SETTING_TAB := "gameplaceholders"
 const SETTING_LABELS := {
+	"uavsmallcapacitypermin":"uav_small_per_min", "uavmediumcapacitypermin":"uav_medium_per_min",
+	"uavlongrangecapacitypermin":"uav_large_per_min",
+	"exportagreementcostg":"export_agreement_cost", "exportlowpricegunit":"export_low_price",
+	"exportmiddlepricegunit":"export_middle_price", "exporthighpricegunit":"export_high_price",
+	"munitionsexportpricegunit":"munitions_export_price",
+	"pipelinesectioncostg":"pipeline_section_cost",
 	"startinggold":"starting_gold", "goldminebaselineincomegs":"gold_mine_income",
 	"minerloadrategs":"miner_load_rate", "minercapacitygold":"miner_capacity",
 	"orecollectionrateunitss":"ore_load_rate", "orepersteel":"ore_per_steel", "steelmillsecondspersteel":"steel_seconds",
@@ -361,6 +369,11 @@ static func _read_units(tab: String, rows: Dictionary, seen: Dictionary) -> void
 			_apply_team_part(tab,part[0],part[1],_headers(rows[r]),rows[r+1],r+1)
 			title = ""
 			continue
+		if key(title) == "antiairsa7upgrade" and rows.has(r+1):
+			var headers := _headers(rows[r]).filter(func(h): return h[1] not in ["healthforentireunit","numberofunits","hpperunit","armor"] and not String(h[1]).begins_with("movementspeed"))
+			_apply_unit(tab,"",headers,rows[r+1],r+1,Data.SA7_UPGRADE)
+			title = ""
+			continue
 		var id: String = UNIT_TITLES.get(key(title),"")
 		if id == "" or not Data.PRODUCTS.has(id):
 			not_in_game.append("%s (%s)" % [title,tab])
@@ -403,8 +416,8 @@ static func _apply_team_part(tab: String, id: String, part: String, headers: Arr
 				var size: Variant = number(values.get(header[0],""))
 				_assign(spec.sheet,"aoe",0.0 if size == null else size,spec.name)
 
-static func _apply_unit(tab: String, id: String, headers: Array, values: Dictionary, r: int) -> void:
-	var spec: Dictionary = Data.PRODUCTS[id]
+static func _apply_unit(tab: String, id: String, headers: Array, values: Dictionary, r: int, override: Dictionary = {}) -> void:
+	var spec: Dictionary = Data.PRODUCTS[id] if override.is_empty() else override
 	var sheet: Dictionary = spec.sheet
 	var label: String = spec.name
 	var movement := []

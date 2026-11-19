@@ -34,6 +34,10 @@ func advance(delta: float, game) -> void:
 	super.advance(delta,game)
 	if result != "": return
 	_poll_blue(game)
+	if "budget limit:" in provider.last_error or "budget limit:" in blue_provider.last_error:
+		game.duel_paused = true
+		game.notify("Model budget limit reached. Battle paused; no further model requests.")
+		return
 	for id: String in blue_knowledge.update(forces,time()):
 		blue_events.append({"kind":"first_contact","id":id,"time":time()})
 	blue_orders.track(forces,time())

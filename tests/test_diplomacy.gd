@@ -31,20 +31,20 @@ func _rules() -> void:
 	check(production.requirement_error("embassy") == "Needs Gold Mine","Embassy remains locked without an operational Gold Mine")
 	production.add_building("gold_mine",Vector2(180,270),true)
 	check(production.requirement_error("embassy") == "","Gold Mine unlocks the Embassy")
-	var trucks_staged_off_map: bool = forces._neutrals.values().all(func(t): return t.hp == 25.0 and t.speed == Forces.CONVOY_SPEED and t.move_kind == "technical" and not World.BOUNDS.has_point(t.position))
+	var trucks_staged_off_map: bool = forces._neutrals.values().all(func(t): return t.hp == 25.0 and t.speed == Forces.convoy_speed() and t.move_kind == "technical" and not World.BOUNDS.has_point(t.position))
 	check(forces._neutrals.size() == 4 and trucks_staged_off_map,"Four 25 HP trucks stage off-map along the west-edge road")
 	check(World.passable(Diplomacy.ROAD_ENTRY,"technical"),"The west-edge road entry is passable")
 
-	check(diplomacy.negotiate("steel",economy) == "" and economy.gold == 4700.0,"Steel agreement charges its 300g meeting fee")
-	check(diplomacy.negotiate("steel",economy) == "Already negotiated" and economy.gold == 4700.0,"Meeting fee is charged only once")
+	check(diplomacy.negotiate("steel",economy) == "" and economy.gold == 4900.0,"Steel agreement charges its 100g meeting fee")
+	check(diplomacy.negotiate("steel",economy) == "Already negotiated" and economy.gold == 4900.0,"Meeting fee is charged only once")
 	check(diplomacy.order_import("advanced_munitions",1,economy,forces) == "Meet with the supplier first","Imports require an agreement")
-	check(diplomacy.negotiate("advanced_munitions",economy) == "" and economy.gold == 4200.0,"Munitions agreement charges 500g")
-	check(diplomacy.negotiate("semiconductor_chips",economy) == "" and economy.gold == 3200.0,"Chip agreement charges 1000g")
-	check(diplomacy.order_import("steel",0,economy,forces) == "Quantity must be at least one","Zero-sized orders are refused")
-	check(diplomacy.order_import("steel",5,economy,forces) == "" and economy.gold == 3195.0,"Steel imports charge 1g per ton up front")
+	check(diplomacy.negotiate("advanced_munitions",economy) == "" and economy.gold == 4800.0,"Munitions agreement charges 100g")
+	check(diplomacy.negotiate("semiconductor_chips",economy) == "" and economy.gold == 4700.0,"Chip agreement charges 100g")
+	check(diplomacy.order_import("steel",0,economy,forces) == "Minimum order is 10 units","Zero-sized orders are refused")
+	check(diplomacy.order_import("steel",10,economy,forces) == "" and economy.gold == 4600.0,"Steel imports charge 10g per ton up front")
 	for i in 4:
-		check(diplomacy.order_import("steel",1,economy,forces) == "","Additional shipment %d is queued" % (i+1))
-	check(economy.gold == 3191.0 and diplomacy.orders.size() == 5,"Orders queue while all delivery trucks are busy")
+		check(diplomacy.order_import("steel",10,economy,forces) == "","Additional shipment %d is queued" % (i+1))
+	check(economy.gold == 4200.0 and diplomacy.orders.size() == 5,"Orders queue while all delivery trucks are busy")
 
 	var notices := diplomacy.step(0.1,forces,economy,production)
 	check(notices.is_empty() and forces._neutrals.values().filter(func(t): return t.delivery_state == "outbound").size() == 4,
@@ -59,7 +59,7 @@ func _rules() -> void:
 		"An observed neutral truck can be targeted")
 
 	diplomacy.step(100.0,forces,economy,production)
-	check(economy.stockpiles.steel == 8 and diplomacy.orders.size() == 1,"Four completed deliveries add stock at the Construction Center")
+	check(economy.stockpiles.steel == 40 and diplomacy.orders.size() == 1,"Four completed deliveries add stock at the Construction Center")
 	var returning := forces._neutrals.values().filter(func(t): return t.delivery_state == "returning")
 	var all_returning_home := returning.all(func(t): return t.route.size() > 0 and t.route[t.route.size()-1] == t.home_position)
 	check(returning.size() == 4 and all_returning_home,
@@ -68,7 +68,7 @@ func _rules() -> void:
 	check(diplomacy.orders[0].truck != "" and forces._neutrals.values().any(func(t): return t.delivery_state == "outbound"),
 		"A returned truck takes the next queued shipment")
 	diplomacy.step(100.0,forces,economy,production)
-	check(economy.stockpiles.steel == 9 and diplomacy.orders.is_empty(),"The queued shipment is delivered")
+	check(economy.stockpiles.steel == 50 and diplomacy.orders.is_empty(),"The queued shipment is delivered")
 
 	var vehicle_factory := production.add_building("vehicle_factory",Vector2(240,260),true)
 	economy.stockpiles.steel = 0
@@ -88,7 +88,7 @@ func _rules() -> void:
 			"%s needs no Steel (building lists Steel: %s)" % [order[1],steel_listed])
 
 	var no_trucks := Forces.new()
-	check(diplomacy.order_import("steel",1,economy,no_trucks) == "No delivery trucks available" and economy.gold == 3191.0,
+	check(diplomacy.order_import("steel",10,economy,no_trucks) == "No delivery trucks available" and economy.gold == 4200.0,
 		"An import cannot be paid for when no delivery fleet remains")
 
 func _targeting_and_loss() -> void:
@@ -109,7 +109,7 @@ func _targeting_and_loss() -> void:
 		"An explosive drone can target a neutral truck")
 	forces.step(0.1)
 	check(not forces._neutrals.has("TEST-TRUCK"),"The explosive drone can strike and destroy its neutral target")
-	check(diplomacy.negotiate("steel",economy) == "" and diplomacy.order_import("steel",3,economy,forces) == "",
+	check(diplomacy.negotiate("steel",economy) == "" and diplomacy.order_import("steel",10,economy,forces) == "",
 		"A paid import is assigned to a delivery truck")
 	diplomacy.step(0.1,forces,economy,production)
 	var assigned: String = diplomacy.orders[0].truck

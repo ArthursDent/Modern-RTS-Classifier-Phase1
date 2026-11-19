@@ -44,36 +44,21 @@ static func _disc(root: Node3D, label: String, radius: float, height: float, at:
 	root.add_child(node)
 
 static func _wall(root: Node3D, cell: float) -> void:
-	var half := cell * 0.5 - 0.55
+	var half := cell * 0.5
 	var bays := maxi(2, int(cell / 5.0))
 	var bay := half * 2.0 / bays
-	for edge in 4:
-		for i in bays:
-			var along := -half + bay * (i + 0.5)
-			var at := Vector3(along, 1.3, -half)
-			var size := Vector3(bay - 0.045, 2.6, 0.4)
-			if edge == 1: at.z = half
-			if edge >= 2:
-				at = Vector3(-half if edge == 2 else half, 1.3, along)
-				size = Vector3(0.4, 2.6, bay - 0.045)
-			_box(root, "ConcretePanel", size, at, "#96958a" if i % 3 else "#84867c")
-			var foot := Vector3(size.x, 0.22, 0.55) if edge < 2 else Vector3(0.55, 0.22, size.z)
-			_box(root, "Footing", foot, Vector3(at.x, 0.11, at.z), "#77796f")
-			var cap := Vector3(size.x + 0.025, 0.12, 0.48) if edge < 2 else Vector3(0.48, 0.12, size.z + 0.025)
-			_box(root, "Coping", cap, Vector3(at.x, 2.66, at.z), "#b0afa1")
-		# Fine wire on slender angled brackets, with two strands.
-		for j in bays + 1:
-			var along := -half + j * bay
-			var at := Vector3(along, 2.95, -half if edge == 0 else half)
-			if edge >= 2: at = Vector3(-half if edge == 2 else half, 2.95, along)
-			_box(root, "WireBracket", Vector3(0.045, 0.62, 0.045), at, "#494d47")
-		for y in [2.87, 3.16]:
-			var at := Vector3(0, y, -half if edge == 0 else half)
-			var size := Vector3(half * 2.0, 0.025, 0.025)
-			if edge >= 2:
-				at = Vector3(-half if edge == 2 else half, y, 0)
-				size = Vector3(0.025, 0.025, half * 2.0)
-			_box(root, "Wire", size, at, "#55584f")
+	# One narrow straight section, rather than an enclosure around a cell.
+	for i in bays:
+		var along := -half + bay * (i + 0.5)
+		var size := Vector3(bay - 0.045, 2.6, 0.4)
+		_box(root, "ConcretePanel", size, Vector3(along,1.3,0), "#96958a" if i % 3 else "#84867c")
+		_box(root, "Footing", Vector3(size.x,0.22,0.55), Vector3(along,0.11,0), "#77796f")
+		_box(root, "Coping", Vector3(size.x+0.025,0.12,0.48), Vector3(along,2.66,0), "#b0afa1")
+	for j in bays + 1:
+		var along := clampf(-half+j*bay,-half+0.03,half-0.03)
+		_box(root, "WireBracket", Vector3(0.045,0.62,0.045), Vector3(along,2.95,0), "#494d47")
+	for y in [2.87,3.16]:
+		_box(root, "Wire", Vector3(cell,0.025,0.025), Vector3(0,y,0), "#55584f")
 
 static func _trench(root: Node3D, cell: float) -> void:
 	# Terrain is not excavated: a dark floor and low revetments imply depth.

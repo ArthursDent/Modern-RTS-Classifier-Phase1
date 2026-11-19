@@ -1,0 +1,175 @@
+extends RefCounted
+
+const World = preload("res://shared/world.gd")
+const Data = preload("res://campaign/production_data.gd")
+const SECTION := 20.0 # Existing field grid, about 83 metres.
+const SNAP := 8.0
+const SIDES := [Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN]
+# Accessible lowland search areas, including one near each starting base.
+const BASINS := [Vector2(170,345),Vector2(860,365),Vector2(460,390),Vector2(140,-270),Vector2(160,780)]
+var map_seed := 0
+var reservoirs: Array[Dictionary] = []
+var pipes := {} # Paid grid sections. Buildings do not substitute for pipe.
+var revision := 0
+var _signature := ""
+var _groups: Array = []
+
+func _init(seed_value := 0) -> void:
+	reseed(seed_value)
+
+func reseed(seed_value: int) -> void:
+	map_seed = seed_value
+	reservoirs.clear()
+	pipes.clear()
+	revision += 1
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value
+	for basin: Vector2 in BASINS:
+		var candidates: Array[Vector2] = []
+		for y in range(-40,41,10):
+			for x in range(-40,41,10):
+				var at := centre(cell(basin+Vector2(x,y)))
+				if World.terrain_at(at) == "Open" and World.passable(at,"technical") and not World.on_hill(at):
+					if not candidates.has(at): candidates.append(at)
+		if not candidates.is_empty():
+			reservoirs.append({"id":"OIL-%d" % (reservoirs.size()+1),"position":candidates[rng.randi_range(0,candidates.size()-1)],"known":false})
+	_signature = ""
+
+static func cell(at: Vector2) -> Vector2i:
+	return Vector2i((at/SECTION).floor())
+
+static func centre(at: Vector2i) -> Vector2:
+	return (Vector2(at)+Vector2.ONE*0.5)*SECTION
+
+static func section_cost() -> float:
+	return maxf(0.0,float(Data.SETTINGS.get("pipeline_section_cost",5.0)))
+
+func export_state() -> Dictionary:
+	return {"seed":map_seed,"reservoirs":reservoirs.duplicate(true),"pipes":pipes.duplicate()}
+
+func import_state(state: Dictionary) -> void:
+	map_seed = state.seed
+	reservoirs.assign(state.reservoirs.duplicate(true))
+	pipes = state.pipes.duplicate()
+	revision += 1
+	_signature = ""
+
+func discover(revealers: Dictionary) -> void:
+	for reservoir: Dictionary in reservoirs:
+		if reservoir.known: continue
+		for revealer: Dictionary in revealers.values():
+			if World.to_metres(reservoir.position).distance_to(revealer.at) <= float(revealer.sight):
+				reservoir.known = true
+				break
+
+func site_at(at: Vector2, known_only := false) -> Dictionary:
+	for reservoir: Dictionary in reservoirs:
+		if (not known_only or reservoir.known) and reservoir.position.distance_to(at) <= SNAP:
+			return reservoir
+	return {}
+
+func placement_error(at: Vector2i) -> String:
+	var point := centre(at)
+	if not World.BOUNDS.has_point(point): return "Outside the theatre"
+	if World.terrain_at(point) not in ["Open","Hills","Woods","Road"] or not World.passable(point,"technical"):
+		return "Pipes need accessible land; route around water and mountains"
+	return ""
+
+static func edge_clear(from: Vector2i, to: Vector2i) -> bool:
+	for fraction in [0.25,0.5,0.75]:
+		if not World.passable(centre(from).lerp(centre(to),fraction),"technical"): return false
+	return true
+
+# Shortest cardinal route, with a fixed neighbour order for deterministic replay.
+func route(from: Vector2i, to: Vector2i) -> Array[Vector2i]:
+	if placement_error(from) != "" or placement_error(to) != "": return []
+	var frontier: Array[Vector2i] = [from]
+	var previous := {from:from}
+	var cursor := 0
+	while cursor < frontier.size():
+		var current := frontier[cursor]
+		cursor += 1
+		if current == to:
+			var result: Array[Vector2i] = [to]
+			while result.back() != from: result.append(previous[result.back()])
+			result.reverse()
+			return result
+		for direction: Vector2i in SIDES:
+			var next := current+direction
+			if not previous.has(next) and placement_error(next) == "" and edge_clear(current,next):
+				previous[next] = current
+				frontier.append(next)
+	return []
+
+func quote(sections: Array) -> float:
+	var unique := {}
+	for at: Vector2i in sections:
+		if not pipes.has(at): unique[at] = true
+	return unique.size()*section_cost()
+
+func build(sections: Array, economy) -> String:
+	if sections.is_empty(): return "No pipe route across this land"
+	for at: Vector2i in sections:
+		var error := placement_error(at)
+		if error != "": return error
+	if not economy.spend(quote(sections)): return "Needs %dg for this pipe route" % ceili(quote(sections))
+	for at: Vector2i in sections: pipes[at] = true
+	revision += 1
+	return ""
+
+func remove(at: Vector2i) -> void:
+	if pipes.erase(at): revision += 1
+
+func components(production) -> Array:
+	var active: Array = production.buildings.values().filter(func(b): return b.kind in ["oil_well","refinery"] and production.operational(b.id))
+	var signature := str(revision)
+	for building: Dictionary in active: signature += str([building.id,building.kind,building.position])
+	if signature == _signature: return _groups
+	_signature = signature
+	_groups = []
+	var seen := {}
+	for start: Vector2i in pipes:
+		if seen.has(start): continue
+		var members := {start:true}
+		var queue: Array[Vector2i] = [start]
+		seen[start] = true
+		var index := 0
+		while index < queue.size():
+			var current := queue[index]
+			index += 1
+			for direction: Vector2i in SIDES:
+				var next := current+direction
+				if pipes.has(next) and not seen.has(next) and edge_clear(current,next):
+					seen[next] = true
+					members[next] = true
+					queue.append(next)
+		var group := {"wells":[],"refineries":[]}
+		for building: Dictionary in active:
+			if not members.has(cell(building.position)): continue
+			if building.kind == "refinery": group.refineries.append(building)
+			elif not site_at(building.position).is_empty(): group.wells.append(building)
+		_groups.append(group)
+	return _groups
+
+func connected(production, id: String) -> bool:
+	for group: Dictionary in components(production):
+		if not group.wells.is_empty() and not group.refineries.is_empty() and (group.wells+group.refineries).any(func(b): return b.id == id): return true
+	return false
+
+# The existing Commander test starts with prepared infrastructure for each side.
+# A normal new player game starts without wells or pipe; this is scenario setup.
+func prepare_base(production, home: Vector2) -> void:
+	for well: Dictionary in production.buildings.values():
+		if well.kind != "oil_well": continue
+		var sites := reservoirs.duplicate()
+		sites.sort_custom(func(a,b): return a.position.distance_squared_to(home) < b.position.distance_squared_to(home))
+		for site: Dictionary in sites:
+			if production.buildings.values().any(func(b): return b.id != well.id and b.position.distance_to(site.position) < 14.0): continue
+			well.position = site.position
+			site.known = true
+			break
+		for refinery: Dictionary in production.buildings.values():
+			if refinery.kind == "refinery":
+				for at: Vector2i in route(cell(well.position),cell(refinery.position)): pipes[at] = true
+				break
+	revision += 1

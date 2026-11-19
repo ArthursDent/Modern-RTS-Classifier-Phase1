@@ -10,7 +10,7 @@ const GLASS := Color("#1d2a33")
 const STEEL := Color("#3d403c")
 const YELLOW := Color("#d9a521")
 
-const VARIANTS := ["bulldozer","miner","bmp2","bradley","abrams","ew_vehicle"]
+const VARIANTS := ["bulldozer","miner","bmp2","bradley","abrams","ew_vehicle","s300"]
 
 # `variant` is a product id, or "howitzer" / "heavy_howitzer" for the artillery guns.
 static func build(variant: String, hostile := false) -> Node3D:
@@ -20,6 +20,8 @@ static func build(variant: String, hostile := false) -> Node3D:
 			_bulldozer(v)
 		"miner":
 			_miner(v)
+		"s300":
+			_s300(v)
 		"ew_vehicle":
 			_ew_vehicle(v)
 		"bradley":
@@ -176,3 +178,15 @@ static func _howitzer(v: Visual, heavy: bool) -> void:
 	var length := 6.2 if heavy else 4.4
 	_barrel(v,elevation,0.2 if heavy else 0.15,length,Vector3(0,0,-0.9),Color("#2f342c"))
 	v.recoil_distance = 0.7 if heavy else 0.5
+
+static func _s300(v: Visual) -> void:
+	var r := _hull(v)
+	B._box(r,Vector3(2.6,0.8,7.4),Vector3(0,1.2,0),Color("#59694d"))
+	B._box(r,Vector3(2.5,1.6,1.9),Vector3(0,2.1,-2.6),Color("#6c7a60"))
+	B._box(r,Vector3(2.1,0.7,0.1),Vector3(0,2.3,-3.58),GLASS)
+	for side in [-1.0,1.0]:
+		for z in [-2.5,-1.2,1.4,2.7]:
+			B._cylinder(r,0.65,0.45,Vector3(side*1.4,0.7,z),TRACK,Vector3(0,0,PI*0.5))
+	for x in [-0.55,0.55]:
+		for z in [0.0,1.1]:
+			B._cylinder(r,0.48,4.5,Vector3(x,3.7,z+0.4),Color("#849272"),Vector3(0.25,0,0))

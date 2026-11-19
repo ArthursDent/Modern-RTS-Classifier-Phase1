@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -31,7 +32,14 @@ def find_godot():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--smoke-test", action="store_true", help="check the visible launcher, then close after 240 frames")
+    parser.add_argument("--real", action="store_true", help="run pinned Haiku versus GPT mini using OpenRouter")
+    parser.add_argument("--budget", type=float, help="total local USD guard, split equally across both helpers")
+    parser.add_argument("--prepare-only", action="store_true", help="verify helper identities and limits without starting the game or making model calls")
     args = parser.parse_args()
+    if args.real and (args.budget is None or not 0 < args.budget < float("inf")):
+        parser.error("--real requires a positive finite --budget")
+    if args.real and args.smoke_test:
+        parser.error("Use --prepare-only for a free real-provider configuration check")
     godot = find_godot()
     ports = {"blue": 8766, "red": 8765}
     # Fail before launching anything if another helper owns either port.
@@ -41,13 +49,33 @@ def main():
     processes = []
     logs = []
     (ROOT / "outputs").mkdir(exist_ok=True)
+    models = {side: side + "-mock" for side in ports}
+    run_dir = ROOT / "outputs"
+    pricing_file = None
+    if args.real:
+        from preflight import preflight, MODELS
+        verified = preflight()
+        if verified["key_limit_remaining"] is not None and verified["key_limit_remaining"] < args.budget:
+            raise RuntimeError("Remaining key allowance is below the requested budget")
+        models = MODELS
+        run_dir = ROOT / "outputs" / ("real-duel-" + uuid.uuid4().hex[:10])
+        run_dir.mkdir()
+        pricing_file = run_dir / "preflight.json"
+        pricing_file.write_text(json.dumps(verified, indent=2), encoding="utf-8")
+        (ROOT / "outputs/current-real-duel.json").write_text(json.dumps({"run_dir": str(run_dir),
+            "models": models, "budget_total": args.budget, "budget_per_side": args.budget / 2,
+            "max_calls_per_side": 200, "max_output_tokens": 4096, "max_prompt_bytes": 60000}, indent=2), encoding="utf-8")
     try:
         for side, port in ports.items():
-            log = (ROOT / "outputs" / ("duel-%s-helper.log" % side)).open("w", encoding="utf-8")
+            log = (run_dir / ("duel-%s-helper.log" % side)).open("w", encoding="utf-8")
             logs.append(log)
+            helper_args = ["--backend", "mock", "--port", str(port), "--mock-delay", "0.4", "--mock-name", models[side]]
+            if args.real:
+                helper_args = ["--backend", "openrouter", "--model", models[side], "--port", str(port),
+                    "--max-cost", str(args.budget / 2), "--max-calls", "200", "--max-tokens", "4096", "--effort", "low",
+                    "--pricing-file", str(pricing_file), "--ledger", str(run_dir / (side + "-budget.json"))]
             process = subprocess.Popen(
-                [sys.executable, str(Path(__file__).with_name("helper.py")), "--backend", "mock",
-                 "--port", str(port), "--mock-delay", "0.4", "--mock-name", side + "-mock"],
+                [sys.executable, str(Path(__file__).with_name("helper.py"))] + helper_args,
                 cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             processes.append(process)
@@ -58,19 +86,26 @@ def main():
                 try:
                     with urllib.request.urlopen("http://127.0.0.1:%d/info" % port, timeout=0.5) as response:
                         info = json.load(response)
-                    if info.get("backend") != "mock" or info.get("model") != side + "-mock":
+                    if info.get("backend") != ("openrouter" if args.real else "mock") or info.get("model") != models[side]:
                         raise RuntimeError("Unexpected helper identity; refusing to launch")
+                    if args.real and info.get("budget", {}).get("limit") != args.budget / 2:
+                        raise RuntimeError("Helper budget guard does not match requested limit")
                     break
                 except OSError:
                     if time.monotonic() >= deadline:
                         raise RuntimeError("Timed out waiting for %s mock helper" % side)
                     time.sleep(0.05)
-        print("Watching BLUE mock versus RED mock. No model calls or charges.")
+        if args.prepare_only:
+            print("READY: both helper identities and limits verified; no model calls made")
+            return 0
+        print("Watching BLUE %s versus RED %s. %s" % (models["blue"], models["red"],
+            ("Local total budget guard $%.2f ($%.2f per side)." % (args.budget, args.budget / 2)) if args.real else "No model calls or charges."), flush=True)
         print("Space pauses; WASD / middle drag / wheel move the camera. Close the game to stop helpers.")
         command = [godot, "--path", str(ROOT)]
-        game_log = ROOT / "outputs/duel-launcher.log"
+        game_log = run_dir / "duel-launcher.log"
+        command += ["--log-file", str(game_log)]
         if args.smoke_test:
-            command += ["--quit-after", "240", "--log-file", str(game_log)]
+            command += ["--quit-after", "240"]
         command += ["--", "--model-duel", "--blue-port=8766", "--red-port=8765"]
         result = subprocess.call(command, cwd=ROOT)
         if args.smoke_test and result == 0:

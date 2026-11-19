@@ -1,7 +1,7 @@
 extends SceneTree
 
-# Fuel (user, 2026-11-15): Oil Wells on any open ground pump crude by pipeline to Oil Refineries, which make
-# 5 crude -> 1 Fuel per 2 s into the shared Fuel stockpile. Blue vehicle formations burn Fuel by time
+# Fuel: Oil Wells on discovered reservoirs pump crude by paid pipeline to Oil Refineries, which make
+# 5 crude -> 1 Fuel per 10 s into the shared Fuel stockpile. Blue vehicle formations burn Fuel by time
 # (1/min moving, 0.1/min stationary); at zero they drive at half speed; infantry are unaffected. Imports: a Fuel
 # Supplier at the Embassy at 2g per unit (twice the normal price). Rules, then the world entry point.
 const Forces = preload("res://campaign/forces.gd")
@@ -25,14 +25,16 @@ func _initialize() -> void:
 	call_deferred("_world")
 
 func _rules() -> void:
-	check(Fuel.CRUDE_RATE == 2.5 and Fuel.CRUDE_PER_FUEL == 5.0 and Fuel.FUEL_SECONDS == 2.0 and Fuel.FUEL_PER_MIN == 1.0 and Fuel.FUEL_IDLE_PER_MIN == 0.1 and Fuel.EMPTY_SPEED == 0.5,"Fuel settings: 2.5 crude/s, 5 crude per Fuel, 2 s, 1/min moving, half speed when empty")
-	check(Data.BUILDINGS.oil_well.get("anywhere",false) and not Data.BUILDINGS.oil_well.has("deposit") and Data.BUILDINGS.refinery.requires == ["oil_well"],"Wells go anywhere without a deposit; a Refinery needs a Well")
+	check(Fuel.CRUDE_RATE == 0.5 and Fuel.CRUDE_PER_FUEL == 5.0 and Fuel.FUEL_SECONDS == 10.0 and Fuel.FUEL_PER_MIN == 1.0 and Fuel.FUEL_IDLE_PER_MIN == 0.1 and Fuel.EMPTY_SPEED == 0.5,"Fuel settings: 0.5 crude/s, 5 crude per Fuel, 10 s, 1/min moving, half speed when empty")
+	check(Data.BUILDINGS.oil_well.get("anywhere",false) and Data.BUILDINGS.refinery.requires == ["oil_well"],"Wells use discovered reservoirs without an outpost radius; a Refinery needs a Well")
 	var production := Production.new()
 	var economy := Economy.new()
 	economy.gold = 5000.0
-	var far := Vector2(700,120) # Far outside the outpost build radius, on open ground.
-	check(far.distance_to(Production.OUTPOST) > Production.BUILD_RADIUS and production.placement_error("oil_well",far) == "","An Oil Well may go on open ground far from the outpost")
-	check(production.placement_error("barracks",far) == "Too far from the outpost","Other buildings still need the outpost radius")
+	var site: Dictionary = production.oil.reservoirs[0]
+	site.known = true
+	var far: Vector2 = site.position
+	check(production.placement_error("oil_well",far) == "","Oil Well may use a discovered reservoir")
+	check(production.placement_error("barracks",Vector2(700,120)) == "Too far from the outpost","Other buildings still need the outpost radius")
 	check(production.placement_error("refinery",Production.OUTPOST+Vector2(0,40)) == "Needs Oil Well","The Refinery needs an Oil Well")
 	var well := production.place("oil_well",far,economy)
 	check(well != "","Well placed")
@@ -47,6 +49,7 @@ func _rules() -> void:
 	var refinery := production.place("refinery",refinery_at,economy)
 	production.step(46.0)
 	check(production.operational(refinery),"Refinery built")
+	check(production.oil.build(production.oil.route(production.OilNetwork.cell(far),production.OilNetwork.cell(refinery_at)),economy) == "","Well and refinery connected by paid sections")
 	var times: Array[float] = []
 	var elapsed := 0.0
 	var made := 0
@@ -56,15 +59,15 @@ func _rules() -> void:
 		if fuel.fuel_made > made:
 			made = fuel.fuel_made
 			times.append(elapsed)
-	# One Well (2.5/s) feeds one Refinery exactly: the first 5 crude takes 2 s, then one Fuel per 2 s (30/min).
-	check(fuel.fuel_made >= 147 and fuel.fuel_made <= 150 and economy.stockpiles.fuel == fuel.fuel_made,"One Well and one Refinery make 30 Fuel/min: %d in 300 s" % fuel.fuel_made)
+	# One Well (2.5/s) feeds one Refinery exactly: the first 5 crude takes 2 s, then one Fuel per 10 s (6/min).
+	check(fuel.fuel_made >= 28 and fuel.fuel_made <= 30 and economy.stockpiles.fuel == fuel.fuel_made,"One Well and one Refinery make 6 Fuel/min: %d in 300 s" % fuel.fuel_made)
 	check(is_equal_approx(fuel.crude_pumped,5.0*fuel.fuel_made+fuel.crude),"No crude is lost")
 	var gaps := true
 	for i in range(1,times.size()):
-		if times[i]-times[i-1] < 1.95:
+		if times[i]-times[i-1] < 9.95:
 			gaps = false
-	check(gaps,"At most one Fuel per 2 s per Refinery")
-	check(is_equal_approx(Fuel.production_per_minute(production),30.0),"The HUD rate for one Well and one Refinery is 30/min: %.2f" % Fuel.production_per_minute(production))
+	check(gaps,"At most one Fuel per 10 s per Refinery")
+	check(is_equal_approx(Fuel.production_per_minute(production),6.0),"The HUD rate for one Well and one Refinery is 6/min: %.2f" % Fuel.production_per_minute(production))
 	# Burning: 1 Fuel per moving formation-minute, whole units from the stockpile.
 	var before: int = economy.stockpiles.fuel
 	fuel.step(0.1,Production.new(),economy,150.0)
@@ -77,7 +80,7 @@ func _rules() -> void:
 	check(not fuel.step(0.1,production2,economy,500.0) and fuel.burned_debt <= 1.0,"At zero Fuel the step reports empty and runs no tab")
 	# Imports.
 	var terms: Dictionary = Diplomacy.SUPPLIERS.fuel
-	check(terms.meeting_fee == 50.0 and terms.unit_price == 2.0 and terms.resource == "Fuel" and Diplomacy.supplier_for_resource("Fuel") == "fuel","The Fuel Supplier: 50g to meet, 2g per unit")
+	check(terms.meeting_fee == 100.0 and terms.unit_price == 10.0 and terms.resource == "Fuel" and Diplomacy.supplier_for_resource("Fuel") == "fuel","The Fuel Supplier: 100g to meet, 10g per unit")
 	_standing_order()
 
 # Continuous Fuel imports: a standing order per minute in steps of 5 Fuel (10g each), placed as ordinary
@@ -95,17 +98,17 @@ func _standing_order() -> void:
 	check(diplomacy.negotiate("fuel",economy) == "","Meet the Fuel Supplier")
 	check(diplomacy.change_fuel_subscription(-1) != "" and diplomacy.fuel_subscription == 0,"Cannot go below zero")
 	check(diplomacy.change_fuel_subscription(1) == "" and diplomacy.change_fuel_subscription(1) == "","Raise twice")
-	check(diplomacy.fuel_subscription == 10 and diplomacy.fuel_subscription_cost() == 20.0,"Two steps: 10 Fuel/min for 20g/min")
+	check(diplomacy.fuel_subscription == 20 and diplomacy.fuel_subscription_cost() == 200.0,"Two steps: 20 Fuel/min for 200g/min")
 	var gold: float = economy.gold
 	var delivered := 0
 	var notices: Array = []
 	for i in 1300: # 130 s: orders at 0 s, 60 s and 120 s.
 		notices.append_array(diplomacy.step(0.1,forces,economy,production))
 		forces.step(0.1)
-	check(is_equal_approx(gold-economy.gold,60.0),"Three minutes' orders paid: %.0fg" % (gold-economy.gold))
-	check(notices.filter(func(n): return n.begins_with("Standing Fuel order: 10")).size() == 3,"Three standing orders placed: %s" % [notices])
+	check(is_equal_approx(gold-economy.gold,600.0),"Three minutes' orders paid: %.0fg" % (gold-economy.gold))
+	check(notices.filter(func(n): return n.begins_with("Standing Fuel order: 20")).size() == 3,"Three standing orders placed: %s" % [notices])
 	check(economy.stockpiles.fuel >= 20,"The trucks deliver the Fuel (%d)" % economy.stockpiles.fuel)
-	check(diplomacy.change_fuel_subscription(-1) == "" and diplomacy.fuel_subscription == 5,"Lower by one step")
+	check(diplomacy.change_fuel_subscription(-1) == "" and diplomacy.fuel_subscription == 10,"Lower by one step")
 	economy.gold = 0.0
 	notices.clear()
 	for i in 610:
@@ -114,7 +117,7 @@ func _standing_order() -> void:
 	var saved := diplomacy.export_state()
 	var copy := Diplomacy.new()
 	copy.import_state(saved)
-	check(copy.fuel_subscription == 5,"The standing order is saved")
+	check(copy.fuel_subscription == 10,"The standing order is saved")
 
 # Vehicles drive at half speed with no Fuel; consumption counts formation time, excluding infantry.
 func _driving() -> void:
@@ -208,15 +211,15 @@ func _world() -> void:
 	var gold: float = game.economy.gold
 	await press(control.increase)
 	await press(control.increase)
-	check(game.diplomacy.fuel_subscription == 10 and control.summary.text == "Standing order: 10 Fuel/min (20g/min)","Two +5 clicks set 10 Fuel/min for 20g/min")
+	check(game.diplomacy.fuel_subscription == 20 and control.summary.text == "Standing order: 20 Fuel/min (200g/min)","Two +10 clicks set 20 Fuel/min for 200g/min")
 	check(game.economy.gold == gold,"Changing the order does not charge until the delivery is ordered")
 	await press(control.decrease)
 	await press(control.decrease)
 	check(game.diplomacy.fuel_subscription == 0 and control.decrease.disabled,"Two minus clicks cancel the standing order at zero")
 	await press(control.increase)
-	check(game.diplomacy.fuel_subscription == 5 and control.summary.text == "Standing order: 5 Fuel/min (10g/min)","A new +5 click restores 5 Fuel/min")
+	check(game.diplomacy.fuel_subscription == 10 and control.summary.text == "Standing order: 10 Fuel/min (100g/min)","A new +10 click restores 10 Fuel/min")
 	game._physics_process(0.1)
-	check(game.economy.gold < gold-9.0 and game.notice.contains("Standing Fuel order: 5"),"The world places the scheduled Fuel delivery")
+	check(game.economy.gold < gold-9.0 and game.notice.contains("Standing Fuel order: 10"),"The world places the scheduled Fuel delivery")
 	if "render" in OS.get_cmdline_user_args():
 		game.set_fog(false)
 		for i in 8:
@@ -235,8 +238,8 @@ func _world() -> void:
 	check(game.load_game(path),"Loaded")
 	check(game.fuel.crude == 12.5 and game.economy.stockpiles.fuel == 7,"The save keeps the crude tank and the Fuel stock")
 	view.select(embassy)
-	check(game.diplomacy.fuel_subscription == 5 and view.diplomacy_controls.fuel.summary.text == "Standing order: 5 Fuel/min (10g/min)","Loading restores the standing order and Embassy display")
+	check(game.diplomacy.fuel_subscription == 10 and view.diplomacy_controls.fuel.summary.text == "Standing order: 10 Fuel/min (100g/min)","Loading restores the standing order and Embassy display")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	if failures == 0:
-		print("PASS: Oil Wells anywhere, pipeline to Refineries, 5 crude -> 1 Fuel per 2 s (30/min), standing Fuel orders, 1 Fuel/min moving and 0.1 stationary per formation, half speed when empty, Fuel imports, HUD and save")
+		print("PASS: reservoir wells, paid pipelines, refining, standing Fuel orders, movement/idle consumption, empty speed, imports, HUD and save")
 	quit(failures)

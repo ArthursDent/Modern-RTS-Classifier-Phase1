@@ -26,8 +26,8 @@ func _run() -> void:
 	var production := Production.new()
 	var factory := production.add_building("uav_factory",Vector2(300,300),true)
 	production.step(60.0,null,economy)
-	check(economy.stockpiles.uas_small_isr == 5 and economy.stockpiles.uas_small_attack == 15,
-		"An operational UAV Factory produces exactly 5 ISR and 15 Attack Small UAVs per minute")
+	check(economy.stockpiles.uas_small_isr == 10 and economy.stockpiles.uas_small_attack == 10,
+		"Default independent ISR and Attack pools each produce 10 Small UAVs per minute")
 
 	check(production.upgrade_error(factory,economy.gold) == "" and production.upgrade(factory,economy),
 		"A level-1 factory can start the Medium unlock")
@@ -113,5 +113,5 @@ func _run() -> void:
 	check(ew_forces._units.has(medium_isr),"The initial EW vehicle does not engage Medium UAVs")
 
 	if failures == 0:
-		print("PASS: UAS import, fixed Small UAV output, factory upgrades, drone stock/return/loss and Small-only EW interception")
+		print("PASS: UAS import, default independent Small UAV output, factory upgrades, drone stock/return/loss and Small-only EW interception")
 	quit(1 if failures > 0 else 0)

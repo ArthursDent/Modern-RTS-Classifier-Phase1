@@ -11,10 +11,17 @@ const GLASS := Color("#1d2a33")
 const STEEL := Color("#8e949a")
 const GOLD := Color("#e0b830")
 const HAZARD := Color("#d9a521")
+static var _concrete: NoiseTexture2D
 
 static func decorate(body: MeshInstance3D, kind: String, size: Vector3, height: float) -> void:
 	var top := height*0.5
+	_shell(body,size,top)
 	match kind:
+		"antiair_battery":
+			for x in [-4.0,4.0]:
+				for z in [-4.0,4.0]:
+					_cylinder(body,1.5,12.0,Vector3(x,top+5.0,z),Color("#879774"),Vector3(0.15,0,0))
+			_box(body,Vector3(4,2,3),Vector3(0,top+1.0,0),Color("#333d33"))
 		"barracks":
 			_barracks(body,size,top)
 		"vehicle_factory", "artillery_factory", "munitions_foundry":
@@ -31,6 +38,60 @@ static func decorate(body: MeshInstance3D, kind: String, size: Vector3, height: 
 			_oil_well(body,size,top)
 		"refinery":
 			_refinery(body,size,top)
+		"steel_mill":
+			_steel_mill(body,size,top)
+		"chip_factory":
+			_chip_factory(body,size,top)
+
+# Shared architectural finish. Both factions use this helper. These details are
+# children of the rising body, so the existing construction ghost can hide them.
+static func _shell(body: MeshInstance3D, size: Vector3, top: float) -> void:
+	if _concrete == null:
+		_concrete = NoiseTexture2D.new()
+		_concrete.width = 128
+		_concrete.height = 128
+		_concrete.seamless = true
+		var noise := FastNoiseLite.new()
+		noise.seed = 714
+		noise.frequency = 0.06
+		_concrete.noise = noise
+		var ramp := Gradient.new()
+		ramp.set_color(0,Color(0.82,0.82,0.80))
+		ramp.set_color(1,Color(1.0,1.0,0.98))
+		_concrete.color_ramp = ramp
+	var wall := body.material_override as StandardMaterial3D
+	if wall != null:
+		wall.albedo_texture = _concrete
+		wall.uv1_triplanar = true
+		wall.uv1_scale = Vector3.ONE*0.18
+		wall.roughness = 0.95
+	var trim := Node3D.new()
+	trim.name = "ArchitecturalFinish"
+	body.add_child(trim)
+	# Raised plinth and recessed dark roof give the box a grounded, layered outline.
+	_box(trim,Vector3(size.x+0.35,1.0,size.z+0.35),Vector3(0,-top+0.5,0),Color("#555750"))
+	_box(trim,Vector3(size.x+0.7,0.55,size.z+0.7),Vector3(0,top-0.12,0),Color("#a4a498"))
+	_box(trim,Vector3(size.x-0.8,0.18,size.z-0.8),Vector3(0,top+0.22,0),DARK)
+	for side in [-1.0,1.0]:
+		_box(trim,Vector3(size.x+0.8,0.65,0.35),Vector3(0,top+0.45,side*(size.z*0.5+0.12)),Color("#757a71"))
+		_box(trim,Vector3(0.35,0.65,size.z+0.8),Vector3(side*(size.x*0.5+0.12),top+0.45,0),Color("#757a71"))
+		for end in [-1.0,1.0]:
+			_box(trim,Vector3(0.55,top*2.0,0.55),Vector3(side*(size.x*0.5-0.15),0,end*(size.z*0.5-0.15)),Color("#a4a498"))
+		# Side-wall panels, separated by structural ribs rather than a flat slab.
+		for i in 3:
+			_box(trim,Vector3(0.22,top*2.0-1.0,0.28),Vector3(side*(size.x*0.5+0.12),0,size.z*(i-1)/3.0),Color("#656d61"))
+
+static func _roof_vent(body: Node3D, at: Vector3, size := Vector3(3.0,1.4,2.5)) -> void:
+	_box(body,size,at,STEEL)
+	for i in 4:
+		_box(body,Vector3(size.x*0.8,0.08,0.16),at+Vector3(0,size.y*0.5+0.04,(i-1.5)*size.z/5.0),DARK)
+
+static func _side_windows(body: Node3D, size: Vector3, y: float) -> void:
+	for side in [-1.0,1.0]:
+		for i in 3:
+			var at := Vector3(side*(size.x*0.5+0.18),y,(i-1)*size.z*0.24)
+			_box(body,Vector3(0.25,2.3,2.8),at,STEEL)
+			_box(body,Vector3(0.3,1.8,2.3),at+Vector3(side*0.1,0,0),GLASS)
 
 static func _material(color: Color) -> StandardMaterial3D:
 	var material := StandardMaterial3D.new()
@@ -65,7 +126,8 @@ static func _windows(body: Node3D, size: Vector3, count: int, y: float, width: f
 	var span := size.x*0.8
 	for i in count:
 		var x := -span*0.5+span*(i+0.5)/count
-		_box(body,Vector3(width,height,0.3),Vector3(x,y,size.z*0.5+0.1),GLASS)
+		_box(body,Vector3(width+0.45,height+0.4,0.3),Vector3(x,y,size.z*0.5+0.16),STEEL)
+		_box(body,Vector3(width,height,0.35),Vector3(x,y,size.z*0.5+0.30),GLASS)
 
 static func _barracks(body: Node3D, size: Vector3, top: float) -> void:
 	var roof := PrismMesh.new()
@@ -73,6 +135,10 @@ static func _barracks(body: Node3D, size: Vector3, top: float) -> void:
 	_add(body,roof,Vector3(0,top+1.6,0),Color("#4f5b3f"))
 	_windows(body,size,5,top*0.25,2.0,1.8)
 	_box(body,Vector3(2.6,3.6,0.4),Vector3(0,-top+1.8+0.1,size.z*0.5+0.1),DARK) # door
+	_box(body,Vector3(5.2,0.4,2.6),Vector3(0,-top+4.2,size.z*0.5+0.9),Color("#535f4c")) # entrance canopy
+	_side_windows(body,size,top*0.2)
+	for x in [-size.x*0.26,size.x*0.26]:
+		_roof_vent(body,Vector3(x,top+3.4,0),Vector3(2.3,1.0,2.0))
 	_cylinder(body,0.12,7.0,Vector3(size.x*0.5-1.5,top+3.5,size.z*0.5-1.5),STEEL) # flagpole
 	_box(body,Vector3(2.2,1.3,0.1),Vector3(size.x*0.5-0.4,top+6.3,size.z*0.5-1.5),Color("#8f2b2b"))
 
@@ -101,6 +167,11 @@ static func _uav(body: Node3D, size: Vector3, top: float) -> void:
 	_box(body,Vector3(size.x*0.55,0.12,size.z*0.35),Vector3(0,top+0.1,size.z*0.28),Color("#c9d3d6")) # launch pad
 	_box(body,Vector3(size.x*0.5,top*1.0,0.4),Vector3(0,-top*0.2,size.z*0.5+0.12),DARK) # hangar door
 	_windows(body,size,3,top*0.55,1.8,1.0)
+	_side_windows(body,size,0.0)
+	_roof_vent(body,Vector3(size.x*0.28,top+0.9,size.z*0.25),Vector3(2.4,1.4,2.0))
+	# Visible ribs on the hangar shutter and a framed approach light.
+	for i in 4:
+		_box(body,Vector3(size.x*0.48,0.12,0.12),Vector3(0,-top*0.65+i*top*0.23,size.z*0.5+0.38),STEEL)
 
 static func _mine(body: Node3D, size: Vector3, top: float) -> void:
 	# Headframe: two slanted legs and a wheel on top, over a dark shaft entrance.
@@ -138,6 +209,34 @@ static func _center(body: Node3D, size: Vector3, top: float) -> void:
 	_cylinder(body,0.06,6.0,Vector3(-size.x*0.3+9.0,top+10.0,-size.z*0.2),DARK)
 	_box(body,Vector3(size.x*0.5,top*1.1,0.4),Vector3(size.x*0.1,-top*0.2,size.z*0.5+0.12),DARK) # gate
 	_windows(body,size,4,top*0.6,2.0,1.4)
+	_side_windows(body,size,top*0.55)
+	_side_windows(body,size,-top*0.05)
+	_box(body,Vector3(size.x+0.2,0.4,size.z+0.2),Vector3(0,top*0.2,0),STEEL)
+	_roof_vent(body,Vector3(size.x*0.25,top+1.2,size.z*0.15),Vector3(5,2.0,3.5))
+	_box(body,Vector3(size.x*0.55,0.6,3.0),Vector3(size.x*0.1,top*0.4,size.z*0.5+1.0),Color("#4e554f"))
+
+static func _steel_mill(body: Node3D, size: Vector3, top: float) -> void:
+	var plant := Node3D.new()
+	plant.name = "SteelMillPlant"
+	body.add_child(plant)
+	for side in [-1.0,1.0]:
+		_cylinder(plant,1.4,11.0,Vector3(side*size.x*0.26,top+5.5,-size.z*0.2),Color("#4c5050"))
+		_cylinder(plant,1.8,0.65,Vector3(side*size.x*0.26,top+10.0,-size.z*0.2),STEEL)
+		_box(plant,Vector3(6.0,3.8,6.0),Vector3(side*size.x*0.24,top+1.9,size.z*0.18),Color("#8d7360"))
+	_box(plant,Vector3(size.x*0.65,4.8,0.4),Vector3(0,-top+2.4,size.z*0.5+0.2),DARK)
+	for i in 7:
+		_box(plant,Vector3(1.1,0.45,0.45),Vector3((i-3)*size.x*0.09,-top+0.3,size.z*0.5+0.4),HAZARD)
+
+static func _chip_factory(body: Node3D, size: Vector3, top: float) -> void:
+	var plant := Node3D.new()
+	plant.name = "ChipFactoryCleanroom"
+	body.add_child(plant)
+	for x in [-size.x*0.25,size.x*0.25]:
+		_roof_vent(plant,Vector3(x,top+1.4,-size.z*0.12),Vector3(6.0,2.2,7.0))
+	_box(plant,Vector3(size.x*0.85,0.5,0.4),Vector3(0,top*0.4,size.z*0.5+0.2),Color("#90b6bc"))
+	_windows(plant,size,5,0.0,2.3,1.6)
+	_side_windows(plant,size,0.0)
+	_box(plant,Vector3(3.2,3.6,0.4),Vector3(0,-top+1.8,size.z*0.5+0.3),GLASS)
 
 static func _embassy(body: Node3D, size: Vector3, top: float) -> void:
 	var roof := BoxMesh.new()

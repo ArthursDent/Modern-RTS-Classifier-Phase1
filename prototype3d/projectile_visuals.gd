@@ -42,6 +42,8 @@ func _ready() -> void:
 	_materials.tracer_red = _material(TRACE,Color("#ff9a6a"),true)
 	_materials.dirt = _material(DIRT,Color("#c9b48a"),false)
 	_materials.smoke = _material(SMOKE,Color("#d8d4cb"),false)
+	_materials.blast_smoke = _material(SMOKE,Color("#77726b"),false)
+	_materials.fire = _material(SMOKE,Color("#ffbd60"),true)
 
 func _material(texture: Texture2D, tint: Color, additive: bool) -> StandardMaterial3D:
 	var material := StandardMaterial3D.new()
@@ -66,21 +68,46 @@ func update(shots: Array, observed: Callable, ground: Callable, camera: Camera3D
 	_advance(delta,ground,camera)
 
 func _spawn_volley(shot: Dictionary, ground: Callable) -> void:
+	if shot.get("anti_air",false):
+		spawned_volleys += 1
+		var start: Vector3 = ground.call(shot.from,4.0)
+		var finish: Vector3 = ground.call(shot.to,40.0)
+		_add("aa_missile",_quad(_materials.tracer_blue if shot.side == "blue" else _materials.tracer_red,false),{"from":start,"to":finish,"life":0.3,"size":1.5})
+		_add("muzzle_smoke",_quad(_materials.smoke,true),{"at":start,"life":0.65,"size":1.2})
+		for puff in 5:
+			var fraction := (puff+1)/6.0
+			_add("trail",_quad(_materials.smoke,true),{"at":start.lerp(finish,fraction),"life":0.5,"age":-0.3*fraction,"size":0.65})
+		return
+	if shot.get("impact","") == "drone":
+		_spawn_explosion(ground.call(shot.to,1.0),float(shot.get("visual_radius",10.0)))
+		return
 	spawned_volleys += 1
 	var from: Vector2 = shot.from
 	var to: Vector2 = shot.to
 	var across := (to-from).orthogonal().normalized()
-	_add("flash",_quad(_materials.flash,true),{"at":ground.call(from,MUZZLE_LIFT),"life":FLASH_LIFE})
+	_add("flash",_quad(_materials.flash,true),{"at":ground.call(from,MUZZLE_LIFT),"life":FLASH_LIFE,"size":2.5 if shot.has("shell") else 1.0})
+	# Shell bursts resolve immediately in the simulation; don't fabricate a rifle
+	# volley and a second set of delayed impacts for an artillery event.
+	if shot.has("shell"):
+		return
+	var heavy: bool = shot.get("weapon","light") == "heavy"
+	var size := 1.7 if heavy else 0.8
+	var direction: Vector3 = (ground.call(to,1.0)-ground.call(from,1.0)).normalized()
+	_add("muzzle_smoke",_quad(_materials.smoke,true),{"at":ground.call(from,MUZZLE_LIFT),"life":0.65,"size":size,"drift":direction*3.0})
 	var material: StandardMaterial3D = _materials.tracer_blue if shot.side == "blue" else _materials.tracer_red
 	var rounds: Array = shot.get("rounds",[])
 	for i in rounds.size():
-		var start: Vector3 = ground.call(from+across*_rng.randf_range(-1.6,1.6)*spread,MUZZLE_LIFT)
+		var start: Vector3 = ground.call(from+across*_rng.randf_range(-6.0,6.0)*spread,MUZZLE_LIFT)
 		var land: Vector2 = rounds[i].to
 		var finish: Vector3 = ground.call(land,0.4)
 		var flight := maxf(float(shot.get("flight",0.0)),0.05)
 		var lag := ROUND_STAGGER*i
 		# Each tracer starts late by its stagger and flies shorter, so it still lands on time.
-		_add("tracer",_quad(material,false),{"from":start,"to":finish,"land":land,"life":maxf(flight-lag,0.05),"age":-lag,"hit":rounds[i].hit})
+		_add("tracer",_quad(material,false),{"from":start,"to":finish,"land":land,"life":maxf(flight-lag,0.05),"age":-lag,"hit":rounds[i].hit,"size":size,"heavy":heavy})
+		if heavy:
+			for puff in 4:
+				var fraction := (puff+1)/5.0
+				_add("trail",_quad(_materials.smoke,true),{"at":start.lerp(finish,fraction),"life":0.45,"age":-flight*fraction,"size":0.7})
 	if not rounds.is_empty():
 		return
 	for i in TRACERS_PER_VOLLEY:
@@ -89,6 +116,14 @@ func _spawn_volley(shot: Dictionary, ground: Callable) -> void:
 		var finish: Vector3 = ground.call(land,0.4)
 		var flight := maxf(start.distance_to(finish)/tracer_speed,0.05)
 		_add("tracer",_quad(material,false),{"from":start,"to":finish,"land":land,"life":flight,"age":-STAGGER*i})
+
+func _spawn_explosion(at: Vector3, radius: float) -> void:
+	_add("explosion",_quad(_materials.flash,true),{"at":at+Vector3.UP*radius*0.55,"life":0.24,"radius":radius})
+	_add("blast_dirt",_quad(_materials.dirt,true),{"at":at,"life":0.65,"radius":radius})
+	for i in 6:
+		var angle := TAU*i/6.0
+		var drift := Vector3(cos(angle)*radius*0.8,radius*(0.6+float(i%2)*0.25),sin(angle)*radius*0.8)
+		_add("blast_smoke",_quad(_materials.blast_smoke,true),{"at":at+Vector3.UP*radius*0.6,"life":1.8,"radius":radius,"drift":drift})
 
 func _add(kind: String, node: MeshInstance3D, data: Dictionary) -> void:
 	if effects.size() >= MAX_EFFECTS:
@@ -125,27 +160,45 @@ func _advance(delta: float, ground: Callable, camera: Camera3D) -> void:
 		node.visible = effect.age >= 0
 		if effect.age >= effect.life:
 			if effect.kind == "tracer":
-				_add("dirt",_quad(_materials.dirt,true),{"at":ground.call(effect.land,0.5),"life":DIRT_LIFE})
-				_add("smoke",_quad(_materials.smoke,true),{"at":ground.call(effect.land,0.8),"life":SMOKE_LIFE})
+				_add("dirt",_quad(_materials.dirt,true),{"at":ground.call(effect.land,0.5),"life":DIRT_LIFE,"size":effect.get("size",1.0)})
+				_add("smoke",_quad(_materials.smoke,true),{"at":ground.call(effect.land,0.8),"life":SMOKE_LIFE,"size":float(effect.get("size",1.0))*0.65})
+				if effect.get("heavy",false):
+					_add("flash",_quad(_materials.fire,true),{"at":ground.call(effect.land,1.0),"life":0.12,"size":1.5})
 			node.queue_free()
 			effects.remove_at(i)
 			continue
 		if effect.age < 0:
 			continue
 		var t: float = effect.age/effect.life
+		var scale_factor := minf(size_scale,4.0)*float(effect.get("size",1.0))
 		match effect.kind:
 			"flash":
-				node.scale = Vector3.ONE*lerpf(3.5,5.0,t)*size_scale
+				node.scale = Vector3.ONE*lerpf(3.5,5.0,t)*size_scale*float(effect.get("size",1.0))
 				node.transparency = t
-			"tracer":
+			"tracer", "aa_missile":
 				_orient_tracer(node,effect.from.lerp(effect.to,t),effect.to-effect.from,camera)
+				node.scale *= float(effect.get("size",1.0))
 			"dirt":
-				node.scale = Vector3.ONE*lerpf(2.5,5.0,t)*size_scale
+				node.scale = Vector3.ONE*lerpf(2.5,5.0,t)*scale_factor
 				node.transparency = t*t
 			"smoke":
-				node.position = effect.at+Vector3.UP*2.5*t*size_scale
-				node.scale = Vector3.ONE*lerpf(3.0,7.0,t)*size_scale
+				node.position = effect.at+Vector3.UP*2.5*t*scale_factor
+				node.scale = Vector3.ONE*lerpf(3.0,7.0,t)*scale_factor
 				node.transparency = lerpf(0.1,1.0,t*t)
+			"muzzle_smoke", "trail":
+				node.position = effect.at+effect.get("drift",Vector3.ZERO)*t+Vector3.UP*t*2.0
+				node.scale = Vector3.ONE*lerpf(2.0,5.5,t)*scale_factor
+				node.transparency = lerpf(0.4,1.0,t)
+			"explosion":
+				node.scale = Vector3.ONE*float(effect.radius)*lerpf(1.6,2.6,t)
+				node.transparency = t*t
+			"blast_dirt":
+				node.scale = Vector3.ONE*float(effect.radius)*lerpf(0.6,2.5,t)
+				node.transparency = t*t
+			"blast_smoke":
+				node.position = effect.at+effect.drift*t
+				node.scale = Vector3.ONE*float(effect.radius)*lerpf(2.6,4.5,t)
+				node.transparency = lerpf(0.18,1.0,t*t)
 
 # Long axis along the flight path, flat side turned toward the camera.
 func _orient_tracer(node: MeshInstance3D, at: Vector3, travel: Vector3, camera: Camera3D) -> void:

@@ -52,7 +52,7 @@ func _rules() -> void:
 	var spec: Dictionary = Data.BUILDINGS.rare_earth_mine
 	check(spec.cost == 250.0 and spec.seconds == 45.0 and spec.health == 300.0 and spec.includes == "miner" and spec.deposit == "rare_earth" and spec.mountain,"Rare Earth Mine: 250g, 45s, 300 HP, one Miner, on a mountain deposit")
 	var factory: Dictionary = Data.BUILDINGS.chip_factory
-	check(factory.cost == 300.0 and factory.seconds == 45.0 and factory.health == 400.0 and factory.requires == ["rare_earth_mine"],"Chip Factory: 300g, 45s, 400 HP, needs a Rare Earth Mine")
+	check(factory.cost == 250.0 and factory.seconds == 45.0 and factory.health == 400.0 and factory.requires == ["rare_earth_mine"],"Chip Factory: 250g, 45s, 400 HP, needs a Rare Earth Mine")
 	check(Data.PRODUCTS.miner.buildings.has("rare_earth_mine"),"Rare Earth Mines make Miners too")
 
 	var mining := Mining.new(0)

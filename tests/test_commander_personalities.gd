@@ -105,23 +105,23 @@ func _red_trade() -> void:
 	trade.initialize_trucks(forces)
 	var trucks := trade.trucks(forces)
 	check(trucks.size() == Diplomacy.TRUCK_COUNT and trucks.values().all(func(t): return forces._enemies.has(t.id) and t.position.x > 960.0),"Red trucks are red formations waiting off the east edge")
-	check(trade.negotiate("steel",economy) == "" and is_equal_approx(economy.gold,700.0),"Red pays the Steel meeting fee")
-	check(trade.order_import("steel",3,economy,forces) == "","Red orders Steel")
+	check(trade.negotiate("steel",economy) == "" and is_equal_approx(economy.gold,900.0),"Red pays the Steel meeting fee")
+	check(trade.order_import("steel",10,economy,forces) == "","Red orders Steel")
 	var seen_inside := false
 	for i in roundi(60.0/STEP):
 		trade.step(STEP,forces,economy,production)
 		forces.step(STEP)
 		seen_inside = seen_inside or trucks.values().any(func(t): return Forces.World.BOUNDS.has_point(t.position) and t.position.x > 900.0)
-		if int(economy.stockpiles.steel) >= 3:
+		if int(economy.stockpiles.steel) >= 10:
 			break
-	check(int(economy.stockpiles.steel) == 3 and seen_inside,"A red truck drove in from the east and delivered 3 Steel")
-	check(trade.order_import("steel",2,economy,forces) == "","Red orders more Steel")
+	check(int(economy.stockpiles.steel) == 10 and seen_inside,"A red truck drove in from the east and delivered 10 Steel")
+	check(trade.order_import("steel",10,economy,forces) == "","Red orders more Steel")
 	trade.step(STEP,forces,economy,production)
 	var carrier: String = trade.orders[0].truck
 	check(carrier != "","A truck is dispatched")
 	forces._enemies.erase(carrier) # Blue destroys it.
 	var notices := trade.step(STEP,forces,economy,production)
-	check(notices.any(func(n): return n.contains("paid cargo lost")) and int(economy.stockpiles.steel) == 3,"Destroying a red truck loses its cargo")
+	check(notices.any(func(n): return n.contains("paid cargo lost")) and int(economy.stockpiles.steel) == 10,"Destroying a red truck loses its cargo")
 
 func _orders_of(folder: String) -> Array:
 	var out := []

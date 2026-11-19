@@ -110,6 +110,8 @@ func _init(config: Dictionary) -> void:
 	forces.theatre = true
 	forces.set_drone_economy(blue_economy)
 	forces.combat_rng.seed = match_seed
+	production.oil.reseed(match_seed)
+	red_production.oil.reseed(match_seed)
 	if not human_mode:
 		for spec: Array in BLUE_FORCE:
 			forces.add_product(spec[0],spec[1])
@@ -344,10 +346,10 @@ func _red_economy_view(side := "red") -> Dictionary:
 		var terms: Dictionary = Diplomacy.SUPPLIERS[supplier]
 		var pending := 0
 		for order: Dictionary in trade_office.orders:
-			if order.supplier == supplier:
+			if order.supplier == supplier and order.get("direction","") != "export":
 				pending += int(order.quantity)
 		suppliers.append({"supplier":supplier,"resource":terms.resource,"meeting_fee":float(terms.meeting_fee),"unit_price":float(terms.unit_price),
-			"agreed":bool(trade_office.agreements.get(supplier,false)),"in_transit":pending})
+			"agreed":bool(trade_office.agreements.get(supplier,false)),"in_transit":pending,"minimum_order":1 if supplier == "uas" else Diplomacy.MIN_ORDER})
 	var embassy: bool = producer.buildings.values().any(func(b): return b.kind == "embassy" and producer.operational(b.id))
 	var trucks: Array = trade_office.trucks(forces).values()
 	return {"gold":bank.gold,"baseline_per_second":mining.baseline_rate(producer),"buildings":buildings,
@@ -442,23 +444,38 @@ func full_state() -> Dictionary:
 	var red := {}
 	for unit: Dictionary in _red_units().values():
 		red[unit.id] = {"kind":unit.kind,"product":unit.get("variant",""),"position":unit.position,"hp":unit.hp,"destination":unit.destination,
-			"suppression":float(unit.get("suppression",0.0)),"mining":unit.get("mining",{})}
+			"suppression":float(unit.get("suppression",0.0)),"mining":unit.get("mining",{}),"focus":unit.get("focus",""),
+			"sa7":unit.get("sa7",false),"aa_cooldown":unit.get("aa_cooldown",0.0)}
 	var blue := {}
 	for unit: Dictionary in forces._units.values():
 		blue[unit.id] = {"kind":unit.kind,"product":unit.get("variant",""),"position":unit.position,"hp":unit.hp,"destination":unit.destination,
-			"suppression":float(unit.get("suppression",0.0)),"focus":unit.get("focus","")}
+			"suppression":float(unit.get("suppression",0.0)),"focus":unit.get("focus",""),
+			"sa7":unit.get("sa7",false),"aa_cooldown":unit.get("aa_cooldown",0.0),"sa7_training":unit.get("sa7_training_remaining",0.0),
+			"work_cell":unit.get("work_cell"),"work_queue":unit.get("work_queue",[]),"work_queue_error":unit.get("work_queue_error","")}
 	var buildings := {}
 	for building: Dictionary in production.buildings.values():
-		buildings[building.id] = {"kind":building.kind,"position":building.position,"hp":building.hp,"queue":building.queue}
+		buildings[building.id] = {"kind":building.kind,"position":building.position,"hp":building.hp,"queue":building.queue,"aa_cooldown":building.get("aa_cooldown",0.0),"uav":_manufacturing_state(building)}
 	var red_buildings := {}
 	for building: Dictionary in red_production.buildings.values():
-		red_buildings[building.id] = {"kind":building.kind,"position":building.position,"hp":building.hp,"queue":building.queue}
+		red_buildings[building.id] = {"kind":building.kind,"position":building.position,"hp":building.hp,"queue":building.queue,"aa_cooldown":building.get("aa_cooldown",0.0),"uav":_manufacturing_state(building)}
 	return {"time":time(),"red":red,"blue":blue,"buildings":buildings,"red_buildings":red_buildings,
+		"blue_oil":production.oil.export_state(),"red_oil":red_production.oil.export_state(),
 		"economy":{"red_gold":red_economy.gold,"blue_gold":blue_economy.gold,"blue_income":blue_economy.income_per_minute,"red_mined":mining.delivered},
 		"deposits":mining.deposits.map(func(d): return {"id":d.id,"owner":d.owner}),
 		"rounds_in_flight":forces.rounds.size(),"red_knowledge":knowledge.export_state(),"orders":orders.export_state(),
 		"red_stockpiles":red_economy.stockpiles.duplicate(),"red_trade":red_diplomacy.export_state(),
-		"works":forces.work_sites.duplicate(true),"structures":forces.field.structures.duplicate()}
+		"blue_stockpiles":blue_economy.stockpiles.duplicate(),"blue_trade":blue_diplomacy.export_state() if blue_diplomacy != null else {},
+		"works":forces.work_sites.duplicate(true),"structures":forces.field.structures.duplicate(),"wall_axes":forces.wall_axes.duplicate()}
+
+# Include per-factory allocations and partial units in both sides' replay state.
+func _manufacturing_state(building: Dictionary) -> Dictionary:
+	if building.kind != "uav_factory": return {}
+	var state := {"allocation":building.get("uav_allocation",{}).duplicate(true),"level":building.get("uav_level",1),"upgrade":building.get("upgrade_remaining",0.0)}
+	for size: String in Data.UAV_SIZES:
+		for role: String in Data.UAV_ROLES:
+			var key := Data.uav_stock_key(size,role)+"_progress"
+			state[key] = building.get(key,0.0)
+	return state
 
 # A fingerprint of the whole simulation, for replay checks.
 func state_hash() -> String:

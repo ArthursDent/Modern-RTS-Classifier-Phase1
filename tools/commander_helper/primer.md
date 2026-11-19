@@ -28,9 +28,9 @@ destroyed, or at their configured time limit.
 - Vehicles from the Vehicle Factory except the Technical, Anti-Armor Technical and
   Engineer Technical also need 1 Steel each. Neither faction has Steel at the start.
 - Steel comes by trade through your Embassy: `trade` with `action` "negotiate" and
-  `supplier` "steel" once (a one-time meeting fee of 300g), then `action` "import"
-  with a `quantity` (1g per ton). Trucks bring imports from your faction's map edge to your
-  Construction Center within a few seconds. The enemy can destroy a truck, and its paid
+  `supplier` "steel" once (a one-time meeting fee of 100g), then `action` "import"
+  with a `quantity` of at least 10 (10g per ton). Trucks bring imports from your faction's map edge to your
+  Construction Center at half Technical speed. The enemy can destroy a truck, and its paid
   cargo is lost. Your stockpile shows how much Steel you have and how much is on the road.
 
 ## Units (gold cost; the observation lists what you can build now)
@@ -51,8 +51,11 @@ destroyed, or at their configured time limit.
 - Miner Vehicle (100g): unarmed, hauls gold by itself. Do not give it orders.
 - Drone Infantry (75g): a stopped operator can launch one ISR and one attack UAV
   simultaneously from its faction's stock. It cannot move until both land or are
-  lost. UAV Factories automatically produce 5 Small ISR and 15 Small attack UAVs
-  per minute. Intact returns replenish stock; a strike expends the attack UAV.
+  lost. UAV Factories default to 10 Small ISR and 10 Small attack UAVs per minute.
+  ISR and Attack manufacturing have independent pools, each equivalent to 10 Small,
+  3 Medium or 1 Long Range per minute; the player can mix or pause output using the
+  factory controls. The commander has no manufacturing-allocation order yet.
+  Intact returns replenish stock; a strike expends the attack UAV.
   Small flight leash is 300 map units; the current commander order limits missions
   to 270. ISR flies for 90s and attack UAVs for 45s at built-in balance. Keep
   operators behind a protecting infantry line. `launch_line` is a known point
@@ -78,8 +81,13 @@ and legal actions are authoritative, including workbook changes and shortages.
 
 ## Combat
 
-- Units fire at enemies in reach automatically, unless their order is `scout_area`
-  or `withdraw`, which keep them moving without stopping to fire.
+- Recruited formations keep moving along their route and fire at enemies in reach
+  automatically. Artillery fires only while stopped. Orders `scout_area` and
+  `withdraw` hold fire, including after arrival, until replaced by another order.
+- Artillery attacks on `contact:<id>` prefer that contact while it is currently
+  observed, in range and clear of friendly ground formations. Otherwise they fire
+  at the nearest eligible enemy ground unit or building. Friendly UAVs do not
+  block a salvo; airborne targets and neutral trucks are not artillery targets.
 - Infantry under fire gets suppressed (slower and less accurate). Cover helps:
   woods, walls, buildings, bunkers.
 - Concentrated attacks beat piecemeal ones. A wave that is losing badly should

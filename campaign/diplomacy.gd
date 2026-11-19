@@ -6,11 +6,10 @@ const World = preload("res://shared/world.gd")
 const ROAD_ENTRY := Vector2(0,303)
 const TRUCK_STAGING := [Vector2(-16,306.7),Vector2(-32,310.4),Vector2(-48,314.1),Vector2(-64,317.8)]
 const DEFAULT_SUPPLIERS := {
-	"steel": {"name":"Steel Supplier","resource":"Steel","unit":"ton","meeting_fee":300.0,"unit_price":1.0},
-	"advanced_munitions": {"name":"Munitions Supplier","resource":"Advanced Munitions","unit":"munition","meeting_fee":500.0,"unit_price":1.0},
-	"semiconductor_chips": {"name":"Chip Supplier","resource":"Semiconductor Chips","unit":"chip","meeting_fee":1000.0,"unit_price":1.0},
-	# Fuel imports cost twice the normal 1g unit price; meeting fee 50g (user, 2026-11-15).
-	"fuel": {"name":"Fuel Supplier","resource":"Fuel","unit":"unit","meeting_fee":50.0,"unit_price":2.0},
+	"steel": {"name":"Steel Supplier","resource":"Steel","unit":"ton","meeting_fee":100.0,"unit_price":10.0},
+	"advanced_munitions": {"name":"Munitions Supplier","resource":"Advanced Munitions","unit":"munition","meeting_fee":100.0,"unit_price":30.0},
+	"semiconductor_chips": {"name":"Chip Supplier","resource":"Semiconductor Chips","unit":"chip","meeting_fee":100.0,"unit_price":10.0},
+	"fuel": {"name":"Fuel Supplier","resource":"Fuel","unit":"unit","meeting_fee":100.0,"unit_price":10.0},
 	"uas": {"name":"UAS Supplier","resource":"UAS","unit":"drone","meeting_fee":500.0,"unit_price":1.0},
 }
 const UAS_IMPORT_PRICES := {
@@ -34,13 +33,16 @@ const RED_TRUCK_STAGING := [Vector2(975,290),Vector2(991,290),Vector2(1007,290),
 
 var side := "blue"
 # Continuous Fuel imports (user, 2026-11-15): a standing order of `fuel_subscription` Fuel per minute,
-# set in steps of FUEL_STEP (5 Fuel = 10g at the Fuel Supplier's 2g). Each minute it places an ordinary
+# set in steps of FUEL_STEP (10 Fuel = 100g at the default 10g price). Each minute it places an ordinary
 # import order, paid then and delivered by the trucks; a minute it cannot be paid is skipped.
-const FUEL_STEP := 5
+const MIN_ORDER := 10
+const FUEL_STEP := MIN_ORDER
 const FUEL_PERIOD := 60.0
 var fuel_subscription := 0
 var _fuel_timer := FUEL_PERIOD
 var agreements := {}
+var export_agreements := {}
+var export_prices := {} # Player choice; every shipment snapshots its own price.
 var orders: Array[Dictionary] = []
 var _next_order := 1
 
@@ -86,7 +88,8 @@ static func production_inputs(kind: String, product := "") -> Dictionary:
 
 func export_state() -> Dictionary:
 	return {"agreements":agreements.duplicate(true),"orders":orders.duplicate(true),"next_order":_next_order,
-		"fuel_subscription":fuel_subscription,"fuel_timer":_fuel_timer}
+		"fuel_subscription":fuel_subscription,"fuel_timer":_fuel_timer,
+		"export_agreements":export_agreements.duplicate(),"export_prices":export_prices.duplicate()}
 
 func import_state(state: Dictionary) -> void:
 	agreements = state.agreements.duplicate(true)
@@ -94,6 +97,51 @@ func import_state(state: Dictionary) -> void:
 	_next_order = state.next_order
 	fuel_subscription = state.fuel_subscription
 	_fuel_timer = state.fuel_timer
+	export_agreements = state.export_agreements.duplicate()
+	export_prices = state.export_prices.duplicate()
+
+static func export_fee() -> float:
+	return float(Data.SETTINGS.export_agreement_cost)
+
+static func price_options(resource: String) -> Array:
+	if resource == "advanced_munitions": return [float(Data.SETTINGS.munitions_export_price)]
+	if resource not in ["fuel","steel","semiconductor_chips"]: return []
+	return [float(Data.SETTINGS.export_low_price),float(Data.SETTINGS.export_middle_price),float(Data.SETTINGS.export_high_price)]
+
+func export_price(resource: String) -> float:
+	var options := price_options(resource)
+	var chosen: float = export_prices.get(resource,options[0] if not options.is_empty() else 0.0)
+	return chosen if options.has(chosen) else (options[0] if not options.is_empty() else 0.0)
+
+func select_export_price(resource: String, price: float) -> String:
+	if not price_options(resource).has(price): return "Choose an offered export price"
+	export_prices[resource] = price
+	return ""
+
+func negotiate_export(resource: String, economy) -> String:
+	if price_options(resource).is_empty(): return "This resource cannot be exported"
+	if export_agreements.get(resource,false): return "Already negotiated"
+	if not economy.spend(export_fee()): return "Needs %dg" % ceili(export_fee())
+	export_agreements[resource] = true
+	return ""
+
+func available_export_stock(resource: String, economy) -> int:
+	var reserved := 0
+	for order: Dictionary in orders:
+		if order.get("direction","") == "export" and order.resource == resource and not order.loaded: reserved += int(order.quantity)
+	return maxi(0,int(economy.stockpiles.get(resource,0))-reserved)
+
+func order_export(resource: String, quantity: int, economy, forces) -> String:
+	if price_options(resource).is_empty(): return "This resource cannot be exported"
+	if not export_agreements.get(resource,false): return "Open an export agreement first"
+	if quantity < MIN_ORDER: return "Minimum order is %d units" % MIN_ORDER
+	if trucks(forces).is_empty(): return "No delivery trucks available"
+	if available_export_stock(resource,economy) < quantity: return "Needs %d unreserved %s" % [quantity,SUPPLIERS[resource].resource]
+	orders.append({"id":"EXP-%03d" % _next_order,"direction":"export","supplier":resource,"resource":resource,
+		"product_name":SUPPLIERS[resource].resource,"quantity":quantity,"unit_price":export_price(resource),
+		"cost":0.0,"truck":"","route_error":false,"loaded":false})
+	_next_order += 1
+	return ""
 
 # Change the standing Fuel order by `steps` x FUEL_STEP per minute (never below zero). Error text or "".
 func change_fuel_subscription(steps: int) -> String:
@@ -150,8 +198,8 @@ func order_import(supplier: String, quantity: int, economy, forces, resource := 
 		return "Unknown supplier"
 	if not agreements.get(supplier,false):
 		return "Meet with the supplier first"
-	if quantity < 1:
-		return "Quantity must be at least one"
+	if quantity < (1 if supplier == "uas" else MIN_ORDER):
+		return "Quantity must be at least one" if supplier == "uas" else "Minimum order is %d units" % MIN_ORDER
 	if supplier == "uas":
 		if not UAS_IMPORT_PRICES.has(resource):
 			return "Choose a UAS type"
@@ -183,11 +231,12 @@ func step(delta: float, forces, economy, production) -> Array[String]:
 	var notices: Array[String] = []
 	if delta <= 0.0 or not is_finite(delta):
 		return notices
+	for truck: Dictionary in trucks(forces).values(): forces.configure_truck_speed(truck)
 	var completed_orders := []
 	for index in range(orders.size()-1,-1,-1):
 		var order: Dictionary = orders[index]
 		if order.truck != "" and not trucks(forces).has(order.truck):
-			notices.append("%s destroyed; paid cargo lost" % order.id)
+			notices.append("%s destroyed; %s" % [order.id,"export cargo lost, no payment" if order.get("direction","") == "export" and order.loaded else ("export pickup canceled" if order.get("direction","") == "export" else "paid cargo lost")])
 			completed_orders.append(index)
 	for index in completed_orders:
 		orders.remove_at(index)
@@ -196,10 +245,42 @@ func step(delta: float, forces, economy, production) -> Array[String]:
 			var order: Dictionary = orders[index]
 			if order.truck == "":
 				economy.gold += float(order.cost)
-				notices.append("%s canceled; no delivery trucks remain, import payment refunded" % order.id)
+				notices.append("%s canceled; no delivery trucks remain%s" % [order.id,"" if order.get("direction","") == "export" else ", import payment refunded"])
 				orders.remove_at(index)
 	for truck: Dictionary in trucks(forces).values():
 		match truck.get("delivery_state",""):
+			"export_pickup":
+				forces._advance(truck,delta)
+				if truck.destination != null: continue
+				var index := orders.find_custom(func(order): return order.truck == truck.id)
+				if index < 0:
+					truck.delivery_state = "stranded"
+					continue
+				var order: Dictionary = orders[index]
+				if int(economy.stockpiles.get(order.resource,0)) < int(order.quantity):
+					if not order.get("stock_wait",false): notices.append("%s waiting at Construction Center for export stock" % order.id)
+					order.stock_wait = true
+					continue
+				if not _route_truck(forces,truck,truck.home_position):
+					if not order.route_error: notices.append("%s waiting; no export route to the %s edge" % [order.id,edge()])
+					order.route_error = true
+					continue
+				economy.stockpiles[order.resource] -= int(order.quantity)
+				order.loaded = true
+				truck.delivery_state = "export_departure"
+				notices.append("%s picked up %d %s for export" % [order.id,order.quantity,order.product_name])
+			"export_departure":
+				forces._advance(truck,delta)
+				if World.BOUNDS.has_point(truck.position): continue
+				var index := orders.find_custom(func(order): return order.truck == truck.id)
+				if index >= 0:
+					var order: Dictionary = orders[index]
+					var payment := float(order.quantity)*float(order.unit_price)
+					economy.gold += payment
+					notices.append("%s exported; received %dg" % [order.id,roundi(payment)])
+					orders.remove_at(index)
+				truck.order_id = ""
+				truck.delivery_state = "returning" if truck.destination != null else "idle"
 			"outbound":
 				var order_index := orders.find_custom(func(order: Dictionary): return order.truck == truck.id)
 				if order_index < 0:
@@ -254,7 +335,7 @@ func _dispatch(forces, production, notices: Array[String]) -> void:
 				order.route_error = true
 			continue
 		order.truck = available.id
-		available.delivery_state = "outbound"
+		available.delivery_state = "export_pickup" if order.get("direction","") == "export" else "outbound"
 		available.order_id = order.id
 
 func _route_truck(forces, truck: Dictionary, target: Vector2) -> bool:

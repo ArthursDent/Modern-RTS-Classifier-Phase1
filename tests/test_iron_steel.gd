@@ -44,7 +44,7 @@ func _settings() -> void:
 	var mine: Dictionary = Data.BUILDINGS.iron_mine
 	check(mine.cost == 250.0 and mine.seconds == 45.0 and mine.health == 300.0 and mine.includes == "miner" and mine.deposit == "iron","Iron Mine: 250g, 45s, 300 HP, one Miner, on a deposit")
 	var mill: Dictionary = Data.BUILDINGS.steel_mill
-	check(mill.cost == 300.0 and mill.seconds == 45.0 and mill.health == 400.0 and mill.requires == ["iron_mine"],"Steel Mill: 300g, 45s, 400 HP, needs an operational Iron Mine")
+	check(mill.cost == 250.0 and mill.seconds == 45.0 and mill.health == 400.0 and mill.requires == ["iron_mine"],"Steel Mill: 250g, 45s, 400 HP, needs an operational Iron Mine")
 	check(Data.BUILDINGS.gold_mine.includes == "miner","A Gold Mine includes one Miner too")
 	check(Data.PRODUCTS.miner.requires.is_empty() and Data.PRODUCTS.miner.buildings.has("iron_mine"),"More Miners need no Vehicle Factory and come from either mine")
 	check(Data.SETTINGS.starting_gold == 500.0,"Start with 500g")

@@ -121,6 +121,11 @@ static func _draw(product: String) -> Image:
 			_rect(image,Rect2i(11,12,1,8),Color("#4f4a3a"))
 			_rect(image,Rect2i(30,4,8,8),Color("#d8c27a")) # Engineer mark.
 			_rect(image,Rect2i(32,6,4,4),BG)
+		"s300", "antiair_battery", "sa7_infantry":
+			_rect(image,Rect2i(5,26,30,6),Color("#657165"))
+			for x in [9,17,25]:
+				_rect(image,Rect2i(x,6,5,22),Color("#a7b69a"))
+				_rect(image,Rect2i(x,5,5,3),Color("#dedcca"))
 		"ew_vehicle":
 			_rect(image,Rect2i(4,21,32,8),Color("#657165"))
 			_rect(image,Rect2i(23,14,10,8),Color("#737e71"))
@@ -129,6 +134,11 @@ static func _draw(product: String) -> Image:
 			_rect(image,Rect2i(13,11,2,10),Color("#c9d6d9"))
 			_rect(image,Rect2i(8,8,12,2),Color("#c9d6d9"))
 		# Engineer works (engineer build bar).
+		"trench":
+			_rect(image,Rect2i(3,11,34,20),Color("#796747"))
+			_rect(image,Rect2i(5,16,30,9),Color("#29241e"))
+			for x in [8,18,28]:
+				_rect(image,Rect2i(x,15,2,11),Color("#a28d68"))
 		"wall":
 			for row in 3:
 				for col in 4:

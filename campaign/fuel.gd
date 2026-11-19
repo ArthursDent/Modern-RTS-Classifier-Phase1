@@ -1,16 +1,16 @@
 extends RefCounted
 
-# Fuel (user, 2026-11-15). Oil Wells go on any open ground (no deposits) and pump crude through an
-# automatic pipeline into a shared crude tank; Refineries turn CRUDE_PER_FUEL crude into one Fuel every
+# Fuel: discovered reservoirs feed wells through paid pipe networks into refinery-local tanks.
+# Refineries turn CRUDE_PER_FUEL crude into one Fuel every
 # FUEL_SECONDS into the shared Fuel stockpile (economy.stockpiles.fuel). Wells pump only while a Refinery
 # is operational, and the tank holds TANK_PER_REFINERY crude per operational Refinery.
 # Each blue vehicle formation burns 1 Fuel/min moving and 0.1 Fuel/min stationary. With no Fuel
 # left, vehicles drive at EMPTY_SPEED of their speed (Forces.fuel_empty). Infantry and drones use none.
 # Imports: the Embassy's Fuel Supplier at twice the normal unit price (campaign/diplomacy.gd).
 # All numbers are first-pass values (Game Placeholders settings, see production_data.gd).
-static var CRUDE_RATE := 2.5 # Crude per second per operational Oil Well: one Well keeps one Refinery busy.
+static var CRUDE_RATE := 0.5 # Crude per second; one Well keeps one Refinery busy at 6 Fuel/min.
 static var CRUDE_PER_FUEL := 5.0
-static var FUEL_SECONDS := 2.0 # One Well + one Refinery = 30 Fuel/min (user, 2026-11-15).
+static var FUEL_SECONDS := 10.0
 static var FUEL_PER_MIN := 1.0
 static var FUEL_IDLE_PER_MIN := 0.1
 static var EMPTY_SPEED := 0.5
@@ -20,7 +20,7 @@ const OIL_WELL := "oil_well"
 const REFINERY := "refinery"
 const RATE_WINDOW := 60.0 # Seconds the displayed consumption rate averages over.
 
-var crude := 0.0 # The shared tank.
+var crude := 0.0 # Aggregate of refinery-local tanks for display and diagnostics.
 var burned_debt := 0.0 # Fuel burned but not yet taken from the whole-unit stockpile.
 var fuel_made := 0
 var fuel_burned := 0
@@ -28,9 +28,9 @@ var crude_pumped := 0.0
 var burn_rate := 0.0 # Fuel per second, smoothed over RATE_WINDOW (for the HUD).
 
 static func apply_settings(settings: Dictionary) -> void:
-	CRUDE_RATE = settings.get("crude_rate",2.5)
+	CRUDE_RATE = settings.get("crude_rate",0.5)
 	CRUDE_PER_FUEL = settings.get("crude_per_fuel",5.0)
-	FUEL_SECONDS = settings.get("fuel_seconds",2.0)
+	FUEL_SECONDS = settings.get("fuel_seconds",10.0)
 	FUEL_PER_MIN = settings.get("fuel_per_min",1.0)
 	FUEL_IDLE_PER_MIN = settings.get("fuel_idle_per_min",0.1)
 	EMPTY_SPEED = settings.get("empty_fuel_speed",0.5)
@@ -52,13 +52,10 @@ static func _operational(production, kind: String) -> Array:
 
 # Fuel per minute the operational Wells and Refineries can make (the lower of supply and capacity).
 static func production_per_minute(production) -> float:
-	var wells := _operational(production,OIL_WELL).size()
-	var refineries := _operational(production,REFINERY).size()
-	if refineries == 0:
-		return 0.0
-	var supply := wells*CRUDE_RATE/CRUDE_PER_FUEL
-	var capacity := refineries/FUEL_SECONDS
-	return minf(supply,capacity)*60.0
+	var rate := 0.0
+	for group: Dictionary in production.oil.components(production):
+		rate += minf(group.wells.size()*CRUDE_RATE/CRUDE_PER_FUEL,group.refineries.size()/FUEL_SECONDS)*60.0
+	return rate
 
 # Pump, refine, and burn weighted formation-seconds (time * each formation's Fuel/min rate).
 # Returns true while Fuel is left.
@@ -66,21 +63,30 @@ func step(delta: float, production, economy, vehicle_seconds: float) -> bool:
 	if delta <= 0.0 or not is_finite(delta):
 		return int(economy.stockpiles.get("fuel",0)) > 0
 	var refineries := _operational(production,REFINERY)
-	if not refineries.is_empty():
-		var room := maxf(0.0,TANK_PER_REFINERY*refineries.size()-crude)
-		var pumped := minf(room,_operational(production,OIL_WELL).size()*CRUDE_RATE*delta)
-		crude += pumped
+	for group: Dictionary in production.oil.components(production):
+		var room := 0.0
+		for refinery: Dictionary in group.refineries: room += maxf(0.0,TANK_PER_REFINERY-float(refinery.get("crude",0.0)))
+		var pumped := minf(room,group.wells.size()*CRUDE_RATE*delta)
+		if room <= 0.0: continue
+		for refinery: Dictionary in group.refineries:
+			var share := maxf(0.0,TANK_PER_REFINERY-float(refinery.get("crude",0.0)))/room
+			refinery["crude"] = float(refinery.get("crude",0.0))+pumped*share
 		crude_pumped += pumped
+	crude = 0.0
 	for refinery: Dictionary in refineries:
-		if crude < CRUDE_PER_FUEL - 0.000001:
+		var stored := float(refinery.get("crude",0.0))
+		if stored < CRUDE_PER_FUEL - 0.000001:
 			refinery["refining"] = 0.0
+			crude += stored
 			continue
 		refinery["refining"] = refinery.get("refining",0.0)+delta
 		if refinery.refining >= FUEL_SECONDS - 0.000001:
 			refinery.refining = 0.0
-			crude -= CRUDE_PER_FUEL
+			stored -= CRUDE_PER_FUEL
 			economy.add_stock("fuel",1)
 			fuel_made += 1
+		refinery["crude"] = stored
+		crude += stored
 	var burn := maxf(0.0,vehicle_seconds)/60.0
 	burned_debt += burn
 	burn_rate += (burn/delta-burn_rate)*minf(1.0,delta/RATE_WINDOW)

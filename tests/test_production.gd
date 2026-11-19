@@ -40,7 +40,7 @@ func _rules() -> void:
 	for product in units:
 		var spec: Dictionary = Data.PRODUCTS[product]
 		check(spec.cost == units[product][0] and spec.seconds == units[product][1] and spec.members == units[product][2] and spec.health == units[product][3],"%s matches the design sheet" % product)
-	check(Data.BUILDINGS.barracks.products == ["infantry","engineer","drone_infantry"] and Data.BUILDINGS.vehicle_factory.products == ["technical","anti_armor","engineer_technical","bmp2","bradley","abrams","ew_vehicle"] and Data.BUILDINGS.artillery_factory.products == ["artillery_105","artillery_155"],"Each building lists its sheet products")
+	check(Data.BUILDINGS.barracks.products == ["infantry","engineer","drone_infantry"] and Data.BUILDINGS.vehicle_factory.products == ["technical","anti_armor","engineer_technical","bmp2","bradley","abrams","ew_vehicle","s300"] and Data.BUILDINGS.artillery_factory.products == ["artillery_105","artillery_155"],"Each building lists its sheet products")
 	check(not Data.BUILDINGS.has("mining_facility") and Data.BUILDINGS.gold_mine.inputs == ["Gold"] and Data.BUILDINGS.gold_mine.products == ["miner"] and Data.PRODUCTS.miner.building == "gold_mine" and Data.PRODUCTS.miner.cost == 100.0 and Data.PRODUCTS.miner.health == 150.0 and Data.PRODUCTS.bulldozer.cost == 150.0 and Data.PRODUCTS.bulldozer.health == 250.0 and Data.PRODUCTS.bulldozer.requires.is_empty(),"Bulldozer and Miner Vehicle match the sheet")
 	# Placement rules.
 	var economy := Economy.new()
@@ -133,6 +133,14 @@ func press(button: Button) -> void:
 	await process_frame # Let a freshly built panel lay out before clicking it.
 	await process_frame
 	mouse(button.get_global_rect().get_center(),MOUSE_BUTTON_LEFT)
+
+func exposed_build_spot(production: Production) -> Vector2:
+	for skip in 64:
+		var at := open_spot(production,skip)
+		if not at.is_finite(): break
+		var screen: Vector2 = game.screen_position(at)
+		if root.get_visible_rect().has_point(screen) and not on_hud(screen): return at
+	return Vector2.INF
 
 func step(seconds: float) -> void:
 	for i in roundi(seconds*60):
@@ -249,13 +257,18 @@ func _world() -> void:
 	game.select_unit(early_dozer)
 	view.selected = ""
 	view.choose_building("uav_factory")
-	var first := open_spot(production)
-	var second := open_spot(production,3)
+	var first := exposed_build_spot(production)
 	mouse(game.screen_position(first),MOUSE_BUTTON_LEFT,true)
 	check(view.placing == "uav_factory" and game.selected_id == early_dozer,"Ctrl+click keeps placing with the Bulldozer selected")
+	await process_frame
+	await process_frame
+	var second := exposed_build_spot(production)
+	check(second.is_finite(),"An exposed second construction site exists")
+	if not second.is_finite(): return
 	mouse(game.screen_position(second),MOUSE_BUTTON_LEFT,true)
 	var queued: Array = game.forces._units[early_dozer].get("build_queue",[]).duplicate()
-	check(queued.size() == 2 and absf(game.economy.gold-500.0) < 0.001,"Two UAV Factory sites queued and paid on placement: %s, %dg" % [queued,game.economy.gold])
+	check(queued.size() == 2 and absf(game.economy.gold-500.0) < 0.001,"Two UAV Factory sites queued and paid on placement: %s, %dg; first=%s second=%s mapped=%s hud=%s notice=%s" % [queued,game.economy.gold,first,second,game.screen_to_theatre(game.screen_position(second)),on_hud(game.screen_position(second)),game.notice])
+	if queued.size() < 2: return
 	mouse(game.screen_position(first),MOUSE_BUTTON_RIGHT)
 	check(view.placing == "","Right-click ends queued placement")
 	view.sync(0.0)
@@ -341,7 +354,7 @@ func _world() -> void:
 	game._refresh()
 	view.refresh()
 	var buttons: Dictionary = view.product_buttons
-	check(buttons.keys() == ["infantry","engineer","drone_infantry","infantry_javelin"],"Bar lists Barracks products and the Javelin training option")
+	check(buttons.keys() == ["infantry","engineer","drone_infantry","infantry_javelin","infantry_sa7"],"Bar lists Barracks products and both exclusive equipment options")
 	check(buttons.infantry.text == "Infantry\n50g · 20s" and buttons.engineer.text == "Engineer Infantry\n50g · 20s","Cards show costs and times: %s" % buttons.infantry.text.replace("\n"," / "))
 	check(buttons.infantry_javelin.text == "Infantry + Javelin\n100g · 50s","Basic training includes the Javelin's additional 50g and 30s")
 	check(buttons.drone_infantry.disabled and buttons.drone_infantry.text.contains("Needs UAV Factory"),"Drone Infantry is locked without a UAV Factory: %s" % buttons.drone_infantry.text)

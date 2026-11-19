@@ -52,10 +52,10 @@ static func available(observation: Dictionary) -> Dictionary:
 	var site_targets: Array = sites.map(func(s): return "site:"+s.id)
 	var legal := []
 	if not units.is_empty():
-		legal.append({"type":"scout_area","units":units,"targets":targets+contacts,"cost":{},"constraints":"Moves without stopping to fire"})
-		legal.append({"type":"attack_objective","units":units,"targets":targets+contacts,"cost":{},"constraints":"Moves, stopping to fire at anything in reach; artillery stops in range and fires at what red sees"})
-		legal.append({"type":"defend_position","units":units,"targets":targets+contacts+["home"]+site_targets,"cost":{},"constraints":"Moves there, then holds and fires; infantry at a built bunker site occupies it (one company)"})
-		legal.append({"type":"withdraw","units":units,"targets":["home"],"cost":{},"constraints":"Returns home without stopping to fire"})
+		legal.append({"type":"scout_area","units":units,"targets":targets+contacts,"cost":{},"constraints":"Moves without firing"})
+		legal.append({"type":"attack_objective","units":units,"targets":targets+contacts,"cost":{},"constraints":"Moves and fires at enemies in reach; artillery stops in range, prioritizes a named contact if currently observed and safe, otherwise fires at the nearest eligible enemy"})
+		legal.append({"type":"defend_position","units":units,"targets":targets+contacts+["home"]+site_targets,"cost":{},"constraints":"Moves there firing at enemies in reach, then holds; infantry at a built bunker site occupies it (one company)"})
+		legal.append({"type":"withdraw","units":units,"targets":["home"],"cost":{},"constraints":"Returns home without firing"})
 		legal.append({"type":"hold","units":units,"targets":[],"cost":{},"constraints":"Stops and fires at anything in reach"})
 	var unavailable := []
 	for unit: Dictionary in observation.own.units:
@@ -253,7 +253,9 @@ func execute(order: Dictionary, observation: Dictionary, forces, time: float, si
 		unit["disengage"] = type in ["scout_area","withdraw"]
 		var goal: Variant = point
 		if point != null and type == "attack_objective" and unit.has("artillery"):
-			# Artillery stops in range of the target and fires at what red sees there.
+			# A named contact is the preferred target, subject to live sight and safety.
+			if target.begins_with("contact:"):
+				unit["focus"] = target.substr(8)
 			var distance: float = unit.position.distance_to(point)
 			goal = point+point.direction_to(unit.position)*minf(distance,float(unit.fire_range)*ARTILLERY_STANDOFF)
 		goals[unit_id] = goal

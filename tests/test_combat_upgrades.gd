@@ -82,6 +82,10 @@ func world() -> void:
 	check(f._units[truck].suppression > 0 and f._units[armored].get("suppression",0.0) == 0,"World projectile arrival suppresses Technical but not Bradley")
 	check(f._neutrals.SUPPLY.suppression > 0,"Unarmored supply convoys also receive suppression")
 	f._units[truck].suppression = 30
+	# Detailed labels are deferred at strategic zoom; check this close-view marker
+	# with formation models visible, as the rendered fixture below does.
+	game.altitude = 420
+	game._update_camera()
 	game._sync_units(0)
 	check(game.unit_nodes[truck].suppression.visible and game.hover_text(f._units[truck]).contains("30%"),"Vehicle suppression appears in world marker and hover")
 	var state := Save.snapshot(game)

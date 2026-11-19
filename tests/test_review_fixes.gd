@@ -52,6 +52,7 @@ func run() -> void:
 	check(p.requirement_error("munitions_foundry") != "","Foundry locked before supply chains")
 	for kind: String in ["iron_mine","steel_mill","rare_earth_mine","chip_factory","oil_well","refinery"]:
 		p.add_building(kind,Vector2(380,300),true)
+	p.oil.prepare_base(p,Production.OUTPOST)
 	check(p.requirement_error("munitions_foundry") == "","Operational local supply chains unlock foundry")
 	var foundry := p.add_building("munitions_foundry",Vector2(400,330),true)
 	game.economy.stockpiles.steel = 2

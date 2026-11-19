@@ -159,10 +159,10 @@ func _real_workbook() -> void:
 		check(settings_rows.values().any(func(row): return Balance.SETTING_LABELS.get(Balance.key(row.get("A","")),"") == id and Balance.number(row.get("B","")) != null),"Real workbook contains numeric combat setting %s" % id)
 	check(Data.BUILDINGS.embassy.cost == 250.0 and Data.BUILDINGS.embassy.seconds == 30.0 and Data.BUILDINGS.embassy.health == 300.0,
 		"Embassy balance is loaded from the Buildings tab")
-	# The user's Diplomacy tab (2026-11-15): Steel 100g / 10g, Munitions 150g / 20g, Chips 200g / 20g, Fuel 50g / 2g.
-	check(Diplomacy.SUPPLIERS.steel.meeting_fee == 100.0 and Diplomacy.SUPPLIERS.advanced_munitions.meeting_fee == 150.0
-		and Diplomacy.SUPPLIERS.semiconductor_chips.meeting_fee == 200.0 and Diplomacy.SUPPLIERS.steel.unit_price == 10.0
-		and Diplomacy.SUPPLIERS.fuel.meeting_fee == 50.0 and Diplomacy.SUPPLIERS.fuel.unit_price == 2.0,
+	# Current commodity agreements are 100g; imports 10g except Munitions at 30g.
+	check(Diplomacy.SUPPLIERS.steel.meeting_fee == 100.0 and Diplomacy.SUPPLIERS.advanced_munitions.meeting_fee == 100.0
+		and Diplomacy.SUPPLIERS.semiconductor_chips.meeting_fee == 100.0 and Diplomacy.SUPPLIERS.steel.unit_price == 10.0
+		and Diplomacy.SUPPLIERS.fuel.meeting_fee == 100.0 and Diplomacy.SUPPLIERS.fuel.unit_price == 10.0 and Diplomacy.SUPPLIERS.advanced_munitions.unit_price == 30.0,
 		"Supplier fees and import prices are loaded from the Diplomacy tab")
 	var ew: Dictionary = Data.PRODUCTS.ew_vehicle
 	check(ew.health == 100.0 and ew.members == 4 and ew.cost == 100.0 and ew.seconds == 30.0
@@ -188,6 +188,7 @@ func _real_workbook() -> void:
 		check(building.cost > 0 and building.seconds > 0 and building.health > 0,"%s has usable numbers" % building.name)
 	# The "Game Placeholders" tab is read: every setting is found and none was unusable.
 	check(not Balance.warnings.any(func(w): return w.begins_with("Game Placeholders")),"Game Placeholders tab has no unusable cells")
+	check(Data.SETTINGS.uav_small_per_min == 10.0 and Data.SETTINGS.uav_medium_per_min == 3.0 and Data.SETTINGS.uav_large_per_min == 1.0,"Workbook carries independent UAV pool capacities: 10 Small / 3 Medium / 1 Long per minute")
 	for setting: String in Data.DEFAULT_SETTINGS:
 		check(Data.SETTINGS.get(setting,-1.0) >= 0.0 and Balance.SETTING_LABELS.values().has(setting),"Setting %s is readable from the workbook" % setting)
 	Data.reset()

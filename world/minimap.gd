@@ -158,6 +158,21 @@ func _draw() -> void:
 		draw_colored_polygon(converted,Color(VIEW_COLOR,0.16))
 		converted.append(converted[0])
 		draw_polyline(converted,VIEW_COLOR,1.5,true)
+	var oil = world.production_view.production.oil
+	for reservoir: Dictionary in oil.reservoirs:
+		if reservoir.known or world.spectator_mode: _draw_marker(reservoir.position,Color("#e3b35f"),3.2)
+	for cell: Vector2i in oil.pipes:
+		for direction: Vector2i in [Vector2i.RIGHT,Vector2i.DOWN]:
+			if oil.pipes.has(cell+direction):
+				draw_line(theatre_to_local(oil.centre(cell)),theatre_to_local(oil.centre(cell+direction)),Color("#d4af75"),1.5)
+	if world.commander != null:
+		var red_oil = world.commander.red_production.oil
+		var revealers: Dictionary = world.revealers()
+		for cell: Vector2i in red_oil.pipes:
+			if not world.oil_view.enemy_pipe_visible(cell,revealers): continue
+			for direction: Vector2i in [Vector2i.RIGHT,Vector2i.DOWN]:
+				if red_oil.pipes.has(cell+direction) and world.oil_view.enemy_pipe_visible(cell+direction,revealers):
+					draw_line(theatre_to_local(oil.centre(cell)),theatre_to_local(oil.centre(cell+direction)),ENEMY_COLOR,1.5)
 	for unit: Dictionary in friendly_positions():
 		_draw_marker(unit.position,FRIEND_COLOR,2.4)
 	for contact: Dictionary in visible_enemy_positions():

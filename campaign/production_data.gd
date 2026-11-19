@@ -11,14 +11,16 @@ extends RefCounted
 const DEFAULT_BUILDINGS := {
 	"artillery_factory": {"name":"Artillery Facility", "cost":500.0, "seconds":60.0, "health":500.0, "size":Vector3(32,10,20),
 		"color":Color("#8a7d5f"), "inputs":["Gold","Personnel","Steel"], "products":["artillery_105","artillery_155"]},
-	"munitions_foundry": {"name":"Advanced Munitions Foundry", "cost":300.0, "seconds":60.0, "health":400.0, "size":Vector3(26,12,20),
+	"munitions_foundry": {"name":"Advanced Munitions Foundry", "cost":400.0, "seconds":60.0, "health":400.0, "size":Vector3(26,12,20),
 		"color":Color("#786750"), "inputs":["Gold"], "products":[], "requires":["steel_mill","chip_factory","refinery"]},
 	"barracks": {"name":"Barracks", "cost":200.0, "seconds":30.0, "health":300.0, "size":Vector3(26,9,16),
 		"color":Color("#7b8a63"), "inputs":["Gold","Personnel"],
 		"products":["infantry","engineer","drone_infantry"]},
 	"vehicle_factory": {"name":"Vehicle Factory", "cost":500.0, "seconds":60.0, "health":500.0, "size":Vector3(32,10,20),
 		"color":Color("#8a7d5f"), "inputs":["Gold","Personnel","Steel"],
-		"products":["technical","anti_armor","engineer_technical","bmp2","bradley","abrams","ew_vehicle"]},
+		"products":["technical","anti_armor","engineer_technical","bmp2","bradley","abrams","ew_vehicle","s300"]},
+	"antiair_battery": {"name":"Anti-Air Battery", "cost":150.0, "seconds":40.0, "health":250.0, "size":Vector3(22,8,22),
+		"color":Color("#657165"), "inputs":["Gold","Advanced Munitions"], "products":[]},
 	# The ore mine and Miner Vehicle factory (2026-11-13 design; it replaced the Mining Facility): Miners
 	# deliver gold here from a deposit, and it pays a slow baseline by itself. A Bulldozer places it
 	# anywhere. Cost 250g (user, 2026-11-13); build time, health and size are placeholders until the workbook has a row.
@@ -29,20 +31,20 @@ const DEFAULT_BUILDINGS := {
 	# for the shared stockpile. Costs, times and health are the agreed first-pass values.
 	"iron_mine": {"name":"Iron Mine", "cost":250.0, "seconds":45.0, "health":300.0, "size":Vector3(20,8,16),
 		"color":Color("#6d6a68"), "inputs":["Gold"], "products":["miner"], "includes":"miner", "deposit":"iron"},
-	"steel_mill": {"name":"Steel Mill", "cost":300.0, "seconds":45.0, "health":400.0, "size":Vector3(26,12,20),
+	"steel_mill": {"name":"Steel Mill", "cost":250.0, "seconds":45.0, "health":400.0, "size":Vector3(26,12,20),
 		"color":Color("#5f6872"), "inputs":["Gold"], "products":[], "requires":["iron_mine"]},
 	# Rare Earth -> Semiconductor Chips (user, 2026-11-15; values mirror Iron -> Steel): the mine goes on a
 	# mountain Rare Earth deposit ("mountain": it may stand on mountain terrain) and paves its own cell as a
 	# road pad; the Chip Factory refines the Rare Earth its Miners haul in.
 	"rare_earth_mine": {"name":"Rare Earth Mine", "cost":250.0, "seconds":45.0, "health":300.0, "size":Vector3(20,8,16),
 		"color":Color("#6f6478"), "inputs":["Gold"], "products":["miner"], "includes":"miner", "deposit":"rare_earth", "mountain":true},
-	"chip_factory": {"name":"Chip Factory", "cost":300.0, "seconds":45.0, "health":400.0, "size":Vector3(26,10,20),
+	"chip_factory": {"name":"Chip Factory", "cost":250.0, "seconds":45.0, "health":400.0, "size":Vector3(26,10,20),
 		"color":Color("#5d6f6a"), "inputs":["Gold"], "products":[], "requires":["rare_earth_mine"]},
 	# Fuel (user, 2026-11-15): Oil Wells go on any open ground ("anywhere": no outpost radius, no deposit)
-	# and pump crude by pipeline to the Refineries, which make Fuel (campaign/fuel.gd). First-pass values.
-	"oil_well": {"name":"Oil Well", "cost":200.0, "seconds":30.0, "health":250.0, "size":Vector3(14,12,14),
+	# and require a discovered reservoir plus built pipeline to a Refinery.
+	"oil_well": {"name":"Oil Well", "cost":250.0, "seconds":30.0, "health":250.0, "size":Vector3(14,12,14),
 		"color":Color("#4d4a44"), "inputs":["Gold"], "products":[], "anywhere":true},
-	"refinery": {"name":"Oil Refinery", "cost":300.0, "seconds":45.0, "health":400.0, "size":Vector3(26,12,20),
+	"refinery": {"name":"Oil Refinery", "cost":250.0, "seconds":45.0, "health":400.0, "size":Vector3(26,12,20),
 		"color":Color("#6b6152"), "inputs":["Gold"], "products":[], "requires":["oil_well"]},
 	"embassy": {"name":"Embassy", "cost":250.0, "seconds":30.0, "health":300.0, "size":Vector3(20,8,16),
 		"color":Color("#827b67"), "inputs":["Gold"], "products":[], "requires":["gold_mine"]},
@@ -61,6 +63,10 @@ const NO_MATERIALS := ["technical","anti_armor","engineer_technical","bulldozer"
 # "sim" maps a product onto simulation kinds: kind, optional flags.
 # members are the sheet's formation size; health the sheet's formation health.
 const DEFAULT_PRODUCTS := {
+	"s300": {"name":"Anti-Air Vehicle (S300)", "cost":100.0, "seconds":30.0, "building":"vehicle_factory", "requires":[],
+		"sim":{"kind":"technical","anti_air":true}, "members":4, "health":100.0, "personnel":8,
+		"sheet":{"weapon":"Surface-to-air missile","damage":"Non-armor-piercing","attack":500,"shots_per_second":0.25,"rate":"0.25 per second",
+			"armor":"unarmored","range":800,"observation":800,"targets":"UAVs","armor_pen":0,"movement":[200,180,10],"firing":"Fire while moving"}},
 	"technical": {"name":"Technical", "cost":100.0, "seconds":30.0, "building":"vehicle_factory", "requires":[],
 		"sim":{"kind":"technical"}, "members":4, "health":100.0, "personnel":8,
 		"sheet":{"weapon":"Machine gun","damage":"Non-armor-piercing","attack":5,"rate":"1.25 per second","shots_per_second":1.25,"armor":"unarmored","range":600,"observation":500,"targets":"Infantry, unarmored","armor_pen":0,"accuracy":60,"suppression":1}},
@@ -143,6 +149,8 @@ const DEFAULT_PRODUCTS := {
 const DEFAULT_WORKS := {
 	"wall": {"name":"Wall", "cost":25.0, "seconds":10.0, "placeholder":true,
 		"blurb":"Blocks movement, fire and sight through the cell"},
+	"trench": {"name":"Trench", "cost":25.0, "seconds":10.0, "placeholder":true,
+		"blurb":"Stopped infantry in the cell receive dug-in protection; reusable by either side"},
 	"bunker": {"name":"Bunker", "cost":75.0, "seconds":20.0, "placeholder":true,
 		"blurb":"One infantry squad inside takes 25% of enemy fire"},
 	"minefield": {"name":"Minefield", "cost":50.0, "seconds":15.0, "placeholder":true,
@@ -152,7 +160,7 @@ const DEFAULT_WORKS := {
 }
 # "road" is a Bulldozer-built mountain road (economy design, 2026-11-14): 5g and 5s per 20-unit
 # cell. It is not in WORK_ORDER, so no engineer menu offers it.
-const WORK_ORDER := ["wall","bunker","minefield"]
+const WORK_ORDER := ["wall","trench","bunker","minefield"]
 
 # Live values: the defaults, possibly overlaid by the balance workbook.
 static var BUILDINGS: Dictionary = DEFAULT_BUILDINGS.duplicate(true)
@@ -161,6 +169,8 @@ static var WORKS: Dictionary = DEFAULT_WORKS.duplicate(true)
 
 # Placeholder game settings, from the workbook's "Game Placeholders" tab when it has them.
 const DEFAULT_SETTINGS := {
+	"uav_small_per_min":10.0, "uav_medium_per_min":3.0, "uav_large_per_min":1.0,
+	"pipeline_section_cost":5.0,
 	"ew_pair_baseline":20.0, "ew_origin_radius":40.0, "ew_report_seconds":30.0,
 	"barracks_l2_kills":5.0, "barracks_l3_kills":15.0,
 	"barracks_l2_cost":250.0, "barracks_l3_cost":500.0,
@@ -177,9 +187,10 @@ const DEFAULT_SETTINGS := {
 	"starting_gold":500.0, "gold_mine_income":0.25, "miner_load_rate":1.25, "miner_capacity":50.0,
 	"ore_load_rate":1.25, "ore_per_steel":5.0, "steel_seconds":10.0,
 	"ree_per_chip":5.0, "chip_seconds":10.0,
-	# Fuel (user, 2026-11-15): one Well feeding one Refinery makes 30 Fuel/min (Well 2.5 crude/s, 5 crude -> 1
-	# Fuel per 2 s); vehicles burn 1/min moving or 0.1/min idle; start with 100 Fuel.
-	"crude_rate":2.5, "crude_per_fuel":5.0, "fuel_seconds":2.0, "fuel_per_min":1.0, "fuel_idle_per_min":0.1, "empty_fuel_speed":0.5, "starting_fuel":100.0, # Rare Earth -> Chips mirrors Steel (user, 2026-11-15).
+	# Fuel matches Steel/Chip output at 6/min: 0.5 crude/s, 5 crude per Fuel, 10 s per Fuel.
+	# Vehicles burn 1/min moving or 0.1/min idle; start with 100 Fuel.
+	"crude_rate":0.5, "crude_per_fuel":5.0, "fuel_seconds":10.0, "fuel_per_min":1.0, "fuel_idle_per_min":0.1, "empty_fuel_speed":0.5, "starting_fuel":100.0,
+	"export_agreement_cost":200.0, "export_low_price":6.0, "export_middle_price":7.0, "export_high_price":8.0, "munitions_export_price":25.0,
 	"isr_seconds":90.0, "isr_cost":30.0, "isr_speed":12.0,
 	"fpv_seconds":45.0, "fpv_cost":50.0, "fpv_speed":20.0,
 	"diplomacy_truck_count":4.0, "diplomacy_truck_health":25.0,
@@ -195,6 +206,7 @@ static func reset() -> void:
 	PRODUCTS = DEFAULT_PRODUCTS.duplicate(true)
 	WORKS = DEFAULT_WORKS.duplicate(true)
 	SETTINGS = DEFAULT_SETTINGS.duplicate()
+	SA7_UPGRADE = DEFAULT_SA7_UPGRADE.duplicate(true)
 
 const UAV_SIZES := ["small","medium","large"]
 const UAV_ROLES := ["isr","attack"]
@@ -210,3 +222,10 @@ const JAVELIN_UPGRADE := {
 	"range":400.0,"observation":700.0,"targets":"Armor, Buildings","armor_pen":100.0,
 	"firing":"Fire while moving",
 }
+
+const DEFAULT_SA7_UPGRADE := {
+	"name":"SA-7", "cost":50.0, "seconds":30.0, "personnel":0,
+	"sheet":{"weapon":"Surface-to-air missile","damage":"Armor Piercing","attack":150.0,"shots_per_second":0.2,
+		"range":600.0,"observation":700.0,"targets":"UAVs","armor_pen":0.0,"firing":"Fire while moving"},
+}
+static var SA7_UPGRADE: Dictionary = DEFAULT_SA7_UPGRADE.duplicate(true)

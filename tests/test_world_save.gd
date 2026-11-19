@@ -69,7 +69,7 @@ func _run() -> void:
 	check(game.forces.raiding and enemies_alive >= 3,"A raid is in progress when saving")
 	check(game.diplomacy.negotiate("steel",game.economy) == "","Supplier agreements use the saved economy")
 	game.economy.stockpiles.steel = 7
-	check(game.diplomacy.order_import("steel",2,game.economy,game.forces) == "","A pending import is added before saving")
+	check(game.diplomacy.order_import("steel",10,game.economy,game.forces) == "","A pending import is added before saving")
 	view.select(barracks.id)
 	check(view.production.queue_javelin_infantry(barracks.id,game.economy),
 		"A queued Javelin infantry order is present before saving")

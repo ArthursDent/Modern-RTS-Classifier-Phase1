@@ -16,6 +16,8 @@ Run:  py tools/commander_helper/helper.py [--port 8765]
 """
 
 import argparse
+from decimal import Decimal
+import importlib.util
 import json
 import os
 import sys
@@ -27,6 +29,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+_budget_spec = importlib.util.spec_from_file_location("commander_request_budget", HERE / "budget.py")
+_budget_module = importlib.util.module_from_spec(_budget_spec)
+_budget_spec.loader.exec_module(_budget_module)
+RequestBudget = _budget_module.RequestBudget
+BudgetLimit = _budget_module.BudgetLimit
 PRIMER = (HERE / "primer.md").read_text(encoding="utf-8")
 VERSION = "0.1"
 OPENROUTER_MODEL = os.environ.get("COMMANDER_OPENROUTER_MODEL", "anthropic/claude-haiku-5.5")
@@ -86,24 +93,47 @@ class OpenRouter:
     def __init__(self, key):
         self.key = key
         self.model = OPENROUTER_MODEL
+        self.limits = {}
 
-    def ask(self, system, user):
+    def payload(self, system, user):
         body = {
             "model": self.model,
-            "max_tokens": MAX_TOKENS,
+            "max_tokens": self.limits.get("max_tokens", MAX_TOKENS),
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
             "response_format": {"type": "json_schema",
                                 "json_schema": {"name": "commander_orders", "strict": True, "schema": SCHEMA}},
-            "reasoning": {"effort": EFFORT},
+            "reasoning": {"effort": self.limits.get("effort", EFFORT)},
             "usage": {"include": True},
         }
+        if self.limits.get("prices"):
+            prices = self.limits["prices"]
+            body["provider"] = {"require_parameters": True, "max_price": {
+                "prompt": float(Decimal(prices["prompt"]) * 1000000),
+                "completion": float(Decimal(prices["completion"]) * 1000000)}}
+        return json.dumps(body).encode("utf-8")
+
+    def quote(self, system, user):
+        size = len(self.payload(system, user))
+        if size > self.limits.get("max_prompt_bytes", 60000):
+            raise ProviderError("budget limit: request exceeds prompt byte limit")
+        prices = self.limits.get("prices")
+        if not prices:
+            raise ProviderError("Capped OpenRouter requests require verified pricing")
+        # Bytes overestimate text tokens; include schema/envelope overhead and
+        # a 2x completion allowance. Cache writes use the higher quoted rate.
+        return ((size + 4096) * Decimal(prices["input_bound"]) +
+                2 * self.limits.get("max_tokens", 4096) * Decimal(prices["completion"]) +
+                Decimal(prices.get("request", "0"))) * Decimal("1.25")
+
+    def ask(self, system, user):
         request = urllib.request.Request(
             "https://openrouter.ai/api/v1/chat/completions",
-            data=json.dumps(body).encode("utf-8"),
+            data=self.payload(system, user),
             headers={"Authorization": "Bearer " + self.key, "Content-Type": "application/json",
                      "X-Title": "Commander helper"},
             method="POST")
-        for attempt in range(3):
+        attempts = 1 if self.limits else 3
+        for attempt in range(attempts):
             try:
                 with urllib.request.urlopen(request, timeout=180) as response:
                     data = json.loads(response.read().decode("utf-8"))
@@ -112,12 +142,12 @@ class OpenRouter:
                 detail = error.read().decode("utf-8", "replace")[:300]
                 if error.code == 402:
                     raise CreditsExhausted("OpenRouter credits used up: " + detail)
-                if error.code in (408, 429, 500, 502, 503, 504) and attempt < 2:
+                if error.code in (408, 429, 500, 502, 503, 504) and attempt + 1 < attempts:
                     time.sleep(2 ** attempt * 2)
                     continue
                 raise ProviderError("OpenRouter HTTP %d: %s" % (error.code, detail))
             except urllib.error.URLError as error:
-                if attempt < 2:
+                if attempt + 1 < attempts:
                     time.sleep(2 ** attempt * 2)
                     continue
                 raise ProviderError("OpenRouter unreachable: %s" % error.reason)
@@ -127,7 +157,7 @@ class OpenRouter:
         text = choice["message"].get("content") or ""
         usage = data.get("usage", {})
         return text, {"input_tokens": usage.get("prompt_tokens", 0), "output_tokens": usage.get("completion_tokens", 0),
-                      "cost": float(usage.get("cost", 0.0) or 0.0), "finish": choice.get("finish_reason", "")}
+                      "cost": usage.get("cost"), "finish": choice.get("finish_reason", "")}
 
 
 class Anthropic:
@@ -314,8 +344,10 @@ def _describe(order):
 # ------------------------------------------------------------------ server
 
 class Commander:
-    def __init__(self):
+    def __init__(self, limits=None):
         self.lock = threading.Lock()
+        self.limits = limits or {}
+        self.budget = RequestBudget(self.limits.get("max_cost"), self.limits.get("max_calls"), self.limits.get("ledger")) if self.limits else None
         self.backends = []
         mode = os.environ.get("COMMANDER_HELPER_BACKEND", "auto")
         if mode == "mock":
@@ -323,6 +355,7 @@ class Commander:
         else:
             if mode in ("auto", "openrouter") and os.environ.get("OPENROUTER_API_KEY"):
                 self.backends.append(OpenRouter(os.environ["OPENROUTER_API_KEY"]))
+                self.backends[-1].limits = self.limits
             if mode in ("auto", "anthropic") and os.environ.get("ANTHROPIC_API_KEY"):
                 self.backends.append("anthropic")  # Created on first use (needs the SDK).
         self.matches = {}
@@ -339,16 +372,27 @@ class Commander:
     def info(self):
         try:
             backend = self.backend()
-            return {"backend": backend.name, "model": backend.model, "version": VERSION, "effort": EFFORT,
-                    "spent": round(self.spent, 4), "calls": self.calls}
+            return {"backend": backend.name, "model": backend.model, "version": VERSION, "effort": self.limits.get("effort", EFFORT),
+                    "spent": round(self.spent, 4), "calls": self.calls,
+                    "budget": self.budget.describe() if self.budget else {}}
         except ProviderError as error:
             return {"backend": "", "model": "", "version": VERSION, "error": str(error)}
 
     def _ask(self, system, user):
         while True:
             backend = self.backend()
+            held = None
+            if self.budget:
+                try:
+                    held = self.budget.reserve(backend.quote(system, user) if backend.name == "openrouter" else 0)
+                except BudgetLimit as error:
+                    raise ProviderError(str(error)) from error
             try:
                 text, usage = backend.ask(system, user)
+                if self.budget:
+                    usage["cost"], usage["cost_is_upper_bound"] = self.budget.settle(held, usage.get("cost"))
+                else:
+                    usage["cost"] = float(usage.get("cost") or 0.0)
                 return text, usage, backend
             except CreditsExhausted as error:
                 print("[helper] %s" % error, flush=True)
@@ -366,16 +410,19 @@ class Commander:
                           request.get("results", []))
         started = time.time()
         reply = None
+        combined_usage = {"input_tokens": 0, "output_tokens": 0, "cost": 0.0}
         for attempt in range(2):  # A reply cut short (not valid JSON) is asked for once more.
             text, usage, backend = self._ask(system, user)
+            for field in combined_usage:
+                combined_usage[field] += usage.get(field, 0)
+            with self.lock:
+                self.spent += usage["cost"]
             try:
                 reply = json.loads(text)
                 break
             except json.JSONDecodeError:
                 print("[helper] reply was not JSON (%s, %d chars); %s" % (
                     usage.get("finish", ""), len(text), "asking again" if attempt == 0 else "giving up"), flush=True)
-                with self.lock:
-                    self.spent += usage["cost"]
         if reply is None:
             raise ProviderError("Model reply was not JSON: %s" % text[:200])
         orders = [{k: v for k, v in order.items() if v is not None} for order in reply.get("orders", [])]
@@ -383,14 +430,15 @@ class Commander:
         memory.history.append({"time": round(request["observation"]["time"]), "orders": orders,
                                "annotation": reply.get("annotation", "")})
         with self.lock:
-            self.spent += usage["cost"]
             self.calls += 1
+        usage.update(combined_usage)
         seconds = time.time() - started
         print("[helper] %s t=%5.0f %d orders  %d in / %d out tokens  $%.4f (total $%.3f, %d calls)  %.1fs" % (
             match_id, request["observation"]["time"], len(orders), usage["input_tokens"], usage["output_tokens"],
             usage["cost"], self.spent, self.calls, seconds), flush=True)
         return {"orders": orders, "annotation": reply.get("annotation", ""), "notes": memory.notes,
-                "backend": backend.name, "model": backend.model, "usage": usage, "seconds": round(seconds, 2)}
+                "backend": backend.name, "model": backend.model, "usage": usage, "seconds": round(seconds, 2),
+                "budget": self.budget.describe() if self.budget else {}}
 
 
 COMMANDER = Commander()
@@ -423,7 +471,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, COMMANDER.decide(request))
             except ProviderError as error:
                 print("[helper] error: %s" % error, flush=True)
-                self._send(200, {"orders": [], "annotation": "", "error": str(error)})
+                self._send(200, {"orders": [], "annotation": "", "error": str(error),
+                                 "budget": COMMANDER.budget.describe() if COMMANDER.budget else {}})
         elif self.path == "/quit":
             self._send(200, {"ok": True})
             threading.Thread(target=self.server.shutdown, daemon=True).start()
@@ -443,6 +492,13 @@ def main():
     parser.add_argument("--mock-delay", type=float, default=0.0,
                         help="mock-only response delay in seconds for live responsiveness checks")
     parser.add_argument("--mock-name", default="mock", help="display identity for a mock helper")
+    parser.add_argument("--max-cost", type=float, help="local USD guard for this helper's lifetime")
+    parser.add_argument("--max-calls", type=int, help="maximum outbound attempts, including failures/retries")
+    parser.add_argument("--max-tokens", type=int, default=4096, help="capped run output token limit")
+    parser.add_argument("--max-prompt-bytes", type=int, default=60000)
+    parser.add_argument("--pricing-file", help="verified preflight JSON for a capped OpenRouter run")
+    parser.add_argument("--ledger", help="persist reservations across helper restarts")
+    parser.add_argument("--effort", choices=["low", "medium", "high"], default=EFFORT)
     args = parser.parse_args()
     port = args.port
     global COMMANDER, OPENROUTER_MODEL, ANTHROPIC_MODEL
@@ -459,7 +515,28 @@ def main():
         Mock.delay = max(0.0, args.mock_delay)
         Mock.model = args.mock_name
         os.environ["COMMANDER_HELPER_BACKEND"] = "mock"
-    COMMANDER = Commander()
+    limits = {}
+    if args.max_cost is not None or args.max_calls is not None:
+        if args.backend not in ("mock", "openrouter"):
+            parser.error("Capped runs require an explicit mock or openrouter backend")
+        if not 1 <= args.max_tokens <= 16000 or not 1 <= args.max_prompt_bytes <= 60000:
+            parser.error("Invalid prompt/output limit")
+        limits = {"max_cost": args.max_cost, "max_calls": args.max_calls, "max_tokens": args.max_tokens,
+                  "max_prompt_bytes": args.max_prompt_bytes, "ledger": args.ledger, "effort": args.effort}
+        if args.backend == "openrouter":
+            if not args.pricing_file or not args.model:
+                parser.error("Capped OpenRouter runs need --model and --pricing-file")
+            models = json.loads(Path(args.pricing_file).read_text(encoding="utf-8"))["models"]
+            pricing = next(item["pricing"] for item in models.values() if item["id"] == args.model)
+            tiers = [pricing] + pricing.get("overrides", [])
+            prompt = max(Decimal(t.get("prompt", pricing["prompt"])) for t in tiers)
+            completion = max(Decimal(t.get("completion", pricing["completion"])) for t in tiers)
+            input_bound = max([prompt] + [Decimal(t.get(k, "0")) for t in tiers for k in ("input_cache_write", "input_cache_write_1h")])
+            if not all(p.is_finite() and p > 0 for p in (prompt, completion, input_bound)):
+                parser.error("Invalid verified pricing")
+            limits["prices"] = {"prompt": str(prompt), "completion": str(completion),
+                                "input_bound": str(input_bound), "request": pricing.get("request", "0")}
+    COMMANDER = Commander(limits)
     info = COMMANDER.info()
     print("[helper] listening on 127.0.0.1:%d  backend=%s model=%s %s" % (
         port, info.get("backend"), info.get("model"), info.get("error", "")), flush=True)

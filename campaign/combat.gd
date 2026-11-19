@@ -14,7 +14,7 @@ extends RefCounted
 #   rises at the profile's build rate to its cap; once no event has arrived for
 #   FIRE_STOPPED seconds, or fire is too thin, it recovers. The meter
 #   maps 1:1 to the accuracy and movement-speed penalty (meter 30 = -30%).
-#   Player companies use the Level 1/2/3 profiles; formations without experience
+#   Recruited companies on either side use the Level 1/2/3 profiles; formations without experience
 #   (town garrisons, raiders) use the sheet's general infantry baseline.
 #   Infantry and unarmored ground vehicles can be suppressed; armor protects vehicle crews.
 # - Cover cuts both hit chance and suppression received. Engineer works (bunker,
@@ -46,8 +46,8 @@ const PROFILES := [
 	{"build":2.0, "cap":30.0, "recover":10.0},
 ]
 # Share of hit chance and suppression removed when the cover is used.
-static var COVER := {"Hills":0.2, "Woods":0.3, "Mountain":0.4, "Building":0.5, "Wall":0.5, "Dug in":0.5, "Bunker":0.75}
-const BUILT_COVER := ["Wall", "Dug in", "Bunker"] # Always used.
+static var COVER := {"Hills":0.2, "Woods":0.3, "Mountain":0.4, "Building":0.5, "Wall":0.5, "Dug in":0.5, "Trench":0.5, "Bunker":0.75}
+const BUILT_COVER := ["Wall", "Dug in", "Trench", "Bunker"] # Always used.
 const BUILDING_COVER_REACH := 6.0 # map units (25 m) from a building's footprint.
 const KILL_XP := {"infantry":10.0, "unarmored":20.0, "armored":30.0, "building":20.0}
 
@@ -80,7 +80,7 @@ static func level(xp: float) -> int:
 	return result
 
 
-# Player companies carry "xp"; anything without it has no experience level.
+# Recruited companies carry "xp"; anything without it has no experience level.
 static func has_level(unit: Dictionary) -> bool:
 	return unit.has("xp")
 
