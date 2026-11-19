@@ -37,6 +37,7 @@ var side := "blue"
 # import order, paid then and delivered by the trucks; a minute it cannot be paid is skipped.
 const MIN_ORDER := 10
 const FUEL_STEP := MIN_ORDER
+const UAS_IMPORT_GROUP := 10 # UAV imports are ordered in whole groups of ten.
 const FUEL_PERIOD := 60.0
 var fuel_subscription := 0
 var _fuel_timer := FUEL_PERIOD
@@ -143,6 +144,26 @@ func order_export(resource: String, quantity: int, economy, forces) -> String:
 	_next_order += 1
 	return ""
 
+# Cancel this resource's export pickups that have not loaded yet (backlog: manual cancellation of waiting exports). The
+# stock was never removed, so nothing is refunded or lost; an assigned truck is released and drives home. Returns how many
+# shipments were cancelled; loaded cargo already on its way out cannot be recalled.
+func cancel_export_pickups(resource: String, forces) -> int:
+	var cancelled := 0
+	for index in range(orders.size()-1,-1,-1):
+		var order: Dictionary = orders[index]
+		if order.get("direction","") != "export" or order.resource != resource or order.loaded:
+			continue
+		if order.truck != "" and trucks(forces).has(order.truck):
+			var truck: Dictionary = trucks(forces)[order.truck]
+			truck.order_id = ""
+			if _route_truck(forces,truck,truck.home_position):
+				truck.delivery_state = "returning" if truck.destination != null else "idle"
+			else:
+				truck.delivery_state = "stranded"
+		orders.remove_at(index)
+		cancelled += 1
+	return cancelled
+
 # Change the standing Fuel order by `steps` x FUEL_STEP per minute (never below zero). Error text or "".
 func change_fuel_subscription(steps: int) -> String:
 	if not agreements.get("fuel",false):
@@ -198,9 +219,11 @@ func order_import(supplier: String, quantity: int, economy, forces, resource := 
 		return "Unknown supplier"
 	if not agreements.get(supplier,false):
 		return "Meet with the supplier first"
-	if quantity < (1 if supplier == "uas" else MIN_ORDER):
-		return "Quantity must be at least one" if supplier == "uas" else "Minimum order is %d units" % MIN_ORDER
+	if quantity < MIN_ORDER:
+		return "Minimum order is %d units" % MIN_ORDER
 	if supplier == "uas":
+		if quantity % UAS_IMPORT_GROUP != 0:
+			return "UAV imports come in groups of %d" % UAS_IMPORT_GROUP
 		if not UAS_IMPORT_PRICES.has(resource):
 			return "Choose a UAS type"
 		var required_level := 1

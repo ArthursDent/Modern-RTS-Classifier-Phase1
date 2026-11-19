@@ -106,8 +106,13 @@ Each order has every field. Use null for the fields its type does not use:
 - `withdraw`: `units`, `target` "home".
 - `hold`: `units`.
 - `build_unit`: `product` (one unit per order; send several orders for several units).
-- `build_work`: `units` (engineers), `work` (`wall` or `bunker`), `site` (a site id).
-- `trade`: `action` (`negotiate` or `import`), `supplier` ("steel"), `quantity` (imports).
+- `build_work`: `units` (engineers or Bulldozers), `work` (`wall` or `bunker`), `site` (a site id).
+- `trade`: `action` (`negotiate`, `import`, `negotiate_export`, `export` or `cancel_export`), `supplier` ("steel"),
+  `quantity` (imports/exports; minimum 10, UAV imports in groups of 10); `export` also takes `price` from the listed prices.
+  Exports reserve stock for a truck pickup and pay when the cargo leaves the map edge; `cancel_export` drops pickups not yet loaded.
+- `return_to_base`, `land`: `units` (aircraft; only helicopters can `land` in the field). Aircraft burn extra Fuel, fire only while
+  airborne, and are repaired and rearmed only on the pad of their Helo Factory (Chinook, Apache) or Air Factory (F-18).
+- `board`: `units` (infantry), `carrier` (an APC or landed Chinook id); `unload`: `units` (carriers). Capacity 12 (APC) or 24 (Chinook).
 - `launch_uav`: `units` (one stopped operator), `role` (`isr` or `fpv`),
   `size` (`small`), `target` (a known objective for ISR; `contact:<id>` currently
   in `seen_now` for an attack). Never target a stale report with an attack UAV.

@@ -21,6 +21,8 @@ const Supplier = preload("res://campaign/supplier.gd")
 const RifleVisual = preload("res://prototype3d/rifle_visual.gd")
 const TechnicalVisual = preload("res://prototype3d/technical_visual.gd")
 const VehicleModels = preload("res://world/vehicle_models.gd")
+const AircraftModels = preload("res://world/aircraft_models.gd")
+const AircraftVisual = preload("res://world/aircraft_visual.gd")
 const VehicleVisual = preload("res://world/vehicle_visual.gd")
 const Scenery = preload("res://world/scenery.gd")
 const DroneVisual = preload("res://prototype3d/drone_visual.gd")
@@ -63,6 +65,8 @@ const BLUE := Color("#3f8f84")
 const SELECTED := Color("#f2d16b")
 const RED := Color("#d0705c")
 const STALE := Color("#b9b2a2")
+const TARGET_COLOR := Color("#ff5a4a")
+const TARGET_MARK_HEIGHT := 14.0
 const HOSTILE_COAT := Color("#6f4a3b")
 # Garrisons hold towns and posts. Values follow the Stonecross encounter's guards.
 const GARRISONS := [
@@ -111,6 +115,7 @@ const GROUP_SPACING := 12.0 # Map units between units in a group move.
 var unit_nodes := {} # id -> {"group","members","symbol","ring"}
 var enemy_nodes := {} # same shape; shown only while observed
 var neutral_nodes := {} # delivery trucks, visible and targetable while observed
+var target_marks := {} # enemy id -> Label3D "TARGET" over an observed enemy a selected unit was ordered to attack
 var stale_symbols := {} # id -> Label3D at the last observed position
 const EWReports = preload("res://world/ew_reports.gd")
 var ew_view
@@ -802,10 +807,24 @@ func hover_text(unit: Dictionary) -> String:
 		lines.append("XP: LVL %d" % Combat.unit_level(unit))
 	if Combat.suppressible(unit):
 		lines.append("Suppression: %d%%" % roundi(float(unit.get("suppression",0.0))))
+	if unit.get("aircraft",false):
+		lines.append(aircraft_status(unit))
 	if unit.kind != "large_drone":
 		var cover: String = forces.cover_of(unit)
 		lines.append("Cover: %s" % ("Open" if cover in ["","Open"] else cover))
 	return "\n".join(lines)
+
+# "Landed · ready" / "Airborne · 6/8 Hellfire" for an aircraft's status line and hover card.
+func aircraft_status(unit: Dictionary) -> String:
+	var parts: Array[String] = ["Landed" if unit.get("landed",false) else ("Returning to base" if unit.has("returning") else "Airborne")]
+	for weapon: String in unit.get("ammo_max",{}):
+		parts.append("%d/%d %s" % [unit.ammo.get(weapon,0),unit.ammo_max[weapon],weapon.capitalize()])
+	if fuel_stalled(unit):
+		parts.append("OUT OF FUEL")
+	return " · ".join(parts)
+
+func fuel_stalled(unit: Dictionary) -> bool:
+	return unit.get("aircraft",false) and not unit.get("landed",false) and int(economy.stockpiles.get("fuel",0)) <= 0
 
 func _update_hover() -> void:
 	var mouse: Vector2 = hover_probe if hover_probe != null else get_viewport().get_mouse_position()
@@ -994,6 +1013,10 @@ func _make_member(kind: String, index: int, hostile := false, variant := "") -> 
 		"105mm", "M777":
 			member.add_child(VehicleModels.build("heavy_howitzer" if kind == "M777" else "howitzer"))
 		"large_drone":
+			if AircraftModels.VARIANTS.has(variant):
+				member.add_child(AircraftModels.build(variant,hostile))
+				member.scale = Vector3.ONE*UNIT_VISUAL_SCALE
+				return member
 			var drone := DroneVisual.new()
 			drone.role = "scout"
 			member.add_child(drone)
@@ -1102,7 +1125,7 @@ func _pose(view: Dictionary, unit: Dictionary, delta: float) -> void:
 	# terrain draping and manual animation only update while models can be seen.
 	var at := World.to_metres(unit.position)
 	var base := height_at(at)
-	var flying: bool = unit.kind == "large_drone"
+	var flying: bool = unit.kind == "large_drone" and not unit.get("landed",false)
 	view.group.position = Vector3(at.x,base,at.y)
 	view.symbol.position = Vector3(at.x,base+(DRONE_HEIGHT if flying else 6.0),at.y)
 	if altitude >= MODEL_CUTOFF:
@@ -1152,6 +1175,9 @@ func _pose(view: Dictionary, unit: Dictionary, delta: float) -> void:
 		elif visual is DroneVisual:
 			member.position.y += DRONE_HEIGHT
 			visual.animate(delta,true)
+		elif visual is AircraftVisual:
+			if flying: member.position.y += DRONE_HEIGHT
+			visual.animate(delta,flying)
 	view.ring.position.y = DRONE_HEIGHT if flying else 0.15
 	var meter := float(unit.get("suppression",0.0))
 	var marker: Label3D = view.get("suppression")
@@ -1205,6 +1231,7 @@ func _sync_enemies(delta: float) -> void:
 		if not forces._enemies.has(id):
 			_free_view(enemy_nodes[id])
 			enemy_nodes.erase(id)
+	_sync_target_marks()
 	var stale := {}
 	for report: Dictionary in [] if spectator_mode else forces.contacts_last_seen():
 		stale[report.id] = report
@@ -1215,6 +1242,23 @@ func _sync_enemies(delta: float) -> void:
 		if not stale.has(id):
 			stale_symbols[id].queue_free()
 			stale_symbols.erase(id)
+
+# A red "TARGET" tag over every observed enemy that a selected unit has been ordered to attack.
+func _sync_target_marks() -> void:
+	var wanted := {}
+	if not spectator_mode:
+		for id in selected_units():
+			var focus_id: String = forces._units.get(id,{}).get("focus","")
+			if focus_id != "" and not forces._combatant(focus_id).is_empty() and (forces._visible.has(focus_id) or forces._visible_buildings.has(focus_id)):
+				wanted[focus_id] = true
+	for id: String in wanted:
+		if not target_marks.has(id):
+			target_marks[id] = _label("◎ TARGET",Vector3.ZERO,34,TARGET_COLOR)
+		target_marks[id].position = ground(forces._combatant(id).position,TARGET_MARK_HEIGHT)
+	for id: String in target_marks.keys():
+		if not wanted.has(id):
+			target_marks[id].queue_free()
+			target_marks.erase(id)
 
 func _sync_neutrals(delta: float) -> void:
 	for id: String in forces._neutrals:
@@ -1488,7 +1532,7 @@ func _physics_process(delta: float) -> void:
 			if spectator_mode: commander.blue_unit_built(done.building,id)
 		# New units leave the bay for the building's rally point. Miners go straight to work
 		# unless the player has set a rally point for their Gold Mine.
-		if id != "" and (done.rally_set or not forces._units[id].get("miner",false)):
+		if id != "" and (done.rally_set or not (forces._units[id].get("miner",false) or forces._units[id].get("aircraft",false))): # Aircraft stay on the pad until sent.
 			if not forces.submit_move(id,_rally_slot(done.rally,id)):
 				forces.submit_move(id,done.rally)
 		if id == "":
@@ -1752,11 +1796,14 @@ func _refresh() -> void:
 		var where := World.locate(unit.position)
 		selection = "%s · %s · %d/%d · %s district%s" % [unit.id,ProductionView.Data.PRODUCTS.get(unit.get("variant",""),{}).get("name",unit.kind.replace("_"," ")),alive_members(unit),unit.get("members",MEMBERS.get(unit.kind,1)),
 			Atlas.NAMES.get(where.get("district",""),"?"),"  ·  moving" if unit.destination != null else ""]
-		selection += "  ·  " + combat_status(unit)
+		selection += "  ·  " + (aircraft_status(unit) if unit.get("aircraft",false) else combat_status(unit))
 		if unit.has("artillery"):
 			selection += "  ·  %s" % ("HE reloading %ds" % ceili(unit.reload) if unit.reload > 0.000001 else ("HE on observed targets" if unit.destination == null else "must stop to fire"))
 		if unit.has("focus"):
 			selection += "  ·  target %s" % unit.focus
+		if forces.transport_capacity(unit) > 0:
+			var ids: Array = unit.get("cargo",[]).map(func(p): return p.id)
+			selection += "  ·  carrying %d/%d%s" % [forces.transport_load(unit),forces.transport_capacity(unit),(" (" + ", ".join(ids) + ")") if not ids.is_empty() else ""]
 		if unit.has("suppress_at"):
 			selection += "  ·  suppressing an area"
 		if unit.has("capture"):
@@ -1767,7 +1814,9 @@ func _refresh() -> void:
 			selection = "%d units selected  ·  lead %s" % [count,selection]
 	elif production_view.selected != "":
 		selection = "%s selected" % production_view.selected
-	status.text = "%s  |  Camera %s  |  %d units%s" % [selection,scale_text,forces.snapshot_for("blue").size(),
+	var carried := 0
+	for carrier: Dictionary in forces._units.values(): carried += carrier.get("cargo",[]).size()
+	status.text = "%s  |  Camera %s  |  %d units%s%s" % [selection,scale_text,forces.snapshot_for("blue").size(),"" if carried == 0 else " (+%d carried)" % carried,
 		"  |  "+notice if notice_time > 0 else ""]
 	if spectator_mode:
 		status.text = "Watching | Camera %s | Blue %d formations / Red %d formations | Commanders control armies" % [scale_text,commander._red_units("blue").size(),commander._red_units().size()]
@@ -1837,6 +1886,8 @@ func _unhandled_input(event: InputEvent) -> void:
 					smoke_at_screen(event.position)
 				elif selected_id != "" and pick_enemy(event.position) != "":
 					attack_at_screen(event.position)
+				elif selected_id != "" and board_at_screen(event.position):
+					pass
 				elif selected_id == "" and production_view.selected != "":
 					production_view.set_rally_at_screen(event.position)
 				else:
@@ -1977,6 +2028,65 @@ func capture_at_screen(screen: Vector2) -> bool:
 	_notify("Capturing deposit %s: hold it %ds" % [deposit.id,Mining.CAPTURE_SECONDS] if sent > 0 else error)
 	_sync_units(0.0)
 	return sent > 0
+
+# Right-click on a friendly APC: every selected infantry company boards it while capacity lasts.
+func board_at_screen(screen: Vector2) -> bool:
+	var apc_id := pick_unit(screen)
+	if apc_id == "" or not forces._units.has(apc_id) or forces.transport_capacity(forces._units[apc_id]) <= 0:
+		return false
+	var boarding := 0
+	var error := ""
+	for id in selected_units():
+		if id == apc_id:
+			continue
+		var result: String = forces.submit_board(id,apc_id)
+		if result == "":
+			boarding += 1
+		elif error == "":
+			error = result
+	if boarding == 0:
+		if error != "":
+			_notify(error)
+		return error != ""
+	_notify("%d compan%s boarding %s" % [boarding,"y" if boarding == 1 else "ies",apc_id])
+	_sync_units(0.0)
+	return true
+
+func return_selected_to_base() -> void:
+	var sent := 0
+	var error := ""
+	for id in selected_units():
+		var result: String = forces.return_to_base(id)
+		if result == "":
+			sent += 1
+		elif error == "":
+			error = result
+	_notify("Returning to base" if sent > 0 else error)
+	_sync_units(0.0)
+
+func land_selected() -> void:
+	var landed := 0
+	var error := ""
+	for id in selected_units():
+		var result: String = forces.land_here(id)
+		if result == "":
+			landed += 1
+		elif error == "":
+			error = result
+	_notify("Landed" if landed > 0 else error)
+	_sync_units(0.0)
+
+func unload_selected(passenger_id := "") -> void:
+	var count := 0
+	var error := ""
+	for id in selected_units():
+		var result: String = forces.unload(id,passenger_id)
+		if result == "":
+			count += 1
+		elif error == "":
+			error = result
+	_notify("Unloaded" if count > 0 else error)
+	_sync_units(0.0)
 
 # Right-click on an observed target: every selected armed unit makes it its target.
 func attack_at_screen(screen: Vector2) -> bool:

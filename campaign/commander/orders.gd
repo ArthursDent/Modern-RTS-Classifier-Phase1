@@ -15,6 +15,9 @@ extends RefCounted
 # trade (slice 2): {"type":"trade", "action": "negotiate"|"import", "supplier": id,
 # "quantity": n}; the player's Diplomacy rules (meeting fee, price per unit, trucks
 # from red's own map edge).
+# aircraft and transports (same for both factions): {"type":"return_to_base"|"land","units":[aircraft ids]}; {"type":"board","units":[infantry ids],
+# "carrier": id} walks companies to an APC (or a landed Chinook) and boards them; {"type":"unload","units":[carrier ids]} drops everyone.
+# trade also offers "negotiate_export" and {"action":"export","supplier":id,"quantity":n,"price":p} (the Embassy export rules).
 # Target names: an objective id ("enemy_base"), "home", "contact:<id>" for a dated
 # report the faction holds, or "site:<id>" for a named defensive site (defend_position
 # at a bunker site puts an infantry company into the bunker).
@@ -22,10 +25,11 @@ extends RefCounted
 const Data = preload("res://campaign/production_data.gd")
 const Diplomacy = preload("res://campaign/diplomacy.gd")
 
-const TYPES := ["scout_area","attack_objective","defend_position","withdraw","hold","build_unit","build_work","trade","launch_uav"]
+const TYPES := ["scout_area","attack_objective","defend_position","withdraw","hold","build_unit","build_work","trade","launch_uav","return_to_base","land","board","unload"]
 const MOVES := ["scout_area","attack_objective","defend_position","withdraw","hold"]
 const UNAVAILABLE := {} # Order types the faction cannot use at all.
 const RED_WORKS := ["wall","bunker"]
+const BUILDER_ROLES := ["engineer","builder"] # Engineers and Bulldozers build works.
 const ARRIVED := 8.0 # Map units: a unit this close to its order's point has arrived.
 const ARTILLERY_STANDOFF := 0.8 # Artillery sent at a target stops this share of its range short.
 
@@ -57,6 +61,18 @@ static func available(observation: Dictionary) -> Dictionary:
 		legal.append({"type":"defend_position","units":units,"targets":targets+contacts+["home"]+site_targets,"cost":{},"constraints":"Moves there firing at enemies in reach, then holds; infantry at a built bunker site occupies it (one company)"})
 		legal.append({"type":"withdraw","units":units,"targets":["home"],"cost":{},"constraints":"Returns home without firing"})
 		legal.append({"type":"hold","units":units,"targets":[],"cost":{},"constraints":"Stops and fires at anything in reach"})
+	var aircraft: Array = observation.own.units.filter(func(u): return u.get("aircraft",false)).map(func(u): return u.id)
+	if not aircraft.is_empty():
+		legal.append({"type":"return_to_base","units":aircraft,"targets":[],"cost":{},"constraints":"Flies to the nearest operational Helo/Air Factory pad, lands, repairs and rearms; any move order takes off"})
+	var helicopters: Array = observation.own.units.filter(func(u): return u.get("helicopter",false)).map(func(u): return u.id)
+	if not helicopters.is_empty():
+		legal.append({"type":"land","units":helicopters,"targets":[],"cost":{},"constraints":"Sets a helicopter down where it is (needed to load or unload); only a factory pad repairs and rearms"})
+	var carriers: Array = observation.own.units.filter(func(u): return int(u.get("capacity",0)) > 0)
+	if not carriers.is_empty():
+		var riders: Array = observation.own.units.filter(func(u): return u.kind == "rifle" and not u.get("has_drone",false)).map(func(u): return u.id)
+		if not riders.is_empty():
+			legal.append({"type":"board","units":riders,"carriers":carriers.map(func(u): return u.id),"cost":{},"constraints":"Infantry walk to the carrier and board while capacity lasts; a Chinook must be landed"})
+		legal.append({"type":"unload","units":carriers.filter(func(u): return float(u.get("cargo_load",0)) > 0.0).map(func(u): return u.id),"cost":{},"constraints":"Drops every rider beside the carrier; a Chinook must be landed"})
 	var unavailable := []
 	for unit: Dictionary in observation.own.units:
 		if unit.get("has_drone",false):
@@ -78,7 +94,7 @@ static func available(observation: Dictionary) -> Dictionary:
 		if not products.is_empty():
 			legal.append({"type":"build_unit","products":products,"constraints":"One unit per order; paid when queued; up to 5 per building queue"})
 	# Engineer works at named sites.
-	var engineers: Array = observation.own.units.filter(func(u): return u.role == "engineer").map(func(u): return u.id)
+	var engineers: Array = observation.own.units.filter(func(u): return u.role in BUILDER_ROLES).map(func(u): return u.id)
 	if sites.is_empty():
 		unavailable.append({"type":"build_work","reason":"No defensive sites"})
 	elif engineers.is_empty():
@@ -107,6 +123,13 @@ static func available(observation: Dictionary) -> Dictionary:
 				deals.append({"action":"import","supplier":supplier.supplier,"cost":{"gold_per_unit":supplier.unit_price},"resource":supplier.resource})
 			else:
 				deals.append({"action":"negotiate","supplier":supplier.supplier,"cost":{"gold":supplier.meeting_fee},"resource":supplier.resource})
+			if supplier.get("export_prices",[]).is_empty():
+				continue
+			if supplier.get("export_agreed",false):
+				deals.append({"action":"export","supplier":supplier.supplier,"prices":supplier.export_prices,"free_stock":supplier.get("free_stock",0),"resource":supplier.resource})
+				deals.append({"action":"cancel_export","supplier":supplier.supplier,"cost":{},"resource":supplier.resource})
+			else:
+				deals.append({"action":"negotiate_export","supplier":supplier.supplier,"cost":{"gold":float(supplier.get("export_fee",0.0))},"resource":supplier.resource})
 		legal.append({"type":"trade","actions":deals,"constraints":"Import needs an agreement and a delivery truck; paid cargo is lost if blue destroys the truck"})
 	return {"orders":legal,"unavailable":unavailable}
 
@@ -157,14 +180,35 @@ static func validate(order: Dictionary, observation: Dictionary) -> String:
 			return "Needs an Embassy"
 		if not Diplomacy.SUPPLIERS.has(order.get("supplier","")):
 			return "Unknown supplier"
-		if not order.get("action","") in ["negotiate","import"]:
-			return "Trade action is negotiate or import"
-		if order.action == "import" and int(order.get("quantity",0)) < 1:
+		if not order.get("action","") in ["negotiate","import","negotiate_export","export","cancel_export"]:
+			return "Trade action is negotiate, import, negotiate_export, export or cancel_export"
+		if order.action in ["import","export"] and int(order.get("quantity",0)) < 1:
 			return "Quantity must be at least one"
 		return ""
 	var units: Array = order.get("units",[])
 	if units.is_empty():
 		return "No units assigned"
+	if type in ["return_to_base","land","board","unload"]:
+		var known := {}
+		for unit: Dictionary in observation.own.units:
+			known[unit.id] = unit
+		for id in units:
+			if not known.has(id):
+				return "Unit %s is not available" % id
+			var unit: Dictionary = known[id]
+			if type in ["return_to_base","land"] and not unit.get("aircraft",false):
+				return "%s is not an aircraft" % id
+			if type == "land" and not unit.get("helicopter",false):
+				return "%s cannot land in the field" % id
+			if type == "unload" and int(unit.get("capacity",0)) <= 0:
+				return "%s carries nobody" % id
+			if type == "board" and unit.kind != "rifle":
+				return "Only infantry can board"
+		if type == "board":
+			var carrier: Dictionary = known.get(order.get("carrier",""),{})
+			if carrier.is_empty() or int(carrier.get("capacity",0)) <= 0:
+				return "Unknown carrier %s" % order.get("carrier","")
+		return ""
 	var own := _movable(observation)
 	for id in units:
 		if not own.has(id):
@@ -188,8 +232,8 @@ static func validate(order: Dictionary, observation: Dictionary) -> String:
 		var roles := {}
 		for unit: Dictionary in observation.own.units:
 			roles[unit.id] = unit.role
-		if units.any(func(u): return roles.get(u,"") != "engineer"):
-			return "Only engineers build works"
+		if units.any(func(u): return not BUILDER_ROLES.has(roles.get(u,""))):
+			return "Only engineers and Bulldozers build works"
 		var site := site_of(order.get("site",""),observation)
 		if site.is_empty():
 			return "Unknown site %s" % order.get("site","")
@@ -223,6 +267,8 @@ func execute(order: Dictionary, observation: Dictionary, forces, time: float, si
 				error = _trade(id,order,side,forces,time)
 			"build_work":
 				error = _work(id,order,observation,side,forces,time)
+			"return_to_base", "land", "board", "unload":
+				error = _air_and_transport(order,forces,time)
 			"launch_uav":
 				error = forces.launch_error(order.units[0],order.role,"small")
 				if error == "":
@@ -337,14 +383,51 @@ func _trade(id: String, order: Dictionary, side: Dictionary, forces, time: float
 	var diplomacy = side.get("diplomacy")
 	if diplomacy == null:
 		return "No economy"
-	var error: String = diplomacy.negotiate(order.supplier,side.economy) if order.action == "negotiate" \
-		else diplomacy.order_import(order.supplier,int(order.quantity),side.economy,forces)
+	var error := ""
+	match order.action:
+		"negotiate":
+			error = diplomacy.negotiate(order.supplier,side.economy)
+		"negotiate_export":
+			error = diplomacy.negotiate_export(order.supplier,side.economy)
+		"cancel_export":
+			if diplomacy.cancel_export_pickups(order.supplier,forces) == 0:
+				error = "No waiting export pickups"
+		"export":
+			if order.has("price"):
+				error = diplomacy.select_export_price(order.supplier,float(order.price))
+			if error == "":
+				error = diplomacy.order_export(order.supplier,int(order.quantity),side.economy,forces)
+		_:
+			error = diplomacy.order_import(order.supplier,int(order.quantity),side.economy,forces)
 	if error != "":
 		return error
 	orders[id] = {"id":id,"type":"trade","units":[],"target":order.supplier,"action":order.action,"quantity":int(order.get("quantity",0)),
 		"point":null,"status":"accepted","issued":time,"ended":-1.0,"reason":""}
 	_end(id,"completed","",time)
 	return ""
+
+# Aircraft and transport orders: carried out unit by unit; accepted when at least one unit obeys.
+func _air_and_transport(order: Dictionary, forces, time: float) -> String:
+	var done := 0
+	var last_error := ""
+	for unit_id: String in order.units:
+		var error := ""
+		match order.type:
+			"return_to_base":
+				error = forces.return_to_base(unit_id)
+			"land":
+				error = forces.land_here(unit_id)
+			"board":
+				error = forces.submit_board(unit_id,order.carrier)
+			"unload":
+				error = forces.unload(unit_id)
+		if error == "":
+			done += 1
+			_release(unit_id,time)
+			_roster(forces)[unit_id]["disengage"] = false
+		else:
+			last_error = error
+	return "" if done > 0 else last_error
 
 # Send engineers to build (or rejoin) a work at a named site, paying when it starts.
 func _work(id: String, order: Dictionary, observation: Dictionary, side: Dictionary, forces, time: float) -> String:

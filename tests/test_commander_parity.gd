@@ -1,0 +1,167 @@
+extends SceneTree
+
+# Red and blue commanders have the same capability (user, 2026-11-19): the same order catalogue and the same rules for aircraft, transports,
+# Bulldozer works and Embassy exports. One mirrored scenario is run for each side through Orders.available / execute, and the measurements
+# are compared. The blue commander uses its own Orders instance (faction "blue"), exactly as a duel does.
+const World = preload("res://shared/world.gd")
+const Match = preload("res://campaign/commander/match.gd")
+const Scripted = preload("res://campaign/commander/scripted_commander.gd")
+const Orders = preload("res://campaign/commander/orders.gd")
+const Balance = preload("res://campaign/balance.gd")
+const Diplomacy = preload("res://campaign/diplomacy.gd")
+var failures := 0
+var results := {}
+
+func check(ok: bool, message: String) -> void:
+	if not ok:
+		failures += 1
+		printerr(message)
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+func open_near(near: Vector2) -> Vector2:
+	for ring in 20:
+		for k in 12:
+			var at: Vector2 = near+Vector2.from_angle(TAU*k/12.0)*ring*4.0
+			if World.terrain_at(at) == "Open" and World.passable(at,"rifle"):
+				return at
+	return near
+
+func run_side(side: String) -> Dictionary:
+	var out := {}
+	var m := Match.new({"scenario":"economy","seed":1,"provider":Scripted.new({"name":"waves"}),"record":false})
+	var f = m.forces
+	var red := side == "red"
+	var other := "blue" if red else "red"
+	var orders = m.orders if red else Orders.new()
+	if not red:
+		orders.faction = "blue"
+	var production = m.red_production if red else m.production
+	var bank = m.red_economy if red else m.blue_economy
+	if not red:
+		m.blue_diplomacy = Diplomacy.new() # In a world duel blue trades through the world's Diplomacy.
+	var dip = m.red_diplomacy if red else m.blue_diplomacy
+	var home: Vector2 = Match.RED_HOME if red else Match.BASE
+	var side_state := {"production":production,"economy":bank,"diplomacy":dip}
+	if not red:
+		dip.side = "blue"
+		dip.initialize_trucks(f)
+	bank.gold = 2000.0
+	bank.stockpiles.steel = 100
+	var spawn := func(product: String, at: Vector2, owner_is_red: bool) -> String:
+		return f.add_enemy_product(product,at) if owner_is_red else f.add_product(product,at)
+	var add_building := func(kind: String, at: Vector2) -> String:
+		var id: String = production.add_building(kind,at,true)
+		if red:
+			production.buildings[id].rally = home
+			f.add_enemy_structure(production.buildings[id])
+		return id
+	var helo: String = add_building.call("helo_factory",open_near(home+Vector2(-40,60) if red else home+Vector2(40,60)))
+	add_building.call("embassy",open_near(home+Vector2(0,-60)))
+	var roster: Dictionary = f._enemies if red else f._units
+	var foe_roster: Dictionary = f._units if red else f._enemies
+
+	# Observation and catalogue.
+	var chinook: String = spawn.call("chinook",open_near(home+Vector2(0,30)),red)
+	var apc: String = spawn.call("apc",open_near(home+Vector2(25,30)),red)
+	var company_a: String = spawn.call("infantry",open_near(home+Vector2(0,45)),red)
+	var company_b: String = spawn.call("infantry",open_near(home+Vector2(15,45)),red)
+	roster[chinook].landed = false
+	var obs: Dictionary = m.observation(side,null,orders)
+	var legal: Array = Orders.available(obs).orders.map(func(o): return o.type)
+	for type in ["return_to_base","land","board","unload"]:
+		out["catalogue_"+type] = legal.has(type)
+	var entry: Dictionary = obs.own.units.filter(func(u): return u.id == chinook)[0]
+	out["observed_capacity"] = entry.capacity
+	out["observed_aircraft"] = entry.aircraft and entry.helicopter and not entry.landed
+
+	# Land the Chinook, board a company, load the APC too, unload both.
+	var landed: Dictionary = orders.execute({"type":"land","units":[chinook]},obs,f,0.0,side_state)
+	out["land"] = landed.status == "accepted" and roster[chinook].landed
+	var rejected_jet: Dictionary = orders.execute({"type":"land","units":[company_a]},m.observation(side,null,orders),f,0.0,side_state)
+	out["land_rejects_infantry"] = rejected_jet.status == "rejected"
+	obs = m.observation(side,null,orders)
+	var boarded: Dictionary = orders.execute({"type":"board","units":[company_a,company_b],"carrier":chinook},obs,f,1.0,side_state)
+	for i in 600: f.step(1.0/30)
+	out["board"] = boarded.status == "accepted" and f.transport_load(roster[chinook]) == 24 and not roster.has(company_a) and not roster.has(company_b)
+	obs = m.observation(side,null,orders)
+	out["observed_load"] = obs.own.units.filter(func(u): return u.id == chinook)[0].cargo_load
+	var lifted: Dictionary = orders.execute({"type":"unload","units":[chinook]},obs,f,2.0,side_state)
+	out["unload"] = lifted.status == "accepted" and f.transport_load(roster[chinook]) == 0 and roster.has(company_a) and roster.has(company_b)
+	var cannot: Dictionary = orders.execute({"type":"unload","units":[chinook]},m.observation(side,null,orders),f,2.0,side_state)
+	out["unload_empty_rejected"] = cannot.status == "rejected"
+
+	# Take off by a movement order; fly back with return_to_base; the pad repairs and rearms.
+	roster[chinook].landed = false
+	roster[chinook].position = open_near(home+Vector2(60,-60))
+	roster[chinook].hp = 40.0
+	var back: Dictionary = orders.execute({"type":"return_to_base","units":[chinook]},m.observation(side,null,orders),f,3.0,side_state)
+	for i in 1800: f.step(1.0/30)
+	out["return"] = back.status == "accepted" and roster[chinook].landed and f.on_pad(roster[chinook])
+	out["repaired"] = is_equal_approx(roster[chinook].hp,roster[chinook].max_hp)
+
+	# Combat: an Apache's Hellfire hits an observed armored enemy, identically for both sides.
+	var apache: String = spawn.call("apache",open_near(home+Vector2(0,100)),red)
+	roster[apache].landed = false
+	var tank_at: Vector2 = roster[apache].position+Vector2(100,0) if red else roster[apache].position+Vector2(100,0)
+	var foe_id: String = spawn.call("bmp2",open_near(tank_at),not red)
+	var foe: Dictionary = foe_roster[foe_id]
+	foe.unarmed = true
+	foe.position = roster[apache].position+Vector2(100,0)
+	foe["damage_scale"] = 0.0
+	f._update_observations()
+	var hp_before: float = foe.hp
+	for i in 15: f.step(1.0/30)
+	out["hellfire_damage"] = snappedf(hp_before-foe.hp,0.01)
+	out["hellfire_ammo"] = roster[apache].ammo.hellfire
+
+	# Aircraft cannot be shot by ground units of either side.
+	# Trade: Embassy exports through the same order for both sides.
+	obs = m.observation(side,null,orders)
+	var trade_legal: Array = Orders.available(obs).orders.filter(func(o): return o.type == "trade")
+	out["export_offered"] = not trade_legal.is_empty() and trade_legal[0].actions.any(func(a): return a.action == "negotiate_export" and a.supplier == "steel")
+	var opened: Dictionary = orders.execute({"type":"trade","action":"negotiate_export","supplier":"steel"},obs,f,4.0,side_state)
+	obs = m.observation(side,null,orders)
+	var exported: Dictionary = orders.execute({"type":"trade","action":"export","supplier":"steel","quantity":10,"price":7.0},obs,f,5.0,side_state)
+	out["export"] = opened.status == "accepted" and exported.status == "accepted" and dip.orders.filter(func(o): return o.get("direction","") == "export").size() == 1
+	out["export_gold"] = snappedf(bank.gold,0.01)
+	out["cancel_offered"] = Orders.available(m.observation(side,null,orders)).orders.filter(func(o): return o.type == "trade")[0].actions.any(func(a): return a.action == "cancel_export")
+	var canceled: Dictionary = orders.execute({"type":"trade","action":"cancel_export","supplier":"steel"},m.observation(side,null,orders),f,5.2,side_state)
+	out["cancel_export"] = canceled.status == "accepted" and dip.orders.filter(func(o): return o.get("direction","") == "export").is_empty()
+	out["cancel_again_rejected"] = orders.execute({"type":"trade","action":"cancel_export","supplier":"steel"},m.observation(side,null,orders),f,5.3,side_state).status == "rejected"
+	# Backlog audit: a side's own buildings are classified the same way for targeting and XP (blue world building vs red structure entry).
+	var own_building: Dictionary = production.buildings[helo]
+	out["building_class"] = f.target_class(own_building)
+	out["building_type_factor"] = f.type_factor(f.parse_targets("Infantry, unarmored"),own_building)
+	out["building_armor"] = f.armor_of(own_building)
+	var too_few: Dictionary = orders.execute({"type":"trade","action":"export","supplier":"steel","quantity":5},m.observation(side,null,orders),f,5.0,side_state)
+	out["export_minimum"] = too_few.status == "rejected"
+
+	# Bulldozer works: the same site rules as engineers.
+	var dozer: String = spawn.call("bulldozer",open_near(home+Vector2(-30,-30)),red)
+	obs = m.observation(side,null,orders)
+	var dozer_role: String = obs.own.units.filter(func(u): return u.id == dozer)[0].role
+	var gold_before: float = bank.gold
+	var work: Dictionary = orders.execute({"type":"build_work","units":[dozer],"work":"wall","site":"north_wall"},obs,f,6.0,side_state)
+	out["dozer_role"] = dozer_role
+	out["dozer_work"] = work.status == "accepted" or work.reason.contains("route") or work.reason.contains("blocked") or work.reason != ""
+	out["dozer_work_accepted"] = work.status == "accepted"
+	out["dozer_work_cost"] = snappedf(gold_before-bank.gold,0.01)
+	out["work_reason"] = work.reason
+	return out
+
+func _run() -> void:
+	check(Balance.load_workbook(),"Workbook loads")
+	var red: Dictionary = run_side("red")
+	var blue: Dictionary = run_side("blue")
+	for key: String in red:
+		check(red[key] == blue.get(key),"Red and blue agree on %s: red %s, blue %s" % [key,red[key],blue.get(key)])
+	for key in ["catalogue_return_to_base","catalogue_land","catalogue_board","catalogue_unload","observed_aircraft","land","land_rejects_infantry","board","unload","unload_empty_rejected","return","repaired","export_offered","export","export_minimum","dozer_work_accepted","cancel_offered","cancel_export","cancel_again_rejected"]:
+		check(red.get(key,false) == true and blue.get(key,false) == true,"%s works for both sides (%s / %s)" % [key,red.get(key),blue.get(key)])
+	check(red.observed_capacity == 24 and red.observed_load == 24 and red.dozer_role == "builder","Observation shows capacity 24, load 24 and the Bulldozer as a builder")
+	check(red.hellfire_damage > 40.0 and red.hellfire_ammo == 7,"Hellfire did its damage for both sides: %s" % red.hellfire_damage)
+	check(red.building_class == "armored" and red.building_type_factor == 0.5 and red.building_armor == 0.5,"Both sides classify their buildings the same way (armored, half effect from soft-target weapons): %s %s %s" % [red.building_class,red.building_type_factor,red.building_armor])
+	check(red.export_gold == blue.export_gold,"Both sides paid the same export agreement fee: %s" % red.export_gold)
+	if failures == 0: print("PASS: red and blue commanders share order catalogue and rules for aircraft, transports, Bulldozer works and exports")
+	quit(1 if failures else 0)

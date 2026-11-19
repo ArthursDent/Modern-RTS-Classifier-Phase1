@@ -19,7 +19,14 @@ const FactoryVisual = preload("res://world/factory_visual.gd")
 const Icons = preload("res://world/product_icons.gd")
 const Field = preload("res://campaign/battlefield.gd")
 const CELL_METRES := Field.CELL_SIZE*World.METRES_PER_UNIT # One engineer work fills one field cell.
-const BUILD_ORDER := ["barracks","vehicle_factory","antiair_battery","artillery_factory","uav_factory","gold_mine","iron_mine","steel_mill","rare_earth_mine","chip_factory","oil_well","refinery","munitions_foundry","embassy","construction_center"]
+# Bulldozer build menu tabs (user, 2026-11-18): pick a category, then its buildings.
+const BUILD_CATEGORIES := {
+	"military":["barracks","vehicle_factory","helo_factory","air_factory","artillery_factory","uav_factory"],
+	"economy":["gold_mine","iron_mine","steel_mill","rare_earth_mine","chip_factory","oil_well","refinery","munitions_foundry","embassy","construction_center","road","pipeline"],
+	"defense":["antiair_battery","wall","trench","bunker","minefield"],
+}
+const CATEGORY_NAMES := {"military":"Military","economy":"Economy","defense":"Defense"}
+const BUILD_ORDER := ["barracks","vehicle_factory","helo_factory","air_factory","antiair_battery","artillery_factory","uav_factory","gold_mine","iron_mine","steel_mill","rare_earth_mine","chip_factory","oil_well","refinery","munitions_foundry","embassy","construction_center"]
 const SELECT := Color("#f2d16b")
 const CARD := Vector2(68,112) # One card per building or product (eight fit beside the queue and the minimap).
 const SLOT := Vector2(44,44) # One queue slot.
@@ -51,6 +58,8 @@ var panel_box := HBoxContainer.new()
 var info := VBoxContainer.new()
 var title := Label.new()
 var detail := Label.new()
+var build_category := "military" # Selected Bulldozer build tab; kept across rebuilds.
+var category_tabs := {} # category -> tab Button (Bulldozer selected)
 var cards := HBoxContainer.new()
 var product_buttons := {} # product -> Button (building selected)
 var uav_stock_cards := {} # stock key (uas_small_isr ...) -> Button showing that stock (UAV Factory selected)
@@ -72,6 +81,11 @@ var repair_button := Button.new() # Shown while a damaged operational building i
 var upgrade_button := Button.new()
 var sa7_button := Button.new()
 var javelin_button := Button.new()
+var land_button := Button.new() # Helicopters: set down here (needed to load or unload troops).
+var return_button := Button.new() # Aircraft: fly to the factory, land, repair and rearm.
+var cargo_box := HBoxContainer.new() # One card per carried company.
+var cargo_signature := ""
+var unload_button := Button.new() # Armored Personnel Carrier: drop all passengers.
 var _shape := ""
 const BAY_GAP := Production.BAY_GAP_M # Metres between a building front and its production bay.
 const RALLY_COLOR := Color("#f2d16b")
@@ -128,6 +142,27 @@ func _ready() -> void:
 	sa7_button.visible = false
 	sa7_button.pressed.connect(begin_sa7_training)
 	info.add_child(sa7_button)
+	unload_button.name = "UnloadAPC"
+	unload_button.focus_mode = Control.FOCUS_NONE
+	unload_button.add_theme_font_size_override("font_size",12)
+	unload_button.visible = false
+	unload_button.pressed.connect(func(): world.unload_selected(); refresh())
+	info.add_child(unload_button)
+	land_button.name = "LandHere"
+	land_button.focus_mode = Control.FOCUS_NONE
+	land_button.add_theme_font_size_override("font_size",12)
+	land_button.visible = false
+	land_button.pressed.connect(func(): world.land_selected(); refresh())
+	info.add_child(land_button)
+	return_button.name = "ReturnToBase"
+	return_button.focus_mode = Control.FOCUS_NONE
+	return_button.add_theme_font_size_override("font_size",12)
+	return_button.visible = false
+	return_button.pressed.connect(func(): world.return_selected_to_base(); refresh())
+	info.add_child(return_button)
+	cargo_box.name = "CargoBox"
+	cargo_box.visible = false
+	info.add_child(cargo_box)
 	panel_box.add_child(VSeparator.new())
 	cards.add_theme_constant_override("separation",4)
 	panel_box.add_child(cards)
@@ -230,8 +265,8 @@ func begin_placing(kind: String) -> void:
 		if kind == "road" and not _lead().get("builder",false):
 			world.notify("Select a Bulldozer to build roads")
 			return
-		if kind != "road" and not _lead().get("engineer",false):
-			world.notify("Select Engineer Infantry or an Engineer Technical to build works")
+		if kind != "road" and not world.forces.builds_works(_lead()):
+			world.notify("Select Engineer Infantry, an Engineer Technical or a Bulldozer to build works")
 			return
 		var work: Dictionary = Data.WORKS[kind]
 		placing = kind
@@ -444,6 +479,61 @@ func _update_sa7(lead: Dictionary) -> void:
 	sa7_button.disabled = error != "" or remaining > 0.0
 	sa7_button.tooltip_text = error if error != "" else "Consumes 1 Advanced Munition. Rearm while stopped near a Barracks. Exclusive equipment upgrade. All UAV sizes; largest first."
 
+func _update_transport(lead: Dictionary) -> void:
+	var capacity: int = world.forces.transport_capacity(lead)
+	unload_button.visible = capacity > 0
+	cargo_box.visible = capacity > 0
+	if capacity > 0 and cargo_box.get_parent() != cards:
+		if cargo_box.get_parent() != null:
+			cargo_box.get_parent().remove_child(cargo_box)
+		cards.add_child(cargo_box)
+	if capacity <= 0: return
+	var used: int = world.forces.transport_load(lead)
+	unload_button.text = "Unload\n%d/%d carried" % [used,capacity]
+	unload_button.disabled = used == 0
+	_sync_cargo_cards(lead)
+	unload_button.tooltip_text = "Right-click the APC with infantry selected to board. Passengers cannot fire or be hit; if it is destroyed they spill out wounded."
+
+# A card for every carried company: strength, type and a click to unload just that company.
+func _sync_cargo_cards(lead: Dictionary) -> void:
+	var cargo: Array = lead.get("cargo",[])
+	var signature: String = lead.id
+	for passenger: Dictionary in cargo:
+		signature += "|%s:%d" % [passenger.id,world.forces.Combat.alive_members(passenger)]
+	if signature == cargo_signature: return
+	cargo_signature = signature
+	for child in cargo_box.get_children():
+		cargo_box.remove_child(child)
+		child.queue_free()
+	for passenger: Dictionary in cargo:
+		var card := Button.new()
+		card.name = "Cargo_"+passenger.id
+		card.icon = Icons.icon(passenger.get("variant","infantry"))
+		card.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		card.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+		card.custom_minimum_size = CARD
+		card.add_theme_font_size_override("font_size",11)
+		card.focus_mode = Control.FOCUS_NONE
+		card.text = "%s\n%d/%d" % [passenger.id,world.forces.Combat.alive_members(passenger),world.forces.Combat.members(passenger)]
+		card.tooltip_text = "%s aboard. Click to unload this company." % Data.PRODUCTS.get(passenger.get("variant",""),{}).get("name","Infantry")
+		card.pressed.connect(func(): world.unload_selected(passenger.id); refresh())
+		cargo_box.add_child(card)
+
+func _update_aircraft(lead: Dictionary) -> void:
+	return_button.visible = lead.get("aircraft",false)
+	land_button.visible = lead.get("helicopter",false)
+	if land_button.visible:
+		land_button.text = "Landed\nmove to take off" if lead.get("landed",false) else "Land here\nto load or unload"
+		land_button.disabled = lead.get("landed",false)
+		land_button.tooltip_text = "Sets the helicopter down on open ground. Troops board and unload only while it is landed; a factory pad also repairs and rearms. Any move order takes off."
+	if not return_button.visible: return
+	var site: String = world.forces.landing_site(lead)
+	var name: String = Data.BUILDINGS.get(lead.landing,{}).get("name","factory")
+	var parked: bool = lead.get("landed",false) and world.forces.on_pad(lead)
+	return_button.text = "Parked at %s\nrepair · rearm" % name if parked else "Return to base\n%s" % (name if site != "" else "none operational")
+	return_button.disabled = site == "" or parked
+	return_button.tooltip_text = "Flies to the nearest operational %s, lands, repairs and rearms. Any move order takes off again. Aircraft burn extra Fuel while airborne." % name
+
 func _update_orders() -> void:
 	var lead := _lead()
 	var name: String = Data.PRODUCTS.get(lead.get("variant",""),{}).get("name",lead.get("kind","").replace("_"," "))
@@ -459,6 +549,8 @@ func _update_orders() -> void:
 	else:
 		detail.tooltip_text = ""
 	_update_sa7(lead)
+	_update_transport(lead)
+	_update_aircraft(lead)
 	javelin_button.visible = lead.get("variant","") == "infantry"
 	if not javelin_button.visible:
 		return
@@ -985,6 +1077,10 @@ func refresh() -> void:
 	repair_button.visible = false # _update_building shows it for a damaged building.
 	sa7_button.visible = false
 	javelin_button.visible = false
+	unload_button.visible = false
+	return_button.visible = false
+	land_button.visible = false
+	cargo_box.visible = false
 	match mode():
 		"building":
 			_update_building()
@@ -1023,7 +1119,8 @@ func _card(node_name: String, icon: String, on_press: Callable) -> Button:
 func _rebuild_bar() -> void:
 	for child in cards.get_children():
 		cards.remove_child(child)
-		child.queue_free()
+		if child != cargo_box: # The cargo cards live beside the order cards and are reused.
+			child.queue_free()
 	if queue_box != null:
 		panel_box.remove_child(queue_box)
 		queue_box.queue_free()
@@ -1043,14 +1140,19 @@ func _rebuild_bar() -> void:
 	upgrade_button.visible = false
 	sa7_button.visible = false
 	javelin_button.visible = false
+	return_button.visible = false
+	unload_button.visible = false
 	match mode():
 		"dozer":
 			for kind: String in BUILD_ORDER:
 				build_buttons[kind] = _card("Build_"+kind,kind,choose_building.bind(kind))
 			work_buttons["road"] = _card("Work_road","road",begin_placing.bind("road"))
 			work_buttons["pipeline"] = _card("Work_pipeline","oil_well",begin_placing.bind("pipeline"))
+			for kind: String in Data.WORK_ORDER: # Bulldozers build every engineer work too.
+				work_buttons[kind] = _card("Work_"+kind,kind,begin_placing.bind(kind))
 			work_buttons.pipeline.text = "Pipeline\n%dg / section" % Production.OilNetwork.section_cost()
-			_compact_cards("BuildGrid",9) # All seventeen choices fit in two rows above the map footer.
+			_compact_cards("BuildGrid",9)
+			_add_build_tabs()
 		"engineer":
 			_order_cards()
 			for kind: String in Data.WORK_ORDER:
@@ -1173,6 +1275,45 @@ func _compact_cards(grid_name: String, columns: int) -> void:
 			card.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	cards.add_child(grid)
 
+# Wrap the build grid in Military / Economy / Defense tabs. Only the selected tab's cards are shown; every card
+# stays in `build_buttons` so its enabled state keeps updating.
+func _add_build_tabs() -> void:
+	var grid: Node = cards.get_child(0)
+	cards.remove_child(grid)
+	var box := VBoxContainer.new()
+	box.name = "BuildTabs"
+	var tabs := HBoxContainer.new()
+	tabs.name = "TabRow"
+	category_tabs.clear()
+	for category: String in BUILD_CATEGORIES:
+		var tab := Button.new()
+		tab.name = "Tab_"+category
+		tab.text = CATEGORY_NAMES[category]
+		tab.focus_mode = Control.FOCUS_NONE
+		tab.custom_minimum_size = Vector2(110,26)
+		tab.add_theme_font_size_override("font_size",12)
+		tab.pressed.connect(set_build_category.bind(category))
+		tabs.add_child(tab)
+		category_tabs[category] = tab
+	box.add_child(tabs)
+	grid.custom_minimum_size.y = 128 # Keeps the bar height steady when switching tabs.
+	box.add_child(grid)
+	cards.add_child(box)
+	set_build_category(build_category)
+
+func set_build_category(category: String) -> void:
+	if not BUILD_CATEGORIES.has(category):
+		return
+	build_category = category
+	for kind: String in build_buttons:
+		build_buttons[kind].visible = kind in BUILD_CATEGORIES[category]
+	for kind: String in work_buttons:
+		if true:
+			work_buttons[kind].visible = kind in BUILD_CATEGORIES[category]
+	for tab_category: String in category_tabs:
+		if is_instance_valid(category_tabs[tab_category]):
+			category_tabs[tab_category].modulate = SELECT if tab_category == category else Color.WHITE
+
 func _build_queue() -> void:
 	queue_box = VBoxContainer.new()
 	queue_box.name = "Queue"
@@ -1234,9 +1375,9 @@ func _build_embassy() -> void:
 				type_picker.set_item_metadata(type_picker.item_count-1,resource)
 			column.add_child(type_picker)
 		var quantity := SpinBox.new()
-		quantity.min_value = 1 if supplier == "uas" else Diplomacy.MIN_ORDER
+		quantity.min_value = Diplomacy.MIN_ORDER
 		quantity.max_value = 100000
-		quantity.step = 1
+		quantity.step = Diplomacy.UAS_IMPORT_GROUP if supplier == "uas" else 1
 		quantity.value = quantity.min_value
 		quantity.prefix = "Qty "
 		column.add_child(quantity)
@@ -1260,7 +1401,14 @@ func _build_embassy() -> void:
 			export_button.focus_mode = Control.FOCUS_NONE
 			export_button.pressed.connect(_embassy_export.bind(supplier))
 			column.add_child(export_button)
-			diplomacy_controls[supplier].merge({"export_price":price,"export_button":export_button,"stock":stock})
+			var cancel_button := Button.new()
+			cancel_button.name = "CancelPickups_"+supplier
+			cancel_button.custom_minimum_size = Vector2(114,26)
+			cancel_button.focus_mode = Control.FOCUS_NONE
+			cancel_button.add_theme_font_size_override("font_size",11)
+			cancel_button.pressed.connect(_embassy_cancel_exports.bind(supplier))
+			column.add_child(cancel_button)
+			diplomacy_controls[supplier].merge({"export_price":price,"export_button":export_button,"stock":stock,"cancel_button":cancel_button})
 		if supplier == "fuel":
 			var standing := VBoxContainer.new()
 			standing.visible = false
@@ -1294,6 +1442,12 @@ func _change_fuel_subscription(steps: int) -> void:
 func _export_price_selected(index: int, supplier: String) -> void:
 	var picker: OptionButton = diplomacy_controls[supplier].export_price
 	world.diplomacy.select_export_price(supplier,float(picker.get_item_metadata(index)))
+	refresh()
+
+func _embassy_cancel_exports(supplier: String) -> void:
+	if selected == "" or not production.operational(selected): return
+	var cancelled: int = world.diplomacy.cancel_export_pickups(supplier,world.forces)
+	world.notify("%d export pickup%s canceled; stock stays in the Construction Center" % [cancelled,"" if cancelled == 1 else "s"] if cancelled > 0 else "No waiting export pickups")
 	refresh()
 
 func _embassy_export(supplier: String) -> void:
@@ -1369,6 +1523,9 @@ func _update_embassy() -> void:
 					if order.loaded: loaded += int(order.quantity)
 					else: waiting += int(order.quantity)
 			control.stock.text = "Stock %d · Free %d\nPickup %d · Cargo %d" % [world.economy.stockpiles[supplier],free_stock,waiting,loaded]
+			control.cancel_button.visible = waiting > 0
+			control.cancel_button.text = "Cancel pickups (%d)" % waiting
+			control.cancel_button.tooltip_text = "Cancels shipments whose cargo has not been loaded. Loaded cargo cannot be recalled."
 			control.export_button.text = "Export · %dg" % roundi(quantity*world.diplomacy.export_price(supplier)) if export_agreed else "Exports · %dg" % roundi(Diplomacy.export_fee())
 			control.export_button.disabled = (free_stock < quantity or world.forces._neutrals.is_empty()) if export_agreed else world.economy.gold < Diplomacy.export_fee()
 			control.export_button.tooltip_text = "Stock leaves at pickup. Paid at the map edge; destroyed cargo earns nothing. If production uses reserved stock first, pickup waits." if export_agreed else "One-time export agreement, separate from imports"
@@ -1407,6 +1564,8 @@ func _update_dozer() -> void:
 		detail.text = "Placing Road: click a mountain cell beside open ground or another road · Esc cancels"
 	elif placing == "pipeline":
 		detail.text = "Click a well, then route to a refinery.\nShift-click removes a section without refund."
+	elif Data.WORKS.has(placing):
+		detail.text = "Placing %s: click ground in the Stonecross district · Esc cancels" % Data.WORKS[placing].name
 	elif placing != "":
 		detail.text = "Placing %s: click open ground · Esc cancels" % Data.BUILDINGS[placing].name
 	else:
@@ -1421,6 +1580,15 @@ func _update_dozer() -> void:
 	road_card.disabled = gold < road.cost
 	road_card.modulate = SELECT if placing == "road" else Color.WHITE
 	road_card.tooltip_text = "%s: %s" % [road.name,road.blurb]
+	for kind: String in Data.WORK_ORDER:
+		var work: Dictionary = Data.WORKS[kind]
+		var work_card: Button = work_buttons[kind]
+		var resume_work: bool = world.forces.work_sites.values().any(func(s): return s.kind == kind and s.get("side","blue") == "blue")
+		var short_work: bool = gold < work.cost and not resume_work
+		work_card.text = "%s\n%dg · %ds%s" % [work.name,work.cost,work.seconds,"\nNeeds %dg" % ceili(work.cost) if short_work else ""]
+		work_card.disabled = short_work
+		work_card.modulate = SELECT if placing == kind else Color.WHITE
+		work_card.tooltip_text = "%s: %s\n%s" % [work.name,work.blurb,"Placeholder cost and time: not in the balance workbook yet." if work.get("placeholder",false) else "Cost and time from the balance workbook."]
 	for kind: String in BUILD_ORDER:
 		var spec: Dictionary = Data.BUILDINGS[kind]
 		var button: Button = build_buttons[kind]
@@ -1428,9 +1596,10 @@ func _update_dozer() -> void:
 		var requirement: String = production.requirement_error(kind)
 		if kind == "antiair_battery" and world.economy.stockpiles.get("advanced_munitions",0) < 1:
 			requirement = "Needs 1 Advanced Munition"
-		var short_requirement := "Needs supply" if requirement.length() > 24 else requirement
+		var short_requirement := "Needs supply" if requirement.length() > 18 else requirement
 		if kind == "antiair_battery" and requirement != "": short_requirement = "Needs munition"
-		button.text = "%s\n%dg · %ds%s%s" % ["AA Battery" if kind == "antiair_battery" else spec.name,spec.cost,spec.seconds,"\nNeeds %dg" % ceili(spec.cost) if short else "",
+		if kind in ["helo_factory","air_factory"] and requirement != "": short_requirement = "Needs base" # Full list in the tooltip.
+		button.text = "%s\n%dg · %ds%s%s" % ["AA Battery" if kind == "antiair_battery" else ("Munitions Foundry" if kind == "munitions_foundry" else spec.name),spec.cost,spec.seconds,"\nNeeds %dg" % ceili(spec.cost) if short and not (kind in ["helo_factory","air_factory"] and requirement != "") else "",
 			"\n"+short_requirement if short_requirement != "" else ""]
 		button.disabled = short or requirement != ""
 		button.modulate = SELECT if placing == kind else Color.WHITE

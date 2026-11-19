@@ -89,6 +89,31 @@ static func _draw(product: String) -> Image:
 				_rect(image,Rect2i(4,13,9,2),Color("#d8d2c0"))
 		"bmp2":
 			_tracked(image,Color("#6f7a5a"),Rect2i(14,12,12,6),Rect2i(2,14,14,2))
+		"chinook":
+			_rect(image,Rect2i(6,17,28,7),Color("#5b6648"))
+			_rect(image,Rect2i(2,12,14,2),Color("#c9c3a8"))
+			_rect(image,Rect2i(24,10,14,2),Color("#c9c3a8"))
+			_rect(image,Rect2i(9,24,4,3),Color("#15181a"))
+			_rect(image,Rect2i(27,24,4,3),Color("#15181a"))
+		"apache":
+			_rect(image,Rect2i(10,16,16,6),Color("#4b5240"))
+			_rect(image,Rect2i(24,18,12,2),Color("#4b5240"))
+			_rect(image,Rect2i(4,12,28,2),Color("#c9c3a8"))
+			_rect(image,Rect2i(11,22,4,2),Color("#15181a"))
+			_rect(image,Rect2i(30,14,2,7),Color("#4b5240"))
+		"f18":
+			_rect(image,Rect2i(4,18,32,4),Color("#6c7480"))
+			_rect(image,Rect2i(16,10,6,20),Color("#7c8490"))
+			_rect(image,Rect2i(30,12,3,7),Color("#6c7480"))
+			_rect(image,Rect2i(10,17,6,2),Color("#1d2a33"))
+		"helo_factory", "air_factory":
+			_rect(image,Rect2i(3,14,34,18),Color("#6e7683"))
+			_rect(image,Rect2i(3,11,34,4),Color("#53575f"))
+			_rect(image,Rect2i(10,19,20,13),Color("#2a2c29"))
+			_rect(image,Rect2i(18,5,4,6),Color("#c9c3a8"))
+			_rect(image,Rect2i(12,4,16,2),Color("#c9c3a8"))
+		"apc":
+			_tracked(image,Color("#56624a"),Rect2i(10,12,18,6),Rect2i(24,14,8,2))
 		"bradley":
 			_tracked(image,Color("#8a7f62"),Rect2i(13,11,14,7),Rect2i(3,13,12,2))
 			_rect(image,Rect2i(26,9,6,4),Color("#3a3d3a")) # Missile box.

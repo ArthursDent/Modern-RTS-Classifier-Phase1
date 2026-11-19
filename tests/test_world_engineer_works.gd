@@ -83,7 +83,7 @@ func _rules() -> void:
 	var plain := f.add_product("technical",open_point(at+Vector2(0,40)))
 	var spot := work_spot(f,"bunker",at+Vector2(60,0))
 	check(spot.is_finite(),"A bunker spot exists near the engineers")
-	check(f.order_work(plain,"bunker",spot) == "Only engineers build works","Ordinary units cannot build works")
+	check(f.order_work(plain,"bunker",spot) == "Only engineers and Bulldozers build works","Ordinary units cannot build works")
 
 	# Bunker by the Engineer Technical: builds only while it stands by.
 	check(f.order_work(et,"bunker",spot) == "","Bunker ordered")

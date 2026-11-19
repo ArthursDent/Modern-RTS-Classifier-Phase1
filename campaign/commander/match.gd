@@ -235,7 +235,7 @@ func _step_economy(delta: float) -> void:
 		if id == "":
 			continue
 		_built.red += 1
-		if not forces._enemies[id].get("miner",false):
+		if not (forces._enemies[id].get("miner",false) or forces._enemies[id].get("aircraft",false)): # Aircraft wait on the pad.
 			forces._assign_route(forces._enemies[id],done.rally)
 		orders.unit_built(done.building,id,time())
 		_pending_events.append({"kind":"unit_built","id":id,"product":done.product,"time":time()})
@@ -246,7 +246,8 @@ func _step_economy(delta: float) -> void:
 		if id == "":
 			continue
 		_built.blue += 1
-		forces.submit_move(id,done.rally)
+		if not forces._units[id].get("aircraft",false):
+			forces.submit_move(id,done.rally)
 		defender.posts[id] = done.rally
 
 # Red mobile formations (not its buildings).
@@ -280,6 +281,8 @@ func observation(side := "red", faction_knowledge = null, faction_orders = null)
 			role = "support"
 		units.append({"id":unit.id,"kind":unit.kind,"product":unit.get("variant",""),"role":role,"position":unit.position,
 			"has_drone":unit.get("has_drone",false),"drones":unit.get("drones",{}).duplicate(),"drone_role":unit.get("drone_role",""),
+			"aircraft":unit.get("aircraft",false),"helicopter":unit.get("helicopter",false),"landed":unit.get("landed",false),
+			"capacity":forces.transport_capacity(unit),"cargo_load":forces.transport_load(unit),"ammo":unit.get("ammo",{}).duplicate(),
 			"hp":unit.hp,"max_hp":unit.max_hp,"moving":unit.destination != null,"suppression":float(unit.get("suppression",0.0)),
 			"order":issued.order_of(unit.id),"load":float(unit.get("mining",{}).get("load",0.0)),"cover":forces.cover_of(unit)})
 	var contacts := []
@@ -349,7 +352,9 @@ func _red_economy_view(side := "red") -> Dictionary:
 			if order.supplier == supplier and order.get("direction","") != "export":
 				pending += int(order.quantity)
 		suppliers.append({"supplier":supplier,"resource":terms.resource,"meeting_fee":float(terms.meeting_fee),"unit_price":float(terms.unit_price),
-			"agreed":bool(trade_office.agreements.get(supplier,false)),"in_transit":pending,"minimum_order":1 if supplier == "uas" else Diplomacy.MIN_ORDER})
+			"agreed":bool(trade_office.agreements.get(supplier,false)),"in_transit":pending,"minimum_order":Diplomacy.MIN_ORDER,"order_multiple":Diplomacy.UAS_IMPORT_GROUP if supplier == "uas" else 1,
+			"export_prices":Diplomacy.price_options(supplier),"export_agreed":bool(trade_office.export_agreements.get(supplier,false)),"export_fee":Diplomacy.export_fee(),
+			"free_stock":trade_office.available_export_stock(supplier,bank) if not Diplomacy.price_options(supplier).is_empty() else 0})
 	var embassy: bool = producer.buildings.values().any(func(b): return b.kind == "embassy" and producer.operational(b.id))
 	var trucks: Array = trade_office.trucks(forces).values()
 	return {"gold":bank.gold,"baseline_per_second":mining.baseline_rate(producer),"buildings":buildings,

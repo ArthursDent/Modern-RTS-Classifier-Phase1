@@ -111,6 +111,15 @@ func _run() -> void:
 	control = view.diplomacy_controls.fuel
 	await press(control.button)
 	check(game.diplomacy.agreements.fuel and control.standing.visible,"Export-only agreement does not grant imports; import button opens its separate 100g agreement")
+	# Manual cancellation of a waiting pickup (backlog): no refund or stock change, the truck is released.
+	view.refresh()
+	var stock_before: int = game.economy.stockpiles.fuel
+	check(control.cancel_button.visible and control.cancel_button.text.contains("Cancel pickups"),"Waiting pickups show a Cancel button")
+	await press(control.cancel_button)
+	check(game.diplomacy.orders.filter(func(o): return o.get("direction","") == "export").is_empty() and game.economy.stockpiles.fuel == stock_before,"Canceling a waiting pickup removes the shipment and keeps the stock")
+	check(game.diplomacy.trucks(game.forces).values().all(func(t): return t.get("order_id","") == ""),"Canceling frees any assigned truck")
+	view.refresh()
+	check(not control.cancel_button.visible,"No Cancel button without waiting pickups")
 	game.focus = World.to_metres(Vector2(220,320))
 	game.altitude = 600
 	game._update_camera()

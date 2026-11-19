@@ -18,7 +18,15 @@ const DEFAULT_BUILDINGS := {
 		"products":["infantry","engineer","drone_infantry"]},
 	"vehicle_factory": {"name":"Vehicle Factory", "cost":500.0, "seconds":60.0, "health":500.0, "size":Vector3(32,10,20),
 		"color":Color("#8a7d5f"), "inputs":["Gold","Personnel","Steel"],
-		"products":["technical","anti_armor","engineer_technical","bmp2","bradley","abrams","ew_vehicle","s300"]},
+		"products":["technical","anti_armor","engineer_technical","bmp2","apc","bradley","abrams","ew_vehicle","s300"]},
+	# Manned aircraft (user, 2026-11-18; planning/air-units.md). Costs are placeholders. Each factory needs a Vehicle Factory,
+	# Refinery and Steel Mill; its products take one Steel like other heavy vehicles.
+	"helo_factory": {"name":"Helo Factory", "cost":600.0, "seconds":60.0, "health":500.0, "size":Vector3(34,10,26),
+		"color":Color("#76806a"), "inputs":["Gold","Personnel","Steel"], "products":["chinook","apache"],
+		"requires":["vehicle_factory","refinery","steel_mill"], "placeholder":true},
+	"air_factory": {"name":"Air Factory", "cost":800.0, "seconds":75.0, "health":500.0, "size":Vector3(38,10,26),
+		"color":Color("#6e7683"), "inputs":["Gold","Personnel","Steel"], "products":["f18"],
+		"requires":["vehicle_factory","refinery","steel_mill"], "placeholder":true},
 	"antiair_battery": {"name":"Anti-Air Battery", "cost":150.0, "seconds":40.0, "health":250.0, "size":Vector3(22,8,22),
 		"color":Color("#657165"), "inputs":["Gold","Advanced Munitions"], "products":[]},
 	# The ore mine and Miner Vehicle factory (2026-11-13 design; it replaced the Mining Facility): Miners
@@ -85,6 +93,32 @@ const DEFAULT_PRODUCTS := {
 	"bmp2": {"name":"BMP-2", "cost":200.0, "seconds":40.0, "building":"vehicle_factory", "requires":[],
 		"sim":{"kind":"armored_car"}, "members":4, "health":125.0, "personnel":12,
 		"sheet":{"weapon":"Machine cannon","damage":"Armor-piercing","attack":20,"rate":"1 per second","shots_per_second":1.0,"armor":"light armor","range":800,"observation":800,"targets":"Armored vehicles","armor_pen":50,"accuracy":60,"suppression":2,"movement":[180,180,10],"firing":"Fire while moving"}},
+	# Armored Personnel Carrier (user, 2026-11-18): BMP-2 hull, health, movement and sight with heavy armor and
+	# the Technical's machine gun; carries 12 infantry members. Cost and time are PLACEHOLDERS (no workbook row yet).
+	"apc": {"name":"Armored Personnel Carrier", "cost":250.0, "seconds":45.0, "building":"vehicle_factory", "requires":[], "placeholder":true, "capacity":12,
+		"sim":{"kind":"armored_car"}, "members":4, "health":125.0, "personnel":12,
+		"sheet":{"weapon":"Machine gun","damage":"Non-armor-piercing","attack":5,"rate":"1.25 per second","shots_per_second":1.25,"armor":"heavy armor","range":600,"observation":800,"targets":"Infantry, unarmored","armor_pen":0,"accuracy":60,"suppression":1,"movement":[180,180,10],"firing":"Fire while moving"}},
+	# Aircraft (kind "large_drone" keeps them above ground rules: no terrain, walls or ground fire). Weapons arrive in a
+	# later slice, so they are flagged unarmed for now; "ammo" is stored and restored on landing. Speeds are 1x / 1.5x / 3x a
+	# Technical (70 open). "fuel_scale" multiplies vehicle Fuel burn; "landing" is the factory kind they rearm and repair at.
+	"chinook": {"name":"Chinook Cargo Helicopter", "cost":300.0, "seconds":45.0, "building":"helo_factory", "requires":[], "placeholder":true,
+		"capacity":24, "helicopter":true, "landing":"helo_factory", "fuel_scale":3.0, "ammo":{},
+		"sim":{"kind":"large_drone","aircraft":true}, "members":1, "health":150.0, "personnel":12,
+		"sheet":{"weapon":"None","damage":"None","attack":0,"rate":"none","shots_per_second":0.0,"armor":"light armor","range":0,"observation":1000,"targets":"None","armor_pen":0,"movement":[70,70,70],"firing":"None"}},
+	"apache": {"name":"Apache Attack Helicopter", "cost":450.0, "seconds":60.0, "building":"helo_factory", "requires":[], "placeholder":true,
+		"helicopter":true, "landing":"helo_factory", "fuel_scale":4.0, "ammo":{"hellfire":8},
+		"weapons":[{"id":"chain_gun","kind":"gun","attack":10,"rate":1.25,"range":600,"targets":"Infantry, unarmored","pen":0,"accuracy":60},
+			{"id":"hellfire","kind":"missile","attack":50,"rate":0.25,"range":1000,"targets":"Armored vehicles","pen":50,"ammo":"hellfire"}],
+		"sim":{"kind":"large_drone","aircraft":true}, "members":1, "health":150.0, "personnel":8,
+		"sheet":{"weapon":"Chain gun + Hellfire","damage":"Armor-piercing","attack":10,"rate":"1.25 per second","shots_per_second":1.25,"armor":"medium armor","range":600,"observation":1000,"targets":"Infantry, armored","armor_pen":0,"accuracy":60,"suppression":1,"movement":[105,105,105],"firing":"Fire while moving",
+			"secondary":{"attack":50,"shots_per_second":0.25,"targets":"Armored vehicles","range":1000}}},
+	"f18": {"name":"F/A-18 Strike Fighter", "cost":600.0, "seconds":75.0, "building":"air_factory", "requires":[], "placeholder":true,
+		"landing":"air_factory", "fuel_scale":6.0, "ammo":{"bombs":6},
+		"weapons":[{"id":"bomb","kind":"bomb","attack":150,"rate":0.5,"range":1000,"targets":"All types","pen":0,"blast_m":50.0,"ammo":"bombs"},
+			{"id":"cannon","kind":"gun","attack":8,"rate":4.0,"range":600,"targets":"All types","pen":0,"accuracy":60,"air":true}],
+		"sim":{"kind":"large_drone","aircraft":true}, "members":1, "health":100.0, "personnel":4,
+		"sheet":{"weapon":"Bombs + cannon","damage":"Explosive","attack":150,"rate":"0.5 per second","shots_per_second":0.5,"armor":"unarmored","range":1000,"observation":1500,"targets":"All types","armor_pen":0,"accuracy":60,"movement":[210,210,210],"firing":"Fire while moving","blast_m":50.0,
+			"secondary":{"attack":8,"shots_per_second":4.0,"targets":"All types","range":600}}},
 	"bradley": {"name":"Bradley Fighting Vehicle", "cost":225.0, "seconds":40.0, "building":"vehicle_factory", "requires":[],
 		"sim":{"kind":"armored_car"}, "members":4, "health":150.0, "personnel":12,
 		"sheet":{"weapon":"Rocket","damage":"Armor-piercing","attack":25,"rate":"1 per second","shots_per_second":1.0,"armor":"medium armor","range":800,"observation":800,"targets":"Infantry, armored","armor_pen":50,"accuracy":60,"suppression":2,"movement":[180,180,10],"firing":"Fire while moving"}},
@@ -170,6 +204,11 @@ static var WORKS: Dictionary = DEFAULT_WORKS.duplicate(true)
 # Placeholder game settings, from the workbook's "Game Placeholders" tab when it has them.
 const DEFAULT_SETTINGS := {
 	"uav_small_per_min":10.0, "uav_medium_per_min":3.0, "uav_large_per_min":1.0,
+	# Aircraft and transports (planning/air-units.md; applied by apply_aircraft_settings()).
+	"air_chinook_fuel":3.0, "air_apache_fuel":4.0, "air_f18_fuel":6.0,
+	"apache_hellfire_ammo":8.0, "apache_hellfire_damage":50.0, "apache_hellfire_rate":0.25, "apache_hellfire_range":1000.0,
+	"f18_bomb_ammo":6.0, "f18_bomb_blast_m":50.0, "f18_cannon_damage":8.0, "f18_cannon_rate":4.0, "f18_cannon_range":600.0,
+	"aircraft_repair_seconds":30.0, "aircraft_rearm_seconds":10.0, "chinook_capacity":24.0, "apc_capacity":12.0,
 	"pipeline_section_cost":5.0,
 	"ew_pair_baseline":20.0, "ew_origin_radius":40.0, "ew_report_seconds":30.0,
 	"barracks_l2_kills":5.0, "barracks_l3_kills":15.0,
@@ -201,12 +240,45 @@ const DEFAULT_SETTINGS := {
 static var SETTINGS: Dictionary = DEFAULT_SETTINGS.duplicate()
 
 # Back to the values written in this file.
+# Copy the aircraft and transport settings (and the Vehicle sheet's Apache chain gun / F-18 bomb rows) into the live
+# product data. Called after the workbook overlay; built-in defaults give the same numbers.
+static func apply_aircraft_settings() -> void:
+	var s := SETTINGS
+	PRODUCTS.chinook.fuel_scale = float(s.air_chinook_fuel)
+	PRODUCTS.apache.fuel_scale = float(s.air_apache_fuel)
+	PRODUCTS.f18.fuel_scale = float(s.air_f18_fuel)
+	PRODUCTS.chinook.capacity = int(s.chinook_capacity)
+	PRODUCTS.apc.capacity = int(s.apc_capacity)
+	var apache: Dictionary = PRODUCTS.apache
+	var gun: Dictionary = apache.weapons[0] # Chain gun: the Apache block on the Vehicle sheet.
+	gun.attack = float(apache.sheet.attack)
+	gun.rate = maxf(0.01,float(apache.sheet.shots_per_second))
+	gun.range = float(apache.sheet.range)
+	gun.accuracy = float(apache.sheet.get("accuracy",60.0))
+	var hellfire: Dictionary = apache.weapons[1]
+	hellfire.attack = float(s.apache_hellfire_damage)
+	hellfire.rate = maxf(0.01,float(s.apache_hellfire_rate))
+	hellfire.range = float(s.apache_hellfire_range)
+	apache.ammo.hellfire = int(s.apache_hellfire_ammo)
+	var f18: Dictionary = PRODUCTS.f18
+	var bomb: Dictionary = f18.weapons[0] # Bombs: the F-18 block on the Vehicle sheet.
+	bomb.attack = float(f18.sheet.attack)
+	bomb.rate = maxf(0.01,float(f18.sheet.shots_per_second))
+	bomb.range = float(f18.sheet.range)
+	bomb.blast_m = float(s.f18_bomb_blast_m)
+	var cannon: Dictionary = f18.weapons[1]
+	cannon.attack = float(s.f18_cannon_damage)
+	cannon.rate = maxf(0.01,float(s.f18_cannon_rate))
+	cannon.range = float(s.f18_cannon_range)
+	f18.ammo.bombs = int(s.f18_bomb_ammo)
+
 static func reset() -> void:
 	BUILDINGS = DEFAULT_BUILDINGS.duplicate(true)
 	PRODUCTS = DEFAULT_PRODUCTS.duplicate(true)
 	WORKS = DEFAULT_WORKS.duplicate(true)
 	SETTINGS = DEFAULT_SETTINGS.duplicate()
 	SA7_UPGRADE = DEFAULT_SA7_UPGRADE.duplicate(true)
+	apply_aircraft_settings()
 
 const UAV_SIZES := ["small","medium","large"]
 const UAV_ROLES := ["isr","attack"]

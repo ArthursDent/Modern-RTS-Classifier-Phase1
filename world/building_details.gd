@@ -26,6 +26,9 @@ static func decorate(body: MeshInstance3D, kind: String, size: Vector3, height: 
 			_barracks(body,size,top)
 		"vehicle_factory", "artillery_factory", "munitions_foundry":
 			_factory(body,size,top)
+		"helo_factory", "air_factory":
+			_factory(body,size,top)
+			_landing_pad(body,size,top,kind == "helo_factory")
 		"uav_factory":
 			_uav(body,size,top)
 		"gold_mine", "iron_mine", "rare_earth_mine":
@@ -42,6 +45,19 @@ static func decorate(body: MeshInstance3D, kind: String, size: Vector3, height: 
 			_steel_mill(body,size,top)
 		"chip_factory":
 			_chip_factory(body,size,top)
+
+# A painted landing pad beside the hangar: a circled H for helicopters, a runway strip for jets.
+static func _landing_pad(body: MeshInstance3D, size: Vector3, top: float, helicopters: bool) -> void:
+	var paint := Color("#d8d2c0")
+	if helicopters:
+		_cylinder(body,5.0,0.12,Vector3(0,top+0.12,size.z*0.5+6.0),Color("#4a4d48"))
+		_box(body,Vector3(0.6,0.1,4.0),Vector3(-1.4,top+0.22,size.z*0.5+6.0),paint)
+		_box(body,Vector3(0.6,0.1,4.0),Vector3(1.4,top+0.22,size.z*0.5+6.0),paint)
+		_box(body,Vector3(3.0,0.1,0.6),Vector3(0,top+0.22,size.z*0.5+6.0),paint)
+	else:
+		_box(body,Vector3(7.0,0.12,size.z+14.0),Vector3(size.x*0.5+6.0,top+0.12,0),Color("#4a4d48"))
+		for z in range(-int(size.z*0.5),int(size.z*0.5)+1,6):
+			_box(body,Vector3(0.5,0.1,2.5),Vector3(size.x*0.5+6.0,top+0.22,z),paint)
 
 # Shared architectural finish. Both factions use this helper. These details are
 # children of the rising body, so the existing construction ghost can hide them.

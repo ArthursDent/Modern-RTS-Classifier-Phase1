@@ -342,3 +342,8 @@ A headless match on a fixed seed records a complete scout → attack → withdra
 sequence by the scripted commander against the scripted blue defender. Replaying
 `inputs.jsonl` from the same starting state and seed gives an identical state
 hash at every decision point and the same outcome.
+
+## Red and blue parity (2026-11-19)
+
+Both commanders use one `Orders` catalogue (`faction` "red" or "blue") and the same simulation rules. Added for both: `return_to_base`, `land`, `board`, `unload` (aircraft and transports), trade `negotiate_export` / `export` / `cancel_export`, and Bulldozers as builders for `build_work`. Red aircraft fly, burn Fuel, fire, land on red pads and carry troops through the shared `Forces` functions; red aircraft wait on their pad instead of walking to a rally point. `tests/test_commander_parity.gd` runs one mirrored scenario per side and requires identical results. Still blue-only or red-only by scenario: the scripted red force lists no Helo/Air Factory or aircraft, and the scripted commanders do not yet choose the new orders on their own (external/model commanders see them in the catalogue).
+

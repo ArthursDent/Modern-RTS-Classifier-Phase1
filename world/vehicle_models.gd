@@ -10,7 +10,7 @@ const GLASS := Color("#1d2a33")
 const STEEL := Color("#3d403c")
 const YELLOW := Color("#d9a521")
 
-const VARIANTS := ["bulldozer","miner","bmp2","bradley","abrams","ew_vehicle","s300"]
+const VARIANTS := ["bulldozer","miner","bmp2","apc","bradley","abrams","ew_vehicle","s300"]
 
 # `variant` is a product id, or "howitzer" / "heavy_howitzer" for the artillery guns.
 static func build(variant: String, hostile := false) -> Node3D:
@@ -24,6 +24,8 @@ static func build(variant: String, hostile := false) -> Node3D:
 			_s300(v)
 		"ew_vehicle":
 			_ew_vehicle(v)
+		"apc":
+			_apc(v,Color("#56624a") if not hostile else Color("#6a4a44"))
 		"bradley":
 			_ifv(v,Color("#6b6f55") if not hostile else Color("#6a4a44"),true)
 		"abrams":
@@ -129,6 +131,28 @@ static func _ifv(v: Visual, color: Color, boxy: bool) -> void:
 	else: # BMP-2: ATGM rail on top.
 		B._box(turret,Vector3(0.25,0.25,1.4),Vector3(0.8,0.6,-0.1),STEEL)
 	B._box(turret,Vector3(0.5,0.3,0.5),Vector3(1.2,-0.2,0.6),color.darkened(0.25)) # Hatch.
+
+# Armored Personnel Carrier: tall slab-sided troop compartment, sloped nose, a small machine-gun turret
+# (the Technical's gun) and a rear ramp with roof hatches for the twelve riders.
+static func _apc(v: Visual, color: Color) -> void:
+	var r := _hull(v)
+	_tracks(r,0.55,5.8,1.0,1.55)
+	B._box(r,Vector3(2.9,1.9,5.8),Vector3(0,1.5,0.0),color) # Troop compartment.
+	var nose := PrismMesh.new()
+	nose.size = Vector3(2.9,1.1,1.1)
+	B._add(r,nose,Vector3(0,1.35,-3.2),color,Vector3(PI*0.5,0,0))
+	B._box(r,Vector3(2.5,0.12,3.4),Vector3(0,2.5,0.9),color.darkened(0.15)) # Roof plate.
+	B._box(r,Vector3(0.9,0.12,0.9),Vector3(-0.8,2.58,1.7),color.darkened(0.3)) # Roof hatches.
+	B._box(r,Vector3(0.9,0.12,0.9),Vector3(0.8,2.58,1.7),color.darkened(0.3))
+	B._box(r,Vector3(2.2,1.5,0.15),Vector3(0,1.5,2.95),color.darkened(0.25)) # Rear ramp.
+	var turret := Node3D.new()
+	turret.position = Vector3(0.6,2.85,-0.9)
+	r.add_child(turret)
+	v.turret = turret
+	v.traverse_speed = 3.0
+	B._box(turret,Vector3(1.0,0.5,1.1),Vector3.ZERO,color.darkened(0.12))
+	_barrel(v,turret,0.05,1.6,Vector3(0,0.08,-0.6))
+	v.recoil_distance = 0.15
 
 static func _tank(v: Visual, color: Color) -> void:
 	var r := _hull(v)

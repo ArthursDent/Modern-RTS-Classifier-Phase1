@@ -104,3 +104,11 @@ Work previews now fit model bounds rather than a full cell square. Finished wall
 ## Verification and decisions
 
 Current suite status and hand-check requirements live only in [M1.md](M1.md). The latest hand-check decisions are recorded in [the archived decision entry](archive/production-history.md#hand-check-changes-2026-11-15-after-d5bf3ad); earlier interviews there are historical, not outstanding tasks. Development saves reject older versions; there is no migration.
+
+## Armored carriers, aircraft and works (2026-11-18/19)
+
+- **APC** (Vehicle Factory, 250g/45s): BMP-2 hull and movement, heavy armor, the Technical's machine gun, carries 12 infantry members. Infantry board by right-click or order, unload from a button or a card per company, and spill out at half strength if it dies. Both factions.
+- **Aircraft** (Helo Factory 600g: Chinook 300g, Apache 450g; Air Factory 800g: F-18 600g; each factory needs a Vehicle Factory, Refinery and Steel Mill): fly over any terrain at 1x / 1.5x / 3x a Technical, burn 3x / 4x / 6x vehicle Fuel while airborne and stop with no Fuel, repair and rearm only on a factory pad. Apache: chain gun and 8 Hellfire (ground only). F-18: 6 bombs (150 damage, 50 m blast) and a cannon that also hits UAVs and aircraft. Chinook: 24 infantry members, boards and unloads only while landed; helicopters may land anywhere. S300 and Anti-Air Battery hit every aircraft, the SA-7 helicopters only. Numbers are in the workbook (Vehicle Information Sheet blocks plus Game Placeholders rows 75:90). Both factions use the same rules and commander orders.
+- **Bulldozer** also builds every engineer work (Wall, Trench, Bunker, Minefield); roads stay Bulldozer-only. The build bar has Military / Economy / Defense tabs.
+- **Exports**: waiting pickups can be canceled from the Embassy (or by a commander `cancel_export`); stock never left, so nothing is refunded or lost.
+

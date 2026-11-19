@@ -128,6 +128,7 @@ func _run() -> void:
 	game.focus = World.to_metres(site.position+Vector2(30,0))
 	game.altitude = 380
 	game._update_camera()
+	await press(view.category_tabs.economy) # The Oil Well lives on the Economy tab.
 	await press(view.build_buttons.oil_well)
 	mouse(game.screen_position(site.position),MOUSE_BUTTON_LEFT)
 	var wells: Array = p.buildings.values().filter(func(b): return b.kind == "oil_well")

@@ -50,15 +50,18 @@ func _run() -> void:
 	var diplomacy := Diplomacy.new()
 	diplomacy.initialize_trucks(forces)
 	check(diplomacy.negotiate("uas",logistics_economy) == "","The UAS supplier agreement can be negotiated")
-	check(diplomacy.order_import("uas",2,logistics_economy,forces,"uas_medium_isr",logistics_production) == "Needs UAV Factory level 2",
+	check(diplomacy.order_import("uas",10,logistics_economy,forces,"uas_medium_isr",logistics_production) == "Needs UAV Factory level 2",
 		"Medium UAV imports remain locked before the first factory upgrade")
-	check(diplomacy.order_import("uas",3,logistics_economy,forces,"uas_small_isr",logistics_production) == "",
-		"Small ISR UAVs can be imported")
-	check(logistics_economy.gold == 9440.0 and diplomacy.orders[0].resource == "uas_small_isr",
+	for bad: int in [1,3,9,15,0,-10]:
+		check(diplomacy.order_import("uas",bad,logistics_economy,forces,"uas_small_isr",logistics_production) != ""
+			and logistics_economy.gold == 9500.0 and diplomacy.orders.is_empty(),"UAV import quantity %d is rejected without charge" % bad)
+	check(diplomacy.order_import("uas",10,logistics_economy,forces,"uas_small_isr",logistics_production) == "",
+		"Small ISR UAVs can be imported in a group of ten")
+	check(logistics_economy.gold == 9300.0 and diplomacy.orders[0].resource == "uas_small_isr",
 		"Imports charge the provisional unit price and credit the matching UAS stock")
 	diplomacy.step(0.1,forces,logistics_economy,logistics_production)
 	diplomacy.step(100.0,forces,logistics_economy,logistics_production)
-	check(logistics_economy.stockpiles.uas_small_isr == 3 and diplomacy.orders.is_empty(),
+	check(logistics_economy.stockpiles.uas_small_isr == 10 and diplomacy.orders.is_empty(),
 		"Imported UAV stock is credited only after the delivery truck arrives")
 
 	var drone_economy := Economy.new()

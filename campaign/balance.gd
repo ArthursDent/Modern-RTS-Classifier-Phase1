@@ -28,7 +28,8 @@ const UNIT_TITLES := {
 	"technical":"technical", "technicalvehicle":"technical", "unarmoredtechnical":"technical",
 	"engineertechnical":"engineer_technical", "engineertechnicalvehicle":"engineer_technical",
 	"antiarmortechnical":"anti_armor", "antiarmortechnicals":"anti_armor",
-	"bmp2":"bmp2", "bradley":"bradley", "bradleyfightingvehicle":"bradley",
+	"bmp2":"bmp2", "armoredpersonnelcarrier":"apc", "chinookcargohelicopter":"chinook", "chinook":"chinook",
+	"apacheattackhelicopter":"apache", "apache":"apache", "fa18strikefighter":"f18", "fa18hornet":"f18", "f18":"f18", "apc":"apc", "bradley":"bradley", "bradleyfightingvehicle":"bradley",
 	"abrams":"abrams", "abramstank":"abrams",
 	"bulldozer":"bulldozer", "constructionbulldozer":"bulldozer",
 	"miner":"miner", "minervehicle":"miner", "miningunit1":"miner",
@@ -42,7 +43,7 @@ const BUILDING_NAMES := {"barracks":"barracks", "vehiclefactory":"vehicle_factor
 	"constructioncenter":"construction_center", "uavfactory":"uav_factory", "embassy":"embassy",
 	"ironmine":"iron_mine", "steelmill":"steel_mill", "rareearthmine":"rare_earth_mine", "chipfactory":"chip_factory",
 	"oilwell":"oil_well", "refinery":"refinery", "oilrefinery":"refinery",
-	"antiairbattery":"antiair_battery",
+	"antiairbattery":"antiair_battery", "helofactory":"helo_factory", "airfactory":"air_factory",
 	"artilleryfacility":"artillery_factory", "advancedmunitionsfoundry":"munitions_foundry"}
 # "Game Placeholders" tab: row label (normalised) -> setting id.
 const SETTING_TAB := "gameplaceholders"
@@ -78,6 +79,13 @@ const SETTING_LABELS := {
 	"barrackslevel2upgradetimes":"barracks_l2_seconds", "barrackslevel3upgradetimes":"barracks_l3_seconds",
 	"trainingbonusperextraduration":"training_bonus_per_extra", "level2retrainingcostg":"training_l2_retrain_cost",
 	"level3retrainingcostg":"training_l3_retrain_cost", "barracksretrainingradius":"training_radius",
+	"chinookfuelmultiplier":"air_chinook_fuel", "apachefuelmultiplier":"air_apache_fuel", "f18fuelmultiplier":"air_f18_fuel",
+	"apachehellfiremissiles":"apache_hellfire_ammo", "apachehellfiredamage":"apache_hellfire_damage",
+	"apachehellfireshotspersecond":"apache_hellfire_rate", "apachehellfirerangeunits":"apache_hellfire_range",
+	"f18bombs":"f18_bomb_ammo", "f18bombblastradiusm":"f18_bomb_blast_m", "f18cannondamage":"f18_cannon_damage",
+	"f18cannonshotspersecond":"f18_cannon_rate", "f18cannonrangeunits":"f18_cannon_range",
+	"aircraftrepairtimes":"aircraft_repair_seconds", "aircraftrearmtimes":"aircraft_rearm_seconds",
+	"chinookinfantrycapacity":"chinook_capacity", "apcinfantrycapacity":"apc_capacity",
 	"ewpairbaselinedistance":"ew_pair_baseline", "eworiginreportradius":"ew_origin_radius",
 	"eworiginreportlifetimes":"ew_report_seconds",
 }
@@ -141,6 +149,7 @@ static func load_workbook(path := PATH) -> bool:
 	for id: String in Data.WORKS:
 		if not seen.has(id):
 			warnings.append("%s is not in the workbook: built-in values kept" % Data.WORKS[id].name)
+	Data.apply_aircraft_settings() # After the Vehicle sheet and the Game Placeholders rows.
 	Mining.apply_settings(Data.SETTINGS)
 	Forces.apply_settings(Data.SETTINGS)
 	Forces.Combat.apply_settings(Data.SETTINGS)

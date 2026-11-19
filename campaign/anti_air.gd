@@ -8,6 +8,12 @@ static func sheet(unit: Dictionary) -> Dictionary:
 		return Data.PRODUCTS.s300.sheet
 	return {}
 
+# Manned aircraft (planning/air-units.md): the S300 and Anti-Air Battery engage every aircraft, the SA-7 helicopters only.
+static func can_hit(shooter: Dictionary, target: Dictionary) -> bool:
+	if target.get("aircraft",false):
+		return not shooter.get("sa7",false) or target.get("variant","") in ["chinook","apache"]
+	return target.get("drone_role","") != ""
+
 static func sight(unit: Dictionary) -> float:
 	var spec := sheet(unit)
 	return float(spec.get("observation",0.0))/Data.SHEET_UNITS_PER_MAP_UNIT*float(Data.SETTINGS.range_scale)
@@ -31,14 +37,14 @@ static func step(delta: float, forces) -> void:
 			var training := 1.0+float(shooter.get("training",0.0))
 			var reach := float(spec.range)/Data.SHEET_UNITS_PER_MAP_UNIT*float(Data.SETTINGS.range_scale)*training
 			for target: Dictionary in targets.values():
-				if target.get("drone_role","") == "" or target.hp <= 0.0: continue
+				if not can_hit(shooter,target) or target.hp <= 0.0: continue
 				var distance: float = shooter.position.distance_to(target.position)
 				if distance > reach: continue
 				if not (forces._visible.has(target.id) if side == "blue" else forces.red_sees(target)): continue
 				if shooter.get("focus","") == target.id:
 					best = target
 					break
-				var size := Data.UAV_SIZES.find(target.get("drone_size","small"))
+				var size := 3 if target.get("aircraft",false) else Data.UAV_SIZES.find(target.get("drone_size","small")) # Manned aircraft rank above Large UAVs.
 				if size < best_size or (size == best_size and distance >= nearest): continue
 				best = target
 				best_size = size

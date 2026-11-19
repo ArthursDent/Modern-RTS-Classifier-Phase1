@@ -6,7 +6,7 @@ extends RefCounted
 # float round-trip exactly (the text format loses the last digit of some doubles).
 # Saves from older versions are rejected, never migrated (development build).
 const PATH := "user://world_save.dat"
-const VERSION := 31 # Independent UAV manufacturing allocations and progress. No migration.
+const VERSION := 33 # Manned aircraft: flight, landing, ammo and Fuel. No migration.
 
 static func snapshot(game) -> Dictionary:
 	var forces = game.forces

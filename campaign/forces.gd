@@ -172,7 +172,7 @@ func set_world_buildings(buildings: Dictionary) -> void:
 	_world_buildings = buildings
 	_update_observations()
 
-func add_unit(kind: String, at: Vector2) -> String:
+func add_unit(kind: String, at: Vector2, prefix := "") -> String:
 	var special := kind == "special_forces"
 	if special:
 		kind = "rifle"
@@ -182,7 +182,7 @@ func add_unit(kind: String, at: Vector2) -> String:
 		return ""
 	if kind != "large_drone" and (not _passable(at,kind) or field.structures.get(field.cell_at(at), "") == "wall"):
 		return ""
-	var id := "%s-%02d" % ["SF" if special else UNIT_PREFIX[kind], _next_number]
+	var id := "%s-%02d" % ["SF" if special else (prefix if prefix != "" else UNIT_PREFIX[kind]), _next_number]
 	_next_number += 1
 	_units[id] = _unit(id, kind, at)
 	_units[id]["xp"] = 0.0 # Player companies start at Level 1 (`campaign/combat.gd`).
@@ -244,7 +244,7 @@ func add_product(product: String, at: Vector2) -> String:
 	if spec.is_empty() or spec.get("pending",false):
 		return ""
 	var sim: Dictionary = spec.sim
-	var id := add_unit(sim.kind,at)
+	var id := add_unit(sim.kind,at,String(AIRCRAFT_PREFIX.get(product,"")) if sim.get("aircraft",false) else "")
 	if id == "":
 		return ""
 	var unit: Dictionary = _units[id]
@@ -263,10 +263,26 @@ func add_product(product: String, at: Vector2) -> String:
 	if spec.sheet.has("accuracy"):
 		unit["accuracy"] = float(spec.sheet.accuracy)/100.0
 	unit["suppress_weight"] = float(spec.sheet.get("suppression",1.0))
+	if sim.get("aircraft",false):
+		# Manned aircraft: fly over any ground, burn extra Fuel, rearm and repair on their factory pad. No weapons yet.
+		unit["aircraft"] = true
+		unit["unarmed"] = true
+		unit["fuel_scale"] = float(spec.get("fuel_scale",1.0))
+		unit["landing"] = String(spec.get("landing",""))
+		unit["helicopter"] = bool(spec.get("helicopter",false))
+		unit["ammo"] = spec.get("ammo",{}).duplicate()
+		unit["ammo_max"] = spec.get("ammo",{}).duplicate()
+		unit["landed"] = true
+		unit["rearm"] = 0.0
+		unit["weapons"] = _aircraft_weapons(spec)
+		unit["weapon_cd"] = {}
 	if spec.sheet.has("secondary"):
 		var second: Dictionary = spec.sheet.secondary
 		unit["secondary"] = {"dps":spec.members*float(second.attack)*float(second.shots_per_second),
 			"range":float(second.range)/ProductionData.SHEET_UNITS_PER_MAP_UNIT*range_scale(),"targets":parse_targets(second.targets)}
+	if sim.get("aircraft",false):
+		unit.erase("secondary") # Aircraft fire through their own weapon list, not the ground-unit sheet fields.
+		unit.erase("dps")
 	if sim.get("artillery",false):
 		# One HE salvo from every surviving gun per reload; smoke uses the same reload.
 		unit["artillery"] = {"salvo":spec.members*float(spec.sheet.attack),"reload":1.0/float(spec.sheet.shots_per_second),
@@ -338,6 +354,347 @@ func equip_javelin(id: String) -> bool:
 		float(upgrade.observation)/ProductionData.SHEET_UNITS_PER_MAP_UNIT*range_scale())
 	_update_observations()
 	return true
+
+# Armored Personnel Carrier (user, 2026-11-18). Infantry companies board by walking within BOARD_REACH of a
+# friendly APC and leave the roster until unloaded: carried companies cannot be seen, hit or fire. Capacity is
+# counted in living members. Boarding and unloading are instant. If the APC dies its passengers spill out at
+# its last position, each company losing half its remaining strength. Both factions use these rules (a red commander
+# boards and unloads through the same functions); the Chinook uses them too but only while landed.
+const BOARD_REACH := 12.0
+const UNLOAD_RADIUS := 9.0
+
+# The roster a unit belongs to, and the one it fights.
+func _roster_of(id: String) -> Dictionary:
+	return _enemies if _enemies.has(id) else _units
+
+func _opposing_of(id: String) -> Dictionary:
+	return _units if _enemies.has(id) else _enemies
+
+func transport_capacity(apc: Dictionary) -> int:
+	return int(ProductionData.PRODUCTS.get(apc.get("variant",""),{}).get("capacity",0))
+
+func transport_load(apc: Dictionary) -> int:
+	var used := 0
+	for passenger: Dictionary in apc.get("cargo",[]):
+		used += Combat.alive_members(passenger)
+	return used
+
+func boarding_error(passenger_id: String, apc_id: String) -> String:
+	var roster := _roster_of(passenger_id)
+	var passenger: Dictionary = roster.get(passenger_id,{})
+	var apc: Dictionary = roster.get(apc_id,{}) # A transport only takes its own side's companies.
+	if passenger.is_empty() or apc.is_empty() or passenger_id == apc_id:
+		return "Nothing to board"
+	var capacity := transport_capacity(apc)
+	if capacity <= 0:
+		return "Not a transport"
+	if apc.get("aircraft",false) and not apc.get("landed",false):
+		return "The Chinook must land first"
+	if passenger.kind != "rifle" or passenger.get("has_drone",false) or not passenger.drones.is_empty():
+		return "Only infantry can board"
+	if transport_load(apc)+Combat.alive_members(passenger) > capacity:
+		return "APC full (%d/%d)" % [transport_load(apc),capacity]
+	return ""
+
+# Order a company to board: it walks to the APC and boards on arrival (instantly when already in reach).
+func submit_board(passenger_id: String, apc_id: String) -> String:
+	var error := boarding_error(passenger_id,apc_id)
+	if error != "":
+		return error
+	var roster := _roster_of(passenger_id)
+	var passenger: Dictionary = roster[passenger_id]
+	var apc: Dictionary = roster[apc_id]
+	if passenger.position.distance_to(apc.position) <= BOARD_REACH:
+		_board(passenger_id,apc_id)
+		return ""
+	if not (_assign_route(passenger,apc.position) if _enemies.has(passenger_id) else submit_move(passenger_id,apc.position)):
+		return "No route to the APC"
+	passenger["boarding"] = apc_id
+	return ""
+
+func _board(passenger_id: String, apc_id: String) -> void:
+	var roster := _roster_of(passenger_id)
+	var passenger: Dictionary = roster[passenger_id]
+	passenger.erase("boarding")
+	passenger.destination = null
+	passenger.route = PackedVector2Array()
+	passenger.erase("focus")
+	passenger.erase("suppress_at")
+	passenger.dug_in = false
+	passenger.dig_remaining = 0.0
+	if not roster[apc_id].has("cargo"):
+		roster[apc_id]["cargo"] = []
+	roster[apc_id].cargo.append(passenger)
+	roster.erase(passenger_id)
+	_update_cover()
+	_update_observations()
+
+func _step_boarding() -> void:
+	for roster: Dictionary in [_units,_enemies]:
+		for id: String in roster.keys():
+			var passenger: Dictionary = roster.get(id,{})
+			if not passenger.has("boarding"):
+				continue
+			var apc_id: String = passenger.boarding
+			if boarding_error(id,apc_id) != "":
+				passenger.erase("boarding")
+			elif passenger.position.distance_to(roster[apc_id].position) <= BOARD_REACH:
+				_board(id,apc_id)
+			elif passenger.destination == null:
+				if not (_assign_route(passenger,roster[apc_id].position) if roster == _enemies else submit_move(id,roster[apc_id].position)):
+					passenger.erase("boarding")
+				else:
+					passenger["boarding"] = apc_id
+
+# Drop every carried company on open ground around the APC.
+func unload(apc_id: String, passenger_id := "") -> String:
+	var roster := _roster_of(apc_id)
+	var apc: Dictionary = roster.get(apc_id,{})
+	if apc.is_empty() or apc.get("cargo",[]).is_empty():
+		return "Nothing to unload"
+	if apc.get("aircraft",false) and not apc.get("landed",false):
+		return "Land the Chinook before unloading"
+	var cargo: Array = apc.cargo
+	if passenger_id != "":
+		var picked := cargo.filter(func(p): return p.id == passenger_id)
+		if picked.is_empty():
+			return "Not aboard"
+		cargo = picked
+		apc.cargo = apc.cargo.filter(func(p): return p.id != passenger_id)
+	else:
+		apc.cargo = []
+	_place_cargo(cargo,apc.position,1.0,roster)
+	return ""
+
+func _place_cargo(cargo: Array, at: Vector2, remaining_strength: float, roster: Dictionary = _units) -> void:
+	var count := cargo.size()
+	for index in count:
+		var passenger: Dictionary = cargo[index]
+		var angle := TAU*float(index)/maxf(count,1)+0.7
+		var spot := at
+		for ring in [1.0,1.6,2.2]:
+			var candidate: Vector2 = at+Vector2.from_angle(angle)*UNLOAD_RADIUS*ring
+			if _in_bounds(candidate) and _passable(candidate,"rifle") and field.structures.get(field.cell_at(candidate),"") != "wall":
+				spot = candidate
+				break
+		passenger.position = spot
+		passenger.destination = null
+		passenger.route = PackedVector2Array()
+		passenger.hp = maxf(1.0,float(passenger.hp)*remaining_strength)
+		roster[passenger.id] = passenger
+	_update_cover()
+	_update_observations()
+
+# Called once per world step: spill the cargo of any transport that was destroyed.
+func _eject_from_destroyed(before: Dictionary) -> void:
+	for id: String in before:
+		var roster: Dictionary = _enemies if before[id].red else _units
+		if not roster.has(id):
+			_place_cargo(before[id].cargo,before[id].position,0.5,roster)
+
+func _transport_snapshot() -> Dictionary:
+	var out := {}
+	for roster: Dictionary in [_units,_enemies]:
+		for unit: Dictionary in roster.values():
+			if not unit.get("cargo",[]).is_empty():
+				out[unit.id] = {"position":unit.position,"cargo":unit.cargo,"red":is_same(roster,_enemies)}
+	return out
+
+# Aircraft (planning/air-units.md). Both factions use the same rules. "Return to base" flies to the nearest operational
+# factory of the aircraft's own kind, lands on its pad, and then repairs and rearms. Any move order takes off again.
+# Aircraft weapons, ranges scaled like every direct-fire range. Guns fire continuously (damage per
+# second x accuracy), missiles and bombs one at a time from stored ammo. "air" weapons may engage UAVs and aircraft.
+func _aircraft_weapons(spec: Dictionary) -> Array:
+	var weapons := []
+	for w: Dictionary in spec.get("weapons",[]):
+		weapons.append({"id":w.id,"kind":w.kind,"attack":float(w.attack),"interval":1.0/float(w.rate),
+			"range":float(w.range)/ProductionData.SHEET_UNITS_PER_MAP_UNIT*range_scale(),"targets":parse_targets(w.targets),
+			"pen":float(w.get("pen",0.0))/100.0,"accuracy":float(w.get("accuracy",100.0))/100.0,"ammo":String(w.get("ammo","")),
+			"blast":float(w.get("blast_m",0.0))/World.METRES_PER_UNIT,"air":bool(w.get("air",false))})
+	return weapons
+
+static func is_air(unit: Dictionary) -> bool:
+	return unit.get("kind","") == "large_drone"
+
+# May this weapon engage this target? Helicopter weapons are ground-only; "air" weapons also hit UAVs and aircraft.
+func _weapon_can_hit(weapon: Dictionary, target: Dictionary) -> bool:
+	if is_air(target):
+		return weapon.air
+	if weapon.kind == "missile":
+		return target_class(target) == "armored" or target.get("structure",false) or _world_buildings.has(target.id)
+	return true
+
+# Can this aircraft's side see `target` now? (Blue: the shared observation; red: its own sight.)
+func _air_sees(unit: Dictionary, target: Dictionary) -> bool:
+	if _enemies.has(unit.id):
+		return red_sees(target)
+	return _visible.has(target.id) or _visible_buildings.has(target.id)
+
+# Hostile things an aircraft may attack: the opposing formations and, for red aircraft, blue's buildings.
+func _air_pool(unit: Dictionary) -> Array:
+	if _enemies.has(unit.id):
+		return _units.values()+_world_buildings.values()
+	return _enemies.values()
+
+func _aircraft_target(unit: Dictionary, weapon: Dictionary) -> Dictionary:
+	var focus := _focus(unit)
+	if not focus.is_empty() and _air_sees(unit,focus) and _weapon_can_hit(weapon,focus) and unit.position.distance_to(focus.position) <= weapon.range:
+		return focus
+	var best := {}
+	var best_distance := INF
+	for target: Dictionary in _air_pool(unit):
+		if target.hp <= 0.0 or not _weapon_can_hit(weapon,target) or float(target.get("build_remaining",0.0)) > 0.0:
+			continue
+		var distance: float = unit.position.distance_to(target.position)
+		if distance > weapon.range or distance >= best_distance or not _air_sees(unit,target):
+			continue
+		best = target
+		best_distance = distance
+	return best
+
+# Damage that can also bring down a UAV or aircraft (removing it and unlinking its operator).
+func _aircraft_damage(target: Dictionary, amount: float, shooter: Dictionary) -> void:
+	if amount <= 0.0:
+		return
+	if is_air(target):
+		target.hp -= amount
+		if target.hp <= 0.0:
+			_award_kill_xp(target,shooter.id,_units.has(shooter.id))
+			var roster := _roster_of(target.id)
+			_shoot_down_drone(target,roster,roster)
+	else:
+		_strike_damage(target,amount,shooter.id)
+
+func _aircraft_volley(unit: Dictionary, target: Dictionary, extra := {}) -> void:
+	var event := {"id":unit.id,"from":unit.position,"to":target.position,"side":"red" if _enemies.has(unit.id) else "blue","remaining":0.35,"weapon":"heavy" if extra.get("missile",false) else "light"}
+	event.merge(extra,true)
+	shots.append(event)
+
+func _aircraft_combat(delta: float) -> void:
+	for roster: Dictionary in [_units,_enemies]:
+		for unit: Dictionary in roster.values():
+			if not unit.get("aircraft",false) or unit.get("landed",false) or unit.get("weapons",[]).is_empty() or unit.hp <= 0.0:
+				continue
+			_aircraft_fire(unit,delta)
+
+func _aircraft_fire(unit: Dictionary, delta: float) -> void:
+	var red := _enemies.has(unit.id)
+	var cooldowns: Dictionary = unit.weapon_cd
+	var strength := clampf(float(unit.hp)/maxf(0.001,float(unit.max_hp)),0.0,1.0)
+	for weapon: Dictionary in unit.weapons:
+		cooldowns[weapon.id] = maxf(0.0,float(cooldowns.get(weapon.id,0.0))-delta)
+		var target := _aircraft_target(unit,weapon)
+		if target.is_empty():
+			continue
+		if weapon.kind == "gun":
+			var amount: float = weapon.attack/weapon.interval*delta*weapon.accuracy*type_factor(weapon.targets,target)*armor_factor(armor_of(target),weapon.pen)*strength
+			_aircraft_damage(target,amount,unit)
+			if cooldowns[weapon.id] <= 0.0:
+				cooldowns[weapon.id] = 0.8 # Tracers every 0.8 s while firing; damage is continuous.
+				_aircraft_volley(unit,target)
+			continue
+		if cooldowns[weapon.id] > 0.0 or int(unit.ammo.get(weapon.ammo,0)) <= 0:
+			continue
+		cooldowns[weapon.id] = weapon.interval
+		unit.ammo[weapon.ammo] = int(unit.ammo[weapon.ammo])-1
+		if weapon.kind == "missile":
+			_aircraft_volley(unit,target,{"missile":true})
+			_strike_damage(target,weapon.attack*armor_factor(armor_of(target),weapon.pen)*strength,unit.id)
+		else: # Bomb: area damage to every opposing ground formation near the impact, falling off to the edge.
+			shots.append({"id":unit.id,"from":unit.position,"to":target.position,"side":"red" if red else "blue","remaining":0.35,"impact":"drone",
+				"observed":not red or _visible.has(unit.id) or _units.has(target.id) or _world_buildings.has(target.id),
+				"visual_radius":clampf(weapon.blast*World.METRES_PER_UNIT,10.0,28.0)})
+			var at: Vector2 = target.position
+			var victims: Array = _air_pool(unit).filter(func(v): return not is_air(v) and v.hp > 0.0 and v.position.distance_to(at) <= weapon.blast)
+			if not victims.has(target) and not is_air(target):
+				victims.append(target)
+			for victim: Dictionary in victims:
+				var falloff := 1.0-(1.0-HE_EDGE)*minf(1.0,victim.position.distance_to(at)/maxf(weapon.blast,0.001))
+				_strike_damage(victim,weapon.attack*falloff*armor_factor(armor_of(victim),weapon.pen)*type_factor(weapon.targets,victim)*strength,unit.id)
+
+# The buildings an aircraft may land at: blue's world buildings, or red's own structures.
+func _own_buildings(unit: Dictionary) -> Dictionary:
+	if not _enemies.has(unit.id):
+		return _world_buildings
+	var out := {}
+	for id: String in _enemies:
+		if _enemies[id].get("structure",false):
+			out[id] = _enemies[id]
+	return out
+
+func landing_site(unit: Dictionary) -> String:
+	var best := ""
+	var best_distance := INF
+	var buildings := _own_buildings(unit)
+	for id: String in buildings:
+		var building: Dictionary = buildings[id]
+		if building.kind != unit.get("landing","") or float(building.hp) <= 0.0 or float(building.get("build_remaining",0.0)) > 0.000001:
+			continue
+		var distance: float = unit.position.distance_to(building.position)
+		if distance < best_distance:
+			best = id
+			best_distance = distance
+	return best
+
+# Where aircraft park: the painted pad beside the hangar (a circled H south of a Helo Factory, the runway strip east of
+# an Air Factory). Matches world/building_details.gd `_landing_pad`.
+func pad_position(building: Dictionary) -> Vector2:
+	var size: Vector3 = ProductionData.BUILDINGS[building.kind].size
+	var offset := Vector2(0,size.z*0.5+6.0) if building.kind == "helo_factory" else Vector2(size.x*0.5+6.0,0)
+	return building.position+offset/World.METRES_PER_UNIT
+
+# Helicopters may set down anywhere: stops flying (and Fuel burn); only a factory pad repairs and rearms. Any move order lifts off.
+func land_here(id: String) -> String:
+	var unit: Dictionary = _roster_of(id).get(id,{})
+	if unit.is_empty() or not unit.get("aircraft",false):
+		return "Not an aircraft"
+	if not unit.get("helicopter",false):
+		return "Jets land only at an Air Factory"
+	unit.destination = null
+	unit.route = PackedVector2Array()
+	unit.erase("returning")
+	unit["landed"] = true
+	unit["rearm"] = 0.0
+	return ""
+
+func on_pad(unit: Dictionary) -> bool:
+	var site := landing_site(unit)
+	return site != "" and unit.position.distance_to(pad_position(_own_buildings(unit)[site])) <= LAND_REACH+0.5
+
+func return_to_base(id: String) -> String:
+	var unit: Dictionary = _roster_of(id).get(id,{})
+	if unit.is_empty() or not unit.get("aircraft",false):
+		return "Not an aircraft"
+	var site := landing_site(unit)
+	if site == "":
+		return "No operational %s" % ProductionData.BUILDINGS.get(unit.landing,{}).get("name","landing site")
+	var pad: Vector2 = pad_position(_own_buildings(unit)[site])
+	if unit.position.distance_to(pad) > LAND_REACH and not _assign_route(unit,pad):
+		return "No route to the landing site"
+	unit.erase("boarding")
+	unit["returning"] = site
+	return ""
+
+func _step_aircraft(delta: float) -> void:
+	for roster: Dictionary in [_units,_enemies]:
+		for unit: Dictionary in roster.values():
+			if not unit.get("aircraft",false):
+				continue
+			if unit.has("returning"):
+				var site: Dictionary = _own_buildings(unit).get(unit.returning,{})
+				if site.is_empty() or float(site.hp) <= 0.0:
+					unit.erase("returning")
+				elif unit.position.distance_to(pad_position(site)) <= LAND_REACH and unit.destination == null:
+					unit.erase("returning")
+					unit.position = pad_position(site)
+					unit["landed"] = true
+					unit["rearm"] = 0.0
+			if not unit.get("landed",false) or not on_pad(unit):
+				continue
+			unit.hp = minf(float(unit.max_hp),float(unit.hp)+float(unit.max_hp)*delta/maxf(0.1,float(ProductionData.SETTINGS.get("aircraft_repair_seconds",AIR_REPAIR_SECONDS))))
+			unit.rearm = float(unit.get("rearm",0.0))+delta
+			if unit.rearm >= float(ProductionData.SETTINGS.get("aircraft_rearm_seconds",AIR_REARM_SECONDS)):
+				unit.ammo = unit.ammo_max.duplicate()
 
 func equip_sa7(id: String) -> bool:
 	var unit: Dictionary = _units.get(id,{})
@@ -593,6 +950,11 @@ func _strike_damage(target: Dictionary, amount: float, source := "") -> void:
 			_remembered.erase(target.id)
 
 func _shoot_down_drone(drone: Dictionary, roster: Dictionary, operators: Dictionary) -> void:
+	if not drone.get("cargo",[]).is_empty():
+		var spilled: Array = drone.cargo
+		drone.cargo = []
+		roster.erase(drone.id)
+		_place_cargo(spilled,drone.position,0.5,roster) # A shot-down transport drops its riders wounded.
 	var operator: Dictionary = operators.get(drone.get("operator",""),{})
 	if not operator.is_empty():
 		operator.get("drones",{}).erase(drone.drone_role)
@@ -823,6 +1185,8 @@ func _assign_route(unit: Dictionary, target: Vector2) -> bool:
 		points = avoid_buildings(unit.position,points)
 	unit.route = points
 	unit.destination = target if unit.position != target else null
+	if unit.get("aircraft",false) and unit.destination != null:
+		unit["landed"] = false # Take off.
 	return true
 
 
@@ -918,6 +1282,10 @@ func submit_move(id: String, target: Vector2) -> bool:
 	unit.sabotage_cell = null
 	unit.sabotage_left = 0.0
 	unit.breach_remaining = 0.0
+	unit.erase("boarding") # Any other move cancels a boarding order.
+	unit.erase("returning")
+	if unit.get("aircraft",false):
+		unit["landed"] = false # Take off.
 	unit.erase("focus") # A move order cancels the player's chosen target...
 	unit.erase("suppress_at") # ...and a suppress order.
 	unit.erase("disengage")
@@ -1143,8 +1511,12 @@ func wall_line_error(cells: Array[Vector2i], axis: Vector2i) -> String:
 	for cell in added: field.structures.erase(cell)
 	return "This wall line would seal the outpost" if sealed else ""
 
+# Engineers and Bulldozers (user, 2026-11-18) build every engineer work; only Bulldozers build roads.
+static func builds_works(unit: Dictionary) -> bool:
+	return unit.get("engineer",false) or unit.get("builder",false)
+
 func order_wall_line(id: String, start: Vector2i, finish: Vector2i, bank) -> String:
-	if not _units.get(id,{}).get("engineer",false): return "Select an engineer to build this wall line"
+	if not builds_works(_units.get(id,{})): return "Select an engineer or Bulldozer to build this wall line"
 	var cells := wall_cells(start,finish)
 	var axis := Vector2i.RIGHT if cells.size() == 1 or cells[0].y == cells[-1].y else Vector2i.DOWN
 	var error := wall_line_error(cells,axis)
@@ -1220,10 +1592,10 @@ func work_error(kind: String, point: Vector2, side := "blue") -> String:
 func order_work(id: String, kind: String, point: Vector2) -> String:
 	var team := "red" if _enemies.has(id) else "blue"
 	var unit: Dictionary = _enemies.get(id,_units.get(id,{}))
-	if unit.is_empty() or not unit.get("engineer",false) and not (kind == "road" and unit.get("builder",false)):
-		return "Only Bulldozers build roads" if kind == "road" else "Only engineers build works"
-	if kind != "road" and not unit.get("engineer",false):
-		return "Only engineers build works"
+	if unit.is_empty() or not builds_works(unit):
+		return "Only Bulldozers build roads" if kind == "road" else "Only engineers and Bulldozers build works"
+	if kind == "road" and not unit.get("builder",false):
+		return "Only Bulldozers build roads"
 	var cell := field.cell_at(point)
 	var site: Dictionary = work_sites.get(cell,{})
 	if not site.is_empty() and site.get("side","blue") != team:
@@ -1287,7 +1659,7 @@ func _engineers_at(cell: Vector2i, side := "blue", kind := "", assigned := false
 	var center := field.center_of(cell)
 	if kind == "road":
 		return (_enemies if side == "red" else _units).values().any(func(u): return u.get("builder",false) and u.destination == null and u.position.distance_to(center) <= ROAD_REACH)
-	return (_enemies if side == "red" else _units).values().any(func(u): return u.get("engineer",false) and (not assigned or u.get("work_cell") == cell) and u.destination == null and u.position.distance_to(center) <= WORK_REACH)
+	return (_enemies if side == "red" else _units).values().any(func(u): return builds_works(u) and (not assigned or u.get("work_cell") == cell) and u.destination == null and u.position.distance_to(center) <= WORK_REACH)
 
 
 func _step_works(delta: float) -> void:
@@ -1329,7 +1701,11 @@ func step(delta: float) -> void:
 	var remaining := delta
 	while remaining > 0.0000001:
 		var slice := minf(remaining, MAX_SLICE)
+		var carriers := _transport_snapshot()
 		_step_once(slice)
+		_step_boarding()
+		if not carriers.is_empty():
+			_eject_from_destroyed(carriers)
 		remaining -= slice
 
 
@@ -1341,6 +1717,10 @@ var _building_keys_hash := 0
 # Fuel (campaign/fuel.gd): weighted blue vehicle formation-seconds since the world last collection, and
 # whether the shared Fuel stockpile is empty, which slows blue vehicles to `empty_fuel_speed`.
 const FUEL_KINDS := ["technical","armored_car","105mm","M777"]
+const AIRCRAFT_PREFIX := {"chinook":"CH","apache":"AH","f18":"FA"}
+const LAND_REACH := 3.0 # Map units from its pad at which an aircraft lands.
+const AIR_REPAIR_SECONDS := 30.0 # Full repair time on the pad.
+const AIR_REARM_SECONDS := 10.0 # Landed time to refill every weapon.
 var vehicle_fuel_seconds := 0.0 # Formation time weighted by its moving/stationary Fuel/min rate.
 var fuel_empty := false
 var red_fuel_empty := false
@@ -1348,6 +1728,8 @@ var red_vehicle_fuel_seconds := 0.0
 var empty_fuel_speed := 0.5
 
 func burns_fuel(unit: Dictionary) -> bool:
+	if unit.get("aircraft",false):
+		return not unit.get("landed",false) # Aircraft burn Fuel only while airborne.
 	return unit.get("kind","") in FUEL_KINDS and unit.get("drone_role","") == ""
 
 func _replan_for_new_buildings() -> void:
@@ -1389,6 +1771,8 @@ func _step_once(delta: float) -> void:
 		for enemy: Dictionary in _enemies.values():
 			if _moves_before_combat(enemy):
 				_advance_with_fuel(enemy,delta,true)
+	_step_aircraft(delta)
+	_aircraft_combat(delta)
 	_update_cover()
 	if theatre:
 		_step_works(delta)
@@ -1450,13 +1834,13 @@ func _step_once(delta: float) -> void:
 
 
 func _moves_before_combat(unit: Dictionary) -> bool:
-	return unit.has("dps") or unit.get("drone_role","") != ""
+	return unit.has("dps") or unit.get("drone_role","") != "" or unit.get("aircraft",false)
 
 func _advance_with_fuel(unit: Dictionary, delta: float, red: bool) -> void:
 	var was: Vector2 = unit.position
 	_advance(unit,delta)
 	if burns_fuel(unit):
-		var used := delta*(Fuel.FUEL_PER_MIN if not was.is_equal_approx(unit.position) else Fuel.FUEL_IDLE_PER_MIN)
+		var used := delta*(Fuel.FUEL_PER_MIN if not was.is_equal_approx(unit.position) else Fuel.FUEL_IDLE_PER_MIN)*float(unit.get("fuel_scale",1.0))
 		if red:
 			red_vehicle_fuel_seconds += used
 		else:
@@ -1486,9 +1870,9 @@ func _advance(unit: Dictionary, delta: float) -> void:
 		if unit.get("drone_role","") == "": # ISR/explosive drones keep their own workbook speeds.
 			speed *= move_scale()
 		if fuel_empty and _units.has(unit.get("id","")) and burns_fuel(unit):
-			speed *= empty_fuel_speed # Out of Fuel: blue vehicles crawl.
+			speed *= 0.0 if unit.get("aircraft",false) else empty_fuel_speed # Out of Fuel: vehicles crawl; aircraft are grounded.
 		if red_fuel_empty and _enemies.has(unit.get("id","")) and burns_fuel(unit):
-			speed *= empty_fuel_speed
+			speed *= 0.0 if unit.get("aircraft",false) else empty_fuel_speed
 		var distance := point.distance_to(points[0])
 		if distance > 0:
 			unit.watch_direction = point.direction_to(points[0])
@@ -1563,8 +1947,12 @@ func submit_attack(id: String, enemy_id: String) -> String:
 			unit.erase("target")
 			_assign_route(unit,target.position) # An ISR drone goes to watch it.
 		return ""
-	if unit.get("variant","") == "s300":
-		if _combatant(enemy_id).get("drone_role","") == "": return "S300 targets UAVs only"
+	if unit.get("aircraft",false):
+		if unit.get("weapons",[]).is_empty(): return "%s has no weapon" % id
+		var chosen := _combatant(enemy_id)
+		if is_air(chosen) and not unit.weapons.any(func(w): return w.air): return "%s attacks ground targets only" % unit.get("variant","aircraft").capitalize()
+	elif unit.get("variant","") == "s300":
+		if not is_air(_combatant(enemy_id)): return "S300 targets UAVs and aircraft only"
 	elif unit.get("unarmed",false) or not (FIRE_RANGE.has(unit.kind) or unit.has("artillery")):
 		return "%s has no weapon" % id
 	if not _visible.has(enemy_id) and not _visible_buildings.has(enemy_id):

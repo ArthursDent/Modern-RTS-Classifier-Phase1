@@ -183,6 +183,8 @@ func _world() -> void:
 	mouse(game.screen_position(enemy_at),MOUSE_BUTTON_RIGHT)
 	check(forces._units[tank].get("focus","") == "T" and forces._units[tank].destination == null,"Right-click on an enemy targets it instead of moving")
 	check(game.status.text.contains("target T"),"Status shows the chosen target: %s" % game.status.text)
+	check(game.target_marks.keys() == ["T"] and game.target_marks.T.text.contains("TARGET") and game.target_marks.T.visible,"Right-click shows a TARGET tag over the enemy")
+	check(game.target_marks.T.position.distance_to(game.ground(enemy_at,game.TARGET_MARK_HEIGHT)) < 0.01,"The TARGET tag sits over the enemy")
 	var neutral_at := open_point(forces,at+Vector2(70,50))
 	forces.add_neutral_truck("TEST-TRUCK",neutral_at,25.0)
 	forces._update_observations()
@@ -190,6 +192,7 @@ func _world() -> void:
 	mouse(game.screen_position(neutral_at),MOUSE_BUTTON_RIGHT)
 	check(forces._units[tank].get("focus","") == "TEST-TRUCK" and game.status.text.contains("target TEST-TRUCK"),
 		"Right-click on an observed neutral truck targets it")
+	check(game.target_marks.keys() == ["TEST-TRUCK"],"The tag moves to the newly targeted truck")
 	var ground_at := at+Vector2(-30,30)
 	for k in 12: # Ground whose screen point is clear of the command bar (shown while a unit is selected).
 		var candidate := open_point(forces,at+Vector2.from_angle(TAU*k/12.0)*35.0)
@@ -198,11 +201,13 @@ func _world() -> void:
 			break
 	mouse(game.screen_position(ground_at),MOUSE_BUTTON_RIGHT)
 	check(not forces._units[tank].has("focus") and forces._units[tank].destination != null,"Right-click on ground moves and clears the target")
+	check(game.target_marks.is_empty(),"The TARGET tag disappears when the order is replaced")
 	barracks = game.production_view.production.buildings[barracks.id]
 	check(game.pick_enemy(game.screen_position(barracks.position)) == barracks.id
 		and game.attack_at_screen(game.screen_position(barracks.position))
 		and forces._units[tank].get("focus","") == barracks.id,
 		"An observed building can be picked and targeted in the world")
+	check(game.target_marks.keys() == [barracks.id],"Targeted buildings get the TARGET tag")
 	barracks.hp = 1.0
 	for i in 120: # The tank's rounds land after their flight.
 		game._physics_process(1.0/60)
@@ -211,6 +216,7 @@ func _world() -> void:
 	game._physics_process(1.0/60)
 	check(not game.production_view.production.buildings.has(barracks.id) and not game.production_view.nodes.has(barracks.id),
 		"A destroyed building is removed from simulation and presentation")
+	check(game.target_marks.is_empty(),"The TARGET tag clears when the target is destroyed")
 	game.free()
 	current_scene = null
 	await process_frame
