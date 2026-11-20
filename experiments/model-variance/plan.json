@@ -13,7 +13,6 @@
   "schedule": true,
   "terrain": "seeded",
   "conditions": [
-    "current",
     "accelerated",
     "advanced",
     "contested"
@@ -23,7 +22,7 @@
     "red"
   ],
   "repetitions": 2,
-  "seed_base": 100,
+  "seed_base": 110,
   "time_limit_s": 1500,
   "decision_interval_s": 10,
   "win": "construction_center",
@@ -35,9 +34,14 @@
     },
     "per_model_max_calls": 2200,
     "max_tokens": 8192,
+    "request_timeout_s": {
+      "openai/gpt-oss-20b": 180,
+      "mistralai/mistral-nemo": 45
+    },
     "effort": "medium"
   },
   "notes": [
+    "Dropped 'current' (user, 2026-11-20): bare starts were decided in 150-250 s (16-26 decisions). The four current-r1 rows already in results.jsonl are kept but are not part of the 24-run plan.",
     "Expanded decisions (user, 2026-11-19): aggressive scripted opponent; scheduled raids by the scripted side at 120 s and 400 s and four neutral expansion sites opening at 300 s (Match.RAIDS, Match.EXPANSIONS); a 'contested' start with gold for one path only; models can set the economy share, allocate UAV pools and upgrade the UAV Factory; every decision records its legal-option count.",
     "Both sides start identically in each condition (campaign/commander/match.gd CONDITIONS); the model plays each condition once as blue and once as red.",
     "Seeds are shared by every model and side within a condition and repetition (the matched group).",

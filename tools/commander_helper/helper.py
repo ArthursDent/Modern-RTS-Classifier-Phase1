@@ -41,6 +41,8 @@ OPENROUTER_MODEL = os.environ.get("COMMANDER_OPENROUTER_MODEL", "anthropic/claud
 ANTHROPIC_MODEL = os.environ.get("COMMANDER_ANTHROPIC_MODEL", "claude-haiku-5-5")
 EFFORT = os.environ.get("COMMANDER_EFFORT", "medium")
 MAX_TOKENS = 16000
+# Seconds to wait for one OpenRouter reply before the connection counts as dropped.
+REQUEST_TIMEOUT = 180.0
 HISTORY = 5  # previous decisions shown to the model
 
 ORDER_TYPES = ["scout_area", "attack_objective", "defend_position", "withdraw", "hold",
@@ -200,7 +202,7 @@ class OpenRouter:
         attempts = 1 if self.limits else 3
         for attempt in range(attempts):
             try:
-                with urllib.request.urlopen(request, timeout=180) as response:
+                with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT) as response:
                     data = json.loads(response.read().decode("utf-8"))
                 break
             except urllib.error.HTTPError as error:
@@ -667,9 +669,14 @@ def main():
     parser.add_argument("--ledger", help="persist reservations across helper restarts")
     parser.add_argument("--effort", choices=["low", "medium", "high"], default=EFFORT)
     parser.add_argument("--provider", help="pin one OpenRouter host (provider name) for every request; no fallback")
+    parser.add_argument("--request-timeout", type=float, default=180.0,
+                        help="seconds to wait for one OpenRouter reply before treating the connection as dropped")
     args = parser.parse_args()
     port = args.port
-    global COMMANDER, OPENROUTER_MODEL, ANTHROPIC_MODEL
+    global COMMANDER, OPENROUTER_MODEL, ANTHROPIC_MODEL, REQUEST_TIMEOUT
+    if not 5 <= args.request_timeout <= 600:
+        parser.error("--request-timeout must be 5-600 seconds")
+    REQUEST_TIMEOUT = args.request_timeout
     if args.model and args.backend not in ("openrouter", "anthropic"):
         parser.error("--model requires --backend openrouter or --backend anthropic")
     if args.backend != "auto":

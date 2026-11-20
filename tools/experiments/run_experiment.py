@@ -116,6 +116,9 @@ def start_helpers(plan, folder, paid):
             host = plan.get("providers", {}).get(model)
             if host:
                 command += ["--provider", host]
+            timeout = budget.get("request_timeout_s", {}).get(model)
+            if timeout:
+                command += ["--request-timeout", str(timeout)]
         else:
             command = [sys.executable, str(HELPER), "--port", str(port), "--backend", "mock", "--mock-name", "mock-" + short(model)]
         log = open(folder / ("helper-%s.log" % short(model)), "a", encoding="utf-8")
