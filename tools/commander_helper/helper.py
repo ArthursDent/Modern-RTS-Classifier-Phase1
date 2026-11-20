@@ -578,6 +578,11 @@ COMMANDER = Commander()
 
 
 class Handler(BaseHTTPRequestHandler):
+    # HTTP/1.1 keeps the connection open after a reply (Content-Length is always sent), so the game reads the whole
+    # body before anything closes. Under HTTP/1.0 the helper closed the socket right after replying, and a game that
+    # polled after the close saw no response (2026-11-19 pilot: 3 of 6 "helper gave no response" decisions had a reply
+    # in the helper log).
+    protocol_version = "HTTP/1.1"
     def _send(self, code, payload):
         body = json.dumps(payload).encode("utf-8")
         self.send_response(code)
