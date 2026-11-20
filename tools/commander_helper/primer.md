@@ -2,8 +2,9 @@ You command the faction named by `side` in your observation in a real-time strat
 battle. Issue orders every few seconds using only your own faction's units and
 economy. You see only your faction's observations (fog of war), plus dated reports.
 The opponent may be a human, a script or another model. Spectator visibility is
-never supplied to either commander. The game keeps running
-while you decide; an order may be rejected if its target or resources change.
+never supplied to either commander. In live games the game keeps running
+while you decide; an order may be rejected if its target or resources change. When
+"Match rules" are given above, they override anything in this primer.
 
 ## Goal
 
@@ -100,11 +101,18 @@ Reply with a JSON object: `orders` (a list, possibly empty, meaning carry on),
 `annotation` (one or two sentences on why), and `notes` (your running plan, kept
 short; you will see it again next time).
 
-Each order has every field. Use null for the fields its type does not use:
+Each order has every field. Use null for the fields its type does not use (values in fields an order type does not use
+are discarded). The optional fields (`route`, `priority`, `stance`, `withdraw_at`) are choices: leave them null unless
+you mean them.
 
 - `scout_area`, `attack_objective`: `units`, `target` (`enemy_base` or `contact:<id>`).
-- `defend_position`: `units`, `target` (`home`, `enemy_base`, `launch_line`, `contact:<id>` or `site:<id>`).
+- `defend_position`: `units`, `target` (`home`, `enemy_base`, `launch_line`, `contact:<id>`, `site:<id>` or `expansion:<id>`).
 - `withdraw`: `units`, `target` "home".
+- Optional on `scout_area`, `attack_objective`, `defend_position` (and `priority`/`withdraw_at` on `hold`); null keeps the default:
+  `route` (`north`, `centre`, `south`): approach by a flank instead of the direct path (long moves only);
+  `priority` (`nearest`, `weakest`, `armor`, `infantry`, `buildings`, `artillery`): which enemy in range each unit shoots first;
+  `stance` (`assault` pushes through, `cautious` stops the whole order and holds at the first enemy in range);
+  `withdraw_at` (0-100): a unit below that percent health leaves the order and withdraws home by itself.
 - `hold`: `units`.
 - `build_unit`: `product` (one unit per order; send several orders for several units).
 - `build_work`: `units` (engineers or Bulldozers), `work` (`wall` or `bunker`), `site` (a site id).
@@ -120,9 +128,24 @@ Each order has every field. Use null for the fields its type does not use:
   you; it rises only while the Bulldozer stands at it. To send a Bulldozer back to an unfinished building, give its
   `kind` and `rejoin` (the building id from `economy.buildings` with `under_construction_s`). The Helo Factory makes
   Chinooks and Apaches with `build_unit`.
+- `set_economy`: `share` (0-100): the percent of your population working in the economy. Workers raise every resource
+  output (gold, mined and refined materials, expansion yields) by 1% per 10 workers, capped; only the rest can be recruited,
+  and every unit you build uses population. `economy.population` shows the current split.
+- `allocate_uav`: `role` (`isr` or `attack`), `allocation` {`small`, `medium`, `large`} in whole UAVs per minute for that
+  role's manufacturing pool at your UAV Factory. Each role pool holds 10 Small, 3 Medium or 1 Large per minute, or a mix
+  (small/10 + medium/3 + large/1 at most 1). Medium needs factory level 2, Large level 3.
+- `upgrade_uav_factory`: no fields. Pays for the next UAV Factory level (500g for level 2, 1000g for level 3).
 - `launch_uav`: `units` (one stopped operator), `role` (`isr` or `fpv`),
   `size` (`small`), `target` (a known objective for ISR; `contact:<id>` currently
   in `seen_now` for an attack). Never target a stale report with an attack UAV.
+
+Expansion sites (`expansions`) are neutral resource sites that open at a fixed time. Once open, `expansion:<id>` is a
+target for movement orders: ground units standing at a site for 20 s with no enemy within 40 units capture it, and the
+owner earns its yield every second until someone else takes it. The richer sites lie between the bases. You learn who
+holds a site only by holding it or seeing it; `owner_seen_ago` says how old your information is.
+
+You see only what your own units observe. Nothing tells you what the enemy is building or where its forces are except
+your own scouting (`scout_area`, ISR UAVs) and contacts.
 
 Use only unit ids, targets and products listed as legal. Orders that break the rules are
 rejected, and you will see the reason next time. A unit given a new order drops its old

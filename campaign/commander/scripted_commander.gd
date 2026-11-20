@@ -24,9 +24,15 @@ extends RefCounted
 #   Steel through trade, then Abrams, Bradleys and artillery for a late push.
 # - balanced: a blend: two bunkers (one held), some trade, a mixed force, a mid push.
 # - waves: the slice 2 default (no works or trade, so no Steel: light vehicles only).
+# - aggressive (user, 2026-11-19: the matched-experiment opponent): most of the population kept for recruiting
+#   (economy share 10%), small early waves from 45 s that press on to 30% strength, and one company sent to hold the
+#   richest expansion site once it opens. Eased the same day after a pilot model lost its base at 92 s: two builds a
+#   decision and at most `wave_max` (3) formations per wave; the rest stay home. Scheduled raids (Match.RAIDS) add free probing forces on top.
+# Economy policy: a personality with "economy_share" sets that percent once; one with "expand" ("near": the open
+# expansion site nearest home, "rich": the one with the largest yield) keeps one infantry company holding it.
 
 const ID := "scripted-commander"
-const VERSION := "0.5"
+const VERSION := "0.6"
 const BUILDS_PER_DECISION := 2
 const HOME_RADIUS := 60.0
 const PAD_RADIUS := 30.0
@@ -39,7 +45,9 @@ const PERSONALITIES := {
 		"works":[["north_bunker","bunker"],["south_bunker","bunker"],["north_wall","wall"],["south_wall","wall"]],
 		"garrison":["north_bunker","south_bunker"],"trade":{"supplier":"steel","batch":4},
 		"mix":{"infantry":3,"abrams":2,"bradley":1,"artillery_105":1}},
-	"balanced": {"builds":3,"miners":3,"engineers":1,"attack_at":600.0,"push_after":150.0,"withdraw_at":0.5,
+	"aggressive": {"builds":2,"miners":2,"attack_at":250.0,"push_after":45.0,"withdraw_at":0.3,"economy_share":10,"expand":"rich","wave_max":3,
+		"mix":{"infantry":3,"technical":2,"anti_armor":1,"bmp2":1}},
+	"balanced": {"builds":3,"miners":3,"engineers":1,"attack_at":600.0,"push_after":150.0,"withdraw_at":0.5,"expand":"near",
 		"works":[["north_bunker","bunker"],["south_bunker","bunker"]],
 		"garrison":["north_bunker"],"trade":{"supplier":"steel","batch":3},
 		"mix":{"infantry":3,"technical":1,"bmp2":1,"bradley":1,"artillery_105":1}},
@@ -55,6 +63,7 @@ var _initial_strength := 0.0
 var _wave_strength := 0.0
 var _boarding := {} # rider id -> Chinook id while the company walks to it
 var _sent_home := {} # aircraft id -> true until it lands
+var _expander := "" # the company sent to hold an expansion site
 
 func _init(settings: Dictionary = {}) -> void:
 	personality.merge(PERSONALITIES.get(settings.get("name",""),{}).duplicate(true),true)
@@ -131,7 +140,8 @@ func _waves(observation: Dictionary, actions: Dictionary, context: Dictionary) -
 		by_id[unit.id] = unit
 	var notes := []
 	var budget := [float(observation.own.economy.gold)]
-	var orders := _trade(observation,budget,notes)
+	var orders := _policy(observation,notes)
+	orders.append_array(_trade(observation,budget,notes))
 	orders.append_array(_structures(observation,budget,notes))
 	orders.append_array(_works(observation,budget,notes))
 	orders.append_array(_builds(observation,actions,budget,notes))
@@ -141,6 +151,7 @@ func _waves(observation: Dictionary, actions: Dictionary, context: Dictionary) -
 	orders.append_array(_garrison(observation,garrisoned,notes))
 	var combat := own.filter(func(u): return u.role == "combat" and not u.get("aircraft",false) and not garrisoned.has(u.id))
 	orders.append_array(_air(observation,by_id,garrisoned,notes))
+	orders.append_array(_expand(observation,by_id,garrisoned,notes))
 	# Scout once with the first technical.
 	if phase == "start":
 		var technicals := combat.filter(func(u): return u.product == "technical")
@@ -156,7 +167,7 @@ func _waves(observation: Dictionary, actions: Dictionary, context: Dictionary) -
 	if scout != "" and by_id.has(scout) and by_id[scout].order.get("type","") == "withdraw" \
 			and by_id[scout].order.get("status","") == "completed":
 		scout = "" # The returned scout can join subsequent waves.
-	var at_home := combat.filter(func(u): return u.id != scout and not _boarding.has(u.id) and u.position.distance_to(observation.home) <= HOME_RADIUS \
+	var at_home := combat.filter(func(u): return u.id != scout and u.id != _expander and not _boarding.has(u.id) and u.position.distance_to(observation.home) <= HOME_RADIUS \
 		and u.order.get("type","") != "attack_objective")
 	var home_strength := 0.0
 	for unit: Dictionary in at_home:
@@ -168,11 +179,14 @@ func _waves(observation: Dictionary, actions: Dictionary, context: Dictionary) -
 	match phase:
 		"massing":
 			if home_strength >= float(personality.attack_at) and float(observation.time) >= float(personality.get("push_after",0.0)):
-				wave = at_home.map(func(u): return u.id)
-				_wave_strength = home_strength
+				var sent: Array = at_home.slice(0,int(personality.get("wave_max",at_home.size())))
+				wave = sent.map(func(u): return u.id)
+				_wave_strength = 0.0
+				for unit: Dictionary in sent:
+					_wave_strength += unit.hp
 				orders.append({"type":"attack_objective","units":wave.duplicate(),"target":"enemy_base"})
 				phase = "attacking"
-				notes.append("Wave of %d formations (%d HP) ready: attack the enemy base." % [wave.size(),roundi(home_strength)])
+				notes.append("Wave of %d formations (%d HP) ready: attack the enemy base." % [wave.size(),roundi(_wave_strength)])
 		"attacking":
 			if wave.is_empty():
 				phase = "massing"
@@ -191,8 +205,14 @@ func _waves(observation: Dictionary, actions: Dictionary, context: Dictionary) -
 # An air personality builds its own supply chain with one Bulldozer, one building at a time: Iron Mine, Steel Mill, Oil Well,
 # Refinery, Helo Factory. It saves gold for the next link from CHAIN_AFTER seconds, and sends a free Bulldozer back to an unfinished one.
 const CHAIN := ["iron_mine","steel_mill","oil_well","refinery","helo_factory"]
+# Every economy personality first (re)builds a working base with its Bulldozer: from a bare Construction Center start
+# (matched experiments) this is what lets it play at all. Scenarios that start with these buildings skip it.
+const BASE_PLAN := ["barracks","gold_mine","vehicle_factory","embassy"]
+func _plan() -> Array:
+	return BASE_PLAN+(CHAIN if personality.get("air",false) else [])
+
 func _structures(observation: Dictionary, budget: Array, notes: Array) -> Array:
-	if not personality.get("air",false):
+	if observation.own.economy.get("structures",[]).is_empty():
 		return []
 	var dozers: Array = observation.own.units.filter(func(u): return u.role == "builder" and not u.moving 		and not (u.order.get("type","") == "build_structure" and u.order.get("status","") == "accepted"))
 	var attended := {}
@@ -208,8 +228,12 @@ func _structures(observation: Dictionary, budget: Array, notes: Array) -> Array:
 				return [{"type":"build_structure","units":[dozers[0].id],"kind":building.kind,"rejoin":building.id}]
 	if unfinished:
 		return []
-	for item: Dictionary in observation.own.economy.get("structures",[]):
-		if not CHAIN.has(item.kind) or item.error == "Already built":
+	var offered := {}
+	for item: Dictionary in observation.own.economy.structures:
+		offered[item.kind] = item
+	for kind: String in _plan():
+		var item: Dictionary = offered.get(kind,{})
+		if item.is_empty() or item.error == "Already built":
 			continue
 		if item.error == "" and budget[0] >= float(item.cost) and not dozers.is_empty():
 			budget[0] -= float(item.cost)
@@ -326,6 +350,45 @@ func _drones(observation: Dictionary, notes: Array) -> Array:
 		notes.append("Position drone operators; scout the objective and strike observed targets.")
 	return out
 
+# Set the personality's economy share when it differs from the current one.
+func _policy(observation: Dictionary, notes: Array) -> Array:
+	var population: Dictionary = observation.own.economy.get("population",{})
+	if not personality.has("economy_share") or population.is_empty():
+		return []
+	var share := int(personality.economy_share)
+	if roundi(float(population.economy_share)*100.0) == share:
+		return []
+	notes.append("Economy share %d%%." % share)
+	return [{"type":"set_economy","share":share}]
+
+# Keep one infantry company holding the chosen open expansion site.
+func _expand(observation: Dictionary, by_id: Dictionary, garrisoned: Dictionary, notes: Array) -> Array:
+	var style: String = personality.get("expand","")
+	var open: Array = observation.get("expansions",[]).filter(func(x): return x.open)
+	if style == "" or open.is_empty():
+		return []
+	var home: Vector2 = observation.home
+	var best: Dictionary = {}
+	for site: Dictionary in open:
+		var value := 0.0
+		for resource: String in site.yield_per_second:
+			value += float(site.yield_per_second[resource])*(1.0 if resource == "gold" else 5.0)
+		var better: bool = best.is_empty() or (home.distance_to(site.position) < home.distance_to(best.position) if style == "near" \
+			else value > float(best.get("_value",0.0)))
+		if better:
+			best = site.duplicate()
+			best["_value"] = value
+	var target: String = "expansion:"+best.id
+	if by_id.has(_expander) and by_id[_expander].order.get("target","") == target:
+		return []
+	var candidates: Array = observation.own.units.filter(func(u): return u.product == "infantry" and u.role == "combat" \
+		and not garrisoned.has(u.id) and not wave.has(u.id) and u.id != scout and u.position.distance_to(home) <= HOME_RADIUS)
+	if candidates.is_empty():
+		return []
+	_expander = candidates[0].id
+	notes.append("%s holds the %s site." % [_expander,best.id])
+	return [{"type":"defend_position","units":[_expander],"target":target}]
+
 # Meet the supplier once, then keep a batch in stock or on the road.
 func _trade(observation: Dictionary, budget: Array, notes: Array) -> Array:
 	var plan: Dictionary = personality.get("trade",{})
@@ -436,7 +499,7 @@ func _builds(observation: Dictionary, actions: Dictionary, budget: Array, notes:
 			choice = "miner"
 		elif int(counts.get("engineer",0)) < int(personality.get("engineers",0)) and legal.has("engineer"):
 			choice = "engineer"
-		elif personality.get("air",false) and int(counts.get("bulldozer",0)) < 1 and legal.has("bulldozer"):
+		elif int(counts.get("bulldozer",0)) < 1 and legal.has("bulldozer") and (personality.get("air",false) or _base_missing(observation)):
 			choice = "bulldozer"
 		else:
 			choice = _gap(counts,legal,waiting)
@@ -450,6 +513,10 @@ func _builds(observation: Dictionary, actions: Dictionary, budget: Array, notes:
 	elif waiting.has(_gap(counts,legal,waiting)):
 		notes.append("Save for %s." % _gap(counts,legal,waiting))
 	return orders
+
+func _base_missing(observation: Dictionary) -> bool:
+	var kinds: Array = observation.own.economy.buildings.map(func(b): return b.kind)
+	return BASE_PLAN.any(func(k): return not kinds.has(k)) and not observation.own.economy.get("structures",[]).is_empty()
 
 func _gap(counts: Dictionary, legal: Dictionary, waiting: Dictionary) -> String:
 	var choice := ""

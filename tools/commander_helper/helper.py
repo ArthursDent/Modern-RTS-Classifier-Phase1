@@ -44,7 +44,8 @@ HISTORY = 5  # previous decisions shown to the model
 
 ORDER_TYPES = ["scout_area", "attack_objective", "defend_position", "withdraw", "hold",
                "build_unit", "build_work", "trade", "launch_uav",
-               "return_to_base", "land", "board", "unload", "build_structure"]
+               "return_to_base", "land", "board", "unload", "build_structure",
+               "set_economy", "allocate_uav", "upgrade_uav_factory"]
 NULLABLE_STRING = {"anyOf": [{"type": "string"}, {"type": "null"}]}
 SCHEMA = {
     "type": "object",
@@ -69,9 +70,19 @@ SCHEMA = {
                     "carrier": NULLABLE_STRING,
                     "kind": NULLABLE_STRING,
                     "rejoin": NULLABLE_STRING,
+                    "share": {"anyOf": [{"type": "number"}, {"type": "null"}]},
+                    "route": {"anyOf": [{"type": "string", "enum": ["north", "centre", "south"]}, {"type": "null"}]},
+                    "priority": {"anyOf": [{"type": "string", "enum": ["nearest", "weakest", "armor", "infantry", "buildings", "artillery"]},
+                                           {"type": "null"}]},
+                    "stance": {"anyOf": [{"type": "string", "enum": ["assault", "cautious"]}, {"type": "null"}]},
+                    "withdraw_at": {"anyOf": [{"type": "number"}, {"type": "null"}]},
+                    "allocation": {"anyOf": [{"type": "object",
+                                              "properties": {s: {"type": "integer"} for s in ("small", "medium", "large")},
+                                              "required": ["small", "medium", "large"], "additionalProperties": False},
+                                             {"type": "null"}]},
                 },
                 "required": ["type", "units", "target", "product", "work", "site", "action", "supplier", "quantity", "role", "size",
-                             "price", "carrier", "kind", "rejoin"],
+                             "price", "carrier", "kind", "rejoin", "share", "allocation", "route", "priority", "stance", "withdraw_at"],
                 "additionalProperties": False,
             },
         },
@@ -81,6 +92,38 @@ SCHEMA = {
     "required": ["orders", "annotation", "notes"],
     "additionalProperties": False,
 }
+
+
+# The fields each order type uses. Anything else a model fills in is dropped before the game sees it: the 2026-11-19
+# Nemo pilot copied constant values into every field of every order (route "north", withdraw_at 50 on build orders),
+# which would read as choices to the classifier. Dropped fields are counted in the reply ("dropped_fields").
+MOVE_FIELDS = {"units", "target", "route", "priority", "stance", "withdraw_at"}
+FIELDS_BY_TYPE = {
+    "scout_area": {"units", "target", "route", "withdraw_at"},
+    "attack_objective": MOVE_FIELDS, "defend_position": MOVE_FIELDS,
+    "withdraw": {"units", "target"}, "hold": {"units", "priority", "withdraw_at"},
+    "build_unit": {"product"}, "build_work": {"units", "work", "site"},
+    "trade": {"action", "supplier", "quantity", "price"},
+    "launch_uav": {"units", "role", "size", "target"},
+    "return_to_base": {"units"}, "land": {"units"}, "unload": {"units"}, "board": {"units", "carrier"},
+    "build_structure": {"units", "kind", "rejoin"},
+    "set_economy": {"share"}, "allocate_uav": {"role", "allocation"}, "upgrade_uav_factory": set(),
+}
+
+
+def clean_order(order):
+    """Keep the order's type and the non-null fields its type uses; return (order, number of fields dropped)."""
+    allowed = FIELDS_BY_TYPE.get(order.get("type"), set())
+    kept = {"type": order.get("type")}
+    dropped = 0
+    for key, value in order.items():
+        if key == "type" or value is None:
+            continue
+        if key in allowed:
+            kept[key] = value
+        else:
+            dropped += 1
+    return kept, dropped
 
 
 class ProviderError(Exception):
@@ -108,14 +151,23 @@ class OpenRouter:
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
             "response_format": {"type": "json_schema",
                                 "json_schema": {"name": "commander_orders", "strict": True, "schema": SCHEMA}},
-            "reasoning": {"effort": self.limits.get("effort", EFFORT)},
             "usage": {"include": True},
         }
+        # With require_parameters, a host that does not list a parameter refuses the request (the 2026-11-19 pilot:
+        # every mistral-nemo call failed with 404 because DeepInfra does not support "reasoning"). Send reasoning
+        # only when the pinned endpoint lists it, or when no endpoint list is known.
+        supported = self.limits.get("supported_parameters")
+        if supported is None or "reasoning" in supported:
+            body["reasoning"] = {"effort": self.limits.get("effort", EFFORT)}
         if self.limits.get("prices"):
             prices = self.limits["prices"]
             body["provider"] = {"require_parameters": True, "max_price": {
                 "prompt": float(Decimal(prices["prompt"]) * 1000000),
                 "completion": float(Decimal(prices["completion"]) * 1000000)}}
+        if self.limits.get("provider"):
+            # Pinned host: every request goes to the same provider (same weights/precision) or fails; no silent fallback.
+            body.setdefault("provider", {"require_parameters": True})
+            body["provider"].update({"order": [self.limits["provider"]], "allow_fallbacks": False})
         return json.dumps(body).encode("utf-8")
 
     def quote(self, system, user):
@@ -280,6 +332,18 @@ def compact(observation, context):
            "reports": [{"id": r["id"], "what": r["kind"], "type": r["type"], "at": _xy(r["position"]),
                         "seen_ago": round(r["age"]), "hp": round(100 * r["hp_fraction"])} for r in observation["reports"]],
            "objectives": [{"id": o["id"], "at": _xy(o["position"])} for o in observation["objectives"]]}
+    if observation.get("expansions"):
+        out["expansions"] = []
+        for x in observation["expansions"]:
+            entry = {"id": x["id"], "resource": x["resource"], "at": _xy(x["position"]), "yield_per_s": x["yield_per_second"],
+                     "open": x["open"], "owner": x["owner"]}
+            if not x["open"]:
+                entry["opens_at"] = x["opens_at"]
+            elif x["owner"] != "you" and x.get("owner_seen_ago", -1) >= 0:
+                entry["owner_seen_ago"] = round(x["owner_seen_ago"])
+            if "capture_progress" in x:
+                entry["capture_progress_pct"] = round(100 * x["capture_progress"])
+            out["expansions"].append(entry)
     if economy:
         out["economy"] = {
             "gold": round(economy["gold"]),
@@ -295,6 +359,17 @@ def compact(observation, context):
             "deposits": [{"id": d["id"], "at": _xy(d["position"]), "owner": d["owner"]} for d in economy["deposits"]],
             "trade": economy.get("trade", {}),
         }
+        population = economy.get("population")
+        if population:
+            out["economy"]["population"] = {"total": population["total"], "workers": population["workers"], "recruitable": population["war"],
+                                            "economy_share_pct": round(100 * population["economy_share"]),
+                                            "output_bonus_pct": round(100 * (population["output_factor"] - 1), 1)}
+        factories = economy.get("uav_factories", [])
+        if factories:
+            out["economy"]["uav_factories"] = [dict({"id": f["id"], "level": f["level"], "allocation_per_min": f["allocation"]},
+                                                    **({"upgrading_s": round(f["upgrade_remaining"])} if f.get("upgrade_remaining", 0) > 0 else {}),
+                                                    **({} if f.get("operational", True) else {"under_construction": True}))
+                                               for f in factories]
         structures = economy.get("structures", [])
         if structures:
             out["economy"]["can_construct"] = {s["kind"]: round(s["cost"]) for s in structures if s["error"] == ""}
@@ -322,8 +397,18 @@ def legal_summary(actions):
             out[kind] = {"infantry": entry["units"], "carriers": entry["carriers"]}
         elif kind in ("return_to_base", "land", "unload"):
             out[kind] = {"units": entry["units"]}
+        elif kind == "set_economy":
+            out[kind] = {"current_pct": entry["current"], "range": entry["range"]}
+        elif kind == "allocate_uav":
+            out[kind] = {"roles": entry["roles"], "sizes": entry["sizes"], "capacity_per_min": entry["capacity_per_minute"],
+                         "current": entry["current"]}
+        elif kind == "upgrade_uav_factory":
+            out[kind] = {"cost": entry["cost"]["gold"], "seconds": entry["seconds"], "effect": entry["constraints"]}
         else:
             out[kind] = {"units": len(entry["units"]), "targets": entry["targets"]}
+    if "attack_objective" in out or "defend_position" in out:
+        out["combat_parameters"] = {"route": ["north", "centre", "south"], "priority": ["nearest", "weakest", "armor", "infantry", "buildings", "artillery"],
+                                    "stance": ["assault", "cautious"], "withdraw_at": "0-100 (percent health)"}
     out["unavailable"] = sorted({"%s: %s" % (u["type"], u["reason"]) for u in actions["unavailable"]
                                  if u["type"] != "build_unit"})
     return out
@@ -361,7 +446,7 @@ def build_user(memory, observation, actions, context, results):
 def _describe(order):
     parts = [order.get("type", "?")]
     for key in ("units", "target", "product", "work", "site", "action", "supplier", "quantity", "role", "size",
-                "price", "carrier", "kind", "rejoin"):
+                "price", "carrier", "kind", "rejoin", "share", "allocation", "route", "priority", "stance", "withdraw_at"):
         if order.get(key) not in (None, [], ""):
             parts.append("%s=%s" % (key, order[key]))
     return " ".join(str(p) for p in parts)
@@ -399,6 +484,7 @@ class Commander:
         try:
             backend = self.backend()
             return {"backend": backend.name, "model": backend.model, "version": VERSION, "effort": self.limits.get("effort", EFFORT),
+                    "provider": self.limits.get("provider") or "",
                     "spent": round(self.spent, 4), "calls": self.calls,
                     "budget": self.budget.describe() if self.budget else {}}
         except ProviderError as error:
@@ -427,11 +513,30 @@ class Commander:
                     raise ProviderError(str(error) + "; no configured fallback available")
                 print("[helper] switching to %s" % self.backends[0], flush=True)
 
+    def probe(self):
+        """One real, tiny request through the configured backend and budget: the model must answer in the order schema."""
+        try:
+            text, usage, backend = self._ask("Reply with JSON in the required schema: no orders.",
+                                             "Probe: send an empty orders list, annotation 'ok' and notes ''.")
+            with self.lock:
+                self.spent += usage["cost"]
+                self.calls += 1
+            reply = json.loads(text)
+            if not isinstance(reply.get("orders"), list):
+                return {"ok": False, "error": "reply has no orders list: %s" % text[:200]}
+            return {"ok": True, "model": backend.model, "cost": usage["cost"], "finish": usage.get("finish", "")}
+        except (ProviderError, json.JSONDecodeError) as error:
+            return {"ok": False, "error": str(error)[:300]}
+
     def decide(self, request):
         match_id = request.get("match_id", "match")
         memory = self.matches.setdefault(match_id, Memory())
         personality = request.get("personality", "")
-        system = PRIMER + ("\n\n## Your style\n\n" + personality if personality else "")
+        mission = request.get("mission", "")
+        rules = request.get("rules", "")
+        system = ("## Your mission\n\n" + mission + "\n\n" if mission else "") \
+            + ("## Match rules\n\n" + rules + "\n\n" if rules else "") \
+            + PRIMER + ("\n\n## Your style\n\n" + personality if personality else "")
         user = build_user(memory, request["observation"], request["actions"], request["context"],
                           request.get("results", []))
         started = time.time()
@@ -451,7 +556,9 @@ class Commander:
                     usage.get("finish", ""), len(text), "asking again" if attempt == 0 else "giving up"), flush=True)
         if reply is None:
             raise ProviderError("Model reply was not JSON: %s" % text[:200])
-        orders = [{k: v for k, v in order.items() if v is not None} for order in reply.get("orders", [])]
+        cleaned = [clean_order(order) for order in reply.get("orders", [])]
+        orders = [order for order, _ in cleaned]
+        dropped_fields = sum(n for _, n in cleaned)
         memory.notes = reply.get("notes", "")[:1500]
         memory.history.append({"time": round(request["observation"]["time"]), "orders": orders,
                                "annotation": reply.get("annotation", "")})
@@ -462,7 +569,7 @@ class Commander:
         print("[helper] %s t=%5.0f %d orders  %d in / %d out tokens  $%.4f (total $%.3f, %d calls)  %.1fs" % (
             match_id, request["observation"]["time"], len(orders), usage["input_tokens"], usage["output_tokens"],
             usage["cost"], self.spent, self.calls, seconds), flush=True)
-        return {"orders": orders, "annotation": reply.get("annotation", ""), "notes": memory.notes,
+        return {"orders": orders, "annotation": reply.get("annotation", ""), "notes": memory.notes, "dropped_fields": dropped_fields,
                 "backend": backend.name, "model": backend.model, "usage": usage, "seconds": round(seconds, 2),
                 "budget": self.budget.describe() if self.budget else {}}
 
@@ -482,6 +589,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/info":
             self._send(200, COMMANDER.info())
+        elif self.path == "/probe":
+            self._send(200, COMMANDER.probe())
         else:
             self._send(404, {"error": "unknown path"})
 
@@ -510,6 +619,13 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    # Model text can hold characters the Windows console code page cannot print; a print must never kill a reply
+    # (2026-11-19 pilot: a UnicodeEncodeError while logging an error dropped the decision).
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="backslashreplace")
+        except (AttributeError, ValueError):
+            pass
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--backend", choices=["auto", "mock", "openrouter", "anthropic"], default="auto",
@@ -525,6 +641,7 @@ def main():
     parser.add_argument("--pricing-file", help="verified preflight JSON for a capped OpenRouter run")
     parser.add_argument("--ledger", help="persist reservations across helper restarts")
     parser.add_argument("--effort", choices=["low", "medium", "high"], default=EFFORT)
+    parser.add_argument("--provider", help="pin one OpenRouter host (provider name) for every request; no fallback")
     args = parser.parse_args()
     port = args.port
     global COMMANDER, OPENROUTER_MODEL, ANTHROPIC_MODEL
@@ -548,7 +665,8 @@ def main():
         if not 1 <= args.max_tokens <= 16000 or not 1 <= args.max_prompt_bytes <= 60000:
             parser.error("Invalid prompt/output limit")
         limits = {"max_cost": args.max_cost, "max_calls": args.max_calls, "max_tokens": args.max_tokens,
-                  "max_prompt_bytes": args.max_prompt_bytes, "ledger": args.ledger, "effort": args.effort}
+                  "max_prompt_bytes": args.max_prompt_bytes, "ledger": args.ledger, "effort": args.effort,
+                  "provider": args.provider}
         if args.backend == "openrouter":
             if not args.pricing_file or not args.model:
                 parser.error("Capped OpenRouter runs need --model and --pricing-file")
@@ -562,6 +680,9 @@ def main():
                 parser.error("Invalid verified pricing")
             limits["prices"] = {"prompt": str(prompt), "completion": str(completion),
                                 "input_bound": str(input_bound), "request": pricing.get("request", "0")}
+            entry = next(item for item in models.values() if item["id"] == args.model)
+            if entry.get("endpoint_parameters") is not None:
+                limits["supported_parameters"] = list(entry["endpoint_parameters"])
     COMMANDER = Commander(limits)
     info = COMMANDER.info()
     print("[helper] listening on 127.0.0.1:%d  backend=%s model=%s %s" % (

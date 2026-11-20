@@ -9,7 +9,7 @@ const ROAD := [Vector2(-10, 305), Vector2(184, 260), Vector2(403, 274),
 	Vector2(550, 208), Vector2(685, 216), Vector2(980, 90)]
 # The first six are the original groves (tests and the Woodland picket rely on them); the rest chain
 # them into connected forests (user request, 2026-11-14). Overlapping circles form one wood.
-const GROVES := [Vector2(35, 82), Vector2(335, 110), Vector2(480, 147),
+const DEFAULT_GROVES := [Vector2(35, 82), Vector2(335, 110), Vector2(480, 147),
 	Vector2(761, 381), Vector2(90, 470), Vector2(660, 302),
 	# North: a long wood from the north-west ridge across to the north mountain's foot.
 	Vector2(290, 95), Vector2(245, 85), Vector2(205, 95), Vector2(385, 125), Vector2(430, 132),
@@ -20,6 +20,8 @@ const GROVES := [Vector2(35, 82), Vector2(335, 110), Vector2(480, 147),
 	Vector2(60, 435), Vector2(45, 395), Vector2(40, 350), Vector2(125, 440),
 	# East, below Eastgate.
 	Vector2(790, 225), Vector2(830, 255), Vector2(750, 200)]
+# The woods in use: the drawn map, or a seeded layout for one headless match (shared/terrain_seed.gd).
+static var GROVES: Array = DEFAULT_GROVES.duplicate()
 const BOUNDS := Rect2(Vector2.ZERO, Sector.WORLD_SIZE)
 
 var structures: Dictionary = {}

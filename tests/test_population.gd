@@ -11,16 +11,16 @@ const Scripted = preload("res://campaign/commander/scripted_commander.gd")
 
 func _run() -> void:
 	check(Balance.load_workbook(),"Workbook loads")
-	check(Data.SETTINGS.population_start == 150.0 and Data.SETTINGS.population_growth == 20.0 and Data.SETTINGS.population_economy_share == 25.0 \
+	check(Data.SETTINGS.population_start == 300.0 and Data.SETTINGS.population_growth == 20.0 and Data.SETTINGS.population_economy_share == 25.0 \
 		and Data.SETTINGS.population_workers_per_percent == 10.0 and Data.SETTINGS.population_bonus_cap == 50.0,"Workbook carries the population placeholders")
 
 	# Rules.
 	var economy := Economy.new()
 	economy.gold = 5000.0
-	check(economy.population == 150.0 and economy.workers() == 37 and economy.war_population() == 113,"Start: 150 population, 25% economy = 37 workers, 113 War")
-	check(absf(economy.output_factor()-1.037) < 0.0001,"37 workers give +3.7% output")
+	check(economy.population == 300.0 and economy.workers() == 75 and economy.war_population() == 225,"Start: 300 population, 25% economy = 75 workers, 225 War")
+	check(absf(economy.output_factor()-1.075) < 0.0001,"75 workers give +7.5% output")
 	economy.step(60.0)
-	check(absf(economy.population-170.0) < 0.001,"Population grows 20 per minute (%.2f)" % economy.population)
+	check(absf(economy.population-320.0) < 0.001,"Population grows 20 per minute (%.2f)" % economy.population)
 	var p := Production.new()
 	var barracks := p.add_building("barracks",Production.OUTPOST,true)
 	var before := economy.population
@@ -30,7 +30,7 @@ func _run() -> void:
 	var gold := economy.gold
 	check(not p.queue(barracks,"infantry",economy) and economy.gold == gold,"No War population: recruiting refused without charge")
 	check(p.queue_error(barracks,"infantry",economy.gold,economy.stockpiles,economy.war_population()) == "Needs 24 population","Refusal reads 'Needs 24 population'")
-	check(economy.set_economy_share(0.25) and economy.war_population() == 128 and p.queue(barracks,"infantry",economy),"Moving the slider back returns workers to the War share at once")
+	check(economy.set_economy_share(0.25) and economy.war_population() == 240 and p.queue(barracks,"infantry",economy),"Moving the slider back returns workers to the War share at once")
 	check(not economy.set_economy_share(1.5) and not economy.set_economy_share(-0.1) and not economy.set_economy_share(NAN) and economy.economy_share == 0.25,"Invalid shares are rejected")
 	var javelin_before := economy.population
 	check(p.queue_javelin_infantry(barracks,economy) and absf(economy.population-(javelin_before-24.0)) < 0.001,"Javelin infantry also consume 24 Personnel")
@@ -75,8 +75,8 @@ func _run() -> void:
 	await process_frame
 	game.economy.gold = 5000
 	game._physics_process(1.0/60.0)
-	check(game.economy.workers() == 37 and game.population_label.text.contains("Population 150") and game.population_label.text.contains("War 113") \
-		and game.population_label.text.contains("Economy 37 (+3.7% output)") and game.economy_slider.value == 25.0,"HUD shows population 150, War 113, Economy 37 (+3.7%%) and the 25%% slider: %s" % game.population_label.text)
+	check(game.economy.workers() == 75 and game.population_label.text.contains("Population 300") and game.population_label.text.contains("War 225") \
+		and game.population_label.text.contains("Economy 75 (+7.5% output)") and game.economy_slider.value == 25.0,"HUD shows population 300, War 225, Economy 75 (+7.5%%) and the 25%% slider: %s" % game.population_label.text)
 	var slider: HSlider = game.economy_slider
 	await process_frame
 	var rect := slider.get_global_rect()
@@ -93,11 +93,11 @@ func _run() -> void:
 	check(card.disabled,"Infantry card is disabled with no War population")
 	mouse(Vector2(rect.position.x+1.0,rect.get_center().y),MOUSE_BUTTON_LEFT)
 	await process_frame
-	check(game.economy.economy_share == 0.0 and game.economy.war_population() == 150,"Clicking the left end returns everyone to the War share")
+	check(game.economy.economy_share == 0.0 and game.economy.war_population() == 300,"Clicking the left end returns everyone to the War share")
 	view.refresh()
 	await press(card)
 	await process_frame
-	check(production.buildings[site].queue.size() == 1 and absf(game.economy.population-126.0) < 0.5,"Infantry card recruits and spends 24 population (%.1f left)" % game.economy.population)
+	check(production.buildings[site].queue.size() == 1 and absf(game.economy.population-276.0) < 0.5,"Infantry card recruits and spends 24 population (%.1f left)" % game.economy.population)
 	game.economy.set_economy_share(0.4)
 	game._physics_process(1.0/60.0)
 	look_at_outpost(600.0)
@@ -105,7 +105,7 @@ func _run() -> void:
 	var saved := Save.snapshot(game)
 	game.economy.population = 1.0
 	game.economy.economy_share = 0.9
-	check(Save.restore(game,saved) == "" and absf(game.economy.population-126.0) < 0.5 and game.economy.economy_share == 0.4 and production.buildings.values().any(func(b): return b.queue.size() == 1),"Save/load restores population, the split and the queued crew")
+	check(Save.restore(game,saved) == "" and absf(game.economy.population-276.0) < 0.5 and game.economy.economy_share == 0.4 and production.buildings.values().any(func(b): return b.queue.size() == 1),"Save/load restores population, the split and the queued crew")
 	check(Save.VERSION == 34,"Save version 34")
 	game._physics_process(1.0/60.0)
 	await process_frame
@@ -115,9 +115,9 @@ func _run() -> void:
 
 	# Red in a commander match: same pool and growth; the catalogue refuses recruits without population.
 	var m := Match.new({"scenario":"economy","seed":1,"record":false,"provider":Scripted.new({"name":"waves"})})
-	check(m.red_economy.population == 150.0,"Red starts with 150 population")
+	check(m.red_economy.population == 300.0,"Red starts with 300 population")
 	m._step_economy(60.0)
-	check(absf(m.red_economy.population-170.0) < 0.001,"Red population grows 20 per minute")
+	check(absf(m.red_economy.population-320.0) < 0.001,"Red population grows 20 per minute")
 	m.red_economy.population = 10.0
 	var infantry: Array = m.observation("red").own.economy.catalogue.filter(func(c): return c.product == "infantry")
 	check(infantry[0].error == "Needs 24 population","Red commander sees 'Needs 24 population' (%s)" % infantry[0].error)

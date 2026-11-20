@@ -20,21 +20,40 @@ extends RefCounted
 # build_structure (red): {"type":"build_structure","units":[one Bulldozer id],"kind":building kind} places and pays for an offered building
 # (observation economy.structures); {"rejoin": building id} sends a Bulldozer back to an unfinished one.
 # trade also offers "negotiate_export" and {"action":"export","supplier":id,"quantity":n,"price":p} (the Embassy export rules).
+# Economy policy (user, 2026-11-19: decisions the simulation supported but commanders could not make):
+# {"type":"set_economy","share":0-100} sets the percent of the population working in the economy (more resource output)
+# instead of being available to recruit; {"type":"allocate_uav","role":"isr"|"attack","allocation":{"small":n,"medium":n,"large":n}}
+# divides that role's manufacturing pool at the side's UAV Factory (whole UAVs per minute; small/10 + medium/3 + large/1 <= 1 at the
+# default capacities; Medium needs factory level 2, Large level 3); {"type":"upgrade_uav_factory"} pays for the next level.
+# Combat parameters (user, 2026-11-19), optional on movement orders (null keeps the default behaviour):
+# "route": "north"|"centre"|"south" (scout/attack/defend) goes by a waypoint LANE_OFFSET beside the straight line;
+# "priority": Forces.TARGET_PRIORITIES (attack/defend/hold) is which enemy in reach each unit shoots first;
+# "stance": "assault"|"cautious" (attack/defend): cautious stops the whole order and holds once any of its units has an
+# enemy in reach; "withdraw_at": 0-100 (attack/defend/hold/scout): a unit below that percent health leaves the order and
+# withdraws home on its own (an "auto" withdraw order, reported as an event).
 # Target names: an objective id ("enemy_base"), "home", "contact:<id>" for a dated
-# report the faction holds, or "site:<id>" for a named defensive site (defend_position
-# at a bunker site puts an infantry company into the bunker).
+# report the faction holds, "site:<id>" for a named defensive site (defend_position
+# at a bunker site puts an infantry company into the bunker), or "expansion:<id>" for an open neutral resource site
+# (observation "expansions"; units standing there uncontested capture it).
 
 const Data = preload("res://campaign/production_data.gd")
 const Diplomacy = preload("res://campaign/diplomacy.gd")
 const World = preload("res://shared/world.gd")
 
-const TYPES := ["scout_area","attack_objective","defend_position","withdraw","hold","build_unit","build_work","trade","launch_uav","return_to_base","land","board","unload","build_structure"]
+const TYPES := ["scout_area","attack_objective","defend_position","withdraw","hold","build_unit","build_work","trade","launch_uav","return_to_base","land","board","unload","build_structure",
+	"set_economy","allocate_uav","upgrade_uav_factory"]
 const MOVES := ["scout_area","attack_objective","defend_position","withdraw","hold"]
 const UNAVAILABLE := {} # Order types the faction cannot use at all.
 const RED_WORKS := ["wall","bunker"]
 const BUILDER_ROLES := ["engineer","builder"] # Engineers and Bulldozers build works.
 const ARRIVED := 8.0 # Map units: a unit this close to its order's point has arrived.
 const ARTILLERY_STANDOFF := 0.8 # Artillery sent at a target stops this share of its range short.
+const ROUTES := ["north","centre","south"]
+const STANCES := ["assault","cautious"]
+const PRIORITIES := ["nearest","weakest","armor","infantry","buildings","artillery"] # Forces.TARGET_PRIORITIES
+const LANE_OFFSET := 110.0 # Map units a flank route's waypoint sits beside the straight line.
+const LANE_MIN := 150.0 # Shorter moves ignore the route.
+const CAUTIOUS_REACH := 1.2 # A cautious order stops when an enemy is within this share of a unit's fire range.
 
 var next_id := 1
 var faction := "red"
@@ -53,7 +72,8 @@ static func _movable(observation: Dictionary) -> Array:
 # The legal orders now: eligible units, valid targets, costs and constraints.
 static func available(observation: Dictionary) -> Dictionary:
 	var units := _movable(observation)
-	var targets: Array = observation.objectives.map(func(o): return o.id)+["launch_line"]
+	var targets: Array = observation.objectives.map(func(o): return o.id)+["launch_line"] \
+		+observation.get("expansions",[]).filter(func(x): return x.open).map(func(x): return "expansion:"+x.id)
 	var contacts: Array = observation.reports.map(func(r): return "contact:"+r.id)
 	var sites: Array = observation.own.get("sites",[])
 	var site_targets: Array = sites.map(func(s): return "site:"+s.id)
@@ -142,7 +162,91 @@ static func available(observation: Dictionary) -> Dictionary:
 			else:
 				deals.append({"action":"negotiate_export","supplier":supplier.supplier,"cost":{"gold":float(supplier.get("export_fee",0.0))},"resource":supplier.resource})
 		legal.append({"type":"trade","actions":deals,"constraints":"Import needs an agreement and a delivery truck; paid cargo is lost if blue destroys the truck"})
+	# Economy policy: the population split and UAV manufacturing.
+	var population: Dictionary = economy.get("population",{})
+	if not population.is_empty():
+		legal.append({"type":"set_economy","current":roundi(float(population.economy_share)*100.0),"range":[0,100],
+			"constraints":"Percent of the population working in the economy: +1%% resource output per %d workers (capped); the rest can be recruited" % int(population.get("workers_per_percent",10))})
+	for factory: Dictionary in economy.get("uav_factories",[]):
+		if not factory.operational:
+			unavailable.append({"type":"allocate_uav","reason":"UAV Factory under construction"})
+			continue
+		legal.append({"type":"allocate_uav","factory":factory.id,"roles":Data.UAV_ROLES.duplicate(),"sizes":factory.sizes.duplicate(),
+			"capacity_per_minute":factory.capacity.duplicate(),"current":factory.allocation.duplicate(true),
+			"constraints":"Whole UAVs per minute for one role pool; the sum of rate/capacity over sizes is at most 1"})
+		if factory.upgrade_error == "":
+			legal.append({"type":"upgrade_uav_factory","factory":factory.id,"cost":{"gold":factory.upgrade_cost},"seconds":factory.upgrade_seconds,
+				"constraints":"Level %d -> %d unlocks %s UAVs" % [factory.level,factory.level+1,Data.UAV_SIZES[mini(factory.level,2)]]})
+		else:
+			unavailable.append({"type":"upgrade_uav_factory","reason":factory.upgrade_error})
+	if economy.has("catalogue") and economy.get("uav_factories",[]).is_empty():
+		unavailable.append({"type":"allocate_uav","reason":"No UAV Factory"})
 	return {"orders":legal,"unavailable":unavailable}
+
+# How many distinct choices the legal orders offer (user, 2026-11-19: measure how many choices each decision had).
+# A choice is one distinct (order type, parameter) pair; which units carry out a move is not counted (that would be
+# combinatorial). Moves: one per target (withdraw and hold one); build_unit/build_structure: one per product/kind;
+# build_work: one per site and work; trade: one per deal; launch_uav: one per role per operator; aircraft/transport: one
+# per unit or carrier; set_economy: the ten other deciles; allocate_uav: every other whole-number allocation that fits
+# each role pool; upgrade_uav_factory: one. "non_move" leaves out the five movement orders.
+static func option_count(actions: Dictionary) -> Dictionary:
+	var by_type := {}
+	for entry: Dictionary in actions.orders:
+		var n := 0
+		match entry.type:
+			"scout_area","attack_objective","defend_position":
+				n = entry.targets.size()
+			"withdraw","hold","upgrade_uav_factory":
+				n = 1
+			"build_unit":
+				n = entry.products.size()
+			"build_structure":
+				n = entry.structures.size()
+			"build_work":
+				for site: Dictionary in entry.sites:
+					n += site.works.size()
+			"trade":
+				n = entry.actions.size()
+			"launch_uav":
+				n = entry.roles.size()
+			"board":
+				n = entry.carriers.size()
+			"return_to_base","land","unload":
+				n = entry.units.size()
+			"set_economy":
+				n = 10
+			"allocate_uav":
+				for role: String in entry.roles:
+					n += allocations(entry.sizes,entry.capacity_per_minute)-1
+		by_type[entry.type] = int(by_type.get(entry.type,0))+n
+	if by_type.has("attack_objective") or by_type.has("defend_position"):
+		# Combat parameters, counted additively (not multiplied into every target): 2 other routes, 5 other priorities,
+		# 1 other stance and 10 withdraw thresholds.
+		by_type["combat_parameters"] = (ROUTES.size()-1)+(PRIORITIES.size()-1)+(STANCES.size()-1)+10
+	var total := 0
+	var non_move := 0
+	for type: String in by_type:
+		total += by_type[type]
+		if not MOVES.has(type):
+			non_move += by_type[type] if type != "combat_parameters" else 0
+	return {"total":total,"non_move":non_move,"by_type":by_type}
+
+# The number of whole-number allocations {size: UAVs/minute} that fit one role pool's capacity.
+static func allocations(sizes: Array, capacity: Dictionary) -> int:
+	var cap := {}
+	for size: String in Data.UAV_SIZES:
+		cap[size] = int(capacity.get(size,0)) if sizes.has(size) else 0
+	var count := 0
+	for l in cap.large+1:
+		for m in cap.medium+1:
+			for s in cap.small+1:
+				var used := 0.0
+				for pair: Array in [["small",s],["medium",m],["large",l]]:
+					if cap[pair[0]] > 0:
+						used += float(pair[1])/float(cap[pair[0]])
+				if used <= 1.000001:
+					count += 1
+	return count
 
 static func site_of(id: String, observation: Dictionary) -> Dictionary:
 	for site: Dictionary in observation.own.get("sites",[]):
@@ -169,6 +273,10 @@ static func resolve(target: String, observation: Dictionary) -> Variant:
 		var site := site_of(target.substr(5),observation)
 		if not site.is_empty():
 			return site.position
+	if target.begins_with("expansion:"):
+		for expansion: Dictionary in observation.get("expansions",[]):
+			if expansion.id == target.substr(10) and expansion.open:
+				return expansion.position
 	return null
 
 # Empty string when the order is legal against `observation`, otherwise why not.
@@ -197,6 +305,25 @@ static func validate(order: Dictionary, observation: Dictionary) -> String:
 			if item.kind == order.get("kind",""):
 				return item.error
 		return "Cannot build %s" % order.get("kind","")
+	if type == "set_economy":
+		if observation.own.economy.get("population",{}).is_empty():
+			return "No population"
+		var share: Variant = order.get("share")
+		if typeof(share) not in [TYPE_INT,TYPE_FLOAT] or not is_finite(float(share)) or float(share) < 0.0 or float(share) > 100.0:
+			return "share is a percent from 0 to 100"
+		return ""
+	if type in ["allocate_uav","upgrade_uav_factory"]:
+		var factories: Array = observation.own.economy.get("uav_factories",[]).filter(func(f): return f.operational)
+		if factories.is_empty():
+			return "No operational UAV Factory"
+		if type == "upgrade_uav_factory":
+			return factories[0].upgrade_error
+		if order.get("role","") not in Data.UAV_ROLES:
+			return "role is isr or attack"
+		var allocation: Variant = order.get("allocation")
+		if not allocation is Dictionary or allocation.is_empty():
+			return "allocation is {small, medium, large} UAVs per minute"
+		return ""
 	if type == "trade":
 		var trade: Dictionary = observation.own.economy.get("trade",{})
 		if trade.is_empty():
@@ -238,6 +365,14 @@ static func validate(order: Dictionary, observation: Dictionary) -> String:
 	for id in units:
 		if not own.has(id):
 			return "Unit %s is not available" % id
+	if order.get("route") != null and order.route not in ROUTES:
+		return "route is north, centre or south"
+	if order.get("priority") != null and order.priority not in PRIORITIES:
+		return "priority is one of %s" % ", ".join(PRIORITIES)
+	if order.get("stance") != null and order.stance not in STANCES:
+		return "stance is assault or cautious"
+	if order.get("withdraw_at") != null and (typeof(order.withdraw_at) not in [TYPE_INT,TYPE_FLOAT] or float(order.withdraw_at) < 0.0 or float(order.withdraw_at) > 100.0):
+		return "withdraw_at is a percent from 0 to 100"
 	if type == "launch_uav":
 		if units.size() != 1 or order.get("role","") not in ["isr","fpv"] or order.get("size","small") != "small":
 			return "Launch needs one operator, a role and Small size"
@@ -292,6 +427,11 @@ func execute(order: Dictionary, observation: Dictionary, forces, time: float, si
 				error = _trade(id,order,side,forces,time)
 			"build_structure":
 				error = _structure(id,order,observation,side,forces,time)
+			"set_economy":
+				if side.get("economy") == null or not side.economy.set_economy_share(float(order.share)/100.0):
+					error = "Cannot set the economy share"
+			"allocate_uav", "upgrade_uav_factory":
+				error = _uav_factory(order,observation,side)
 			"build_work":
 				error = _work(id,order,observation,side,forces,time)
 			"return_to_base", "land", "board", "unload":
@@ -323,6 +463,9 @@ func execute(order: Dictionary, observation: Dictionary, forces, time: float, si
 		var unit: Dictionary = _roster(forces)[unit_id]
 		unit.erase("focus")
 		unit.erase("suppress_at")
+		unit.erase("priority")
+		if order.get("priority") != null and type in ["attack_objective","defend_position","hold"]:
+			unit["priority"] = order.priority
 		unit["disengage"] = type in ["scout_area","withdraw"]
 		var goal: Variant = point
 		if point != null and type == "attack_objective" and unit.has("artillery"):
@@ -335,14 +478,44 @@ func execute(order: Dictionary, observation: Dictionary, forces, time: float, si
 		if goal == null:
 			unit.destination = null
 			unit.route = PackedVector2Array()
-		elif not forces._assign_route(unit,goal):
+		elif not _route_to(forces,unit,goal,order.get("route") if type in ["scout_area","attack_objective","defend_position"] else null):
 			unit.destination = null
 			unit.route = PackedVector2Array()
 	orders[id] = {"id":id,"type":type,"units":order.units.duplicate(),"target":target,"point":point,"goals":goals,
-		"status":"accepted","issued":time,"ended":-1.0,"reason":""}
+		"status":"accepted","issued":time,"ended":-1.0,"reason":"","home":observation.home}
+	for key: String in ["route","priority","stance","withdraw_at"]:
+		if order.get(key) != null:
+			orders[id][key] = order[key]
 	if type == "hold":
 		_end(id,"completed","",time)
 	return {"order":id,"status":"accepted","reason":"","time":time}
+
+# Route a unit to `goal`, by a flank waypoint when `lane` is north or south and the move is long enough.
+func _route_to(forces, unit: Dictionary, goal: Vector2, lane) -> bool:
+	if lane not in ["north","south"] or unit.position.distance_to(goal) < LANE_MIN or not forces.theatre:
+		return forces._assign_route(unit,goal)
+	var line: Vector2 = unit.position.direction_to(goal)
+	var side := Vector2(line.y,-line.x)
+	if side.y > 0.0:
+		side = -side # Points north (smaller y).
+	var via := _open_point(unit.position.lerp(goal,0.5)+side*(LANE_OFFSET if lane == "north" else -LANE_OFFSET),unit)
+	if not forces._assign_route(unit,via):
+		return forces._assign_route(unit,goal)
+	var first: PackedVector2Array = unit.route
+	var second: PackedVector2Array = World.route(via,goal,unit.get("move_kind",unit.kind),forces.field)
+	if second.is_empty():
+		return forces._assign_route(unit,goal)
+	unit.route = first+forces.avoid_buildings(via,second)
+	unit.destination = goal
+	return true
+
+static func _open_point(at: Vector2, unit: Dictionary) -> Vector2:
+	for ring in 30:
+		for k in 12:
+			var point := at+Vector2.from_angle(TAU*k/12.0)*ring*5.0
+			if World.passable(point,unit.get("move_kind",unit.kind)):
+				return point
+	return at
 
 # A unit given a new order leaves its old one; an order left with no units was superseded.
 func _release(unit_id: String, time: float) -> void:
@@ -364,6 +537,7 @@ func _end(id: String, status: String, reason: String, time: float) -> void:
 # Follow every open order: completed when its surviving units have arrived (a work:
 # when it stands), interrupted when they are all lost.
 func track(forces, time: float) -> void:
+	var falling_back := []
 	for id: String in orders:
 		var order: Dictionary = orders[id]
 		if order.status != "accepted" or order.type in ["build_unit","trade","build_structure"]:
@@ -378,6 +552,21 @@ func track(forces, time: float) -> void:
 		if alive.is_empty():
 			_end(id,"interrupted","units lost",time)
 			continue
+		if order.has("withdraw_at"):
+			for unit_id: String in alive.duplicate():
+				var unit: Dictionary = _roster(forces)[unit_id]
+				if float(unit.hp) < float(order.withdraw_at)/100.0*float(unit.max_hp):
+					falling_back.append([unit,order]) # Applied after the loop: it adds an order.
+					alive.erase(unit_id)
+			if alive.is_empty():
+				continue
+		if order.get("stance","") == "cautious" and order.status == "accepted" and _contact(alive,forces):
+			for unit_id: String in alive:
+				var unit: Dictionary = _roster(forces)[unit_id]
+				unit.destination = null
+				unit.route = PackedVector2Array()
+			_end(id,"completed","contact: holding",time)
+			continue
 		if order.point == null:
 			continue
 		var goals: Dictionary = order.get("goals",{})
@@ -387,6 +576,34 @@ func track(forces, time: float) -> void:
 			_end(id,"completed","",time)
 		elif stopped and alive.all(func(u): return _roster(forces)[u].position.distance_to(goals.get(u,order.point)) > ARRIVED):
 			_end(id,"interrupted","no route",time)
+	for pair: Array in falling_back:
+		_auto_withdraw(pair[0],pair[1],forces,time)
+
+# A unit of `order` below its withdraw threshold leaves it and goes home without firing, under an automatic order.
+func _auto_withdraw(unit: Dictionary, order: Dictionary, forces, time: float) -> void:
+	var id := "O-%03d" % next_id
+	next_id += 1
+	_release(unit.id,time)
+	assigned[unit.id] = id
+	unit["disengage"] = true
+	unit.erase("priority")
+	var home: Vector2 = order.get("home",unit.position)
+	forces._assign_route(unit,home)
+	orders[id] = {"id":id,"type":"withdraw","units":[unit.id],"target":"home","point":home,"goals":{unit.id:home},
+		"status":"accepted","issued":time,"ended":-1.0,"reason":"","auto":true,"from":order.id}
+	events.append({"order":id,"type":"withdraw","status":"auto_withdraw","reason":"%s below %d%% health" % [unit.id,int(order.withdraw_at)],"time":time,"from":order.id})
+
+# True when any of these units has an enemy within CAUTIOUS_REACH of its fire range (and could engage it).
+func _contact(ids: Array, forces) -> bool:
+	var opponents: Dictionary = forces._units if faction == "red" else forces._enemies
+	for unit_id: String in ids:
+		var unit: Dictionary = _roster(forces)[unit_id]
+		var reach := float(unit.get("fire_range",40.0))*CAUTIOUS_REACH
+		for other: Dictionary in opponents.values():
+			if not other.get("structure",false) and other.kind != "large_drone" and float(other.hp) > 0.0 \
+					and unit.position.distance_to(other.position) <= reach:
+				return true
+	return false
 
 # Queue one unit at the building that makes it. Returns an error text or "".
 func _queue(id: String, product: String, side: Dictionary, time: float) -> String:
@@ -434,11 +651,12 @@ func _structure(id: String, order: Dictionary, observation: Dictionary, side: Di
 			var deposit: Dictionary = mining.free_deposit(Data.BUILDINGS[order.kind].deposit,item.position)
 			if not deposit.is_empty():
 				deposit.owner = faction
-		forces.add_enemy_structure(building)
+		if faction == "red":
+			forces.add_enemy_structure(building) # Blue buildings are the world's buildings already.
 	_release(unit.id,time)
 	var stand: Vector2 = building.position+Vector2(0,Data.BUILDINGS[building.kind].size.z*0.5/World.METRES_PER_UNIT+6.0)
 	forces._assign_route(unit,stand)
-	unit["red_project"] = building.id
+	unit["build_project"] = building.id
 	unit["disengage"] = false
 	orders[id] = {"id":id,"type":"build_structure","units":[unit.id],"target":"structure:"+building.id,"point":null,"building":building.id,
 		"status":"accepted","issued":time,"ended":-1.0,"reason":""}
@@ -478,6 +696,21 @@ func _trade(id: String, order: Dictionary, side: Dictionary, forces, time: float
 		"point":null,"status":"accepted","issued":time,"ended":-1.0,"reason":""}
 	_end(id,"completed","",time)
 	return ""
+
+# Set a role pool's allocation or start an upgrade at the side's (first operational) UAV Factory.
+func _uav_factory(order: Dictionary, observation: Dictionary, side: Dictionary) -> String:
+	var production = side.get("production")
+	if production == null or side.get("economy") == null:
+		return "No economy"
+	var id: String = observation.own.economy.uav_factories.filter(func(f): return f.operational)[0].id
+	if order.type == "upgrade_uav_factory":
+		return "" if production.upgrade(id,side.economy) else production.upgrade_error(id,side.economy.gold)
+	var rates := {}
+	for size in order.allocation:
+		rates[size] = order.allocation[size]
+		if typeof(rates[size]) == TYPE_FLOAT and is_finite(rates[size]) and rates[size] == floorf(rates[size]):
+			rates[size] = int(rates[size]) # JSON numbers arrive as floats.
+	return production.set_uav_allocation(id,order.role,rates)
 
 # Aircraft and transport orders: carried out unit by unit; accepted when at least one unit obeys.
 func _air_and_transport(order: Dictionary, forces, time: float) -> String:

@@ -27,6 +27,8 @@ var host := "127.0.0.1"
 var port := 8765
 var match_id := "match"
 var personality := "free"
+var mission := "" # Experiment mission text, placed above the rules primer (identical for every model).
+var rules := "" # The match's own rules (win condition, time limit, pause, cadence), placed after the mission.
 var focus := ""
 var non_blocking := false
 var timeout_ms := TIMEOUT_MS
@@ -48,6 +50,8 @@ func _init(settings: Dictionary = {}) -> void:
 	host = settings.get("host",host)
 	port = int(settings.get("port",port))
 	personality = settings.get("personality",personality)
+	mission = settings.get("mission","")
+	rules = settings.get("rules","")
 	focus = settings.get("focus","")
 	non_blocking = settings.get("non_blocking",false)
 	timeout_ms = maxi(100,int(settings.get("timeout_ms",TIMEOUT_MS)))
@@ -63,12 +67,12 @@ func style_brief() -> String:
 	return brief
 
 func describe() -> Dictionary:
-	return {"id":ID,"version":VERSION,"personality":{"name":personality,"focus":focus,"brief":style_brief()},
+	return {"id":ID,"version":VERSION,"personality":{"name":personality,"focus":focus,"brief":style_brief()},"mission":mission,"rules":rules,
 		"helper":{"backend":helper.get("backend",""),"model":helper.get("model",""),"version":helper.get("version",""),
 			"effort":helper.get("effort",""),"error":helper.get("error","")}}
 
 func decide(observation: Dictionary, actions: Dictionary, context: Dictionary) -> Dictionary:
-	var reply := request("POST","/decide",{"match_id":match_id,"personality":style_brief(),
+	var reply := request("POST","/decide",{"match_id":match_id,"personality":style_brief(),"mission":mission,"rules":rules,
 		"observation":Recorder.plain(observation),"actions":Recorder.plain(actions),"context":Recorder.plain(context),"results":_results})
 	_results = []
 	return _choice(reply)
@@ -86,14 +90,14 @@ func _choice(reply: Dictionary) -> Dictionary:
 	if budget.is_empty(): spent += float(usage.get("cost",0.0))
 	return {"orders":orders,"annotation":reply.get("annotation",""),
 		"meta":{"notes":reply.get("notes",""),"backend":reply.get("backend",""),"model":reply.get("model",""),
-			"usage":usage,"seconds":reply.get("seconds",0.0),"budget":budget}}
+			"usage":usage,"seconds":reply.get("seconds",0.0),"budget":budget,"dropped_fields":int(reply.get("dropped_fields",0))}}
 
 # Live transport: every poll does bounded work and never sleeps or waits for a
 # socket. Headless decide() remains blocking for deterministic record/replay.
 func begin_decision(observation: Dictionary, actions: Dictionary, context: Dictionary) -> bool:
 	if _client != null:
 		return false
-	_request_body = JSON.stringify({"match_id":match_id,"personality":style_brief(),"observation":Recorder.plain(observation),
+	_request_body = JSON.stringify({"match_id":match_id,"personality":style_brief(),"mission":mission,"rules":rules,"observation":Recorder.plain(observation),
 		"actions":Recorder.plain(actions),"context":Recorder.plain(context),"results":_results})
 	_results = []
 	_async_result.clear()

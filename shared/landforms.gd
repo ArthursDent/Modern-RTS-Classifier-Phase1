@@ -30,7 +30,7 @@ const MOUNTAINS := [
 # Rolling hills (user request, 2026-11-14): passable by every unit, slower to cross, and a
 # lookout. Units on a hill see farther; a hill between two units that are both off it blocks
 # their line of sight. The 3D terrain raises the same polygons (tools/bake_world_terrain.gd).
-const HILLS := [
+const DEFAULT_HILLS := [
 	# West, north of the road above Westhaven.
 	[Vector2(112,128),Vector2(170,106),Vector2(238,112),Vector2(296,138),Vector2(312,182),
 	Vector2(280,214),Vector2(214,226),Vector2(150,212),Vector2(112,176)],
@@ -46,6 +46,8 @@ const HILLS := [
 ]
 const HILL_HEIGHT := 70.0 # Metres at the crest (visual relief, used by the terrain bake).
 const HILL_LOOKOUT := 0.12 # Hill strength above which a unit counts as standing on high ground.
+# The hills in use: the drawn map, or a seeded layout for one headless match (shared/terrain_seed.gd).
+static var HILLS: Array = DEFAULT_HILLS.duplicate(true)
 static var _hill_boxes: Array[Rect2] = []
 static var _hill_radius: Array[float] = [] # Edge distance at each hill's centre: the dome's half-width.
 
@@ -65,6 +67,11 @@ static func _inside(point: Vector2, polygon: Array, index: int) -> bool:
 		for shape: Array in RIVERS+MOUNTAINS:
 			_bounds.append(_box(shape))
 	return _bounds[index].has_point(point) and Geometry2D.is_point_in_polygon(point,polygon)
+
+static func set_hills(shapes: Array) -> void:
+	HILLS = shapes
+	_hill_boxes.clear() # Rebuilt from the new shapes on the next query.
+	_hill_radius.clear()
 
 # 0 off the hills, rising smoothly like a dome to 1 at a hill's centre.
 static func hill_strength(point: Vector2) -> float:

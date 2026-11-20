@@ -1916,6 +1916,9 @@ func _can_engage(unit: Dictionary, other: Dictionary, reach: float) -> bool:
 
 
 func _nearest(unit: Dictionary, candidates: Dictionary, reach: float) -> Dictionary:
+	var priority: String = unit.get("priority","")
+	if priority != "" and priority != "nearest":
+		return _preferred(unit,candidates,reach,priority)
 	var closest := {}
 	var best := INF
 	for other: Dictionary in candidates.values():
@@ -1924,6 +1927,35 @@ func _nearest(unit: Dictionary, candidates: Dictionary, reach: float) -> Diction
 			best = squared
 			closest = other
 	return closest
+
+# A commander's target priority (orders "priority"): among the enemies this unit can engage now, those of the preferred
+# class first (nearest first), otherwise the nearest; "weakest" takes the lowest health share.
+const TARGET_PRIORITIES := ["nearest","weakest","armor","infantry","buildings","artillery"]
+
+func _preferred(unit: Dictionary, candidates: Dictionary, reach: float, priority: String) -> Dictionary:
+	var chosen := {}
+	var best := [INF,INF]
+	for other: Dictionary in candidates.values():
+		if not _can_engage(unit, other, reach):
+			continue
+		var building: bool = other.get("structure",false) or _world_buildings.has(other.id)
+		var rank := 0.0
+		match priority:
+			"weakest":
+				rank = float(other.hp)/maxf(float(other.get("max_hp",other.hp)),0.001)
+			"armor":
+				rank = 0.0 if armor_of(other) > 0.0 and not building else 1.0
+			"infantry":
+				rank = 0.0 if other.kind == "rifle" else 1.0
+			"buildings":
+				rank = 0.0 if building else 1.0
+			"artillery":
+				rank = 0.0 if other.has("artillery") else 1.0
+		var key := [rank,unit.position.distance_squared_to(other.position)]
+		if key[0] < best[0] or (key[0] == best[0] and key[1] < best[1]):
+			best = key
+			chosen = other
+	return chosen
 
 
 # Targeting (user rule, 2026-11-13): units shoot the enemy the player chose,

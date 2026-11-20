@@ -2,10 +2,7 @@ extends "res://campaign/commander/live_commander.gd"
 
 # Two independent external providers in the normal world. The world still steps
 # blue's production/economy and combat exactly once; LiveCommander steps red's.
-var blue_provider
-var blue_knowledge := Knowledge.new()
-var blue_orders := Orders.new()
-var blue_decision := 0
+# blue_provider, blue_knowledge, blue_orders and blue_decision live in Match (headless matches use them too).
 var blue_request: Dictionary = {}
 var blue_last_decision := -100000
 var blue_retry_after := 0

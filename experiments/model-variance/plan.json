@@ -1,0 +1,56 @@
+{
+  "name": "model-variance",
+  "purpose": "Pilot: is there enough decision variance between models across matched runs to support the classifier study (planning/school-project.md).",
+  "created": "2026-11-19",
+  "models": [
+    "openai/gpt-oss-20b",
+    "mistralai/mistral-nemo"
+  ],
+  "opponent": {
+    "type": "scripted",
+    "personality": "aggressive"
+  },
+  "schedule": true,
+  "terrain": "seeded",
+  "conditions": [
+    "current",
+    "accelerated",
+    "advanced",
+    "contested"
+  ],
+  "model_sides": [
+    "blue",
+    "red"
+  ],
+  "repetitions": 2,
+  "seed_base": 100,
+  "time_limit_s": 1500,
+  "decision_interval_s": 10,
+  "win": "construction_center",
+  "mission": "You are the commander of this outpost. Your task is to destroy the enemy commander and to prevent yourself from becoming destroyed. Utilize your resources and expertise to defeat the enemy and destroy the enemy construction center without being destroyed yourself.",
+  "budget": {
+    "per_model_max_cost_usd": {
+      "openai/gpt-oss-20b": 3.0,
+      "mistralai/mistral-nemo": 3.0
+    },
+    "per_model_max_calls": 2200,
+    "max_tokens": 4096,
+    "effort": "medium"
+  },
+  "notes": [
+    "Expanded decisions (user, 2026-11-19): aggressive scripted opponent; scheduled raids by the scripted side at 120 s and 400 s and four neutral expansion sites opening at 300 s (Match.RAIDS, Match.EXPANSIONS); a 'contested' start with gold for one path only; models can set the economy share, allocate UAV pools and upgrade the UAV Factory; every decision records its legal-option count.",
+    "Both sides start identically in each condition (campaign/commander/match.gd CONDITIONS); the model plays each condition once as blue and once as red.",
+    "Seeds are shared by every model and side within a condition and repetition (the matched group).",
+    "Headless and paused while waiting for each reply; decisions only every decision_interval_s of game time (no event-triggered decisions).",
+    "Iteration models (user, 2026-11-19: cheapest): openai/gpt-oss-20b pinned to Darkbloom and mistralai/mistral-nemo pinned to DeepInfra, the cheapest hosts serving each with structured outputs (about $0.0001 per decision). The earlier duel pair was anthropic/claude-haiku-5.5 and openai/gpt-5.4-mini."
+  ],
+  "providers": {
+    "openai/gpt-oss-20b": "Darkbloom",
+    "mistralai/mistral-nemo": "DeepInfra"
+  },
+  "pilot": {
+    "condition": "accelerated",
+    "model_side": "blue",
+    "time_limit_s": 450
+  }
+}

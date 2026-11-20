@@ -212,7 +212,7 @@ const DEFAULT_SETTINGS := {
 	"pipeline_section_cost":5.0,
 	# Population (user, 2026-11-19; planning/population.md): start pool, growth per minute, default economy share (%),
 	# workers per +1% resource output and the bonus cap (%).
-	"population_start":150.0, "population_growth":20.0, "population_economy_share":25.0,
+	"population_start":300.0, "population_growth":20.0, "population_economy_share":25.0,
 	"population_workers_per_percent":10.0, "population_bonus_cap":50.0,
 	"ew_pair_baseline":20.0, "ew_origin_radius":40.0, "ew_report_seconds":30.0,
 	"barracks_l2_kills":5.0, "barracks_l3_kills":15.0,

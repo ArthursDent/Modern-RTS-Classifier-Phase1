@@ -26,7 +26,7 @@ func _initialize() -> void:
 	var probe := Match.new({"scenario":"economy","seed":SEED,"provider":Scripted.new({"name":"waves"}),"record":false})
 	var start: Dictionary = probe.observation()
 	check(start.own.economy.has_all(["gold","buildings","catalogue","deposits"]) and start.own.economy.buildings.size() == 6,"Red's observation holds its gold, six buildings (with the Embassy), catalogue and deposits")
-	check(start.own.units.any(func(u): return u.role == "miner") and start.own.economy.deposits.filter(func(d): return d.owner == "red").size() == 2,"Red starts with a Miner and two deposits")
+	check(start.own.units.any(func(u): return u.role == "miner") and start.own.economy.deposits.filter(func(d): return d.owner == "red").size() == 3,"Red starts with a Miner and three deposits")
 	var actions := Orders.available(start)
 	var buildable: Array = actions.orders.filter(func(o): return o.type == "build_unit")
 	check(not buildable.is_empty() and buildable[0].products.any(func(p): return p.product == "infantry" and p.cost.gold == 50.0),"build_unit lists infantry at 50g")

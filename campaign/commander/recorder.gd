@@ -6,7 +6,7 @@ extends RefCounted
 # inputs.jsonl (every order from both sides, for replay). Floats are written at
 # full precision so a replay reads back exactly what was issued.
 
-const FILES := ["decisions","execution","outcome","evaluation","inputs"]
+const FILES := ["decisions","execution","outcome","evaluation","inputs","scenario"] # scenario: scheduled events (raids, expansions)
 const ROOT := "res://data/matches"
 
 var folder := ""
