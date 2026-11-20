@@ -1,5 +1,6 @@
 """Provider pinning for comparisons. No network calls or real credentials."""
 import importlib.util
+import json
 import os
 import tempfile
 import threading
@@ -112,6 +113,41 @@ class BudgetTests(unittest.TestCase):
                 with self.assertRaises(helper.ProviderError):
                     commander._ask("rules", "observation")
                 send.assert_not_called()
+
+
+class DroppedConnections(unittest.TestCase):
+    """A connection reset while reading the reply is retried once, then reported as an error, never left unanswered."""
+
+    def _commander(self, replies):
+        class Flaky:
+            name, model = "flaky", "flaky"
+            def __init__(self):
+                self.calls = 0
+            def ask(self, system, user):
+                self.calls += 1
+                reply = replies[min(self.calls, len(replies)) - 1]
+                if isinstance(reply, Exception):
+                    raise reply
+                return reply, {"input_tokens": 0, "output_tokens": 0, "cost": 0.0, "finish": "stop"}
+        commander = helper.Commander()
+        commander.backends = [Flaky()]
+        return commander
+
+    def _request(self):
+        return {"match_id": "m", "observation": {"time": 0.0, "home": [0, 0], "contacts": [], "reports": [], "objectives": [],
+                                                  "own": {"units": [], "economy": {}}},
+                "actions": {"orders": [], "unavailable": []}, "context": {}}
+
+    def test_reset_then_success_is_retried(self):
+        ok = json.dumps({"orders": [], "annotation": "fine", "notes": ""})
+        commander = self._commander([helper.TransientError("OpenRouter connection dropped: ConnectionResetError"), ok])
+        self.assertEqual(commander.decide(self._request())["annotation"], "fine")
+        self.assertEqual(commander.backends[0].calls, 2)
+
+    def test_two_resets_raise_a_provider_error(self):
+        commander = self._commander([helper.TransientError("dropped")] * 2)
+        with self.assertRaises(helper.ProviderError):
+            commander.decide(self._request())
 
 
 class NewerOrders(unittest.TestCase):

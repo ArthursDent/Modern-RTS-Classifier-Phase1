@@ -17,6 +17,7 @@ Run:  py tools/commander_helper/helper.py [--port 8765]
 
 import argparse
 from decimal import Decimal
+import http.client
 import importlib.util
 import json
 import os
@@ -134,6 +135,12 @@ class CreditsExhausted(ProviderError):
     pass
 
 
+class TransientError(ProviderError):
+    """The connection dropped or timed out mid-request (2026-11-19 full run: OpenRouter reset connections while the
+    reply was being read, and the uncaught ConnectionResetError killed the request handler, so the game got no reply).
+    decide() asks once more; a second failure is reported as an ordinary error reply."""
+
+
 # ------------------------------------------------------------------ backends
 
 class OpenRouter:
@@ -208,7 +215,12 @@ class OpenRouter:
                 if attempt + 1 < attempts:
                     time.sleep(2 ** attempt * 2)
                     continue
-                raise ProviderError("OpenRouter unreachable: %s" % error.reason)
+                raise TransientError("OpenRouter unreachable: %s" % error.reason)
+            except (ConnectionError, TimeoutError, http.client.HTTPException, OSError, json.JSONDecodeError) as error:
+                if attempt + 1 < attempts:
+                    time.sleep(2 ** attempt * 2)
+                    continue
+                raise TransientError("OpenRouter connection dropped: %s: %s" % (type(error).__name__, error))
         if "error" in data:
             raise ProviderError("OpenRouter: %s" % data["error"])
         choice = data["choices"][0]
@@ -542,8 +554,15 @@ class Commander:
         started = time.time()
         reply = None
         combined_usage = {"input_tokens": 0, "output_tokens": 0, "cost": 0.0}
-        for attempt in range(2):  # A reply cut short (not valid JSON) is asked for once more.
-            text, usage, backend = self._ask(system, user)
+        text = ""
+        for attempt in range(2):  # A reply cut short (not valid JSON) or a dropped connection is asked for once more.
+            try:
+                text, usage, backend = self._ask(system, user)
+            except TransientError as error:
+                print("[helper] %s; %s" % (error, "asking again" if attempt == 0 else "giving up"), flush=True)
+                if attempt == 0:
+                    continue
+                raise
             for field in combined_usage:
                 combined_usage[field] += usage.get(field, 0)
             with self.lock:
@@ -609,9 +628,10 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/decide":
             try:
                 self._send(200, COMMANDER.decide(request))
-            except ProviderError as error:
-                print("[helper] error: %s" % error, flush=True)
-                self._send(200, {"orders": [], "annotation": "", "error": str(error),
+            except Exception as error:  # Any failure becomes an error reply: the game must never be left without one.
+                message = str(error) if isinstance(error, ProviderError) else "%s: %s" % (type(error).__name__, error)
+                print("[helper] error: %s" % message, flush=True)
+                self._send(200, {"orders": [], "annotation": "", "error": message,
                                  "budget": COMMANDER.budget.describe() if COMMANDER.budget else {}})
         elif self.path == "/quit":
             self._send(200, {"ok": True})
