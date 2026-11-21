@@ -385,15 +385,40 @@ func deliver_early(unit: Dictionary, forces, production) -> String:
 	_haul(unit,unit.mining,forces,production)
 	return "" if unit.mining.state == "to_mine" else "Cannot reach the delivery point"
 
-# Gold: the owned deposit nearest the Gold Mine. Iron: a deposit whose Iron Mine stands finished,
-# nearest the Steel Mill. A Miner with no sink to deliver to stays idle.
+func assignment_error(unit: Dictionary, deposit: Dictionary, forces, production) -> String:
+	if not unit.get("miner",false): return "Select a Miner"
+	if deposit.is_empty(): return "Click a deposit"
+	var resource: String = unit.get("resource","gold")
+	if deposit.get("resource","gold") != resource:
+		return "This Miner hauls %s" % RESOURCE_NAMES[resource]
+	if deposit.owner != _side_of(unit,forces): return "You do not own this deposit"
+	if resource != "gold" and production.buildings.values().all(func(b): return b.kind != mine_of(resource) or b.position.distance_to(deposit.position) > 1.0 or not production.operational(b.id)):
+		return "Build a %s on this deposit" % {"iron":"Iron Mine","rare_earth":"Rare Earth Mine"}[resource]
+	if nearest_sink(production,resource,unit.position).is_empty():
+		return "No %s to deliver to" % SINK_NAMES[resource]
+	return ""
+
+# Explicit resource-site order. Preserve carried material and replace a previous trip only on success.
+func assign_deposit(unit: Dictionary, deposit: Dictionary, forces, production) -> String:
+	var error := assignment_error(unit,deposit,forces,production)
+	if error != "": return error
+	if not _move(unit,deposit.position,forces): return "Cannot reach the deposit"
+	var load_amount: float = unit.get("mining",{}).get("load",0.0)
+	unit["mining"] = {"state":"to_deposit","load":load_amount,"goal":deposit.position,"deposit":deposit.id}
+	return ""
+
+# Explicit assignments persist over trips. Automatic gold uses the owned deposit nearest the sink;
+# other automatic resources require their operational mine. Missing/invalid assigned sites stay idle.
 func _go_to_deposit(unit: Dictionary, job: Dictionary, forces, production) -> void:
 	var resource: String = unit.get("resource","gold")
 	var mine := nearest_sink(production,resource,unit.position)
 	if mine.is_empty():
 		return
 	var deposit := {}
-	if resource != "gold":
+	if job.has("deposit"):
+		deposit = deposit_by_id(job.deposit)
+		if assignment_error(unit,deposit,forces,production) != "": return
+	elif resource != "gold":
 		deposit = _worked_deposit(production,resource,mine.position,_side_of(unit,forces))
 	else:
 		deposit = nearest_deposit(mine.position,_side_of(unit,forces))

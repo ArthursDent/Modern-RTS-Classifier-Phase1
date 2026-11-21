@@ -181,13 +181,13 @@ func _world() -> void:
 	check(view.work_buttons.keys() == ["wall","trench","bunker","minefield"] and view.work_buttons.values().all(func(b): return b.icon != null),"Works bar: Wall, Trench, Bunker, Minefield with icons")
 	check(view.work_buttons.wall.text == "Wall\n25g · 10s" and view.work_buttons.bunker.text == "Bunker\n75g · 20s" and view.work_buttons.minefield.text == "Minefield\n50g · 15s","Cards show placeholder costs and times")
 
-	# Carry a grey bunker, snapped to its cell, then place it.
+	# Carry a grey bunker, with fine placement inside its reserved cell.
 	view.begin_placing("bunker")
 	check(view.placing == "bunker" and view.ghost_work != null and not view.ghost_body.visible,"The engineers pick up a grey bunker")
 	var spot := work_spot(forces,"bunker",forces._units[et].position+Vector2(70,0))
 	var off_centre := spot+Vector2(6,-4)
 	view.hover(game.screen_position(off_centre))
-	check(view.ghost.visible and Vector2(view.ghost.position.x,view.ghost.position.z).distance_to(World.to_metres(spot)) < 0.5,"Ghost snaps to the cell centre")
+	check(view.ghost.visible and Vector2(view.ghost.position.x,view.ghost.position.z).distance_to(World.to_metres(forces.work_position("bunker",off_centre))) < 0.5,"Ghost uses the fine bunker placement position")
 	check(view.ghost_footprint.material_override.albedo_color.g > 0.8,"Footprint is green on a free cell")
 	var gold: float = game.economy.gold
 	mouse(game.screen_position(off_centre),MOUSE_BUTTON_LEFT)

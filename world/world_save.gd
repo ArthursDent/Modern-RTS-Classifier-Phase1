@@ -6,7 +6,7 @@ extends RefCounted
 # float round-trip exactly (the text format loses the last digit of some doubles).
 # Saves from older versions are rejected, never migrated (development build).
 const PATH := "user://world_save.dat"
-const VERSION := 34 # Population pool and War/Economy split. No migration.
+const VERSION := 36 # Precise bunker positions. No migration.
 
 static func snapshot(game) -> Dictionary:
 	var forces = game.forces
@@ -20,6 +20,7 @@ static func snapshot(game) -> Dictionary:
 		"neutrals": forces._neutrals.duplicate(true),
 		"remembered": forces._remembered.duplicate(true),
 		"structures": forces.field.structures.duplicate(true),
+		"structure_positions": forces.field.structure_positions.duplicate(true),
 		"wall_axes": forces.wall_axes.duplicate(true),
 		"shell_effects": forces.shell_effects.duplicate(true),
 		"rounds": forces.rounds.duplicate(true),
@@ -51,7 +52,7 @@ static func restore(game, data: Variant) -> String:
 		return "Not a world save"
 	if data.get("version",-1) != VERSION:
 		return "Save version %s is not supported" % data.get("version","?")
-	for key: String in ["units","enemies","neutrals","remembered","structures","wall_axes","shell_effects","rounds","combat_clock","combat_rng","work_sites","road_cells","hostile_buildings","next_number","economy","production","diplomacy","mining","fuel","camera","player_kills"]:
+	for key: String in ["units","enemies","neutrals","remembered","structures","structure_positions","wall_axes","shell_effects","rounds","combat_clock","combat_rng","work_sites","road_cells","hostile_buildings","next_number","economy","production","diplomacy","mining","fuel","camera","player_kills"]:
 		if not data.has(key):
 			return "Save is missing %s" % key
 	if "commander" in game:
@@ -69,6 +70,7 @@ static func restore(game, data: Variant) -> String:
 	forces._neutrals = data.neutrals.duplicate(true)
 	forces._remembered = data.remembered.duplicate(true)
 	forces.field.structures = data.structures.duplicate(true)
+	forces.field.structure_positions = data.structure_positions.duplicate(true)
 	forces.shell_effects.assign(data.shell_effects.duplicate(true))
 	forces.rounds.assign(data.rounds.duplicate(true))
 	forces.combat_clock = data.combat_clock

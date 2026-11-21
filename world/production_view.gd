@@ -277,6 +277,7 @@ func begin_placing(kind: String) -> void:
 		ghost.add_child(ghost_work)
 		_fit_work_footprint()
 		ghost_label.text = "%s · %dg" % [work.name,work.cost]
+		if kind == "bunker": ghost_label.text += " · 5m placement"
 		ghost_label.position.y = 10.0
 	else:
 		var requirement: String = production.requirement_error(kind)
@@ -339,7 +340,7 @@ func hover(screen: Vector2) -> void:
 		target = Field.center_of(wall_preview[0])
 		ghost_label.text = "Wall · %d sections · %dg\n%s" % [wall_preview.size(),ceili(world.forces.wall_line_cost(wall_preview)),("Click start" if wall_anchor == null else "Click end to build") if ok else error]
 	elif Data.WORKS.has(placing):
-		target = Field.center_of(Field.cell_at(target)) # Works snap to their cell.
+		target = world.forces.work_position(placing,target)
 		ok = _work_error(placing,target) == ""
 	else:
 		ok = production.placement_error(placing,target,world.mining) == "" and _works_under(placing,target) == ""
@@ -773,7 +774,7 @@ func _sync_works() -> void:
 			work_nodes.erase(cell)
 	for cell: Vector2i in present:
 		if not work_nodes.has(cell):
-			var center := Field.center_of(cell)
+			var center: Vector2 = forces.work_sites[cell].get("position",Field.center_of(cell)) if present[cell].site else forces.field.structure_position(cell)
 			var root := _work_model(present[cell].kind)
 			root.name = "Work_%d_%d" % [cell.x,cell.y]
 			root.position = world.ground(center)
@@ -1703,6 +1704,7 @@ func _update_miner() -> void:
 	title.text = "Miner Vehicle  (%s)" % lead.id
 	var mine: Dictionary = world.mining.nearest_sink(production,resource,lead.position)
 	detail.text = "%s %d / %d · %s%s" % [material,floori(job.load),int(world.mining.CAPACITY),states.get(job.state,"Idle"),"" if not mine.is_empty() else "\nBuild a %s to start mining." % sink]
+	detail.text += "\nDeposit: %s\nRight-click a deposit to assign it." % job.get("deposit","automatic")
 	var button: Button = drone_buttons["deliver"]
 	button.text = "Deliver now\n%d %s" % [floori(job.load),material.to_lower()]
 	button.disabled = job.load < 1.0 or mine.is_empty() or job.state == "to_mine"

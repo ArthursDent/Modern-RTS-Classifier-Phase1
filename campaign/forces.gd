@@ -1350,7 +1350,7 @@ func _infiltrate(unit: Dictionary, delta: float) -> void:
 		return
 	unit.sabotage_left = maxf(0.0,unit.sabotage_left-delta)
 	if unit.sabotage_left <= 0.000001:
-		field.structures.erase(cell)
+		field.remove_structure(cell)
 		hostile_buildings.erase(cell)
 		unit.sabotage_cell = null
 		unit.sabotage_left = 0.0
@@ -1367,7 +1367,7 @@ func _work_obstacle(unit: Dictionary, delta: float) -> void:
 		return
 	unit.breach_remaining = maxf(0,unit.breach_remaining-delta)
 	if unit.breach_remaining <= 0.000001:
-		field.structures.erase(cell)
+		field.remove_structure(cell)
 		wall_axes.erase(cell)
 		unit.breach_cell = null
 		unit.breach_remaining = 0.0
@@ -1410,11 +1410,11 @@ func construct(kind: String, point: Vector2) -> bool:
 		# Keep an assault lane open and replan orders made before this wall existed.
 		for origin: Vector2 in RAID_SPAWNS:
 			if field.route(origin, RAID_GOAL).is_empty():
-				field.structures.erase(cell)
+				field.remove_structure(cell)
 				return false
 		for raider: Dictionary in _enemies.values():
 			if field.route(raider.position, RAID_GOAL).is_empty():
-				field.structures.erase(cell)
+				field.remove_structure(cell)
 				return false
 		for unit: Dictionary in units:
 			if unit.destination != null and not _assign_route(unit, unit.destination):
@@ -1476,6 +1476,21 @@ const ROAD_REACH := 30.0 # A stopped Bulldozer this close (map units) to a road 
 var work_sites := {} # Vector2i cell -> {"kind","remaining","attended","blocked"}
 var wall_axes := {} # Finished wall cell -> cardinal line direction; collision remains cell-based.
 
+# Preserve the full reservation and 15 m earth pad, with 5 m placement steps.
+# Cell-local snapping keeps the pad inside the cell; existing sites never move
+# when a different builder rejoins them.
+func work_position(kind: String, point: Vector2) -> Vector2:
+	var cell := field.cell_at(point)
+	var center := field.center_of(cell)
+	var site: Dictionary = work_sites.get(cell,{})
+	if not site.is_empty(): return site.get("position",center)
+	if field.structures.has(cell): return field.structure_position(cell)
+	if kind != "bunker": return center
+	var step := 5.0/World.METRES_PER_UNIT
+	var limit := floorf((Battlefield.CELL_SIZE*0.5-7.5/World.METRES_PER_UNIT)/step)*step
+	var offset := (point-center).snapped(Vector2.ONE*step).clamp(Vector2.ONE*-limit,Vector2.ONE*limit)
+	return center+offset
+
 # A straight cardinal line, snapped to the cursor's dominant axis. Includes both ends.
 static func wall_cells(start: Vector2i, finish: Vector2i) -> Array[Vector2i]:
 	var offset := finish-start
@@ -1508,7 +1523,7 @@ func wall_line_error(cells: Array[Vector2i], axis: Vector2i) -> String:
 		field.structures[cell] = "wall"
 		added.append(cell)
 	var sealed: bool = RAID_SPAWNS.any(func(origin): return field.route(origin,RAID_GOAL).is_empty())
-	for cell in added: field.structures.erase(cell)
+	for cell in added: field.remove_structure(cell)
 	return "This wall line would seal the outpost" if sealed else ""
 
 # Engineers and Bulldozers (user, 2026-11-18) build every engineer work; only Bulldozers build roads.
@@ -1561,7 +1576,7 @@ func work_error(kind: String, point: Vector2, side := "blue") -> String:
 	if not point.is_finite() or not Battlefield.BOUNDS.has_point(point):
 		return "Engineer works are limited to the Stonecross district"
 	var cell := field.cell_at(point)
-	var center := field.center_of(cell)
+	var center := work_position(kind,point)
 	if kind == "road":
 		if work_sites.has(cell):
 			return "A road is already under way here"
@@ -1581,7 +1596,7 @@ func work_error(kind: String, point: Vector2, side := "blue") -> String:
 		# Keep the raid lane open: the wall may not seal the outpost.
 		field.structures[cell] = "wall"
 		var sealed: bool = RAID_SPAWNS.any(func(origin): return field.route(origin,RAID_GOAL).is_empty())
-		field.structures.erase(cell)
+		field.remove_structure(cell)
 		if sealed:
 			return "A wall here would seal the outpost"
 	return ""
@@ -1606,7 +1621,7 @@ func order_work(id: String, kind: String, point: Vector2) -> String:
 			return error
 	# Work from just outside the cell, on the engineer's side, so a finished wall
 	# never closes over its builder.
-	var center := field.center_of(cell)
+	var center := work_position(kind,point)
 	var side: Vector2 = center.direction_to(unit.position) if unit.position != center else Vector2.LEFT
 	var stand := center+side*(Battlefield.CELL_SIZE*0.5+3.0)
 	if kind == "road":
@@ -1630,6 +1645,7 @@ func order_work(id: String, kind: String, point: Vector2) -> String:
 		return "No route to the site"
 	if site.is_empty():
 		work_sites[cell] = {"kind":kind,"remaining":float(ProductionData.WORKS[kind].seconds),"attended":false,"blocked":false,"side":team}
+		if kind == "bunker": work_sites[cell]["position"] = center
 	unit["work_cell"] = cell
 	return ""
 
@@ -1656,7 +1672,7 @@ func work_site_at(point: Vector2) -> Dictionary:
 
 
 func _engineers_at(cell: Vector2i, side := "blue", kind := "", assigned := false) -> bool:
-	var center := field.center_of(cell)
+	var center: Vector2 = work_sites.get(cell,{}).get("position",field.center_of(cell))
 	if kind == "road":
 		return (_enemies if side == "red" else _units).values().any(func(u): return u.get("builder",false) and u.destination == null and u.position.distance_to(center) <= ROAD_REACH)
 	return (_enemies if side == "red" else _units).values().any(func(u): return builds_works(u) and (not assigned or u.get("work_cell") == cell) and u.destination == null and u.position.distance_to(center) <= WORK_REACH)
@@ -1679,6 +1695,7 @@ func _step_works(delta: float) -> void:
 			Battlefield.road_cells[cell] = true
 		else:
 			field.structures[cell] = site.kind
+			if site.kind == "bunker": field.structure_positions[cell] = site.get("position",field.center_of(cell))
 			if site.kind == "wall": wall_axes[cell] = site.get("axis",Vector2i.RIGHT)
 		for unit: Dictionary in _units.values()+_enemies.values():
 			if unit.get("work_cell") == cell:
@@ -1804,7 +1821,7 @@ func _step_once(delta: float) -> void:
 			_hit(damage, target.id, 13.0 * multiplier * delta)
 		var cell := field.cell_at(enemy.position)
 		if field.structures.get(cell, "") == "minefield":
-			field.structures.erase(cell)
+			field.remove_structure(cell)
 			_hit(damage, enemy.id, MINE_DAMAGE)
 	for unit: Dictionary in _units.values():
 		if unit.special_forces and not unit.spotted:
@@ -2453,7 +2470,7 @@ func _theatre_combat(delta: float) -> void:
 				_fire(enemy, target, "red", Combat.damage_per_hit(enemy, ENEMY_DAMAGE * multiplier, FIRE_INTERVAL))
 		var cell := field.cell_at(enemy.position)
 		if field.structures.get(cell, "") == "minefield":
-			field.structures.erase(cell)
+			field.remove_structure(cell)
 			_hit(damage, enemy.id, MINE_DAMAGE)
 			blue_credit[enemy.id] = true
 	for unit: Dictionary in _units.values():

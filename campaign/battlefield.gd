@@ -25,6 +25,7 @@ static var GROVES: Array = DEFAULT_GROVES.duplicate()
 const BOUNDS := Rect2(Vector2.ZERO, Sector.WORLD_SIZE)
 
 var structures: Dictionary = {}
+var structure_positions: Dictionary = {} # Bunker cell -> chosen position inside its reserved cell.
 var _vehicle_solids: Array[Vector2i] = []
 # Road cells built by Bulldozers across mountain cells (economy design, 2026-11-14). Each completed
 # cell is vehicle-passable Road. Global like the terrain it edits; Forces clears it for a new game.
@@ -112,6 +113,15 @@ static func center_of(cell: Vector2i) -> Vector2:
 	return (Vector2(cell) + Vector2(0.5, 0.5)) * CELL_SIZE
 
 
+func structure_position(cell: Vector2i) -> Vector2:
+	return structure_positions.get(cell,center_of(cell)) if structures.get(cell) == "bunker" else center_of(cell)
+
+
+func remove_structure(cell: Vector2i) -> void:
+	structures.erase(cell)
+	structure_positions.erase(cell)
+
+
 func place(kind: String, point: Vector2) -> bool:
 	if kind not in ["wall", "bunker", "minefield"] or not point.is_finite() or not BOUNDS.has_point(point):
 		return false
@@ -119,6 +129,7 @@ func place(kind: String, point: Vector2) -> bool:
 	if structures.has(cell):
 		return false
 	structures[cell] = kind
+	structure_positions.erase(cell)
 	return true
 
 

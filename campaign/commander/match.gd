@@ -975,6 +975,7 @@ func full_state() -> Dictionary:
 		"red_stockpiles":red_economy.stockpiles.duplicate(),"red_trade":red_diplomacy.export_state(),
 		"blue_stockpiles":blue_economy.stockpiles.duplicate(),"blue_trade":blue_diplomacy.export_state() if blue_diplomacy != null else {},
 		"works":forces.work_sites.duplicate(true),"structures":forces.field.structures.duplicate(),"wall_axes":forces.wall_axes.duplicate(),
+		"structure_positions":forces.field.structure_positions.duplicate(),
 		"expansions":expansions.duplicate(true),"raids_done":_raids_done}
 
 # Include per-factory allocations and partial units in both sides' replay state.

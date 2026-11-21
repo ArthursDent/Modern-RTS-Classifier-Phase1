@@ -101,6 +101,8 @@ Buildable trenches (2026-11-18): both engineer types offer a single-cell Trench 
 
 Work previews now fit model bounds rather than a full cell square. Finished walls are narrow straight sections, road beds are 8m-wide strips, trench models use a compact 24m envelope, and bunker earth pads are 15m across. Dug-in infantry use the same compact trench model. These are visual dimensions; a separate buildable trench option remains queued.
 
+Placement precision (2026-11-21): ordinary production buildings follow the cursor continuously, with unchanged foundation sizes and spacing. Resource mines and Oil Wells still lock to their deposits/reservoirs. Bunkers use 5m steps within their reserved field cell, keeping the full 15m earth pad inside that cell. Preview, construction, finished rendering and right-click infantry entry use the chosen position. Rejoining an unfinished bunker retains its paid position. Other works keep their existing grids; each field cell still reserves one work, including its cover rules. Save version **36** preserves active and completed bunker positions and rejects earlier development saves without migration.
+
 ## Verification and decisions
 
 Current suite status and hand-check requirements live only in [M1.md](M1.md). The latest hand-check decisions are recorded in [the archived decision entry](archive/production-history.md#hand-check-changes-2026-11-15-after-d5bf3ad); earlier interviews there are historical, not outstanding tasks. Development saves reject older versions; there is no migration.

@@ -540,18 +540,23 @@ func _build_map_symbols() -> void:
 		for town: Dictionary in towns:
 			map_symbols.append(_label("◆ "+town.name,ground(World.to_theatre(district,town.pos),12),30,Color("#f6eed4")))
 
-# Gold deposits: a building-sized gold slab on the ground, with a map label for altitude.
+# Resource markers retain their existing interaction footprint and map labels.
 func _build_deposits() -> void:
 	for deposit: Dictionary in mining.deposits:
-		var slab := MeshInstance3D.new()
-		slab.name = "Deposit_"+deposit.id
-		var mesh := BoxMesh.new()
-		mesh.size = Vector3(Mining.DEPOSIT_SIZE.x,3.0,Mining.DEPOSIT_SIZE.y)
-		slab.mesh = mesh
 		var resource: String = deposit.get("resource","gold")
-		slab.material_override = _flat(DEPOSIT_COLORS[resource])
-		slab.position = ground(deposit.position,1.5)
-		add_child(slab)
+		var visual: MeshInstance3D
+		if resource == "gold":
+			visual = preload("res://world/gold_deposit_visual.gd").build()
+			visual.position = ground(deposit.position)
+		else:
+			visual = MeshInstance3D.new()
+			var mesh := BoxMesh.new()
+			mesh.size = Vector3(Mining.DEPOSIT_SIZE.x,3.0,Mining.DEPOSIT_SIZE.y)
+			visual.mesh = mesh
+			visual.material_override = _flat(DEPOSIT_COLORS[resource])
+			visual.position = ground(deposit.position,1.5)
+		visual.name = "Deposit_"+deposit.id
+		add_child(visual)
 		var label: Label3D = _label("◆ %s deposit" % Mining.RESOURCE_NAMES[resource].replace(" Ore",""),ground(deposit.position,12),26,DEPOSIT_LABEL_COLORS[resource])
 		map_symbols.append(label)
 		deposit_labels[deposit.id] = label
@@ -571,7 +576,7 @@ func _sync_deposits() -> void:
 			label.text = "◆ %s deposit · %s" % [Mining.RESOURCE_NAMES[resource].replace(" Ore",""),{"blue":"your mine","red":"enemy mine","":free}.get(deposit.owner,"claimed")]
 			label.modulate = DEPOSIT_LABEL_COLORS[resource] if deposit.owner != "red" else Color("#c9c4b4")
 			continue
-		var state := "yours" if deposit.owner == "blue" else ("capturing %d%%" % roundi(deposit.capture/Mining.CAPTURE_SECONDS*100.0) if deposit.capture > 0.0 else "neutral")
+		var state := "yours" if deposit.owner == "blue" else ("enemy" if deposit.owner == "red" else ("capturing %d%%" % roundi(deposit.capture/Mining.CAPTURE_SECONDS*100.0) if deposit.capture > 0.0 else "neutral"))
 		label.text = "◆ Gold deposit · %s" % state
 		label.modulate = Color("#f2d16b") if deposit.owner == "blue" else Color("#c9c4b4")
 
@@ -1921,6 +1926,8 @@ func _unhandled_input(event: InputEvent) -> void:
 					attack_at_screen(event.position)
 				elif selected_id != "" and board_at_screen(event.position):
 					pass
+				elif selected_id != "" and mine_at_screen(event.position):
+					pass
 				elif selected_id == "" and production_view.selected != "":
 					production_view.set_rally_at_screen(event.position)
 				else:
@@ -2142,6 +2149,30 @@ func attack_at_screen(screen: Vector2) -> bool:
 	_sync_units(0.0)
 	return armed > 0
 
+# Right-click on a deposit assigns selected compatible Miners, consuming rejected site orders too.
+# A miss falls through to ordinary ground movement. Other selected units keep their current orders.
+func mine_at_screen(screen: Vector2) -> bool:
+	var miners := selected_units().filter(func(id): return forces._units.get(id,{}).get("miner",false))
+	if miners.is_empty(): return false
+	var point: Variant = screen_to_theatre(screen)
+	if point == null: return false
+	var deposit := {}
+	var half := Mining.DEPOSIT_SIZE/(2.0*World.METRES_PER_UNIT)
+	for site: Dictionary in mining.deposits:
+		if Rect2(site.position-half,half*2.0).has_point(point):
+			deposit = site
+			break
+	if deposit.is_empty(): return false
+	var assigned := 0
+	var error := ""
+	for id: String in miners:
+		var result: String = mining.assign_deposit(forces._units[id],deposit,forces,production_view.production)
+		if result == "": assigned += 1
+		elif error == "": error = result
+	_notify("%d Miner%s assigned to deposit %s" % [assigned,"" if assigned == 1 else "s",deposit.id] if assigned > 0 else error)
+	_sync_units(0.0)
+	return true
+
 # Right-click on ground: the lead goes to the point, the rest to a grid around it.
 func order_to_screen(screen: Vector2) -> bool:
 	var units := selected_units()
@@ -2167,7 +2198,7 @@ func order_to_screen(screen: Vector2) -> bool:
 		if forces._units.has(units[i]):
 			forces._units[units[i]].erase("capture") # A move order ends a capture order (a Bulldozer keeps its build queue).
 		if units[i] == occupant:
-			slot = Field.center_of(cell)-target
+			slot = forces.field.structure_position(cell)-target
 		if forces.submit_move(units[i],target+slot) or forces.submit_move(units[i],target):
 			moved += 1
 	if moved == 0:
