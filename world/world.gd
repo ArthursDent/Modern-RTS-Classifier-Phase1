@@ -1460,7 +1460,7 @@ func _sync_units(delta: float) -> void:
 		var chosen := is_selected(unit.id)
 		if view.ring.visible != chosen: view.ring.visible = chosen
 		var led: bool = unit.has("commander") # A Commander rides inside: gold-shifted symbol and a CDR tag.
-		var tag := "▮ %s%s" % [unit.id," ◆CDR %d%s" % [int(unit.commander.kills)," ▸TB" if unit.commander.get("script","") == "tactical_bombardment" else ""] if led else ""]
+		var tag := "▮ %s%s" % [unit.id," ◆CDR %d%s" % [int(unit.commander.kills)," ▸"+Formations.TAGS[unit.commander.script] if Formations.TAGS.has(unit.commander.get("script","")) else ""] if led else ""]
 		if view.symbol.text != tag: view.symbol.text = tag
 		var tint := Color(SELECTED if chosen else (BLUE.lerp(Color("#f2d16b"),0.4) if led else BLUE),view.symbol.modulate.a)
 		if view.symbol.modulate != tint: view.symbol.modulate = tint # A Label3D rebuilds on every write.
@@ -2469,6 +2469,8 @@ func active_formation(units: Array, announce := true) -> String:
 
 # Offsets for the group: role-slot layouts give one per unit in selection order; the rest are in slot order.
 func formation_slots(units: Array, facing: Vector2, shape: String) -> Array[Vector2]:
+	if Formations.is_flank(shape):
+		return Formations.flank_offsets(shape,units.map(func(id): return Formations.role_of(forces._units.get(id,{}))),facing,GROUP_SPACING)
 	if Formations.is_template(shape):
 		return Formations.template_offsets(shape,units.map(func(id): return Formations.role_of(forces._units.get(id,{}))),facing,GROUP_SPACING)
 	return Forces.formation_offsets(units.size(),facing,GROUP_SPACING,8,shape,formation_weights(units))
@@ -2522,10 +2524,14 @@ func order_to_screen(screen: Vector2, facing := Vector2.ZERO) -> bool:
 	forces.set_group_script(units,"") # A plain click-move ends any formation script.
 	if facing != Vector2.ZERO:
 		var shape := active_formation(units)
-		forces.set_group_script(units,Formations.SCRIPTS.get(shape,""))
+		var plan := {}
+		if Formations.is_flank(shape):
+			var halves := Formations.flank_halves(units.map(func(id): return Formations.role_of(forces._units.get(id,{}))))
+			plan = {"side":Formations.flank_side(shape),"flankers":units.filter(func(id): return halves[units.find(id)]),"point":target,"waypoints":{},"go":false}
+		forces.set_group_script(units,Formations.SCRIPTS.get(shape,""),plan)
 		if Formations.SCRIPTS.has(shape): _notify("%s script active" % Formations.NAMES[shape])
 		offsets = formation_slots(units,facing,shape)
-		if not Formations.is_template(shape): order = formation_order(units,facing)
+		if not Formations.is_template(shape) and not Formations.is_flank(shape): order = formation_order(units,facing)
 	for i in units.size():
 		var slot := Vector2(i%columns-(columns-1)*0.5,floori(i/float(columns))-(ceili(units.size()/float(columns))-1)*0.5)*GROUP_SPACING
 		if facing != Vector2.ZERO: slot = offsets[order.find(i)] # order[slot] = unit index

@@ -1,0 +1,91 @@
+extends "res://tests/test_right_drag_formation.gd"
+
+# Left/Right Flank (Level 3, user's Formations deck, 2026-11-22): the group splits by role; the engaging half
+# suppresses, the flanking half arcs outside enemy range and then attacks. Needs a Commander in the group.
+const Formations = preload("res://campaign/formations.gd")
+
+func _run() -> void:
+	check(Formations.LEVELS.left_flank == 3 and Formations.LEVELS.right_flank == 3 and Formations.needs_commander("left_flank"),"Two Level 3 flank shapes need a Commander")
+	var roles := ["infantry","infantry","infantry","infantry","cavalry","cavalry","artillery","apache","isr_drone","commander","armor"]
+	var halves := Formations.flank_halves(roles)
+	var flank_count := func(role: String) -> int:
+		var n := 0
+		for i in roles.size():
+			if roles[i] == role and halves[i]: n += 1
+		return n
+	check(flank_count.call("infantry") == 2 and flank_count.call("cavalry") == 1,"Infantry and cavalry split evenly")
+	check(flank_count.call("artillery") == 0 and flank_count.call("apache") == 0 and flank_count.call("isr_drone") == 0 and flank_count.call("commander") == 0,"Artillery, Apache, ISR and the Commander stay with the engaging half")
+	var left := Formations.flank_offsets("left_flank",roles,Vector2.RIGHT,10.0)
+	var right := Formations.flank_offsets("right_flank",roles,Vector2.RIGHT,10.0)
+	var flanker := halves.find(true)
+	var engager := halves.find(false)
+	check(left[flanker].y < left[engager].y and right[flanker].y > right[engager].y,"Left flank sits to the left of the engaging line, right flank to the right")
+
+	game = load(ProjectSettings.get_setting("application/run/main_scene")).instantiate()
+	root.add_child(game)
+	current_scene = game
+	game.set_physics_process(false)
+	await process_frame
+	var f: Forces = game.forces
+	f._units.clear()
+	f._enemies.clear()
+	game.set_fog(false)
+	game.diplomacy.advisor_level = 2
+	f.commander_best_kills = 15
+	var complex_id: String = game.production_view.production.add_building("training_complex",Vector2(300,430),true)
+	game.production_view.production.buildings[complex_id]["complex_level"] = 2
+	check(game.formation_level() == 3 and game.available_formations().has("left_flank"),"Level 3 unlocks the flanks (needs the upgraded complex)")
+	var at := Vector2(300,330)
+	var ids: Array = []
+	for i in 4: ids.append(f.add_product("infantry",open_point(at+Vector2(-60,(i-1.5)*16.0))))
+	var cdr: String = f.add_product("commander",open_point(at+Vector2(-70,-30)))
+	ids.append(cdr)
+	game.select_unit(ids[0])
+	for id in ids.slice(1): game.toggle_unit(id)
+	game.bind_commander_selection()
+	var host := ""
+	for id in ids:
+		if f._units.has(id) and f._units[id].has("commander"): host = id
+	check(host != "","Commander embedded")
+	var foe: String = f.add_enemy_product("infantry",open_point(at+Vector2(120,0)))
+	f._enemies[foe].hp = 1.0e9
+	f._enemies[foe].max_hp = 1.0e9
+	game.set_formation("right_flank")
+	frame_at(at)
+	var target := open_point(at+Vector2(10,0))
+	var from: Vector2 = game.screen_position(target)
+	right_drag(from,from+Vector2(0,-90))
+	var record: Dictionary = f._units[host].commander
+	check(record.get("script","") == "right_flank" and not record.flank.flankers.is_empty(),"Right-drag starts the flank script with a flanking half")
+	for id in ids:
+		if f._units.has(id):
+			f._units[id].destination = null
+			f._units[id].route = PackedVector2Array()
+	for id in ids:
+		if f._units.has(id):
+			f._units[id].sight = 400.0
+			f._units[id].hp = 1.0e9
+			f._units[id].max_hp = 1.0e9
+	f._update_observations()
+	var enemy_reach: float = f.direct_reach(f._enemies[foe])
+	var closest := INF
+	var suppressed := 0
+	var struck := false
+	for i in 1500:
+		f.step(1.0/30)
+		for id: String in record.flank.flankers:
+			if not f._units.has(id): continue
+			var u: Dictionary = f._units[id]
+			if not record.flank.waypoints.get(id,[]).is_empty() and u.destination != null:
+				closest = minf(closest,u.position.distance_to(f._enemies[foe].position))
+			if f._units[id].get("focus","") == foe: struck = true
+	for id in ids:
+		if f._units.has(id) and f._units[id].has("suppress_at"): suppressed += 1
+	check(suppressed > 0,"The engaging half suppresses the enemy")
+	check(closest > enemy_reach,"The flankers arc outside the enemy's range (closest %d > %d)" % [closest,enemy_reach])
+	check(struck,"After the arc the flankers attack")
+	var saved := Save.snapshot(game)
+	check(Save.restore(game,saved) == "" and game.forces._units[host].commander.get("script","") == "right_flank","Flank script survives save/load")
+	game.free()
+	if failures == 0: print("PASS: Left/Right Flank split, arc and strike")
+	quit(1 if failures else 0)

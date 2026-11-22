@@ -6,12 +6,12 @@ extends RefCounted
 #   Level 3: an upgraded Military Training Complex + a Commander with 15 kills (and Level 2)
 # Army-wide once met. Using a Level 2-3 formation also needs a Commander in the group (world.gd checks that).
 const LEVELS := {"line":0,"column":0,"wedge":1,"armor_front":1,"early_balanced":1,
-	"tactical_bombardment":2,"armor_open":2,"balanced_open":2}
-const ORDER := ["line","column","wedge","armor_front","early_balanced","tactical_bombardment","armor_open","balanced_open"]
+	"tactical_bombardment":2,"armor_open":2,"balanced_open":2,"left_flank":3,"right_flank":3}
+const ORDER := ["line","column","wedge","armor_front","early_balanced","tactical_bombardment","armor_open","balanced_open","left_flank","right_flank"]
 const NAMES := {"line":"Line","column":"Column","wedge":"Wedge","armor_front":"Armor Front","early_balanced":"Early Balanced",
-	"tactical_bombardment":"Tactical Bombardment","armor_open":"Armor Open Terrain","balanced_open":"Balanced Open Terrain"}
+	"tactical_bombardment":"Tactical Bombardment","armor_open":"Armor Open Terrain","balanced_open":"Balanced Open Terrain","left_flank":"Left Flank","right_flank":"Right Flank"}
 const SHORT := {"line":"Line","column":"Column","wedge":"Wedge","armor_front":"Armor Front","early_balanced":"Early Bal.",
-	"tactical_bombardment":"Tac. Bomb.","armor_open":"Armor Open","balanced_open":"Balanced"}
+	"tactical_bombardment":"Tac. Bomb.","armor_open":"Armor Open","balanced_open":"Balanced","left_flank":"L. Flank","right_flank":"R. Flank"}
 
 # Level 2 slide layouts (user's deck): slots are [role, forward, lateral] in unit-spacing steps, forward up the slide.
 # A role with fewer units than slots spreads over its slots; extra units and roles the layout lacks go to rear rows.
@@ -99,7 +99,64 @@ static func role_of(unit: Dictionary) -> String:
 	return "support"
 const KILLS := [0,1,5,15]
 # Shapes that run a scripted behaviour for their group while it holds the formation.
-const SCRIPTS := {"tactical_bombardment":"tactical_bombardment"}
+const SCRIPTS := {"tactical_bombardment":"tactical_bombardment","left_flank":"left_flank","right_flank":"right_flank"}
+const TAGS := {"tactical_bombardment":"TB","left_flank":"FL","right_flank":"FR"}
+
+# Level 3 flanks (user's deck): the group splits evenly by role into an engaging half and a flanking half. Artillery,
+# Apache and ISR drones (and the Commander) always stay with the engaging half.
+const ENGAGE_ONLY := ["artillery","apache","isr_drone","commander"]
+static func is_flank(shape: String) -> bool:
+	return shape == "left_flank" or shape == "right_flank"
+
+# -1 = flankers go left of the facing, +1 = right.
+static func flank_side(shape: String) -> int:
+	return -1 if shape == "left_flank" else 1
+
+# One bool per unit (in `roles` order): true = flanking half. A role with an odd count gives its spare unit to
+# alternating halves so single units do not all engage.
+static func flank_halves(roles: Array) -> Array:
+	var out := []
+	out.resize(roles.size())
+	out.fill(false)
+	var seen := {}
+	var spare_flanks := true
+	for role: String in roles:
+		if seen.has(role) or ENGAGE_ONLY.has(role): continue
+		seen[role] = true
+		var members: Array = []
+		for i in roles.size():
+			if roles[i] == role: members.append(i)
+		var n := members.size()
+		var half := n/2
+		if n%2 == 1:
+			if spare_flanks: half += 1
+			spare_flanks = not spare_flanks
+		for k in range(n-half,n): out[members[k]] = true
+	return out
+
+# Engaging half in a line across the order point; flanking half a gap off to `side`, a little behind.
+static func flank_offsets(shape: String, roles: Array, facing: Vector2, spacing: float) -> Array[Vector2]:
+	var forward := facing.normalized() if facing.length() > 0.0001 else Vector2.LEFT
+	var right := Vector2(-forward.y,forward.x)
+	var halves := flank_halves(roles)
+	var engage: Array = []
+	var flank: Array = []
+	for i in roles.size():
+		(flank if halves[i] else engage).append(i)
+	var columns_e := mini(maxi(engage.size(),1),6)
+	var columns_f := mini(maxi(flank.size(),1),6)
+	var gap := (columns_e-1)*0.5+(columns_f-1)*0.5+3.0
+	var out: Array[Vector2] = []
+	out.resize(roles.size())
+	for half in [[engage,columns_e,0.0,0.0],[flank,columns_f,flank_side(shape)*gap,-2.0]]:
+		var list: Array = half[0]
+		var columns: int = half[1]
+		for k in list.size():
+			var row := k/columns
+			var in_row := mini(columns,list.size()-row*columns)
+			var lateral: float = half[2]+(k%columns-(in_row-1)*0.5)
+			out[list[k]] = forward*(half[3]-row)*spacing+right*lateral*spacing
+	return out
 
 static func unlocked_level(advisors: int, complex_level: int, best_kills: int) -> int:
 	var level := 0

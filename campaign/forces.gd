@@ -1380,12 +1380,15 @@ func _remove_unit(id: String) -> void:
 const SCRIPT_PERIOD := 1.0
 var _script_clock := 0.0
 
-func set_group_script(group: Array, script: String) -> void:
+func set_group_script(group: Array, script: String, plan := {}) -> void:
 	for id in group:
 		var record: Dictionary = _units.get(id,{}).get("commander",{})
 		if record.is_empty(): continue
+		record.erase("flank")
 		if script == "": record.erase("script")
-		else: record["script"] = script
+		else:
+			record["script"] = script
+			if not plan.is_empty(): record["flank"] = plan.duplicate(true)
 
 func _step_group_scripts(delta: float) -> void:
 	_script_clock += delta
@@ -1395,6 +1398,8 @@ func _step_group_scripts(delta: float) -> void:
 		var record: Dictionary = host.get("commander",{})
 		if record.get("script","") == "tactical_bombardment":
 			_script_tactical_bombardment(host,record)
+		elif record.get("script","") in ["left_flank","right_flank"]:
+			_script_flank(host,record)
 
 # Tactical Bombardment: Drone Infantry in the group hunt and kill with attack drones; artillery in the group fires on
 # what an ISR drone (else any infantry) of the group can see, when it is in range.
@@ -1432,6 +1437,81 @@ func _script_tactical_bombardment(host: Dictionary, record: Dictionary) -> void:
 	for enemy: Dictionary in seen:
 		for spotter: Dictionary in spotters:
 			if _can_see(spotter,enemy) and _call_fire(spotter,enemy.id,ids) == "": return
+
+# Left/Right Flank (Level 3): the engaging half suppresses the nearest seen enemy from where it formed up; the
+# flanking half then arcs round that enemy at a radius outside its weapons' reach, past the side of the engaging
+# line, and attacks. `record.flank` = {side, flankers, point (engage point), waypoints {id: [Vector2]}, go}.
+const FLANK_ARC_STEP := 0.45 # radians between arc waypoints
+const FLANK_END := 1.75 # radians past the engaging line's bearing, i.e. onto the enemy's flank
+func _script_flank(host: Dictionary, record: Dictionary) -> void:
+	var plan: Dictionary = record.get("flank",{})
+	if plan.is_empty(): return
+	var flankers: Array = []
+	var engagers: Array = []
+	for id in [host.id]+record.group:
+		if not _units.has(id) or _units[id].hp <= 0.0 or engagers.has(id) or flankers.has(id): continue
+		(flankers if plan.flankers.has(id) else engagers).append(_units[id])
+	var foes: Array = []
+	for enemy: Dictionary in _enemies.values():
+		if enemy.hp > 0.0 and _visible.has(enemy.id) and not is_air(enemy) and not is_building(enemy): foes.append(enemy)
+	if foes.is_empty(): return
+	var anchor: Vector2 = plan.point
+	var foe: Dictionary = foes[0]
+	for enemy: Dictionary in foes:
+		if enemy.position.distance_squared_to(anchor) < foe.position.distance_squared_to(anchor): foe = enemy
+	var armed := 0
+	var suppressing := 0
+	for unit: Dictionary in engagers:
+		if unit.get("unarmed",false) or unit.has("artillery") or unit.drone_role != "" or unit.get("aircraft",false) or not FIRE_RANGE.has(unit.kind): continue
+		armed += 1
+		if unit.has("suppress_at") and unit.suppress_at.distance_to(foe.position) < 15.0:
+			suppressing += 1
+			continue
+		var own := direct_reach(unit)
+		if unit.position.distance_to(foe.position) > own:
+			if unit.destination == null: submit_move(unit.id,foe.position+(unit.position-foe.position).normalized()*own*0.85) # Close to firing range.
+		elif submit_suppress(unit.id,foe.position) == "": suppressing += 1
+	var reach := 0.0
+	for enemy: Dictionary in foes:
+		if enemy.position.distance_to(foe.position) < 150.0:
+			reach = maxf(reach,maxf(direct_reach(enemy),enemy.get("secondary",{}).get("range",0.0)))
+	var radius := reach*1.2+15.0
+	var waypoints: Dictionary = plan.waypoints
+	if not plan.go and (suppressing > 0 or armed == 0):
+		plan.go = true
+		var bearing: float = (anchor-foe.position).angle()
+		for unit: Dictionary in flankers:
+			var from: Vector2 = unit.position-foe.position
+			var offset: float = wrapf(from.angle()-bearing,-PI,PI)
+			var turn: float = signf(offset) if absf(offset) > 0.05 else float(plan.side)
+			var path: Array = []
+			var angle: float = from.angle()
+			var goal: float = bearing+turn*FLANK_END
+			var r: float = maxf(radius,from.length())
+			while absf(wrapf(goal-angle,-PI,PI)) > FLANK_ARC_STEP:
+				angle += turn*FLANK_ARC_STEP
+				var point: Vector2 = foe.position+Vector2.from_angle(angle)*r/cos(FLANK_ARC_STEP*0.5)
+				if _in_bounds(point): path.append(point)
+			waypoints[unit.id] = path
+	if not plan.go: return # The flankers wait until the engaging half is firing.
+	for unit: Dictionary in flankers:
+		var path: Array = waypoints.get(unit.id,[])
+		if not path.is_empty():
+			var arrived: bool = unit.destination == null or unit.position.distance_to(path[0]) < 14.0
+			if unit.has("flank_leg") and not arrived: continue
+			if arrived and unit.has("flank_leg"): path.pop_front()
+			if path.is_empty(): unit.erase("flank_leg")
+			else:
+				unit["flank_leg"] = true
+				if not submit_move(unit.id,path[0]): path.pop_front()
+				continue
+		unit.erase("flank_leg")
+		if _enemies.has(String(unit.get("focus",""))): continue
+		var strike := foe
+		var own := direct_reach(unit) if FIRE_RANGE.has(unit.kind) else 0.0
+		if unit.position.distance_to(strike.position) > own*0.8 and own > 0.0:
+			submit_move(unit.id,strike.position+(unit.position-strike.position).normalized()*own*0.6)
+		submit_attack(unit.id,strike.id)
 
 # Order a move that ends facing `direction` (a unit that cannot move there keeps its old facing).
 func submit_move_facing(id: String, target: Vector2, direction: Vector2) -> bool:
