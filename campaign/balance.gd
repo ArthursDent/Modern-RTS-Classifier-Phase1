@@ -51,6 +51,7 @@ const BUILDING_NAMES := {"barracks":"barracks", "vehiclefactory":"vehicle_factor
 const SETTING_TABS := ["gameplaceholders","globalsettings"]
 static var setting_rows := {} # setting id -> "Tab!A<row>" where the last load read it
 const SETTING_LABELS := {
+	"laygunsseconds":"artillery_lay_seconds", "recovergunsseconds":"artillery_recover_seconds",
 	"uavsmallcapacitypermin":"uav_small_per_min", "uavmediumcapacitypermin":"uav_medium_per_min",
 	"uavlongrangecapacitypermin":"uav_large_per_min",
 	"exportagreementcostg":"export_agreement_cost", "exportlowpricegunit":"export_low_price",

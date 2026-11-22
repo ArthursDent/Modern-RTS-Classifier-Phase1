@@ -84,7 +84,13 @@ and legal actions are authoritative, including workbook changes and shortages.
 ## Combat
 
 - Recruited formations keep moving along their route and fire at enemies in reach
-  automatically. Artillery fires only while stopped. Orders `scout_area` and
+  automatically. Artillery fires only while stopped and fully laid. Issue
+  `{"type":"lay_guns","units":[ids]}` explicitly after arrival (8 seconds by default).
+  Stopping, holding and attack orders never deploy guns by themselves.
+  `{"type":"recover_guns","units":[ids]}` packs them (5 seconds by default);
+  a move order also waits for recovery before departing. Observation fields
+  `gun_deployment` (0 packed to 1 ready) and `gun_action` (`lay`, `recover`, or empty)
+  show current progress. Orders `scout_area` and
   `withdraw` hold fire, including after arrival, until replaced by another order.
 - Artillery attacks on `contact:<id>` prefer that contact while it is currently
   observed, in range and clear of friendly ground formations. Otherwise they fire

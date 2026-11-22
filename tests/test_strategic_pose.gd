@@ -39,7 +39,10 @@ func contact(id: String) -> void:
 	var view: Dictionary = game.unit_nodes[id]
 	check(view.group.visible and not view.get("detail_dirty",true),"Zoom-back refreshes visible formation "+id)
 	check(view.underlay.get_meta("at",Vector2.INF) == World.to_metres(unit.position),"Terrain disc catches current position "+id)
-	check(view.members.filter(func(m):return m.visible).size() == game.alive_members(unit),"Current casualties reflected before models reappear "+id)
+	var expected_figures: int = game.alive_members(unit)
+	if unit.kind == "rifle" and game.altitude >= game.FAR_ALTITUDE: # Far view draws every third figure of a rifle company.
+		expected_figures = range(view.members.size()).filter(func(i): return i%maxi(1,view.members.size()/game.FAR_MEMBERS) == 0 and i < game.alive_members(unit)).size()
+	check(view.members.filter(func(m):return m.visible).size() == expected_figures,"Current casualties reflected before models reappear "+id)
 	var at := World.to_metres(unit.position)
 	for member: Node3D in view.members:
 		var offset := Vector2(member.position.x,member.position.z)

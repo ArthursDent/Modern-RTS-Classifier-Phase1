@@ -83,6 +83,7 @@ func rules() -> void:
 		f = Forces.new()
 		f.theatre = true
 		var gun := recruit(f,"artillery_105",BASE,red)
+		(f._enemies if red else f._units)[gun].gun_deployment = 1.0 # Laid firing fixture.
 		var target := recruit(f,"infantry",BASE+Vector2(150,0),not red)
 		var opponents: Dictionary = f._units if red else f._enemies
 		opponents[target].unarmed = true

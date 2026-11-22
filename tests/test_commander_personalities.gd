@@ -73,6 +73,7 @@ func _red_artillery() -> void:
 	var forces := _forces()
 	var target := forces.add_product("infantry",Vector2(300,333))
 	var battery := forces.add_enemy_product("artillery_105",Vector2(450,333))
+	forces._enemies[battery].gun_deployment = 1.0
 	forces.add_enemy_product("technical",Vector2(350,333))
 	var start: float = forces._units[target].hp
 	_run(forces,8.0)
@@ -83,12 +84,14 @@ func _red_artillery() -> void:
 	forces = _forces()
 	forces.add_product("infantry",Vector2(300,333))
 	battery = forces.add_enemy_product("artillery_105",Vector2(450,333))
+	forces._enemies[battery].gun_deployment = 1.0
 	_run(forces,8.0)
 	check(int(forces._enemies[battery].get("volleys",0)) == 0,"Red artillery holds fire at blue nobody red sees")
 	# Danger close: a red formation beside the target.
 	forces = _forces()
 	forces.add_product("infantry",Vector2(300,333))
 	battery = forces.add_enemy_product("artillery_105",Vector2(450,333))
+	forces._enemies[battery].gun_deployment = 1.0
 	var close := forces.add_enemy_product("technical",Vector2(303,333))
 	forces._enemies[close].disengage = true
 	_run(forces,3.0)

@@ -118,6 +118,7 @@ func _rules() -> void:
 	# Artillery shells the chosen observed target instead of the nearest one.
 	var a := theatre()
 	var gun := a.add_product("artillery_105",at)
+	a._units[gun].gun_deployment = 1.0 # Targeting fixture starts laid.
 	a._units[gun].sight = 900.0
 	var near_at := open_point(a,at+Vector2(100,0))
 	var far_at := open_point(a,at+Vector2(0,-180))

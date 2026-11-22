@@ -430,6 +430,7 @@ func observation(side := "red", faction_knowledge = null, faction_orders = null)
 		elif unit.get("unarmed",false):
 			role = "support"
 		units.append({"id":unit.id,"kind":unit.kind,"product":unit.get("variant",""),"role":role,"position":unit.position,
+			"gun_deployment":unit.get("gun_deployment",0.0),"gun_action":unit.get("gun_action",""),"fire_range":unit.get("fire_range",0.0),
 			"has_drone":unit.get("has_drone",false),"drones":unit.get("drones",{}).duplicate(),"drone_role":unit.get("drone_role",""),
 			"aircraft":unit.get("aircraft",false),"helicopter":unit.get("helicopter",false),"landed":unit.get("landed",false),
 			"capacity":forces.transport_capacity(unit),"cargo_load":forces.transport_load(unit),"ammo":unit.get("ammo",{}).duplicate(),
@@ -952,11 +953,13 @@ func full_state() -> Dictionary:
 	var red := {}
 	for unit: Dictionary in _red_units().values():
 		red[unit.id] = {"kind":unit.kind,"product":unit.get("variant",""),"position":unit.position,"hp":unit.hp,"destination":unit.destination,
+			"gun_deployment":unit.get("gun_deployment",0.0),"gun_action":unit.get("gun_action",""),
 			"suppression":float(unit.get("suppression",0.0)),"mining":unit.get("mining",{}),"focus":unit.get("focus",""),
 			"sa7":unit.get("sa7",false),"aa_cooldown":unit.get("aa_cooldown",0.0)}
 	var blue := {}
 	for unit: Dictionary in forces._units.values():
 		blue[unit.id] = {"kind":unit.kind,"product":unit.get("variant",""),"position":unit.position,"hp":unit.hp,"destination":unit.destination,
+			"gun_deployment":unit.get("gun_deployment",0.0),"gun_action":unit.get("gun_action",""),
 			"suppression":float(unit.get("suppression",0.0)),"focus":unit.get("focus",""),
 			"sa7":unit.get("sa7",false),"aa_cooldown":unit.get("aa_cooldown",0.0),"sa7_training":unit.get("sa7_training_remaining",0.0),
 			"work_cell":unit.get("work_cell"),"work_queue":unit.get("work_queue",[]),"work_queue_error":unit.get("work_queue_error","")}

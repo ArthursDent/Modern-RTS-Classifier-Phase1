@@ -41,7 +41,7 @@ const Diplomacy = preload("res://campaign/diplomacy.gd")
 const World = preload("res://shared/world.gd")
 
 const TYPES := ["scout_area","attack_objective","defend_position","withdraw","hold","build_unit","build_work","trade","launch_uav","return_to_base","land","board","unload","build_structure",
-	"set_economy","allocate_uav","upgrade_uav_factory"]
+	"set_economy","allocate_uav","upgrade_uav_factory","lay_guns","recover_guns"]
 const MOVES := ["scout_area","attack_objective","defend_position","withdraw","hold"]
 const UNAVAILABLE := {} # Order types the faction cannot use at all.
 const RED_WORKS := ["wall","bunker"]
@@ -85,6 +85,10 @@ static func available(observation: Dictionary) -> Dictionary:
 		legal.append({"type":"withdraw","units":units,"targets":["home"],"cost":{},"constraints":"Returns home without firing"})
 		legal.append({"type":"hold","units":units,"targets":[],"cost":{},"constraints":"Stops and fires at anything in reach"})
 	var aircraft: Array = observation.own.units.filter(func(u): return u.get("aircraft",false)).map(func(u): return u.id)
+	var guns: Array = observation.own.units.filter(func(u): return u.role == "artillery").map(func(u): return u.id)
+	if not guns.is_empty():
+		legal.append({"type":"lay_guns","units":guns,"targets":[],"cost":{},"constraints":"Explicitly deploys stopped guns before firing; stopping alone never deploys"})
+		legal.append({"type":"recover_guns","units":guns,"targets":[],"cost":{},"constraints":"Packs artillery for travel; moving also recovers guns before departure"})
 	if not aircraft.is_empty():
 		legal.append({"type":"return_to_base","units":aircraft,"targets":[],"cost":{},"constraints":"Flies to the nearest operational Helo/Air Factory pad, lands, repairs and rearms; any move order takes off"})
 	var helicopters: Array = observation.own.units.filter(func(u): return u.get("helicopter",false)).map(func(u): return u.id)
@@ -211,7 +215,7 @@ static func option_count(actions: Dictionary) -> Dictionary:
 				n = entry.roles.size()
 			"board":
 				n = entry.carriers.size()
-			"return_to_base","land","unload":
+			"return_to_base","land","unload","lay_guns","recover_guns":
 				n = entry.units.size()
 			"set_economy":
 				n = 10
@@ -340,7 +344,7 @@ static func validate(order: Dictionary, observation: Dictionary) -> String:
 	var units: Array = order.get("units",[])
 	if units.is_empty():
 		return "No units assigned"
-	if type in ["return_to_base","land","board","unload"]:
+	if type in ["return_to_base","land","board","unload","lay_guns","recover_guns"]:
 		var known := {}
 		for unit: Dictionary in observation.own.units:
 			known[unit.id] = unit
@@ -348,6 +352,7 @@ static func validate(order: Dictionary, observation: Dictionary) -> String:
 			if not known.has(id):
 				return "Unit %s is not available" % id
 			var unit: Dictionary = known[id]
+			if type in ["lay_guns","recover_guns"] and unit.get("role","") != "artillery": return "%s is not artillery" % id
 			if type in ["return_to_base","land"] and not unit.get("aircraft",false):
 				return "%s is not an aircraft" % id
 			if type == "land" and not unit.get("helicopter",false):
@@ -434,7 +439,7 @@ func execute(order: Dictionary, observation: Dictionary, forces, time: float, si
 				error = _uav_factory(order,observation,side)
 			"build_work":
 				error = _work(id,order,observation,side,forces,time)
-			"return_to_base", "land", "board", "unload":
+			"return_to_base", "land", "board", "unload", "lay_guns", "recover_guns":
 				error = _air_and_transport(order,forces,time)
 			"launch_uav":
 				error = forces.launch_error(order.units[0],order.role,"small")
@@ -719,6 +724,8 @@ func _air_and_transport(order: Dictionary, forces, time: float) -> String:
 	for unit_id: String in order.units:
 		var error := ""
 		match order.type:
+			"lay_guns", "recover_guns":
+				error = forces.submit_gun_order(unit_id,"lay" if order.type == "lay_guns" else "recover")
 			"return_to_base":
 				error = forces.return_to_base(unit_id)
 			"land":

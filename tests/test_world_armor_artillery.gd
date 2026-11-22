@@ -68,6 +68,7 @@ func _rules() -> void:
 	var building_forces := theatre()
 	building_forces.add_enemy_structure(structures.buildings[building_id])
 	var building_gun := building_forces.add_product("artillery_105",at)
+	building_forces._units[building_gun].gun_deployment = 1.0
 	building_forces.add_product("drone_infantry",at+Vector2(120,20)) # A real observer sees the enemy building.
 	check(building_forces.submit_attack(building_gun,building_id) == "","Artillery accepts a building target")
 	ticks(building_forces,1)
@@ -108,6 +109,7 @@ func _rules() -> void:
 	# Artillery: auto HE only at observed enemies, only when stationary, never danger close.
 	var f := theatre()
 	var gun := f.add_product("artillery_105",at)
+	f._units[gun].gun_deployment = 1.0
 	var target := open_point(f,at+Vector2(150,0))
 	f.add_garrison("G",target,1000.0)
 	f.add_garrison("H",target+Vector2(4,0),1000.0)
@@ -137,6 +139,7 @@ func _rules() -> void:
 	# Smoke missions.
 	f = theatre()
 	gun = f.add_product("artillery_155",at)
+	f._units[gun].gun_deployment = 1.0
 	battery = f._units[gun]
 	var rifle := f.add_product("infantry",at+Vector2(0,30))
 	check(f.fire_smoke(rifle,at) == "Not an artillery battery","Only artillery fires smoke")
@@ -196,6 +199,8 @@ func _world() -> void:
 	var guns: Array = game.forces.snapshot_for("blue").filter(func(u): return u.get("variant","") == "artillery_105")
 	check(guns.size() == 1 and game.unit_nodes[guns[0].id].members.size() == 4,"105 mm battery deployed with four guns")
 	var gun_id: String = guns[0].id
+	check(game.forces.submit_gun_order(gun_id,"lay") == "","Recruited guns explicitly lay before smoke missions")
+	step(game.forces.gun_duration("lay"))
 	step(40.5)
 	check(game.forces.snapshot_for("blue").any(func(u): return u.get("variant","") == "abrams"),"Abrams deployed after its 40 s")
 

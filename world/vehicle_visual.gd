@@ -19,6 +19,17 @@ var last_shot_count := 0
 var recoil := 0.0 # 1 just after a shot, back to 0.
 var flash := 0.0
 var travelled := 0.0
+var gun_elevation: Node3D
+var gun_elevation_rest := 0.0
+var gun_trails: Array[Node3D] = []
+
+func set_gun_deployment(amount: float) -> void:
+	var deployed := clampf(amount,0.0,1.0)
+	if gun_elevation != null:
+		gun_elevation.rotation.x = gun_elevation_rest-deg_to_rad(22.0)*(1.0-deployed)
+	for i in gun_trails.size():
+		gun_trails[i].rotation.y = (-1.0 if i == 0 else 1.0)*0.7*deployed
+		gun_trails[i].rotation.x = lerpf(-0.2,0.15,deployed)
 
 func add_slide(node: Node3D) -> void:
 	slides.append(node)

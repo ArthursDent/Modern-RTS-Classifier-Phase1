@@ -89,9 +89,14 @@ func describe() -> Dictionary:
 
 # Returns {"orders": [...], "annotation": "..."}.
 func decide(observation: Dictionary, actions: Dictionary, context: Dictionary) -> Dictionary:
-	if observation.own.economy.is_empty():
-		return _probe(observation,context)
-	return _waves(observation,actions,context)
+	var result := _probe(observation,context) if observation.own.economy.is_empty() else _waves(observation,actions,context)
+	for unit: Dictionary in observation.own.units:
+		if unit.get("role","") != "artillery" or unit.get("moving",false) or unit.get("gun_action","") != "" or float(unit.get("gun_deployment",0.0)) >= 1.0: continue
+		if unit.get("order",{}).get("type","") in ["withdraw","scout_area"]: continue
+		if result.orders.any(func(o): return unit.id in o.get("units",[])): continue
+		if observation.reports.any(func(r): return r.id in observation.contacts and unit.position.distance_to(r.position) <= float(unit.get("fire_range",0.0))):
+			result.orders.append({"type":"lay_guns","units":[unit.id]})
+	return result
 
 # ---------------------------------------------------------------- slice 1
 

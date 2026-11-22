@@ -87,7 +87,7 @@ static func _trunk(mesh: ArrayMesh, rng: RandomNumberGenerator, base_radius: flo
 				tool.set_uv(uv[k])
 				tool.set_normal(Vector3(p[k].x-x0,0.0,p[k].z).normalized())
 				tool.add_vertex(p[k])
-	tool.index() # Reuse identical triangle corners.
+	tool.index() # Share identical triangle corners without changing normals, UVs or colours.
 	tool.commit(mesh)
 	mesh.surface_set_material(mesh.get_surface_count()-1,_trunk_material(bark))
 
@@ -130,7 +130,7 @@ static func _conifer_foliage(mesh: ArrayMesh, rng: RandomNumberGenerator, detail
 					tool.set_uv(uvs[k])
 					tool.add_vertex(corners[k])
 	# A leader spike so the top is not bare.
-	tool.index() # Reuse identical triangle corners.
+	tool.index()
 	tool.commit(mesh)
 	mesh.surface_set_material(mesh.get_surface_count()-1,_foliage_material("needles"))
 
@@ -159,6 +159,6 @@ static func _leaf_crown(mesh: ArrayMesh, rng: RandomNumberGenerator, centre: Vec
 			tool.set_color(Color(red,ao,0.0))
 			tool.set_uv(uvs[k])
 			tool.add_vertex(corners[k])
-	tool.index() # Reuse identical triangle corners.
+	tool.index()
 	tool.commit(mesh)
 	mesh.surface_set_material(mesh.get_surface_count()-1,_foliage_material("leaves"))

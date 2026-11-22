@@ -64,7 +64,7 @@ static func _draw(product: String) -> Image:
 			for y in range(6,21):
 				var half := (y-6)*0.8
 				_rect(image,Rect2i(20-int(half),y,maxi(1,int(half)*2+1),1),ink)
-		"order_attack":
+		"order_attack", "order_call_fire", "order_lay_guns", "order_recover_guns":
 			var ink := Color("#ff8270")
 			_circle(image,Vector2(20,20),12,ink)
 			_circle(image,Vector2(20,20),9,BG)

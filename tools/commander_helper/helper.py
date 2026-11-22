@@ -50,7 +50,7 @@ HISTORY = 5  # previous decisions shown to the model
 ORDER_TYPES = ["scout_area", "attack_objective", "defend_position", "withdraw", "hold",
                "build_unit", "build_work", "trade", "launch_uav",
                "return_to_base", "land", "board", "unload", "build_structure",
-               "set_economy", "allocate_uav", "upgrade_uav_factory"]
+               "set_economy", "allocate_uav", "upgrade_uav_factory", "lay_guns", "recover_guns"]
 NULLABLE_STRING = {"anyOf": [{"type": "string"}, {"type": "null"}]}
 SCHEMA = {
     "type": "object",
@@ -113,6 +113,7 @@ FIELDS_BY_TYPE = {
     "return_to_base": {"units"}, "land": {"units"}, "unload": {"units"}, "board": {"units", "carrier"},
     "build_structure": {"units", "kind", "rejoin"},
     "set_economy": {"share"}, "allocate_uav": {"role", "allocation"}, "upgrade_uav_factory": set(),
+    "lay_guns": {"units"}, "recover_guns": {"units"},
 }
 
 
@@ -342,6 +343,9 @@ def compact(observation, context):
             entry["suppressed"] = round(unit["suppression"])
         if unit.get("cover") and unit["cover"] != "Open":
             entry["cover"] = unit["cover"]
+        if unit.get("role") == "artillery":
+            entry["gun_deployment"] = round(float(unit.get("gun_deployment", 0.0)), 3)
+            entry["gun_action"] = unit.get("gun_action", "")
         if unit.get("aircraft"):
             entry["aircraft"] = "helicopter" if unit.get("helicopter") else "jet"
             entry["landed"] = bool(unit.get("landed"))
@@ -419,7 +423,7 @@ def legal_summary(actions):
             out[kind] = {"bulldozers": entry["units"], "structures": {s["kind"]: s["cost"]["gold"] for s in entry["structures"]}}
         elif kind == "board":
             out[kind] = {"infantry": entry["units"], "carriers": entry["carriers"]}
-        elif kind in ("return_to_base", "land", "unload"):
+        elif kind in ("return_to_base", "land", "unload", "lay_guns", "recover_guns"):
             out[kind] = {"units": entry["units"]}
         elif kind == "set_economy":
             out[kind] = {"current_pct": entry["current"], "range": entry["range"]}

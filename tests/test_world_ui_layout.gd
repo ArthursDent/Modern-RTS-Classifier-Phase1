@@ -82,7 +82,7 @@ func _run() -> void:
 	game._refresh()
 	await settle()
 	panel_bounds()
-	for order: String in ["move","attack","suppress","capture"]:
+	for order: String in ["move","attack","suppress","capture","call_fire"]:
 		mouse(view.order_buttons[order].get_global_rect().get_center(),MOUSE_BUTTON_LEFT)
 		check(game.pending_order == order,"Normal order card arms "+order)
 		var escape := InputEventKey.new()

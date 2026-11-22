@@ -23,6 +23,8 @@ func artillery_rules() -> void:
 	var f := fresh()
 	var gun := f.add_product("artillery_105",BASE)
 	var second := f.add_product("artillery_105",BASE+Vector2(0,10))
+	f._units[gun].gun_deployment = 1.0
+	f._units[second].gun_deployment = 1.0
 	f.add_product("drone_infantry",BASE+Vector2(130,0)) # Unarmed spotter outside blast.
 	target(f,"G",BASE+Vector2(150,0))
 	target(f,"H",BASE+Vector2(152,0))
@@ -33,6 +35,7 @@ func artillery_rules() -> void:
 	check(f._units[gun].xp+f._units[second].xp == 20.0,"Later ticks cannot repeat kill XP")
 	f = fresh()
 	gun = f.add_product("artillery_105",BASE)
+	f._units[gun].gun_deployment = 1.0
 	f.add_product("drone_infantry",BASE+Vector2(130,0))
 	var armored := f.add_enemy_product("bmp2",BASE+Vector2(150,0))
 	f._enemies[armored].hp = 1.0
@@ -77,6 +80,7 @@ func world_case(game, variant: String) -> void:
 	var at := BASE+Vector2(150 if is_artillery else 35,0)
 	target(f,"G",at)
 	if is_artillery:
+		f._units[operator].gun_deployment = 1.0
 		f.add_product("drone_infantry",at-Vector2(30,0))
 	else:
 		game.economy.stockpiles.uas_small_attack = 1

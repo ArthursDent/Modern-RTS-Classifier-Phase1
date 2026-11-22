@@ -51,6 +51,10 @@ func decide(forces, production = null, economy = null) -> Array:
 		if forces._enemies.has(id) and forces._visible[id].position.distance_to(base) <= ALERT:
 			threats.append(forces._visible[id])
 	for unit: Dictionary in forces._units.values():
+		if unit.has("artillery"):
+			if unit.destination == null and unit.get("gun_action","") == "" and not forces.artillery_ready(unit) and threats.any(func(t): return forces._artillery_opposes(unit,t) and unit.position.distance_to(t.position) <= unit.fire_range):
+				orders.append({"type":"lay_guns","unit":unit.id})
+			continue
 		if unit.get("unarmed",false) or unit.get("builder",false) or not forces.FIRE_RANGE.has(unit.kind):
 			continue
 		if threats.is_empty():
@@ -74,6 +78,8 @@ func decide(forces, production = null, economy = null) -> Array:
 # Carry out one blue order (live or replayed). Returns an error text or "".
 static func apply(order: Dictionary, forces, production = null, economy = null) -> String:
 	match order.get("type",""):
+		"lay_guns", "recover_guns":
+			return forces.submit_gun_order(order.unit,"lay" if order.type == "lay_guns" else "recover")
 		"build":
 			if production == null or not production.queue(order.building,order.product,economy):
 				return "Cannot queue"

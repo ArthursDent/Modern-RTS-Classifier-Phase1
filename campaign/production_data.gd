@@ -230,6 +230,7 @@ const DEFAULT_SETTINGS := {
 	"training_bonus_per_extra":0.1, "training_l2_retrain_cost":25.0,
 	"training_l3_retrain_cost":50.0, "training_radius":100.0,
 	"hill_accuracy":1.15, "hill_cover":0.2, "vehicle_suppression_weight":0.5, "artillery_rate_scale":0.5,
+	"artillery_lay_seconds":8.0, "artillery_recover_seconds":5.0,
 	"moving_target_accuracy":0.7, "max_hit_chance":0.98, "near_miss_m":5.0, "miss_scatter_m":15.0, "suppression_window":5.0,
 	"infantry_suppression_cap":50.0, "infantry_suppression_build":2.5, "infantry_suppression_recover":5.0,
 	"general_suppression_cap":50.0, "general_suppression_build":5.0, "general_suppression_recover":5.0,

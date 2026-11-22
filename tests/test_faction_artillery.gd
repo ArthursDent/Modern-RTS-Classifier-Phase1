@@ -17,7 +17,10 @@ func _initialize() -> void:
 	call_deferred("run")
 
 func recruit(f: Forces, product: String, at: Vector2, red: bool) -> String:
-	return f.add_enemy_product(product,at) if red else f.add_product(product,at)
+	var id := f.add_enemy_product(product,at) if red else f.add_product(product,at)
+	if product.begins_with("artillery"):
+		(f._enemies if red else f._units)[id].gun_deployment = 1.0 # Firing fixture starts laid.
+	return id
 
 func observer(f: Forces, red: bool, at := BASE) -> String:
 	var id := f.add_unit("scout",at)

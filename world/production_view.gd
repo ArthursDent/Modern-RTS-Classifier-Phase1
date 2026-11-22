@@ -503,7 +503,7 @@ func try_place(screen: Vector2, queued := false, remove_pipe := false) -> bool:
 
 # ---------------------------------------------------------------- unit orders
 
-const ORDER_CARDS := [["move","Move","M"],["attack","Attack","T"],["suppress","Suppress","F"],["capture","Capture","C"]]
+const ORDER_CARDS := [["move","Move","M"],["attack","Attack","T"],["suppress","Suppress","F"],["capture","Capture","C"],["call_fire","Call for\nFire","G"],["lay_guns","Lay\nGuns",""],["recover_guns","Recover\nGuns",""]]
 var order_buttons := {} # order kind -> Button
 
 # Move / Attack / Suppress / Capture cards for the selected unit (Suppress only for direct-fire
@@ -514,10 +514,11 @@ func _order_cards() -> void:
 	var armed: bool = world.forces.FIRE_RANGE.has(lead.get("kind","")) and not lead.get("unarmed",false) and not lead.has("artillery")
 	var infantry: bool = lead.get("kind","") == "rifle" and lead.get("drone_role","") == ""
 	for entry: Array in ORDER_CARDS:
-		if entry[0] == "suppress" and not armed or entry[0] == "capture" and not infantry:
+		if entry[0] in ["lay_guns","recover_guns"] and not lead.has("artillery"): continue
+		if entry[0] == "suppress" and not armed or entry[0] in ["capture","call_fire"] and not infantry:
 			continue
 		var card := _card("Order_"+entry[0],"order_"+entry[0],world.begin_order.bind(entry[0]))
-		card.text = "%s\n(%s)" % [entry[1],entry[2]]
+		card.text = "%s\n(%s)" % [entry[1],entry[2]] if entry[2] != "" else entry[1]
 		card.custom_minimum_size = Vector2(82,100)
 		card.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 		card.add_theme_font_size_override("font_size",13)
@@ -526,7 +527,7 @@ func _order_cards() -> void:
 		card.add_theme_stylebox_override("normal",SteelTheme.inset(Color("#252c2c"),Color("#626c68")))
 		card.add_theme_stylebox_override("hover",SteelTheme.inset(Color("#35413e"),SELECT))
 		card.add_theme_stylebox_override("pressed",SteelTheme.inset(Color("#423e2b"),SELECT))
-		card.tooltip_text = world.ORDER_HINTS[entry[0]]
+		card.tooltip_text = world.ORDER_HINTS.get(entry[0],"Lay Guns: deploy before firing" if entry[0] == "lay_guns" else "Recover Guns: pack for travel")
 		order_buttons[entry[0]] = card
 
 func _sync_order_cards() -> void:
@@ -615,7 +616,9 @@ func _update_orders() -> void:
 	var strength: int = world.forces.Combat.alive_members(lead)
 	var members: int = world.forces.Combat.members(lead)
 	var health := roundi(100.0*float(lead.hp)/maxf(1.0,float(lead.max_hp)))
-	detail.text = "Strength %d/%d · HP %d%%\n%s\n\nChoose an order, then click.\nRight-click: move / attack" % [strength,members,health,"Moving" if lead.get("destination") != null else "Stopped"]
+	var stance: String = world.forces.gun_status(lead) if lead.has("artillery") else ("Moving" if lead.get("destination") != null else "Stopped")
+	if lead.has("artillery") and lead.get("gun_action","") == "" and not world.forces.artillery_ready(lead): stance = "Guns packed"
+	detail.text = "Strength %d/%d · HP %d%%\n%s\n\nChoose an order, then click.\nRight-click: move / attack" % [strength,members,health,stance]
 	if lead.get("electronic_warfare",false):
 		detail.text = "Pair: stopped, %d+ units apart.\nLaunch reports: %d" % [Data.SETTINGS.get("ew_pair_baseline",20),world.forces.ew_reports.size()]
 		detail.tooltip_text = "Both EW vehicles must be in range of the same observed UAV. Purple rings estimate its original launch area and do not reveal its pilot."

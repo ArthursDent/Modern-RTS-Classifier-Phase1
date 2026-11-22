@@ -185,11 +185,27 @@ class DroppedConnections(unittest.TestCase):
 class NewerOrders(unittest.TestCase):
     """Aircraft, transport and construction orders reach the model's schema, prompt and reply handling."""
 
-    def test_schema_offers_all_seventeen_order_types_with_every_field_required(self):
+    def test_gun_orders_and_deployment_reach_prompt(self):
+        actions = {"orders": [{"type": kind, "units": ["E-7"], "targets": []}
+                               for kind in ("lay_guns", "recover_guns")], "unavailable": []}
+        summary = helper.legal_summary(actions)
+        for kind in ("lay_guns", "recover_guns"):
+            self.assertEqual(summary[kind], {"units": ["E-7"]})
+            self.assertEqual(helper.clean_order({"type": kind, "units": ["E-7"], "target": None})[0],
+                             {"type": kind, "units": ["E-7"]})
+        unit = {"id": "E-7", "product": "artillery_105", "kind": "105mm", "role": "artillery",
+                "position": [1, 2], "hp": 100, "max_hp": 100, "gun_deployment": 0.5, "gun_action": "lay"}
+        observation = {"time": 0, "home": [0, 0], "contacts": [], "reports": [], "objectives": [],
+                       "own": {"units": [unit], "economy": {}}}
+        out = helper.compact(observation, {})
+        self.assertEqual(out["units"][0]["gun_deployment"], 0.5)
+        self.assertEqual(out["units"][0]["gun_action"], "lay")
+
+    def test_schema_offers_all_nineteen_order_types_with_every_field_required(self):
         item = helper.SCHEMA["properties"]["orders"]["items"]
-        for kind in ("return_to_base", "land", "board", "unload", "build_structure", "set_economy", "allocate_uav", "upgrade_uav_factory"):
+        for kind in ("return_to_base", "land", "board", "unload", "build_structure", "set_economy", "allocate_uav", "upgrade_uav_factory", "lay_guns", "recover_guns"):
             self.assertIn(kind, item["properties"]["type"]["enum"])
-        self.assertEqual(len(helper.ORDER_TYPES), 17)
+        self.assertEqual(len(helper.ORDER_TYPES), 19)
         allocation = item["properties"]["allocation"]["anyOf"][0]
         self.assertEqual(sorted(allocation["required"]), ["large", "medium", "small"])
         self.assertEqual(sorted(item["required"]), sorted(k for k in item["properties"]))  # strict schemas need every field

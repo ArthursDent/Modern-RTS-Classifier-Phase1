@@ -70,7 +70,7 @@ func _run() -> void:
 	var rifle: String = forces.snapshot_for("blue").filter(func(u): return u.kind == "rifle")[0].id
 	game.select_unit(rifle)
 	view.refresh()
-	check(view.mode() == "orders" and view.panel.visible and view.order_buttons.keys() == ["move","attack","suppress","capture"],"An infantry squad's bar shows Move, Attack, Suppress and Capture: %s" % [view.order_buttons.keys()])
+	check(view.mode() == "orders" and view.panel.visible and view.order_buttons.keys() == ["move","attack","suppress","capture","call_fire"],"An infantry squad's bar includes Call for Fire: %s" % [view.order_buttons.keys()])
 	var technical: String = forces.add_product("technical",Vector2(291,302)) # The start force has none (economy design 2026-11-14).
 	game._sync_units(0.0)
 	game.select_unit(technical)

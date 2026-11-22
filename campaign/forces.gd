@@ -291,6 +291,8 @@ func add_product(product: String, at: Vector2) -> String:
 		unit.erase("secondary") # Aircraft fire through their own weapon list, not the ground-unit sheet fields.
 		unit.erase("dps")
 	if sim.get("artillery",false):
+		unit["gun_deployment"] = 0.0 # Packed until an explicit Lay Guns order.
+		unit["gun_action"] = ""
 		# One HE salvo from every surviving gun per reload; smoke uses the same reload.
 		unit["artillery"] = {"salvo":spec.members*float(spec.sheet.attack),"reload":1.0/float(spec.sheet.shots_per_second),
 			"blast":float(sim.blast_m)/World.METRES_PER_UNIT}
@@ -1195,6 +1197,8 @@ func _assign_route(unit: Dictionary, target: Vector2) -> bool:
 		points = avoid_buildings(unit.position,points)
 	unit.route = points
 	unit.destination = target if unit.position != target else null
+	if unit.has("artillery") and unit.destination != null and float(unit.get("gun_deployment",0.0)) > 0.0:
+		unit["gun_action"] = "recover"
 	if unit.get("aircraft",false) and unit.destination != null:
 		unit["landed"] = false # Take off.
 	return true
@@ -2030,6 +2034,9 @@ func _advance_with_fuel(unit: Dictionary, delta: float, red: bool) -> void:
 			vehicle_fuel_seconds += used
 
 func _advance(unit: Dictionary, delta: float) -> void:
+	if unit.has("artillery"):
+		delta = _advance_guns(unit,delta)
+		if delta <= 0.0: return
 	if unit.destination == null:
 		return
 	if not unit.get("drones",{}).is_empty():
@@ -2147,6 +2154,58 @@ func _preferred(unit: Dictionary, candidates: Dictionary, reach: float, priority
 # Targeting (user rule, 2026-11-13): units shoot the enemy the player chose,
 # whenever they can, and otherwise the nearest enemy they can engage.
 # Empty string on success, otherwise why not.
+const FIRE_GROUP_RADIUS_M := 100.0
+
+func can_call_fire(unit: Dictionary) -> bool:
+	return unit.get("kind","") == "rifle" and unit.get("drone_role","") == "" and float(unit.get("hp",0.0)) > 0.0
+
+# The observer assigns existing attack orders; the supporting units retain their
+# ordinary firing, ammunition, observation and friendly-blast rules.
+func submit_call_fire(id: String, enemy_id: String) -> String:
+	var observer: Dictionary = _units.get(id,{})
+	if not can_call_fire(observer): return "Only infantry can call for fire"
+	var target: Dictionary = _enemies.get(enemy_id,{})
+	if target.is_empty() or target.hp <= 0.0 or is_air(target) or is_building(target): return "Call for Fire needs an enemy ground unit"
+	if not _can_see(observer,target): return "Forward observer cannot see target"
+	var group: Array = [target]
+	for other: Dictionary in _enemies.values():
+		if other.id != enemy_id and other.hp > 0.0 and not is_air(other) and not is_building(other) and other.position.distance_to(target.position)*World.METRES_PER_UNIT <= FIRE_GROUP_RADIUS_M and _can_see(observer,other):
+			group.append(other)
+	var infantry: Array = group.filter(func(u): return u.kind == "rifle")
+	var armor: Array = group.filter(func(u): return target_class(u) == "armored")
+	var mixed := not infantry.is_empty() and not armor.is_empty()
+	var preferred := ["artillery","jet"] if not infantry.is_empty() or armor.is_empty() else ["jet","artillery"]
+	var assigned := 0
+	for category: String in preferred:
+		if assigned > 0 and not mixed: break
+		var aims: Array = infantry if category == "artillery" and not infantry.is_empty() else (armor if category == "jet" and not armor.is_empty() else group)
+		var best := {}
+		var aim := {}
+		var distance := INF
+		for support: Dictionary in _units.values():
+			if support.hp <= 0.0 or support.get("disengage",false): continue
+			if category == "artillery":
+				if not artillery_ready(support) or support.reload > 0.000001: continue
+			else:
+				if support.get("variant","") != "f18" or support.get("landed",true) or support.has("returning") or fuel_empty: continue
+			for candidate: Dictionary in aims:
+				var ready := false
+				if category == "artillery":
+					ready = _artillery_can_hit(support,candidate)
+				else:
+					for weapon: Dictionary in support.weapons:
+						if _weapon_can_hit(weapon,candidate) and support.position.distance_to(candidate.position) <= weapon.range and float(support.weapon_cd.get(weapon.id,0.0)) <= 0.0 and (weapon.kind == "gun" or int(support.ammo.get(weapon.ammo,0)) > 0): ready = true
+				var reach: float = support.position.distance_squared_to(candidate.position)
+				if ready and reach < distance:
+					best = support
+					aim = candidate
+					distance = reach
+		if not best.is_empty():
+			best["focus"] = aim.id
+			best.erase("suppress_at")
+			assigned += 1
+	return "" if assigned > 0 else "No artillery or jet ready in range (or artillery blast unsafe)"
+
 func submit_attack(id: String, enemy_id: String) -> String:
 	var unit: Dictionary = _units.get(id,{})
 	if unit.is_empty():
@@ -2278,7 +2337,7 @@ func _artillery_opposes(battery: Dictionary, target: Dictionary) -> bool:
 	return (_units.has(target.id) or _world_buildings.has(target.id)) if _enemies.has(battery.id) else _enemies.has(target.id)
 
 func _artillery_can_hit(battery: Dictionary, enemy: Dictionary) -> bool:
-	if not _artillery_opposes(battery,enemy) or float(enemy.get("hp",0.0)) <= 0.0 \
+	if not artillery_ready(battery) or not _artillery_opposes(battery,enemy) or float(enemy.get("hp",0.0)) <= 0.0 \
 			or battery.position.distance_to(enemy.position) > battery.fire_range:
 		return false
 	var red := _enemies.has(battery.id)
@@ -2350,6 +2409,46 @@ func _he_salvo(battery: Dictionary, target: Vector2, damage: Dictionary, credit:
 
 
 # Manual smoke mission (theatre mode). Empty string on success, otherwise why not.
+func artillery_ready(unit: Dictionary) -> bool:
+	return unit.has("artillery") and float(unit.get("gun_deployment",0.0)) >= 1.0 and unit.get("gun_action","") == "" and unit.destination == null
+
+func gun_duration(action: String) -> float:
+	return maxf(0.01,float(ProductionData.SETTINGS.get("artillery_lay_seconds" if action == "lay" else "artillery_recover_seconds",8.0 if action == "lay" else 5.0)))
+
+# Both factions use explicit stance orders. Reversing direction keeps completed progress.
+func submit_gun_order(id: String, action: String) -> String:
+	var unit: Dictionary = _units.get(id,_enemies.get(id,{}))
+	if not unit.has("artillery") or float(unit.get("hp",0.0)) <= 0.0: return "Select living artillery"
+	if action not in ["lay","recover"]: return "Unknown gun order"
+	unit.destination = null
+	unit.route = PackedVector2Array()
+	unit.erase("arrive_facing")
+	unit.erase("disengage")
+	var amount := float(unit.get("gun_deployment",0.0))
+	unit["gun_action"] = "" if (amount >= 1.0 if action == "lay" else amount <= 0.0) else action
+	return ""
+
+func _advance_guns(unit: Dictionary, delta: float) -> float:
+	var amount := float(unit.get("gun_deployment",0.0))
+	if unit.destination != null and amount > 0.0: unit["gun_action"] = "recover"
+	var action: String = unit.get("gun_action","")
+	if action == "": return delta
+	var duration := gun_duration(action)
+	var needed := (1.0-amount if action == "lay" else amount)*duration
+	var spent := minf(delta,needed)
+	unit["gun_deployment"] = clampf(amount+(spent/duration if action == "lay" else -spent/duration),0.0,1.0)
+	if needed <= delta+0.000001:
+		unit["gun_deployment"] = 1.0 if action == "lay" else 0.0
+		unit["gun_action"] = ""
+	return maxf(0.0,delta-spent)
+
+func gun_status(unit: Dictionary) -> String:
+	var action: String = unit.get("gun_action","")
+	var amount := float(unit.get("gun_deployment",0.0))
+	if action != "":
+		return "%s %ds" % ["Lay Guns" if action == "lay" else "Recover Guns",ceili((1.0-amount if action == "lay" else amount)*gun_duration(action))]
+	return "Guns ready" if artillery_ready(unit) else "Guns packed - order Lay Guns to fire"
+
 func fire_smoke(id: String, target: Vector2) -> String:
 	var battery: Dictionary = _units.get(id,{})
 	if not battery.has("artillery"):
@@ -2358,6 +2457,7 @@ func fire_smoke(id: String, target: Vector2) -> String:
 		return "Outside the theatre"
 	if battery.destination != null:
 		return "Battery must be stationary"
+	if not artillery_ready(battery): return gun_status(battery)
 	if battery.reload > 0.000001:
 		return "Reloading (%ds)" % ceili(battery.reload)
 	if battery.position.distance_to(target) > battery.fire_range:
@@ -2593,7 +2693,7 @@ func _theatre_combat(delta: float) -> void:
 			continue # Diplomacy drives red trucks.
 		if enemy.has("artillery"):
 			# Red artillery (enemy commander): the player's rules, on what red sees now.
-			if enemy.destination == null and enemy.reload <= 0.000001 and not enemy.get("disengage",false):
+			if artillery_ready(enemy) and enemy.reload <= 0.000001 and not enemy.get("disengage",false):
 				var aim := _red_artillery_target(enemy)
 				if not aim.is_empty():
 					_he_salvo(enemy, aim.position, damage, credit, blue_credit)
@@ -2671,7 +2771,7 @@ func _theatre_combat(delta: float) -> void:
 		# Casualties thin the volley: one round per living member. A garrison bunker is cover.
 		_fire(unit, target, "blue", Combat.damage_per_hit(unit, rate, FIRE_INTERVAL))
 	for unit: Dictionary in _units.values():
-		if unit.has("artillery") and unit.destination == null and unit.reload <= 0.000001 and not unit.get("disengage",false):
+		if artillery_ready(unit) and unit.reload <= 0.000001 and not unit.get("disengage",false):
 			var aim := _artillery_target(unit)
 			if not aim.is_empty():
 				_he_salvo(unit, aim.position, damage, credit, blue_credit)

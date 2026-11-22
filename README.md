@@ -30,7 +30,7 @@ Helpers accept `--backend openrouter --model <verified-model-id> --port <port>`,
 | Selected weapon / UAV operating ranges | Hold Ctrl; gold ground weapons, cyan anti-air/EW, green UAV control around its operator |
 | Whole map | **Whole theatre** |
 | Build | Select a Bulldozer, pick a card, click valid ground; Ctrl+click queues more |
-| Unit orders | M Move / T Attack / F Suppress / C Capture, then click a target |
+| Unit orders | M Move / T Attack / F Suppress / C Capture / G Call for Fire, then click a target |
 | Rally point | Select a building, right-click ground |
 | Cancel placement/targeting | Right-click or Esc |
 | Save / load | **Save (F5)** / **Load (F9)** |
@@ -40,6 +40,8 @@ Helpers accept `--backend openrouter --model <verified-model-id> --port <port>`,
 
 ### How it plays
 
+- **Artillery stance:** newly recruited guns are packed. Select artillery and click **Lay Guns** to deploy (8 seconds); stopping or arriving never deploys automatically. **Recover Guns** packs them (5 seconds), and a move order waits for recovery before travel. HE, smoke and Call for Fire require fully laid guns. The barrel rises and ground braces spread/lower during deployment; the status line shows each phase's countdown. Timings are editable under Global Settings in the balance workbook. Development saves are version 40.
+- **Call for Fire:** select infantry, press **G** or its command card, then click an enemy ground unit the company can see. The forward observer assigns the nearest ready artillery against infantry, a ready airborne F/A-18 against armor, or one of each against a visible mixed group within 100 m. If the preferred type is unavailable, the other can support. Existing range, reload, ammunition and artillery friendly-blast rules apply; landed or returning jets are unavailable. Supporting units receive normal attack orders, which persist in saves.
 - **Base:** start with 500g, 100 Fuel, one Construction Center, Infantry and a Bulldozer. The command bar follows the selection. Operational buildings offer recruitment and a five-order queue; click a queued order to cancel and refund it.
 - **Units:** Barracks train infantry variants with mutually exclusive Javelin or SA-7 equipment. Vehicle Factory makes vehicles, EW and S300; Artillery Facility makes both artillery types. Construction Center makes Bulldozers; resource mines include and recruit Miners. UAV Factory upgrades unlock Medium and Long Range teams and UAV stock progression.
 - **UAV manufacturing:** select a UAV Factory and use **− / +** to set each unlocked size's output per minute. ISR and Attack run independently, each with capacity for 10 Small, 3 Medium or 1 Long Range UAV/minute. Mix sizes or leave capacity idle; partial progress stays with each size. New factories default to 10 Small ISR and 10 Small Attack/minute.

@@ -92,6 +92,7 @@ func world() -> void:
 	f._units[truck].suppression = 0
 	check(Save.restore(game,state) == "" and f._units[truck].suppression == 30,"Vehicle suppression and events save/restore")
 	var gun: String = f.add_product("artillery_105",at+Vector2(-40,0))
+	f._units[gun].gun_deployment = 1.0
 	var enemy_at := at+Vector2(100,0)
 	f.add_garrison("G",enemy_at,10000)
 	f._enemies.G.reload = 999

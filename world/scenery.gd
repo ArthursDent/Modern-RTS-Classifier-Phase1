@@ -147,7 +147,8 @@ static func rocks(parent: Node3D, height_at: Callable, rng: RandomNumberGenerato
 				var m := World.to_metres(spot)
 				var size := rng.randf_range(8.0,22.0) if near_mountain else rng.randf_range(1.5,3.5)
 				var variant := rng.randi()%ROCKS.size()
-				# Preserve RNG draw order so all other seeded scenery stays unchanged.
+				# Consume the same random draws in both art variants so all other
+				# scenery keeps its existing seeded placement.
 				var rotation := Vector3(rng.randf_range(-0.2,0.2),rng.randf()*TAU,rng.randf_range(-0.2,0.2))
 				var custom: bool = ridge_trial and Ridge.contains(spot)
 				var info := Ridge.meshes(variant) if custom else rock_meshes(ROCKS[variant])
@@ -210,7 +211,7 @@ static func grass_tuft(variant: int) -> ArrayMesh:
 			tool.set_color(Color(corners[k].y/height,0,0))
 			tool.set_uv(uvs[k])
 			tool.add_vertex(offset+basis*corners[k])
-	tool.index() # Share grass-card triangle corners.
+	tool.index() # Reuse the two shared corners of each grass card.
 	var mesh := tool.commit()
 	mesh.surface_set_material(0,_grass_material)
 	return mesh

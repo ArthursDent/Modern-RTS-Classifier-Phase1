@@ -34,6 +34,7 @@ func run() -> void:
 	game.production_view.production.buildings.clear()
 	f.set_world_buildings({})
 	var gun: String = f.add_product("artillery_105",BASE)
+	f._units[gun].gun_deployment = 1.0 # Visual firing fixture starts laid.
 	var observer: String = f.add_unit("scout",BASE)
 	f._units[observer].sight = 1000.0
 	f._units[observer]["unarmed"] = true

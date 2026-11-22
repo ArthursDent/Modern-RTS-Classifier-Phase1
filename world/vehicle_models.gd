@@ -51,6 +51,19 @@ static func build(variant: String, hostile := false) -> Node3D:
 			for i in 3:
 				v.wheels.append(body.find_child("MN_Wheel"+side+str(i),true,false))
 		v.wheel_radius = 0.7
+	if key in ["howitzer","heavy_howitzer"]:
+		v.gun_elevation = body.find_child(prefix+"_Elevation",true,false)
+		v.gun_elevation_rest = v.gun_elevation.rotation.x
+		for side in [-1.0,1.0]:
+			var suffix := "L" if side < 0.0 else "R"
+			var pivot := Node3D.new()
+			pivot.name = "DeploymentBrace"+suffix
+			pivot.position = Vector3(side*0.8,0.6,1.1)
+			v.hull.add_child(pivot)
+			# Imported trails share a single hull mesh; add articulated ground braces.
+			B._box(pivot,Vector3(0.2,0.2,2.8),Vector3(0,0,1.4),Color("#555d46"))
+			B._box(pivot,Vector3(0.65,0.18,0.6),Vector3(0,0,2.7),STEEL)
+			v.gun_trails.append(pivot)
 	_team_mark(v,key,hostile)
 	return v
 

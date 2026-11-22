@@ -170,9 +170,10 @@ const STOCK_PANEL_WIDTH := 124.0 # The stockpile squares sit between the command
 const MINIMAP_RESERVE := 168.0+8.0+14.0+STOCK_PANEL_WIDTH # Minimap square + window margin + frame and gap, kept clear at the bottom right.
 var pending_order := "" # "move", "attack", "suppress" or "capture": the next left-click on the map carries it out.
 var deposit_labels := {} # deposit id -> Label3D
-const ORDER_KEYS := {KEY_M:"move", KEY_T:"attack", KEY_F:"suppress", KEY_C:"capture"} # A and S pan the camera.
+const ORDER_KEYS := {KEY_M:"move", KEY_T:"attack", KEY_F:"suppress", KEY_C:"capture", KEY_G:"call_fire"} # A and S pan the camera.
 const ORDER_HINTS := {"move":"Move: left-click ground","attack":"Attack: left-click an observed enemy",
-	"suppress":"Suppress: left-click a point to fire on, seen or not","capture":"Capture: left-click a gold deposit (infantry only)"}
+	"suppress":"Suppress: left-click a point to fire on, seen or not","capture":"Capture: left-click a gold deposit (infantry only)",
+	"call_fire":"Call for Fire: left-click an enemy your infantry can see; artillery must finish Lay Guns; artillery for infantry, jets for armor, both for mixed groups within 100 m"}
 var shell_nodes: Array[MeshInstance3D] = [] # Pool: one per live smoke cloud or HE burst.
 var load_button := Button.new()
 var status := Label.new()
@@ -1252,6 +1253,7 @@ func _pose(view: Dictionary, unit: Dictionary, delta: float) -> void:
 		view.trench.visible = unit.get("dug_in",false)
 	var facing: Vector2 = unit.get("watch_direction",Vector2.LEFT)
 	var firing: bool = unit.has("aim") and unit.reload > 0.000001 and unit.aim != unit.position
+	if unit.has("artillery") and not forces.artillery_ready(unit): firing = false
 	if firing and unit.kind != "armored_car": # Turreted vehicles keep the hull heading; the turret turns.
 		facing = (unit.aim-unit.position).normalized()
 	var yaw := atan2(facing.x,facing.y)+PI
@@ -1302,6 +1304,7 @@ func _pose(view: Dictionary, unit: Dictionary, delta: float) -> void:
 		elif visual is TechnicalVisual and visual.player != null:
 			visual.update_motion(at+offset,member.visible,volleys,aim,delta)
 		elif visual is VehicleVisual:
+			if unit.has("artillery"): visual.set_gun_deployment(float(unit.get("gun_deployment",0.0)))
 			visual.update_motion(at+offset,member.visible,volleys,aim,delta)
 		elif visual is DroneVisual:
 			member.position.y += DRONE_HEIGHT
@@ -1998,6 +2001,7 @@ func _refresh() -> void:
 			Atlas.NAMES.get(where.get("district",""),"?"),"  ·  moving" if unit.destination != null else ""]
 		selection += "  ·  " + (aircraft_status(unit) if unit.get("aircraft",false) else combat_status(unit))
 		if unit.has("artillery"):
+			selection += "  ·  "+forces.gun_status(unit)
 			selection += "  ·  %s" % ("HE reloading %ds" % ceili(unit.reload) if unit.reload > 0.000001 else ("HE on observed targets" if unit.destination == null else "must stop to fire"))
 		if unit.has("focus"):
 			selection += "  ·  target %s" % unit.focus
@@ -2194,7 +2198,20 @@ func _spectator_input(event: InputEvent) -> void:
 func begin_order(kind: String) -> bool:
 	if spectator_mode: return false
 	var units := selected_units()
+	if kind in ["lay_guns","recover_guns"]:
+		production_view.cancel_placing()
+		targeting_smoke = false
+		var count := 0
+		for id in units:
+			if forces.submit_gun_order(id,"lay" if kind == "lay_guns" else "recover") == "": count += 1
+		_notify(("Lay Guns" if kind == "lay_guns" else "Recover Guns")+" ordered" if count > 0 else "Select artillery")
+		cancel_order()
+		_sync_units(0.0)
+		return count > 0
 	if units.is_empty() or not ORDER_HINTS.has(kind):
+		return false
+	if kind == "call_fire" and not units.any(func(id): return forces.can_call_fire(forces._units.get(id,{}))):
+		_notify("Only infantry can call for fire")
 		return false
 	if kind == "capture" and not units.any(func(id): return forces._units.get(id,{}).get("kind","") == "rifle" and forces._units[id].drone_role == ""):
 		_notify("Only infantry can capture")
@@ -2215,6 +2232,20 @@ func cancel_order() -> void:
 func carry_out_order(screen: Vector2) -> bool:
 	var done := false
 	match pending_order:
+		"call_fire":
+			var enemy := pick_enemy(screen)
+			if enemy == "":
+				_notify("Click an enemy ground unit your infantry can see")
+			else:
+				var error := "Only infantry can call for fire"
+				for id in selected_units():
+					if not forces.can_call_fire(forces._units.get(id,{})): continue
+					error = forces.submit_call_fire(id,enemy)
+					if error == "":
+						done = true
+						break
+				_notify("Fire support assigned to %s" % enemy if done else error)
+				_sync_units(0.0)
 		"move":
 			done = order_to_screen(screen)
 		"attack":
