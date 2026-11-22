@@ -5,7 +5,7 @@ const Formations = preload("res://campaign/formations.gd")
 
 func _run() -> void:
 	check(Formations.LEVELS.tactical_bombardment == 2 and Formations.LEVELS.armor_open == 2 and Formations.LEVELS.balanced_open == 2 and Formations.needs_commander("armor_open") and not Formations.needs_commander("wedge"),"Three Level 2 shapes; only Level 2-3 need a Commander")
-	check(Formations.role_of({"drone_role":"attack"}) == "attack_drone" and Formations.role_of({"drone_role":"recon"}) == "isr_drone" and Formations.role_of({"variant":"apache"}) == "apache","Drone and Apache roles")
+	check(Formations.role_of({"drone_role":"fpv"}) == "attack_drone" and Formations.role_of({"drone_role":"isr"}) == "isr_drone" and Formations.role_of({"variant":"apache"}) == "apache","Drone and Apache roles")
 
 	# Tactical Bombardment: ISR drones furthest forward, then attack drones, infantry block, artillery at the rear.
 	var roles := ["artillery","infantry","infantry","isr_drone","attack_drone","infantry","infantry","isr_drone","artillery","attack_drone"]

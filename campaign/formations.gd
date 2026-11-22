@@ -89,7 +89,7 @@ const CAVALRY := ["technical","anti_armor","engineer_technical","apc","bmp2","br
 static func role_of(unit: Dictionary) -> String:
 	if unit.get("commander_officer",false): return "commander"
 	var variant: String = unit.get("variant","")
-	if unit.get("drone_role","") != "": return "attack_drone" if unit.drone_role == "attack" else "isr_drone"
+	if unit.get("drone_role","") != "": return "attack_drone" if unit.drone_role == "fpv" else "isr_drone"
 	if variant == "abrams": return "armor"
 	if variant == "apache": return "apache"
 	if variant == "f18": return "jet"
@@ -98,6 +98,8 @@ static func role_of(unit: Dictionary) -> String:
 	if unit.get("kind","") == "rifle": return "infantry"
 	return "support"
 const KILLS := [0,1,5,15]
+# Shapes that run a scripted behaviour for their group while it holds the formation.
+const SCRIPTS := {"tactical_bombardment":"tactical_bombardment"}
 
 static func unlocked_level(advisors: int, complex_level: int, best_kills: int) -> int:
 	var level := 0

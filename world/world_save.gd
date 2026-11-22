@@ -6,7 +6,7 @@ extends RefCounted
 # float round-trip exactly (the text format loses the last digit of some doubles).
 # Saves from older versions are rejected, never migrated (development build).
 const PATH := "user://world_save.dat"
-const VERSION := 43 # Military Training Complex level. No migration.
+const VERSION := 44 # Commander group scripts. No migration.
 
 static func snapshot(game) -> Dictionary:
 	var forces = game.forces

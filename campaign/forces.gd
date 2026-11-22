@@ -1375,6 +1375,64 @@ func _remove_unit(id: String) -> void:
 	_units[out].hp = record.hp
 	_units[out]["cdr_kills"] = int(record.kills)
 
+# Group scripts (user, 2026-11-22): a Commander-led group that holds a scripted formation runs its behaviour about once
+# a second. Set by a right-drag in that formation, ended by any other formation or a plain click-move.
+const SCRIPT_PERIOD := 1.0
+var _script_clock := 0.0
+
+func set_group_script(group: Array, script: String) -> void:
+	for id in group:
+		var record: Dictionary = _units.get(id,{}).get("commander",{})
+		if record.is_empty(): continue
+		if script == "": record.erase("script")
+		else: record["script"] = script
+
+func _step_group_scripts(delta: float) -> void:
+	_script_clock += delta
+	if _script_clock < SCRIPT_PERIOD: return
+	_script_clock = 0.0
+	for host: Dictionary in _units.values():
+		var record: Dictionary = host.get("commander",{})
+		if record.get("script","") == "tactical_bombardment":
+			_script_tactical_bombardment(host,record)
+
+# Tactical Bombardment: Drone Infantry in the group hunt and kill with attack drones; artillery in the group fires on
+# what an ISR drone (else any infantry) of the group can see, when it is in range.
+func _script_tactical_bombardment(host: Dictionary, record: Dictionary) -> void:
+	var members: Array[Dictionary] = []
+	for id in [host.id]+record.group:
+		if _units.has(id) and _units[id].hp > 0.0 and not members.any(func(m): return m.id == id): members.append(_units[id])
+	var ids: Array = members.map(func(m): return m.id)
+	var seen: Array = []
+	for enemy: Dictionary in _enemies.values():
+		if enemy.hp > 0.0 and _visible.has(enemy.id) and not is_air(enemy) and not is_building(enemy): seen.append(enemy)
+	if seen.is_empty(): return
+	for squad: Dictionary in members:
+		if squad.get("variant","") != "drone_infantry": continue
+		var reach: float = squad.get("fire_range",300.0)
+		var prey := {}
+		var best := INF
+		for enemy: Dictionary in seen:
+			var d: float = squad.position.distance_to(enemy.position)
+			if d <= reach and d < best:
+				best = d
+				prey = enemy
+		if prey.is_empty(): continue
+		var drone_id: String = squad.drones.get("fpv","")
+		if drone_id == "":
+			drone_id = launch_drone(squad.id,"fpv",squad.get("drone_size","small"))
+		if drone_id != "" and not _enemies.has(String(_units.get(drone_id,{}).get("target",""))):
+			submit_attack(drone_id,prey.id)
+	var guns: Array = members.filter(func(m): return artillery_ready(m) and m.reload <= 0.000001 and not _enemies.has(String(m.get("focus",""))))
+	if guns.is_empty(): return
+	var spotters: Array = []
+	for unit: Dictionary in _units.values():
+		if unit.get("drone_role","") == "isr" and ids.has(unit.get("operator","")): spotters.append(unit)
+	spotters.append_array(members.filter(func(m): return can_call_fire(m)))
+	for enemy: Dictionary in seen:
+		for spotter: Dictionary in spotters:
+			if _can_see(spotter,enemy) and _call_fire(spotter,enemy.id,ids) == "": return
+
 # Order a move that ends facing `direction` (a unit that cannot move there keeps its old facing).
 func submit_move_facing(id: String, target: Vector2, direction: Vector2) -> bool:
 	if not submit_move(id,target): return false
@@ -1964,6 +2022,7 @@ func _step_once(delta: float) -> void:
 	if theatre:
 		_step_works(delta)
 		_theatre_combat(delta)
+		_step_group_scripts(delta)
 		return
 	if not raiding:
 		return
@@ -2164,6 +2223,10 @@ func can_call_fire(unit: Dictionary) -> bool:
 func submit_call_fire(id: String, enemy_id: String) -> String:
 	var observer: Dictionary = _units.get(id,{})
 	if not can_call_fire(observer): return "Only infantry can call for fire"
+	return _call_fire(observer,enemy_id)
+
+# `only` limits which supporting units may answer (empty = any); an ISR drone may observe (formation script).
+func _call_fire(observer: Dictionary, enemy_id: String, only: Array = []) -> String:
 	var target: Dictionary = _enemies.get(enemy_id,{})
 	if target.is_empty() or target.hp <= 0.0 or is_air(target) or is_building(target): return "Call for Fire needs an enemy ground unit"
 	if not _can_see(observer,target): return "Forward observer cannot see target"
@@ -2184,6 +2247,7 @@ func submit_call_fire(id: String, enemy_id: String) -> String:
 		var distance := INF
 		for support: Dictionary in _units.values():
 			if support.hp <= 0.0 or support.get("disengage",false): continue
+			if not only.is_empty() and not only.has(support.id): continue
 			if category == "artillery":
 				if not artillery_ready(support) or support.reload > 0.000001: continue
 			else:
