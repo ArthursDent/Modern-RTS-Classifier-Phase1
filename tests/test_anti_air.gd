@@ -161,7 +161,10 @@ func _run() -> void:
 	old.version = 27
 	check(Save.restore(game,old) != "","Old development save rejected")
 	view.sync(0.0)
-	check(view.nodes[battery].body.get_child_count() >= 5,"Battery has visible launcher tubes")
+	var battery_model: Node3D = view.nodes[battery].model
+	check(battery_model != null and battery_model.get_meta("building_kind") == "antiair_battery" and not view.nodes[battery].body.visible,"Battery uses imported launcher model")
+	var launcher_bounds := preload("res://world/factory_visual.gd")._bounds(battery_model.get_node("BuildingShell"),Transform3D.IDENTITY)
+	check(launcher_bounds.size.y > 15.0,"Imported battery includes full-height launcher tubes")
 	look_at_outpost(220.0)
 	var dozer: Dictionary = game.forces._units.values().filter(func(u):return u.get("builder",false))[0]
 	game.select_unit(dozer.id)

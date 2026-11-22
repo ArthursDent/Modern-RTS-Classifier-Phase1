@@ -15,7 +15,7 @@ const DEFAULT_BUILDINGS := {
 		"color":Color("#786750"), "inputs":["Gold"], "products":[], "requires":["steel_mill","chip_factory","refinery"]},
 	"barracks": {"name":"Barracks", "cost":200.0, "seconds":30.0, "health":300.0, "size":Vector3(26,9,16),
 		"color":Color("#7b8a63"), "inputs":["Gold","Personnel"],
-		"products":["infantry","engineer","drone_infantry"]},
+		"products":["infantry","engineer","drone_infantry","commander"]},
 	"vehicle_factory": {"name":"Vehicle Factory", "cost":500.0, "seconds":60.0, "health":500.0, "size":Vector3(32,10,20),
 		"color":Color("#8a7d5f"), "inputs":["Gold","Personnel","Steel"],
 		"products":["technical","anti_armor","engineer_technical","bmp2","apc","bradley","abrams","ew_vehicle","s300"]},
@@ -54,6 +54,10 @@ const DEFAULT_BUILDINGS := {
 		"color":Color("#4d4a44"), "inputs":["Gold"], "products":[], "anywhere":true},
 	"refinery": {"name":"Oil Refinery", "cost":250.0, "seconds":45.0, "health":400.0, "size":Vector3(26,12,20),
 		"color":Color("#6b6152"), "inputs":["Gold"], "products":[], "requires":["oil_well"]},
+	# Military Training Complex (user, 2026-11-22): a large open drill ground. 350g/45s, one upgrade of 350g/30s.
+	# Formation unlocks and player-trained formations will hang off it; the Balance workbook has no row yet.
+	"training_complex": {"name":"Military Training Complex", "cost":350.0, "seconds":45.0, "health":400.0, "size":Vector3(70,6,60),
+		"color":Color("#6f7a55"), "inputs":["Gold"], "products":[]},
 	"embassy": {"name":"Embassy", "cost":250.0, "seconds":30.0, "health":300.0, "size":Vector3(20,8,16),
 		"color":Color("#827b67"), "inputs":["Gold"], "products":[], "requires":["gold_mine"]},
 	"construction_center": {"name":"Construction Center", "cost":500.0, "seconds":60.0, "health":1000.0, "size":Vector3(30,21,30),
@@ -143,6 +147,11 @@ const DEFAULT_PRODUCTS := {
 	"drone_infantry": {"name":"Drone Infantry", "cost":75.0, "seconds":40.0, "building":"barracks", "requires":["uav_factory"],
 		"sim":{"kind":"rifle","drone":true}, "members":4, "health":80.0, "personnel":12,
 		"sheet":{"weapon":"FPV drone","damage":"Armor-piercing","attack":25,"rate":"1 in air at a time","shots_per_second":1.0,"armor":"unarmored","range":1200,"observation":1500,"targets":"All types","armor_pen":50}},
+	# Commander (user, 2026-11-22): one unarmed officer, recruited at once from any Barracks. Embeds in a unit
+	# (Ctrl+G / Ctrl+1-9) and earns experience as that group kills. The Balance workbook has no block for it yet.
+	"commander": {"name":"Commander", "cost":150.0, "seconds":10.0, "building":"barracks", "requires":[],
+		"sim":{"kind":"rifle","commander":true}, "members":1, "health":100.0, "personnel":1,
+		"sheet":{"weapon":"None","damage":"Non-armor-piercing","attack":0,"rate":"None","shots_per_second":1.0,"armor":"unarmored","range":400,"observation":600,"targets":"Infantry, unarmored","armor_pen":0,"accuracy":50}},
 	"engineer": {"name":"Engineer Infantry", "cost":50.0, "seconds":20.0, "building":"barracks", "requires":[],
 		"sim":{"kind":"rifle","engineer":true}, "members":6, "health":100.0, "personnel":24,
 		"sheet":{"weapon":"Rifle","damage":"Non-armor-piercing","attack":3,"rate":"1.25 per second","shots_per_second":1.25,"armor":"unarmored","range":400,"observation":600,"targets":"Infantry, unarmored","armor_pen":0,"accuracy":50,"suppression":1}},

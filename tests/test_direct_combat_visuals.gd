@@ -17,7 +17,8 @@ func snap(label: String) -> void:
 	if "render" not in OS.get_cmdline_user_args(): return
 	await process_frame
 	await RenderingServer.frame_post_draw
-	check(root.get_texture().get_image().save_png("res://planning/media/world-direct-%s.png" % label) == OK,"Rendered "+label)
+	var suffix := "-updated" if "polish" in OS.get_cmdline_user_args() else ""
+	check(root.get_texture().get_image().save_png("res://planning/media/world-direct-%s%s.png" % [label,suffix]) == OK,"Rendered "+label)
 
 func step(seconds: float) -> void:
 	for i in roundi(seconds*60): game._physics_process(1.0/60)
@@ -51,13 +52,23 @@ func run() -> void:
 	var fx = game.projectiles
 	check(fx.count("muzzle_smoke") >= 3 and fx.count("tracer") > 0,"Normal rifle, technical and tank fire creates muzzle smoke and flying projectiles")
 	check(fx.count("trail") > 0,"Heavy projectiles emit smoke trails")
+	check(fx.count("flash_core") > 0,"Fresh gunfire has a short hot muzzle core")
+	await snap("muzzle")
 	var shown: int = fx.spawned_volleys
 	game._sync_units(0.0)
 	check(fx.spawned_volleys == shown,"Repeated sync does not duplicate volleys")
 	step(0.10)
 	await snap("projectiles")
 	for id: String in [rifles,technical,tank]: f._units[id]["unarmed"] = true
-	step(0.35)
+	var spark_seen := false
+	var spark_frame := -1
+	for i in 21:
+		game._physics_process(1.0/60)
+		if not spark_seen and fx.count("impact_spark") > 0:
+			spark_seen = true
+			spark_frame = i+1
+		if i == spark_frame: await snap("heavy-impact")
+	check(spark_seen,"Heavy-round arrivals produce brief impact sparks")
 	check(fx.count("dirt") > 0 and fx.count("smoke") > 0,"Projectile arrivals raise impact dust and smoke")
 	await snap("impacts")
 	var operator: String = f.add_product("drone_infantry",BASE+Vector2(25,-12))
@@ -71,6 +82,10 @@ func run() -> void:
 		guard += 1
 	check(not f._units.has(drone) and f._enemies[enemy].hp < hp,"Drone strike still damages its target and consumes the aircraft")
 	check(fx.count("explosion") == 1 and fx.count("blast_smoke") == 6,"Drone strike produces one explosion and lingering smoke")
+	check(fx.count("blast_core") == 1 and fx.count("fireball") == 1 and fx.count("blast_wave") == 1,"Drone strike layers a hot core, fireball and ground dust wave")
+	if "polish" in OS.get_cmdline_user_args():
+		for effect: Dictionary in fx.effects.filter(func(e): return e.kind in ["blast_core","explosion","fireball"]):
+			print("BLAST_VISUAL ",effect.kind," age=",effect.age," radius=",effect.radius," scale=",effect.node.scale," opacity=",effect.node.get_meta("effect_opacity",1.0))
 	game.focus = World.to_metres(f._enemies[enemy].position)
 	game.altitude = 160.0
 	game._update_camera()

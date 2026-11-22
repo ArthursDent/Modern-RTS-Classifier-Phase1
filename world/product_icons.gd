@@ -3,7 +3,10 @@ extends RefCounted
 # Small procedural icons for the production menu and queue, one per product.
 # Drawn into an Image so they work without art files (and headless).
 const SIZE := 40
-const BG := Color("#27302a")
+const BG := Color("#20292b")
+const EDGE := Color("#101719")
+const METAL := Color("#d9e1d7")
+const SIGNAL := Color("#f2d16b")
 static var _cache := {}
 
 static func icon(product: String) -> ImageTexture:
@@ -49,12 +52,34 @@ static func _draw_resource(resource: String) -> Image:
 				_rect(image,Rect2i(int(p.x)-1,int(p.y)-1,3,3),Color("#7d8a8d"))
 				_circle(image,p,5,Color("#3f8f84"))
 			_rect(image,Rect2i(11,11,18,2),Color("#7d8a8d").darkened(0.2))
-	return image
+	return _finish(image)
 
 static func _draw(product: String) -> Image:
 	var image := Image.create(SIZE,SIZE,false,Image.FORMAT_RGBA8)
 	image.fill(BG)
 	match product:
+		"order_move":
+			var ink := Color("#69dfd0")
+			_rect(image,Rect2i(18,18,4,16),ink)
+			for y in range(6,21):
+				var half := (y-6)*0.8
+				_rect(image,Rect2i(20-int(half),y,maxi(1,int(half)*2+1),1),ink)
+		"order_attack":
+			var ink := Color("#ff8270")
+			_circle(image,Vector2(20,20),12,ink)
+			_circle(image,Vector2(20,20),9,BG)
+			_rect(image,Rect2i(19,4,2,32),ink)
+			_rect(image,Rect2i(4,19,32,2),ink)
+			_circle(image,Vector2(20,20),3,Color("#f2d16b"))
+		"order_suppress":
+			for y in [10,19,28]:
+				_rect(image,Rect2i(7,y,17,2),Color("#aeb8b0"))
+				_circle(image,Vector2(28,y+1),3,Color("#f2d16b"))
+			_rect(image,Rect2i(34,7,2,26),Color("#f2d16b"))
+		"order_capture":
+			_rect(image,Rect2i(11,6,3,28),Color("#e5e8df"))
+			_rect(image,Rect2i(14,7,16,11),Color("#f2d16b"))
+			_rect(image,Rect2i(7,33,23,2),Color("#aeb8b0"))
 		"infantry":
 			for x in [9,20,31]:
 				_soldier(image,x,30,Color("#596748"))
@@ -64,6 +89,10 @@ static func _draw(product: String) -> Image:
 			_rect(image,Rect2i(12,9,21,3),Color("#c9d6d9"))
 			_rect(image,Rect2i(30,7,5,7),Color("#d9573e"))
 			_rect(image,Rect2i(15,13,3,7),Color("#9aabaf"))
+		"commander":
+			_soldier(image,20,31,Color("#a99a55"))
+			_rect(image,Rect2i(10,6,20,3),SIGNAL)
+			_rect(image,Rect2i(18,3,4,9),SIGNAL)
 		"engineer":
 			for x in [13,27]:
 				_soldier(image,x,30,Color("#8a7436"))
@@ -75,6 +104,16 @@ static func _draw(product: String) -> Image:
 			_rect(image,Rect2i(22,8,14,2),Color("#c9d6d9"))
 			_rect(image,Rect2i(28,4,2,10),Color("#c9d6d9"))
 			_rect(image,Rect2i(27,7,4,4),Color("#f2d16b"))
+		"fpv_drone", "short_range_drone":
+			var paint := Color("#e2ba66") if product == "fpv_drone" else Color("#69b2c0")
+			for i in range(-10,11):
+				_rect(image,Rect2i(19+i,19+i,3,3),paint)
+				_rect(image,Rect2i(19+i,19-i,3,3),paint)
+			for at in [Vector2(9,9),Vector2(31,9),Vector2(9,31),Vector2(31,31)]:
+				_circle(image,at,5,METAL)
+				_circle(image,at,3,BG)
+			_rect(image,Rect2i(17,15,7,11),paint)
+			_rect(image,Rect2i(18,18,5,6),Color("#ff8270") if product == "fpv_drone" else EDGE)
 		"technical", "anti_armor":
 			var armored := product == "anti_armor"
 			_rect(image,Rect2i(4,20,32,8),Color("#8a7d5f") if not armored else Color("#6f7a66"))
@@ -90,28 +129,35 @@ static func _draw(product: String) -> Image:
 		"bmp2":
 			_tracked(image,Color("#6f7a5a"),Rect2i(14,12,12,6),Rect2i(2,14,14,2))
 		"chinook":
-			_rect(image,Rect2i(6,17,28,7),Color("#5b6648"))
+			_rect(image,Rect2i(6,17,28,7),Color("#819362"))
 			_rect(image,Rect2i(2,12,14,2),Color("#c9c3a8"))
 			_rect(image,Rect2i(24,10,14,2),Color("#c9c3a8"))
 			_rect(image,Rect2i(9,24,4,3),Color("#15181a"))
 			_rect(image,Rect2i(27,24,4,3),Color("#15181a"))
 		"apache":
-			_rect(image,Rect2i(10,16,16,6),Color("#4b5240"))
-			_rect(image,Rect2i(24,18,12,2),Color("#4b5240"))
-			_rect(image,Rect2i(4,12,28,2),Color("#c9c3a8"))
-			_rect(image,Rect2i(11,22,4,2),Color("#15181a"))
-			_rect(image,Rect2i(30,14,2,7),Color("#4b5240"))
+			_rect(image,Rect2i(17,8,7,18),Color("#819362"))
+			_rect(image,Rect2i(19,25,3,11),Color("#819362"))
+			_rect(image,Rect2i(15,33,11,2),METAL)
+			_rect(image,Rect2i(13,19,15,3),Color("#819362"))
+			_rect(image,Rect2i(10,17,3,10),Color("#b7bea1"))
+			_rect(image,Rect2i(28,17,3,10),Color("#b7bea1"))
+			_rect(image,Rect2i(18,9,5,6),Color("#69b2c0"))
+			_rect(image,Rect2i(3,16,34,2),METAL)
+			_rect(image,Rect2i(20,3,2,29),METAL)
+			_circle(image,Vector2(21,17),3,Color("#78866c"))
 		"f18":
-			_rect(image,Rect2i(4,18,32,4),Color("#6c7480"))
-			_rect(image,Rect2i(16,10,6,20),Color("#7c8490"))
-			_rect(image,Rect2i(30,12,3,7),Color("#6c7480"))
-			_rect(image,Rect2i(10,17,6,2),Color("#1d2a33"))
+			_plane(image,Vector2i(20,20),Color("#b7c5ce"))
 		"helo_factory", "air_factory":
-			_rect(image,Rect2i(3,14,34,18),Color("#6e7683"))
-			_rect(image,Rect2i(3,11,34,4),Color("#53575f"))
-			_rect(image,Rect2i(10,19,20,13),Color("#2a2c29"))
-			_rect(image,Rect2i(18,5,4,6),Color("#c9c3a8"))
-			_rect(image,Rect2i(12,4,16,2),Color("#c9c3a8"))
+			_factory(image,Color("#788898"))
+			if product == "helo_factory":
+				_rect(image,Rect2i(18,4,4,9),METAL)
+				_rect(image,Rect2i(9,7,22,2),METAL)
+				_circle(image,Vector2(20,8),3,SIGNAL)
+			else:
+				_rect(image,Rect2i(19,2,2,13),METAL)
+				for y in range(7,12):
+					var half := y-5
+					_rect(image,Rect2i(20-half,y,half*2+1,1),METAL)
 		"apc":
 			_tracked(image,Color("#56624a"),Rect2i(10,12,18,6),Rect2i(24,14,8,2))
 		"bradley":
@@ -146,11 +192,25 @@ static func _draw(product: String) -> Image:
 			_rect(image,Rect2i(11,12,1,8),Color("#4f4a3a"))
 			_rect(image,Rect2i(30,4,8,8),Color("#d8c27a")) # Engineer mark.
 			_rect(image,Rect2i(32,6,4,4),BG)
-		"s300", "antiair_battery", "sa7_infantry":
-			_rect(image,Rect2i(5,26,30,6),Color("#657165"))
+		"s300":
+			_rect(image,Rect2i(3,24,34,7),Color("#819362"))
+			_rect(image,Rect2i(28,17,9,9),Color("#a1ad81"))
+			for x in [9,17,28,34]: _circle(image,Vector2(x,32),3,EDGE)
+			for x in [7,13,19]:
+				_rect(image,Rect2i(x,5,4,21),METAL)
+				_rect(image,Rect2i(x,4,4,3),SIGNAL)
+		"antiair_battery":
+			_circle(image,Vector2(20,29),15,Color("#727c77"))
+			_rect(image,Rect2i(7,27,26,6),Color("#a1ad81"))
 			for x in [9,17,25]:
-				_rect(image,Rect2i(x,6,5,22),Color("#a7b69a"))
-				_rect(image,Rect2i(x,5,5,3),Color("#dedcca"))
+				_rect(image,Rect2i(x,5,5,23),METAL)
+				_rect(image,Rect2i(x,4,5,3),SIGNAL)
+		"sa7_infantry":
+			_soldier(image,12,34,Color("#819362"))
+			_soldier(image,27,34,Color("#819362"))
+			_rect(image,Rect2i(9,9,27,4),METAL)
+			_rect(image,Rect2i(32,8,5,6),SIGNAL)
+			_rect(image,Rect2i(17,13,3,5),Color("#819362"))
 		"ew_vehicle":
 			_rect(image,Rect2i(4,21,32,8),Color("#657165"))
 			_rect(image,Rect2i(23,14,10,8),Color("#737e71"))
@@ -193,11 +253,17 @@ static func _draw(product: String) -> Image:
 			_rect(image,Rect2i(31,4,2,11),Color("#c9c3a8"))
 			_rect(image,Rect2i(33,4,6,4),Color("#d9573e")) # Flag.
 		"vehicle_factory", "artillery_factory", "munitions_foundry":
-			_rect(image,Rect2i(3,12,34,20),Color("#6d6e66"))
-			_rect(image,Rect2i(3,9,34,4),Color("#53544e"))
-			_rect(image,Rect2i(11,18,18,14),Color("#2a2c29")) # Bay door.
-			for y in range(20,32,3):
-				_rect(image,Rect2i(11,y,18,1),Color("#45473f"))
+			_factory(image,Color("#8c9482"))
+			if product == "vehicle_factory":
+				_rect(image,Rect2i(10,4,20,8),METAL)
+				for x in [14,26]: _circle(image,Vector2(x,12),3,EDGE)
+			elif product == "artillery_factory":
+				for i in 10: _rect(image,Rect2i(10+i*2,13-i,3,2),METAL)
+				_rect(image,Rect2i(8,12,17,3),SIGNAL)
+			else:
+				for x in [10,18,26]:
+					_rect(image,Rect2i(x,4,5,10),SIGNAL)
+					_rect(image,Rect2i(x+1,2,3,3),METAL)
 		"uav_factory":
 			_rect(image,Rect2i(3,18,34,14),Color("#5f6f73"))
 			_rect(image,Rect2i(3,15,34,4),Color("#4a585b"))
@@ -270,6 +336,18 @@ static func _draw(product: String) -> Image:
 			_rect(image,Rect2i(4,8,32,26),Color("#6c675b"))
 			_rect(image,Rect2i(8,12,24,18),Color("#8f8672"))
 			_rect(image,Rect2i(19,12,2,18),Color("#d9d2b5"))
+		"pipeline":
+			_rect(image,Rect2i(5,15,16,9),Color("#d4af75"))
+			_rect(image,Rect2i(16,15,9,18),Color("#d4af75"))
+			_rect(image,Rect2i(19,25,16,8),Color("#d4af75"))
+			for x in [8,28]: _rect(image,Rect2i(x,13 if x == 8 else 23,3,13),METAL)
+			_rect(image,Rect2i(6,16,13,2),Color("#f2d16b"))
+		"training_complex":
+			_rect(image,Rect2i(4,22,32,12),Color("#6f7a55"))
+			for x in [9,18,27]:
+				_rect(image,Rect2i(x,10,2,12),METAL)
+				_rect(image,Rect2i(x-3,8,8,6),Color("#d9573e"))
+			_rect(image,Rect2i(4,32,32,2),Color("#5d6648"))
 		"embassy":
 			_rect(image,Rect2i(5,18,30,14),Color("#827b67"))
 			_rect(image,Rect2i(3,14,34,5),Color("#615b4d"))
@@ -279,6 +357,36 @@ static func _draw(product: String) -> Image:
 			_rect(image,Rect2i(34,3,5,4),Color("#3f8f84"))
 		_:
 			_rect(image,Rect2i(10,10,20,20),Color("#5a5f5a"))
+	return _finish(image)
+
+static func _factory(image: Image, paint: Color) -> void:
+	_rect(image,Rect2i(3,17,34,17),paint)
+	_rect(image,Rect2i(2,14,36,4),paint.darkened(0.25))
+	_rect(image,Rect2i(10,21,20,13),EDGE)
+	for y in range(23,34,3): _rect(image,Rect2i(11,y,18,1),paint.darkened(0.25))
+
+static func _plane(image: Image, at: Vector2i, paint: Color) -> void:
+	_rect(image,Rect2i(at.x-2,at.y-14,5,29),paint)
+	for y in range(-5,7):
+		var half := 4+(y+5)
+		_rect(image,Rect2i(at.x-half,at.y+y,half*2+1,1),paint)
+	_rect(image,Rect2i(at.x-8,at.y+11,17,3),paint)
+	_rect(image,Rect2i(at.x-1,at.y-11,3,7),Color("#69b2c0"))
+	_rect(image,Rect2i(at.x-1,at.y+8,3,7),paint.darkened(0.25))
+
+static func _finish(image: Image) -> Image:
+	# One-pixel edging keeps the hand-drawn silhouettes legible at native HUD sizes.
+	var source := image.duplicate() as Image
+	for y in range(1,SIZE-1):
+		for x in range(1,SIZE-1):
+			var color := source.get_pixel(x,y)
+			if color.is_equal_approx(BG):
+				for delta: Vector2i in [Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN]:
+					if not source.get_pixel(x+delta.x,y+delta.y).is_equal_approx(BG):
+						image.set_pixel(x,y,EDGE)
+						break
+			elif color.get_luminance() > 0.2 and source.get_pixel(x,y-1).is_equal_approx(BG):
+				image.set_pixel(x,y,color.lightened(0.16))
 	return image
 
 static func _rect(image: Image, rect: Rect2i, color: Color) -> void:

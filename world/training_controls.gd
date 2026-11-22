@@ -2,8 +2,10 @@ extends RefCounted
 
 const Training = preload("res://campaign/training.gd")
 const Data = preload("res://campaign/production_data.gd")
+const SteelTheme = preload("res://world/steel_theme.gd")
 var view
 var box := VBoxContainer.new()
+var frame := PanelContainer.new()
 var summary := Label.new()
 var upgrade := Button.new()
 var duration := SpinBox.new()
@@ -13,15 +15,29 @@ var context := ""
 func _init(owner_view) -> void:
 	view = owner_view
 	box.name = "TrainingControls"
-	box.custom_minimum_size.x = 155
+	frame.name = "TrainingFrame"
+	frame.custom_minimum_size.x = 155
+	frame.add_theme_stylebox_override("panel",SteelTheme.inset(Color("#252c2c"),Color("#626c68")))
+	box.custom_minimum_size.x = 139
+	box.add_theme_constant_override("separation",6)
+	var heading := Label.new()
+	heading.text = "Training"
+	heading.add_theme_font_size_override("font_size",13)
+	heading.add_theme_color_override("font_color",Color("#f2d16b"))
+	box.add_child(heading)
 	summary.add_theme_font_size_override("font_size",12)
 	summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	summary.custom_minimum_size.x = 155
+	summary.custom_minimum_size.x = 139
 	box.add_child(summary)
 	upgrade.add_theme_font_size_override("font_size",12)
 	upgrade.focus_mode = Control.FOCUS_NONE
 	upgrade.pressed.connect(_upgrade)
 	box.add_child(upgrade)
+	var duration_label := Label.new()
+	duration_label.text = "Duration multiplier"
+	duration_label.add_theme_font_size_override("font_size",11)
+	duration_label.modulate = Color("#aeb8b0")
+	box.add_child(duration_label)
 	duration.min_value = 1.0
 	duration.max_value = 3.0
 	duration.step = 0.1
@@ -30,10 +46,13 @@ func _init(owner_view) -> void:
 	box.add_child(duration)
 	action.add_theme_font_size_override("font_size",12)
 	action.focus_mode = Control.FOCUS_NONE
+	action.custom_minimum_size.y = 30
 	action.pressed.connect(_retrain)
 	box.add_child(action)
-	view.panel_box.add_child(box)
+	frame.add_child(box)
+	view.panel_box.add_child(frame)
 	box.visible = false
+	frame.visible = false
 
 func _upgrade() -> void:
 	var p = view.production
@@ -68,6 +87,7 @@ func refresh() -> void:
 	var is_building: bool = building.get("kind","") == "barracks" and p.operational(view.selected)
 	var is_unit: bool = view.selected == "" and unit.get("variant","") in Training.PRODUCTS
 	box.visible = is_building or is_unit
+	frame.visible = box.visible
 	if not box.visible:
 		context = ""
 		return

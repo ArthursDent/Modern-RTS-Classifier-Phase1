@@ -1,7 +1,6 @@
 extends RefCounted
 
-# Procedural manned-aircraft models (planning/air-units.md; external assets come later). Each is an
-# AircraftVisual with front on -z, about the real size in metres, built from primitives like the vehicles.
+# Manned-aircraft models. Imported art keeps the same AircraftVisual interface and metre scale.
 const B = preload("res://world/building_details.gd")
 const Visual = preload("res://world/aircraft_visual.gd")
 const GLASS := Color("#1d2a33")
@@ -9,8 +8,39 @@ const DARK := Color("#2a2b29")
 const STEEL := Color("#3d403c")
 
 const VARIANTS := ["chinook","apache","f18"]
+const SCENES := {
+	"chinook": preload("res://assets/models/aircraft/chinook.glb"),
+	"apache": preload("res://assets/models/aircraft/apache.glb"),
+	"f18": preload("res://assets/models/aircraft/f18.glb"),
+}
+static var team_paints := {}
 
 static func build(variant: String, hostile := false) -> Node3D:
+	var v: Visual = Visual.new()
+	var key := variant if SCENES.has(variant) else "f18"
+	var body: Node3D = SCENES[key].instantiate()
+	body.name = "Airframe"
+	body.rotation.y = PI # Exports face +Z; world movement and aiming face -Z.
+	v.add_child(body)
+	v.set_rotor_animation(body.find_child("AnimationPlayer",true,false))
+	# Shared team markings preserve the atlas and its glass/roughness. No per-unit materials.
+	if not team_paints.has(hostile):
+		var paint := StandardMaterial3D.new()
+		paint.albedo_color = Color("#f07869") if hostile else Color("#76d6db")
+		paint.roughness = 0.9
+		team_paints[hostile] = paint
+	var marking := MeshInstance3D.new()
+	marking.name = "TeamMarking"
+	var shape := BoxMesh.new()
+	shape.size = Vector3(0.65,0.04,1.4)
+	marking.mesh = shape
+	marking.material_override = team_paints[hostile]
+	marking.position = {"apache":Vector3(1.7,1.78,0.2),"chinook":Vector3(0,3.94,0),"f18":Vector3(2.3,1.65,1.0)}[key]
+	v.add_child(marking)
+	return v
+
+# Retained for art comparisons and future rebuilds; gameplay uses the imports above.
+static func build_placeholder(variant: String, hostile := false) -> Node3D:
 	var v: Visual = Visual.new()
 	match variant:
 		"chinook":

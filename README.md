@@ -22,6 +22,8 @@ Helpers accept `--backend openrouter --model <verified-model-id> --port <port>`,
 | --- | --- |
 | Select a unit or building | Left-click |
 | Move the selected unit | Right-click ground (works across district seams, at any zoom) |
+| Inspect a selected group | Icons above the command bar show each selected unit and its health; click an icon to select one, Shift-click to remove it, scroll for more |
+| Select all infantry / armor / drones / artillery / aviation | Ctrl+I / Ctrl+C / Ctrl+D / Ctrl+R / Ctrl+H, across the theatre. Infantry includes foot engineers and Drone Infantry; drones includes operators and deployed UAVs; armor excludes support vehicles |
 | Zoom toward the cursor | Mouse wheel |
 | Pan | Middle-drag or WASD |
 | Tilt | Ctrl+middle-drag |

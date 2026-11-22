@@ -1,0 +1,89 @@
+extends "res://tests/test_world_selection.gd"
+
+func chord(code: Key, ctrl := true, echo := false) -> void:
+	for pressed in [true,false]:
+		var event := InputEventKey.new()
+		event.keycode = code
+		event.physical_keycode = code
+		event.ctrl_pressed = ctrl
+		event.pressed = pressed
+		event.echo = echo
+		root.push_input(event,true)
+
+func expect_ids(ids: Array, message: String) -> void:
+	var actual: Array = game.selected_units().duplicate()
+	var expected := ids.duplicate()
+	actual.sort()
+	expected.sort()
+	check(actual == expected,message+": "+str(actual))
+
+func _run() -> void:
+	game = load(ProjectSettings.get_setting("application/run/main_scene")).instantiate()
+	root.add_child(game)
+	current_scene = game
+	game.set_physics_process(false)
+	await process_frame
+	var f: Forces = game.forces
+	f._units.clear()
+	f._enemies.clear()
+	var ids := {}
+	for product: String in ["infantry","engineer","drone_infantry","technical","anti_armor","bmp2","apc","bradley","abrams","miner","bulldozer","engineer_technical","ew_vehicle","s300","uas_team_medium","uas_team_large","artillery_105","artillery_155","apache","chinook","f18"]:
+		ids[product] = f.add_product(product,Vector2(320,350))
+	ids["sa7_infantry"] = f.add_product("infantry",Vector2(330,350))
+	check(f.equip_sa7(ids.sa7_infantry),"SA-7 infantry fixture equips its launcher")
+	var far: String = f.add_product("infantry",Vector2(120,-200))
+	f.add_enemy_product("infantry",Vector2(320,350))
+	f.add_enemy_product("abrams",Vector2(320,350))
+	f.add_enemy_product("apache",Vector2(320,350))
+	game.economy.stockpiles["uas_small_isr"] = 1
+	var uav: String = f.launch_drone(ids.drone_infantry,"isr")
+	check(uav != "","Deployed UAV fixture launches")
+	game.focus = World.to_metres(Vector2(320,350))
+	game.altitude = 200.0
+	game._update_camera()
+	game._sync_units(0.0)
+	chord(KEY_I)
+	expect_ids([ids.infantry,ids.engineer,ids.drone_infantry,ids.sa7_infantry,far],"Ctrl+I includes all foot infantry across districts")
+	check(game.pending_order == "" and game.production_view.selection_roster.entries.size() == 5,"Category selection updates icons and does not arm an order")
+	var infantry_lead: String = game.selected_id
+	chord(KEY_I)
+	check(game.selected_id == infantry_lead,"Repeated selection preserves valid lead")
+	game.begin_order("move")
+	chord(KEY_C)
+	expect_ids([ids.anti_armor,ids.bmp2,ids.apc,ids.bradley,ids.abrams],"Ctrl+C selects armored combat vehicles, excluding armored support and aircraft")
+	check(game.pending_order == "","Ctrl+C cancels pending orders instead of arming capture")
+	chord(KEY_D)
+	expect_ids([ids.drone_infantry,ids.uas_team_medium,ids.uas_team_large,uav],"Ctrl+D selects operators and deployed UAVs, excluding crewed aviation")
+	chord(KEY_R)
+	expect_ids([ids.artillery_105,ids.artillery_155],"Ctrl+R selects all artillery")
+	chord(KEY_H)
+	expect_ids([ids.apache,ids.chinook,ids.f18],"Ctrl+H selects crewed aviation, including landed aircraft")
+	var saved := WorldSave.snapshot(game)
+	game.select_unit(ids.infantry)
+	check(WorldSave.restore(game,saved) == "","Category selection uses ordinary save state")
+	expect_ids([ids.apache,ids.chinook,ids.f18],"Category-selected group restores")
+	chord(KEY_I,false)
+	expect_ids([ids.apache,ids.chinook,ids.f18],"Plain I does not select infantry")
+	chord(KEY_C,false)
+	check(game.pending_order == "capture" or game.notice.contains("infantry"),"Plain C retains capture behavior")
+	chord(KEY_I,true,true)
+	expect_ids([ids.apache,ids.chinook,ids.f18],"Key repeat does not retrigger selection")
+	game.spectator_mode = true
+	chord(KEY_I)
+	expect_ids([ids.apache,ids.chinook,ids.f18],"Spectator mode ignores player category shortcuts")
+	game.spectator_mode = false
+	game.select_unit(ids.bulldozer)
+	game._sync_units(0.0)
+	game.production_view.begin_placing("trench")
+	var facing: Vector2i = game.production_view.work_facing
+	chord(KEY_R)
+	expect_ids([ids.artillery_105,ids.artillery_155],"Ctrl+R works while placing a work")
+	check(game.production_view.placing == "" and game.production_view.work_facing == facing,"Ctrl+R cancels preview and does not rotate it")
+	f._units.erase(ids.artillery_105)
+	f._units.erase(ids.artillery_155)
+	game._sync_units(0.0)
+	chord(KEY_R)
+	check(game.selected_units().is_empty() and game.notice.contains("No artillery"),"Empty category clears selection with feedback")
+	game.free()
+	if failures == 0: print("PASS: category Ctrl shortcuts, exact friendly groups, global reach, icons, orders, modifiers, save and spectator behavior")
+	quit(1 if failures else 0)

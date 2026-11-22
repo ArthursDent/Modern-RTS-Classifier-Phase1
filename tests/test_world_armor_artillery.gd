@@ -71,8 +71,8 @@ func _rules() -> void:
 	building_forces.add_product("drone_infantry",at+Vector2(120,20)) # A real observer sees the enemy building.
 	check(building_forces.submit_attack(building_gun,building_id) == "","Artillery accepts a building target")
 	ticks(building_forces,1)
-	check(is_equal_approx(structures.buildings[building_id].hp,250.0),
-		"Artillery splash damages a medium-armored building")
+	check(is_equal_approx(structures.buildings[building_id].hp,100.0),
+		"Artillery splash damages an unarmored building at full effect")
 
 	for case: Array in [["abrams",250.0,0.5*0.25],["bradley",150.0,0.5*0.5],["bmp2",125.0,0.5*0.75],["technical",100.0,1.0]]:
 		var f := theatre()

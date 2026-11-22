@@ -14,8 +14,9 @@ func click(at: Vector2) -> void:
 	var event := InputEventMouseButton.new()
 	event.position = at
 	event.button_index = MOUSE_BUTTON_LEFT
-	event.pressed = true
-	root.push_input(event,true)
+	for pressed in [true,false]:
+		event.pressed = pressed
+		root.push_input(event,true)
 
 func snap_minimap() -> void:
 	if not "render" in OS.get_cmdline_user_args():
@@ -24,7 +25,13 @@ func snap_minimap() -> void:
 		await process_frame
 	await RenderingServer.frame_post_draw
 	var image := root.get_texture().get_image()
-	check(image.save_png("res://planning/media/world-minimap.png") == OK,"Rendered planning/media/world-minimap.png")
+	check(image.save_png("res://planning/media/world-minimap-updated.png") == OK,"Rendered planning/media/world-minimap-updated.png")
+	game.select_unit(game.forces.snapshot_for("blue")[0].id)
+	game._sync_units(0.0)
+	game._refresh()
+	await create_timer(0.25).timeout
+	await RenderingServer.frame_post_draw
+	check(root.get_texture().get_image().save_png("res://planning/media/world-minimap-selected.png") == OK,"Rendered selected marker alongside the command panel")
 
 func _initialize() -> void:
 	call_deferred("_run")
@@ -106,6 +113,13 @@ func _run() -> void:
 	var camera_focus: Vector2 = World.from_metres(game.focus)
 	check(camera_focus.distance_to(target) < 0.1,"Clicking the minimap moves the camera to the chosen point")
 	check(not game.focus.is_equal_approx(old_focus),"The minimap click changes camera focus")
+	for point: Vector2 in [World.BOUNDS.position,World.BOUNDS.get_center(),World.BOUNDS.end]:
+		var local: Vector2 = minimap.call("theatre_to_local",point)
+		check(point.distance_to(minimap.call("local_to_theatre",local)) < 0.01,"Map coordinates round-trip at edges and centre")
+	var gutter_focus: Vector2 = game.focus
+	click(minimap.get_global_transform_with_canvas()*Vector2(10,80))
+	await process_frame
+	check(game.focus.is_equal_approx(gutter_focus),"Clicking the compass/legend gutter does not pan the world")
 
 	game.focus = World.to_metres(Vector2(480,270))
 	game.altitude = 700.0

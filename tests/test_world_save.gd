@@ -97,8 +97,8 @@ func _run() -> void:
 	check(view.production.buildings[barracks.id].queue.size() == 3
 		and view.production.buildings[barracks.id].queue[2].get("upgrade","") == "javelin"
 		and view.production.buildings[factory.id].queue.size() == 1,"Queues and Javelin order restore with their timers")
-	check(view.production.buildings[barracks.id].hp == 277.0 and view.production.buildings[barracks.id].armor == 0.5,
-		"Building damage and medium armor restore exactly: %s" % view.production.buildings[barracks.id])
+	check(view.production.buildings[barracks.id].hp == 277.0 and view.production.buildings[barracks.id].armor == 0.0,
+		"Building damage and zero armor restore exactly: %s" % view.production.buildings[barracks.id])
 	check(view.production.buildings[uav_id].uav_level == 2
 		and is_equal_approx(view.production.buildings[uav_id].upgrade_remaining,5.0)
 		and is_equal_approx(game.economy.stockpiles.uas_small_isr,9.0),

@@ -22,6 +22,8 @@ func _open(show: bool) -> Node:
 	current_scene = game
 	game.set_physics_process(false)
 	await process_frame
+	game.altitude = 100.0 # Close view: every round of a volley gets its tracer (the world thins them out with height).
+	game._update_camera()
 	game.forces.add_product("infantry",STONE+Vector2(-40,0))
 	return game
 

@@ -94,14 +94,17 @@ def start_helpers(plan, folder, paid):
                 # The host's endpoints this request can reach: structured outputs, and not an opt-in tier row (e.g.
                 # DeepInfra's "/flex": the 2026-11-19 Nemo pilot priced its cap from that cheaper row, so the cap
                 # excluded the normal DeepInfra endpoint and every request failed with 404).
-                usable = [e for e in endpoints if e.get("provider_name") == host and "structured_outputs" in e.get("supported_parameters", [])
+                hosts = host if isinstance(host, list) else [host]
+                usable = [e for e in endpoints if e.get("provider_name") in hosts and "structured_outputs" in e.get("supported_parameters", [])
                           and "/flex" not in str(e.get("tag", ""))]
-                if not usable:
+                if any(not any(e.get("provider_name") == h for e in usable) for h in hosts):
                     raise SystemExit("%s is not served with structured outputs by %s" % (entry["id"], host))
                 pinned = max(usable, key=lambda e: float(e["pricing"]["prompt"]) + float(e["pricing"]["completion"]))
-                entry["pricing"] = pinned["pricing"]
+                entry["pricing"] = dict(pinned["pricing"], overrides=[e["pricing"] for e in usable])
+                for key in ("prompt", "completion", "request"):
+                    entry["pricing"][key] = str(max(float(e["pricing"].get(key, 0)) for e in usable))
                 entry["provider"] = host
-                entry["endpoint_parameters"] = pinned.get("supported_parameters", [])  # the helper sends only these optional ones
+                entry["endpoint_parameters"] = sorted(set.intersection(*(set(e.get("supported_parameters", [])) for e in usable)))
         pricing_file = folder / "preflight.json"
         pricing_file.write_text(json.dumps(verified, indent=2), encoding="utf-8")
         print("preflight ok; key limit remaining:", verified.get("key_limit_remaining"))
@@ -111,11 +114,11 @@ def start_helpers(plan, folder, paid):
         if paid:
             command = [sys.executable, str(HELPER), "--port", str(port), "--backend", "openrouter", "--model", model,
                        "--max-cost", str(budget["per_model_max_cost_usd"][model]), "--max-calls", str(budget["per_model_max_calls"]),
-                       "--max-tokens", str(budget.get("max_tokens", 4096)), "--effort", budget.get("effort", "medium"),
+                       "--max-tokens", str(budget.get("max_tokens_by_model", {}).get(model, budget.get("max_tokens", 4096))), "--effort", budget.get("effort", "medium"),
                        "--pricing-file", str(pricing_file), "--ledger", str(folder / ("budget-%s.json" % short(model)))]
             host = plan.get("providers", {}).get(model)
             if host:
-                command += ["--provider", host]
+                command += ["--provider", ",".join(host) if isinstance(host, list) else host]
             timeout = budget.get("request_timeout_s", {}).get(model)
             if timeout:
                 command += ["--request-timeout", str(timeout)]
@@ -146,7 +149,10 @@ def main():
     mode.add_argument("--pilot", action="store_true", help="paid: one short match per model (plan 'pilot') to check order quality")
     parser.add_argument("--limit", type=int, help="run at most this many matches")
     parser.add_argument("--time-limit", type=float, help="override the plan's game-time limit (smoke tests)")
+    parser.add_argument("--rerun-errors-over", type=float, help="rerun completed matches above this model-error fraction; archive originals")
     args = parser.parse_args()
+    if args.rerun_errors_over is not None and not 0 <= args.rerun_errors_over <= 1:
+        parser.error("--rerun-errors-over must be between 0 and 1")
     plan_path = Path(args.plan).resolve()
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
     folder = plan_path.parent
@@ -164,11 +170,22 @@ def main():
         return
     results_path = folder / ("pilot-results.jsonl" if args.pilot else "results.jsonl" if args.paid else "dry-run-results.jsonl")
     done = set()
+    latest = {}
     if results_path.exists():
         for line in results_path.read_text(encoding="utf-8").splitlines():
             row = json.loads(line)
             if row.get("result") and not row.get("error"):
                 done.add(row["match_id"])
+                latest[row["match_id"]] = row
+    reruns = set()
+    if args.rerun_errors_over is not None:
+        for run in runs:
+            row = latest.get(run["match_id"], {})
+            decisions = row.get("decisions", {})
+            count = decisions.get(run["model_side"], 0) if isinstance(decisions, dict) else decisions
+            if count and row.get("model_errors", 0) / count > args.rerun_errors_over:
+                reruns.add(run["match_id"])
+        done -= reruns
     prefix = "pilot-" if args.pilot else "" if args.paid else "dry-"
     todo = [r for r in runs if prefix + r["match_id"] not in done][: args.limit or None]
     if not todo:
@@ -179,8 +196,16 @@ def main():
     revision = git_revision()
     helpers, processes = start_helpers(plan, folder, args.paid)
     try:
+        archive = folder / "reruns" / time.strftime("%Y%m%d-%H%M%S")
+        if reruns:
+            archive.mkdir(parents=True, exist_ok=False)
+            shutil.copy2(results_path, archive / results_path.name)
         for n, run in enumerate(todo, 1):
             match_id = prefix + run["match_id"]
+            if match_id in reruns:
+                recording = ROOT / "data" / "matches" / match_id
+                if recording.exists():
+                    shutil.copytree(recording, archive / match_id)
             config = dict(run, match_id=match_id, port=helpers[run["model"]]["port"], mission=plan["mission"],
                           rules=rules_text(plan, run["model_side"]), opponent=plan["opponent"]["personality"],
                           schedule=bool(plan.get("schedule", False)), terrain=plan.get("terrain") == "seeded",

@@ -6,7 +6,7 @@ extends RefCounted
 # float round-trip exactly (the text format loses the last digit of some doubles).
 # Saves from older versions are rejected, never migrated (development build).
 const PATH := "user://world_save.dat"
-const VERSION := 36 # Precise bunker positions. No migration.
+const VERSION := 43 # Military Training Complex level. No migration.
 
 static func snapshot(game) -> Dictionary:
 	var forces = game.forces
@@ -26,6 +26,7 @@ static func snapshot(game) -> Dictionary:
 		"rounds": forces.rounds.duplicate(true),
 		"combat_clock": forces.combat_clock,
 		"player_kills": forces.player_kills,
+		"commander_best_kills": forces.commander_best_kills,
 		"ew_reports": forces.ew_reports.duplicate(true),
 		"combat_rng": forces.combat_rng.state,
 		"work_sites": forces.work_sites.duplicate(true),
@@ -75,6 +76,7 @@ static func restore(game, data: Variant) -> String:
 	forces.rounds.assign(data.rounds.duplicate(true))
 	forces.combat_clock = data.combat_clock
 	forces.player_kills = data.player_kills
+	forces.commander_best_kills = int(data.get("commander_best_kills",0))
 	forces.ew_reports = data.get("ew_reports",{}).duplicate(true)
 	forces.combat_rng.state = data.combat_rng
 	forces.work_sites = data.work_sites.duplicate(true)

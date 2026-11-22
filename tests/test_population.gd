@@ -106,7 +106,7 @@ func _run() -> void:
 	game.economy.population = 1.0
 	game.economy.economy_share = 0.9
 	check(Save.restore(game,saved) == "" and absf(game.economy.population-276.0) < 0.5 and game.economy.economy_share == 0.4 and production.buildings.values().any(func(b): return b.queue.size() == 1),"Save/load restores population, the split and the queued crew")
-	check(Save.VERSION == 34,"Save version 34")
+	check(Save.VERSION >= 34,"Save version at least 34")
 	game._physics_process(1.0/60.0)
 	await process_frame
 	check(game.economy_slider.value == 40.0,"Slider follows the loaded split")

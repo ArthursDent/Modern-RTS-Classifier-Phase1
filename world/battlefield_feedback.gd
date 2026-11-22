@@ -1,0 +1,143 @@
+extends Control
+
+# Player planning overlay: fixed-pixel marks stay readable at strategic zoom.
+# All state is derived from friendly orders and the world's fog-filtered target
+# tags. Nothing is written to the simulation or included in saves.
+const GOLD := Color("#f2d16b")
+const MOVE := Color("#69dfd0")
+const ATTACK := Color("#ff8270")
+const EDGE := Color("#101719")
+var world
+var selections: Array[Dictionary] = []
+var movements: Array[Dictionary] = []
+var targets: Array[Dictionary] = []
+var route_cache := {}
+var recent := {}
+var route_rebuilds := 0
+
+func _init(owner_world) -> void:
+	world = owner_world
+	name = "BattlefieldFeedback"
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	focus_mode = Control.FOCUS_NONE
+	world.hud.add_child(self)
+	world.hud.move_child(self,0) # Below HUD panels, above the battlefield/fog.
+
+func sync() -> void:
+	selections.clear()
+	movements.clear()
+	targets.clear()
+	visible = not world.spectator_mode
+	var keep := {}
+	if visible:
+		for id: String in world.selected_units():
+			var unit: Dictionary = world.forces._units.get(id,{})
+			if unit.is_empty() or float(unit.hp) <= 0: continue
+			var flying: bool = unit.kind == "large_drone" and not unit.get("landed",false)
+			var at: Vector3 = world.ground(unit.position,world.DRONE_HEIGHT if flying else 1.5)
+			selections.append({"id":id,"at":at,"radius":world._unit_visual_radius(unit)})
+			if unit.get("destination") == null: continue
+			var route: PackedVector2Array = unit.route
+			var destination: Vector2 = unit.destination
+			keep[id] = true
+			if not route_cache.has(id) or route_cache[id].route != route or route_cache[id].destination != destination:
+				route_rebuilds += 1
+				var points: Array[Vector3] = []
+				for point: Vector2 in route: points.append(world.ground(point,1.5))
+				if route.is_empty() or not route[-1].is_equal_approx(destination): points.append(world.ground(destination,1.5))
+				route_cache[id] = {"route":route.duplicate(),"destination":destination,"points":points}
+			var key := "move:"+id
+			_remember(key,destination)
+			movements.append({"id":id,"start":world.ground(unit.position,1.5),"points":route_cache[id].points,
+				"destination":world.ground(destination,1.5),"key":key,"label":"CAPTURE" if unit.get("capture","") != "" else "MOVE"})
+		# These tags have already excluded hidden, last-seen and dead targets.
+		for id: String in world.target_marks:
+			var target: Dictionary = world.forces._combatant(id)
+			if target.is_empty(): continue
+			var key := "target:"+id
+			_remember(key,id)
+			var lift: float = world.DRONE_HEIGHT if target.get("kind","") == "large_drone" and not target.get("landed",false) else 1.5
+			targets.append({"id":id,"at":world.ground(target.position,lift),"key":key})
+	for id: String in route_cache.keys():
+		if not keep.has(id): route_cache.erase(id)
+	var used := {}
+	for marker: Dictionary in movements+targets: used[marker.key] = true
+	for key: String in recent.keys():
+		if not used.has(key): recent.erase(key)
+	queue_redraw()
+
+func _remember(key: String, value: Variant) -> void:
+	if not recent.has(key) or recent[key].value != value:
+		recent[key] = {"value":value,"time":Time.get_ticks_msec()}
+
+func _process(_delta: float) -> void:
+	# Projection follows the camera even while the simulation is paused.
+	if visible and (not selections.is_empty() or not targets.is_empty()): queue_redraw()
+
+func _screen(at: Vector3) -> Variant:
+	if world.camera.is_position_behind(at): return null
+	return world.camera.unproject_position(at)
+
+func _line(a: Vector2, b: Vector2, color: Color, width := 1.5) -> void:
+	draw_line(a,b,EDGE,width+2,true)
+	draw_line(a,b,color,width,true)
+
+func _brackets(at: Vector2, radius: float, color: Color) -> void:
+	var arm := minf(9,radius*0.65)
+	for x: float in [-1.0,1.0]:
+		for y: float in [-1.0,1.0]:
+			var corner := at+Vector2(x,y)*radius
+			_line(corner,corner-Vector2(x*arm,0),color,2)
+			_line(corner,corner-Vector2(0,y*arm),color,2)
+
+func _pulse(key: String) -> float:
+	if not recent.has(key): return 0
+	return maxf(0,1.0-(Time.get_ticks_msec()-int(recent[key].time))/650.0)
+
+func _draw() -> void:
+	for movement: Dictionary in movements:
+		var previous: Variant = _screen(movement.start)
+		for point: Vector3 in movement.points:
+			var next: Variant = _screen(point)
+			if previous != null and next != null: _line(previous,next,Color(MOVE,0.7),1)
+			previous = next
+	# Keep nearby formation slots separate in the simulation, but cluster their
+	# destination labels on screen so a group move doesn't produce stacked text.
+	var clusters: Array[Dictionary] = []
+	for movement: Dictionary in movements:
+		var point: Variant = _screen(movement.destination)
+		if point == null: continue
+		draw_circle(point,3.5,EDGE)
+		draw_circle(point,2,MOVE) # Exact formation slots remain visible beside the group label.
+		var match_cluster := -1
+		for i in clusters.size():
+			if clusters[i].label == movement.label and clusters[i].at.distance_to(point) < 48:
+				match_cluster = i
+				break
+		if match_cluster < 0:
+			clusters.append({"at":point,"count":1,"label":movement.label,"pulse":_pulse(movement.key)})
+		else:
+			var cluster: Dictionary = clusters[match_cluster]
+			cluster.at = (cluster.at*cluster.count+point)/(cluster.count+1)
+			cluster.count += 1
+			cluster.pulse = maxf(cluster.pulse,_pulse(movement.key))
+	for cluster: Dictionary in clusters:
+		var at: Vector2 = cluster.at
+		var radius: float = 6+cluster.pulse*5
+		draw_arc(at,radius,0,TAU,24,EDGE,4,true)
+		draw_arc(at,radius,0,TAU,24,MOVE,2,true)
+		_line(at-Vector2(3,0),at+Vector2(3,0),MOVE,1)
+		_line(at-Vector2(0,3),at+Vector2(0,3),MOVE,1)
+		var text: String = cluster.label+(" ×%d" % cluster.count if cluster.count > 1 else "")
+		var font := get_theme_default_font()
+		draw_string_outline(font,at+Vector2(11,-8),text,HORIZONTAL_ALIGNMENT_LEFT,-1,11,4,EDGE)
+		draw_string(font,at+Vector2(11,-8),text,HORIZONTAL_ALIGNMENT_LEFT,-1,11,MOVE)
+	for selected: Dictionary in selections:
+		var at: Variant = _screen(selected.at)
+		if at == null: continue
+		var edge: Variant = _screen(selected.at+world.camera.global_basis.x*float(selected.radius))
+		var radius: float = clampf(at.distance_to(edge) if edge != null else 8,8,40)
+		_brackets(at,radius+3,GOLD)
+	for target: Dictionary in targets:
+		var at: Variant = _screen(target.at)
+		if at != null: _brackets(at,14+_pulse(target.key)*4,ATTACK)

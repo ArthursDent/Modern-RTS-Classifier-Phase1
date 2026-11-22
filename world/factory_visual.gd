@@ -1,32 +1,38 @@
 extends RefCounted
 
-# Render-only Kenney industrial-shell trial. Production still owns footprint,
+# Render-only building imports. Production still owns footprint,
 # selection, construction progress, health and queues.
-const SHELL = preload("res://assets/third_party/kenney_city_industrial/building-p.glb")
+const KINDS := ["barracks","vehicle_factory","helo_factory","air_factory","antiair_battery","artillery_factory","uav_factory","gold_mine","iron_mine","rare_earth_mine","steel_mill","chip_factory","oil_well","refinery","munitions_foundry","embassy","construction_center"]
+static var scenes := {}
+static var foundation_paint: StandardMaterial3D
 
-static func create(parent: Node3D, footprint: Vector3, ground_offset: float) -> Node3D:
+static func supports(kind: String) -> bool:
+	return kind in KINDS
+
+static func create(parent: Node3D, footprint: Vector3, ground_offset: float, kind := "vehicle_factory") -> Node3D:
 	var root := Node3D.new()
 	root.name = "FactoryVisual"
 	parent.add_child(root)
-	var shell: Node3D = SHELL.instantiate()
-	shell.name = "IndustrialShell"
+	if not scenes.has(kind):
+		scenes[kind] = load("res://assets/models/buildings/"+kind+".glb")
+	var shell: Node3D = scenes[kind].instantiate()
+	shell.name = "BuildingShell"
 	root.add_child(shell)
-	var bounds := _bounds(shell,Transform3D.IDENTITY)
-	var factor := minf(footprint.x/bounds.size.x,footprint.z/bounds.size.z)
-	factor = minf(factor,footprint.y/bounds.size.y)
-	shell.scale = Vector3.ONE*factor
-	shell.rotation.y = PI # Source bays face -Z; production bays face +Z.
-	shell.position = Vector3(bounds.get_center().x*factor,ground_offset+0.15-bounds.position.y*factor,bounds.get_center().z*factor)
+	# Authored in metres about the ground origin; preserve roof equipment and aprons outside the footprint.
+	shell.rotation.y = PI # Blender +Y front becomes the production bay's +Z.
+	shell.position.y = ground_offset+0.15
+	root.set_meta("building_kind",kind)
 	var pad := MeshInstance3D.new()
 	pad.name = "LevelFoundation"
 	var box := BoxMesh.new()
 	box.size = Vector3(footprint.x,maxf(0.4,ground_offset+0.15),footprint.z)
 	pad.mesh = box
 	pad.position.y = ground_offset+0.15-box.size.y*0.5
-	var material := StandardMaterial3D.new()
-	material.albedo_color = Color("#686963")
-	material.roughness = 0.95
-	pad.material_override = material
+	if foundation_paint == null:
+		foundation_paint = StandardMaterial3D.new()
+		foundation_paint.albedo_color = Color("#686963")
+		foundation_paint.roughness = 0.95
+	pad.material_override = foundation_paint
 	root.add_child(pad)
 	return root
 

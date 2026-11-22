@@ -37,6 +37,8 @@ static func decorate(body: MeshInstance3D, kind: String, size: Vector3, height: 
 			_center(body,size,top)
 		"embassy":
 			_embassy(body,size,top)
+		"training_complex":
+			_training_complex(body,size,top)
 		"oil_well":
 			_oil_well(body,size,top)
 		"refinery":
@@ -253,6 +255,26 @@ static func _chip_factory(body: Node3D, size: Vector3, top: float) -> void:
 	_windows(plant,size,5,0.0,2.3,1.6)
 	_side_windows(plant,size,0.0)
 	_box(plant,Vector3(3.2,3.6,0.4),Vector3(0,-top+1.8,size.z*0.5+0.3),GLASS)
+
+# Open drill ground: low berm around it, target stakes on a firing line, a helipad, a few trees and a hill, plus a hut.
+static func _training_complex(body: Node3D, size: Vector3, top: float) -> void:
+	var berm := Color("#5d6648")
+	for z in [-size.z*0.5,size.z*0.5]:
+		_box(body,Vector3(size.x,1.0,1.0),Vector3(0,top+0.5,z),berm)
+	for x in [-size.x*0.5,size.x*0.5]:
+		_box(body,Vector3(1.0,1.0,size.z),Vector3(x,top+0.5,0),berm)
+	for x in range(-24,25,12):
+		_box(body,Vector3(0.4,2.4,0.4),Vector3(x,top+1.2,-size.z*0.38),STEEL)
+		_box(body,Vector3(2.0,2.0,0.2),Vector3(x,top+2.6,-size.z*0.38),Color("#d9573e"))
+	_cylinder(body,5.0,0.12,Vector3(size.x*0.28,top+0.12,size.z*0.22),Color("#4a4d48"))
+	_box(body,Vector3(0.6,0.1,4.0),Vector3(size.x*0.28-1.4,top+0.22,size.z*0.22),Color("#d8d2c0"))
+	_box(body,Vector3(0.6,0.1,4.0),Vector3(size.x*0.28+1.4,top+0.22,size.z*0.22),Color("#d8d2c0"))
+	_box(body,Vector3(3.0,0.1,0.6),Vector3(size.x*0.28,top+0.22,size.z*0.22),Color("#d8d2c0"))
+	for at in [Vector2(-0.38,0.3),Vector2(-0.3,0.38),Vector2(-0.42,0.15)]:
+		_cylinder(body,0.3,3.0,Vector3(size.x*at.x,top+1.5,size.z*at.y),Color("#4b3a27"))
+		_cylinder(body,2.0,2.5,Vector3(size.x*at.x,top+4.2,size.z*at.y),Color("#355a34"))
+	_cylinder(body,8.0,2.0,Vector3(size.x*0.02,top+1.0,size.z*0.3),Color("#6a7554"))
+	_box(body,Vector3(8.0,3.5,5.0),Vector3(-size.x*0.4,top+1.75,-size.z*0.12),Color("#7b8a63"))
 
 static func _embassy(body: Node3D, size: Vector3, top: float) -> void:
 	var roof := BoxMesh.new()

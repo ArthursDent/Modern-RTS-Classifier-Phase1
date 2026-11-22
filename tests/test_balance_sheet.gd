@@ -202,7 +202,7 @@ func _real_workbook() -> void:
 		var spec: Dictionary = Data.PRODUCTS[id]
 		if spec.get("pending",false):
 			continue
-		check(not Balance.warnings.any(func(w): return w.begins_with(spec.name+" is not in the workbook")) or id == "engineer_technical","%s is in the workbook" % spec.name)
+		check(not Balance.warnings.any(func(w): return w.begins_with(spec.name+" is not in the workbook")) or id in ["engineer_technical","commander"],"%s is in the workbook" % spec.name)
 		check(spec.cost > 0 and spec.seconds > 0 and spec.health > 0 and spec.members > 0 and spec.sheet.range >= 0 and spec.sheet.observation > 0 and spec.sheet.armor in Forces.ARMOR_BLOCK,"%s has usable numbers" % spec.name)
 	for id: String in Data.BUILDINGS:
 		var building: Dictionary = Data.BUILDINGS[id]

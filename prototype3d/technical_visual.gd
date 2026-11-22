@@ -1,4 +1,5 @@
 extends Node3D
+const MuzzleFlash = preload("res://prototype3d/muzzle_flash.gd")
 
 # Render-only adapter. The original CC0 GLB is retained; the runtime GLB has
 # quantized attributes expanded for Godot compatibility.
@@ -37,18 +38,7 @@ func _ready() -> void:
 		var bounds: AABB = local*mesh.get_aabb()
 		gun_bounds = bounds if first else gun_bounds.merge(bounds)
 		first = false
-	muzzle = MeshInstance3D.new()
-	muzzle.name = "MuzzleFlash"
-	var flash := SphereMesh.new()
-	flash.radius = 0.18
-	flash.height = 0.36
-	flash.radial_segments = 8
-	flash.rings = 4
-	muzzle.mesh = flash
-	var glow := StandardMaterial3D.new()
-	glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	glow.albedo_color = Color("#ffe59a")
-	muzzle.material_override = glow
+	muzzle = MuzzleFlash.create(0.18)
 	muzzle.position = Vector3(gun_bounds.get_center().x,gun_bounds.get_center().y,gun_bounds.end.z+0.07)
 	muzzle.visible = false
 	muzzle.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -78,3 +68,4 @@ func update_motion(at: Vector2, alive: bool, shot_count: int, aim_world: Variant
 		fire_remaining = 0.14
 	last_shot_count = shot_count
 	muzzle.visible = alive and fire_remaining > 0
+	MuzzleFlash.fade(muzzle,fire_remaining/0.14)

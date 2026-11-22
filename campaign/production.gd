@@ -38,7 +38,7 @@ func add_building(kind: String, at: Vector2, built := false) -> String:
 	var id := "%s%s-%02d" % [id_prefix,kind.substr(0,3).to_upper(),_next_number]
 	_next_number += 1
 	buildings[id] = {"id":id,"kind":kind,"position":at,"hp":spec.health,"max_hp":spec.health,
-		"armor":0.0 if kind == "antiair_battery" else 0.5,"build_remaining":0.0 if built else spec.seconds,"queue":[],
+		"armor":0.0,"build_remaining":0.0 if built else spec.seconds,"queue":[], # Buildings have no armor (user, 2026-11-21).
 		"rally":default_rally(kind,at),"rally_set":false}
 	if kind == "uav_factory":
 		buildings[id]["uav_allocation"] = {}
@@ -154,12 +154,45 @@ func upgrade(id: String, economy) -> bool:
 	buildings[id]["upgrade_remaining"] = uav_upgrade_seconds(level)
 	return true
 
+# Military Training Complex: level 1 when built, level 2 after its one upgrade (350g, 30s).
+const COMPLEX_UPGRADE_COST := 350.0
+const COMPLEX_UPGRADE_SECONDS := 30.0
+
+func complex_level() -> int:
+	var level := 0
+	for building: Dictionary in buildings.values():
+		if building.kind == "training_complex" and operational(building.id):
+			level = maxi(level,int(building.get("complex_level",1)))
+	return level
+
+func complex_upgrade_error(id: String, gold: float) -> String:
+	if not buildings.has(id) or buildings[id].kind != "training_complex": return "Not a Military Training Complex"
+	var building: Dictionary = buildings[id]
+	if not operational(id): return "Under construction"
+	if int(building.get("complex_level",1)) >= 2: return "Complex is fully upgraded"
+	if float(building.get("complex_upgrade_remaining",0.0)) > EPSILON: return "Upgrade in progress"
+	if gold < COMPLEX_UPGRADE_COST: return "Needs %dg" % ceili(COMPLEX_UPGRADE_COST)
+	return ""
+
+func upgrade_complex(id: String, economy) -> bool:
+	if complex_upgrade_error(id,economy.gold) != "" or not economy.spend(COMPLEX_UPGRADE_COST): return false
+	buildings[id]["complex_upgrade_remaining"] = COMPLEX_UPGRADE_SECONDS
+	return true
+
+# Names of the operational buildings `kind` still needs, in the sheet's order.
+func missing_requirements(kind: String) -> Array[String]:
+	var missing: Array[String] = []
+	for needed: String in Data.BUILDINGS.get(kind,{}).get("requires",[]):
+		if not has_operational(needed):
+			missing.append(Data.BUILDINGS[needed].name)
+	return missing
+
 func requirement_error(kind: String) -> String:
 	if not Data.BUILDINGS.has(kind):
 		return "Unknown building"
-	for needed: String in Data.BUILDINGS[kind].get("requires",[]):
-		if not has_operational(needed):
-			return "Needs %s" % Data.BUILDINGS[needed].name
+	var missing := missing_requirements(kind)
+	if not missing.is_empty():
+		return "Needs %s" % ", ".join(missing)
 	if kind == "munitions_foundry" and not munitions_supply_running():
 		return "Needs operational Steel, Chips and Fuel supply chains"
 	return ""
@@ -352,6 +385,11 @@ func step(delta: float, builders: Variant = null, economy = null) -> Array:
 	# remain supported for isolated rule callers; each is consumed once per tick.
 	var available: Array = [] if builders == null else builders.duplicate()
 	for building: Dictionary in buildings.values():
+		if building.kind == "training_complex" and building.build_remaining <= EPSILON and float(building.get("complex_upgrade_remaining",0.0)) > EPSILON:
+			building["complex_upgrade_remaining"] = maxf(0.0,float(building.complex_upgrade_remaining)-delta)
+			if building.complex_upgrade_remaining <= EPSILON:
+				building["complex_upgrade_remaining"] = 0.0
+				building["complex_level"] = 2
 		if building.kind == "uav_factory" and building.build_remaining <= EPSILON:
 			if economy != null:
 				_produce_uavs(building,delta,economy)
@@ -563,6 +601,24 @@ static func uav_capacity_used(allocation: Dictionary) -> float:
 	for size: String in Data.UAV_SIZES:
 		used += float(allocation.get(size,0))/uav_capacity(size)
 	return used
+
+# Allocation after raising `size` by one UAV/min (user, 2026-11-21): if the pool would overflow, take the
+# capacity from the smaller sizes first (Small, then Medium for Large) instead of asking the player to lower
+# them by hand. Empty when even that cannot make room.
+static func raised_uav_allocation(allocation: Dictionary, size: String) -> Dictionary:
+	var next := allocation.duplicate()
+	next[size] = int(next.get(size,0))+1
+	for smaller: String in Data.UAV_SIZES.slice(0,Data.UAV_SIZES.find(size)):
+		while uav_capacity_used(next) > 1.0+EPSILON and int(next.get(smaller,0)) > 0:
+			next[smaller] = int(next[smaller])-1
+	return next if uav_capacity_used(next) <= 1.0+EPSILON else {}
+
+# Raise one size by a UAV/min, shifting output down from smaller sizes if the pool is full. Error or "".
+func raise_uav_allocation(id: String, role: String, size: String) -> String:
+	var current := uav_allocation(id,role)
+	var next := raised_uav_allocation(current,size)
+	if next.is_empty(): return "Not enough %s manufacturing capacity" % ("ISR" if role == "isr" else "Attack")
+	return set_uav_allocation(id,role,next)
 
 func set_uav_allocation(id: String, role: String, allocation: Dictionary) -> String:
 	if not buildings.has(id) or buildings[id].kind != "uav_factory": return "Not a UAV Factory"

@@ -61,10 +61,10 @@ func _rules() -> void:
 	var shooter := building_forces.add_product("infantry",P+Vector2(-35,0))
 	check(building_forces.submit_attack(shooter,building_id) == "","An observed building can be directly targeted")
 	building_forces.step(1.0/60)
-	check(is_equal_approx(volley_at(building_forces,building_id),12.0),"Every round at a building hits: 12 damage in flight (%.2f, %d rounds, hp %.1f)" % [volley_at(building_forces,building_id),building_forces.rounds.size(),structures.buildings[building_id].hp])
+	check(is_equal_approx(volley_at(building_forces,building_id),48.0),"Every round at a building hits, with no armor or off-target reduction: 48 damage in flight (%.2f, %d rounds, hp %.1f)" % [volley_at(building_forces,building_id),building_forces.rounds.size(),structures.buildings[building_id].hp])
 	ticks(building_forces,40) # Rounds land after their flight (under 0.7 s); the next volley is due at 0.8 s.
-	check(is_equal_approx(structures.buildings[building_id].hp,288.0),
-		"Infantry fire damages a medium-armored building after type and armor modifiers: %.2f" % structures.buildings[building_id].hp)
+	check(is_equal_approx(structures.buildings[building_id].hp,252.0),
+		"Infantry fire damages an unarmored building at full effect: %.2f" % structures.buildings[building_id].hp)
 	var enemy_fire := theatre()
 	var attacked_buildings := Production.new()
 	var attacked_id := attacked_buildings.add_building("barracks",P,true)
@@ -73,8 +73,8 @@ func _rules() -> void:
 	enemy_fire.step(1.0/60)
 	ticks(enemy_fire,40)
 	check(is_equal_approx(attacked_buildings.buildings[attacked_id].hp,
-		300.0-Forces.ENEMY_DAMAGE*0.8*0.25),
-		"Enemy rifle fire also damages medium-armored buildings")
+		300.0-Forces.ENEMY_DAMAGE*0.8),
+		"Enemy rifle fire damages unarmored buildings at full effect")
 
 	var f := theatre()
 	var at := open_point(f,P)

@@ -169,16 +169,25 @@ func _world() -> void:
 	check(engineers.size() == 1 and game.unit_nodes.has(engineers[0].id),"Engineer Technical deployed after 30 s")
 	var et: String = engineers[0].id
 
-	# Selecting it opens the works bar.
-	game.focus = World.to_metres(forces._units[et].position+Vector2(30,0))
+	# Selecting it opens the works bar. The open factory panel covers the lower
+	# screen, so frame the engineers in the open map above it, as a player would.
+	game.focus = World.to_metres(forces._units[et].position)
 	game.altitude = 420.0
 	game._update_camera()
+	var above_panel := Vector2(root.get_visible_rect().size.x*0.5,view.panel.get_global_rect().position.y*0.5)
+	game.focus += game.screen_to_ground(game.screen_position(forces._units[et].position))-game.screen_to_ground(above_panel)
+	game._update_camera()
 	game._sync_units(0.0)
-	mouse(game.screen_position(forces._units[et].position),MOUSE_BUTTON_LEFT)
+	var et_screen: Vector2 = game.screen_position(forces._units[et].position)
+	check(not view.panel.get_global_rect().has_point(et_screen),"Engineers framed clear of the open panel: %s" % et_screen)
+	mouse(et_screen,MOUSE_BUTTON_LEFT)
 	await process_frame
 	await process_frame
-	check(game.selected_id == et and view.mode() == "engineer" and view.panel.visible,"Clicking the Engineer Technical opens the works bar")
-	check(view.work_buttons.keys() == ["wall","trench","bunker","minefield"] and view.work_buttons.values().all(func(b): return b.icon != null),"Works bar: Wall, Trench, Bunker, Minefield with icons")
+	check(game.selected_id == et and view.mode() == "engineer" and view.panel.visible,"Clicking the Engineer Technical opens the works bar (selected '%s', mode %s)" % [game.selected_id,view.mode()])
+	if view.work_buttons.keys() != ["wall","trench","bunker","minefield"]:
+		check(false,"Works bar: Wall, Trench, Bunker, Minefield (got %s); later world checks skipped" % [view.work_buttons.keys()])
+		return
+	check(view.work_buttons.values().all(func(b): return b.icon != null),"Works bar cards have icons")
 	check(view.work_buttons.wall.text == "Wall\n25g · 10s" and view.work_buttons.bunker.text == "Bunker\n75g · 20s" and view.work_buttons.minefield.text == "Minefield\n50g · 15s","Cards show placeholder costs and times")
 
 	# Carry a grey bunker, with fine placement inside its reserved cell.

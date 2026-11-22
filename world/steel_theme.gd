@@ -7,6 +7,14 @@ const TEXT := Color("#d9ddd8")
 const TEXT_HOVER := Color("#ffffff")
 const TEXT_DISABLED := Color("#7d827f")
 
+static func inset(fill: Color, border: Color, padding := 8) -> StyleBoxFlat:
+	var box := StyleBoxFlat.new()
+	box.bg_color = fill
+	box.border_color = border
+	box.set_border_width_all(1)
+	box.set_content_margin_all(padding)
+	return box
+
 static func _box(file: String, edge: int, content: int) -> StyleBoxTexture:
 	var box := StyleBoxTexture.new()
 	box.texture = load(DIR+file)

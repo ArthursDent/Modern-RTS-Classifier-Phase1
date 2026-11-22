@@ -13,3 +13,6 @@ __pycache__/
 # Local artifact builders, previews and dependency junctions.
 /outputs/*
 !/outputs/.gdignore
+
+# Blender save backups
+*.blend1

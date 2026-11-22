@@ -161,7 +161,7 @@ func _run() -> void:
 		check(red.get(key,false) == true and blue.get(key,false) == true,"%s works for both sides (%s / %s)" % [key,red.get(key),blue.get(key)])
 	check(red.observed_capacity == 24 and red.observed_load == 24 and red.dozer_role == "builder","Observation shows capacity 24, load 24 and the Bulldozer as a builder")
 	check(red.hellfire_damage > 40.0 and red.hellfire_ammo == 7,"Hellfire did its damage for both sides: %s" % red.hellfire_damage)
-	check(red.building_class == "armored" and red.building_type_factor == 0.5 and red.building_armor == 0.5,"Both sides classify their buildings the same way (armored, half effect from soft-target weapons): %s %s %s" % [red.building_class,red.building_type_factor,red.building_armor])
+	check(red.building_class == "building" and red.building_type_factor == 1.0 and red.building_armor == 0.0 and blue.building_class == "building" and blue.building_armor == 0.0,"Both sides classify their buildings the same way (no armor, no off-target penalty): %s %s %s" % [red.building_class,red.building_type_factor,red.building_armor])
 	check(red.export_gold == blue.export_gold,"Both sides paid the same export agreement fee: %s" % red.export_gold)
 	if failures == 0: print("PASS: red and blue commanders share order catalogue and rules for aircraft, transports, Bulldozer works and exports")
 	quit(1 if failures else 0)

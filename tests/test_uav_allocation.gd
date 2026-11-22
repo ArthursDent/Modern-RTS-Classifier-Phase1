@@ -79,7 +79,7 @@ func _run() -> void:
 	for i in 4: await press(view.uav_allocation_controls.uas_small_isr.minus)
 	await press(view.uav_allocation_controls.uas_medium_isr.plus)
 	check(p.uav_allocation(id,"isr") == {"small":5,"medium":1,"large":0},"Normal clicks select the agreed mixed allocation")
-	check(view.uav_allocation_controls.uas_medium_isr.plus.disabled and view.uav_capacity_labels.isr.text.contains("83%"),"Capacity meter shows unused capacity and disables excess Medium output")
+	check(not view.uav_allocation_controls.uas_medium_isr.plus.disabled and view.uav_capacity_labels.isr.text.contains("83%"),"Capacity meter shows unused capacity; Medium plus stays available because it lowers Small automatically")
 	p.buildings[id].uav_level = 3
 	view.refresh()
 	for i in 10: await press(view.uav_allocation_controls.uas_small_attack.minus)

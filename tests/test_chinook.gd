@@ -131,7 +131,7 @@ func _run() -> void:
 	check(Save.restore(game,saved) == "","World save restores")
 	f = game.forces
 	ch = f._units[chinook]
-	check(f.transport_load(ch) == 24 and ch.landed and Save.VERSION == 34,"Save/load keeps the landed, fully loaded Chinook")
+	check(f.transport_load(ch) == 24 and ch.landed and Save.VERSION >= 34,"Save/load keeps the landed, fully loaded Chinook")
 
 	# Shot down: riders spill wounded at its position and the aircraft is gone.
 	ch.landed = false

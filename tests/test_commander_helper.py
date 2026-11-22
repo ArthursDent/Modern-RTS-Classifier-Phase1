@@ -1,5 +1,6 @@
 """Provider pinning for comparisons. No network calls or real credentials."""
 import importlib.util
+import io
 import json
 import os
 import tempfile
@@ -16,6 +17,16 @@ spec.loader.exec_module(helper)
 
 
 class ProviderSelection(unittest.TestCase):
+    def test_fallback_is_restricted_to_verified_hosts(self):
+        backend = helper.OpenRouter("fake")
+        backend.limits = {"provider": ["Parasail", "DeepInfra"]}
+        routing = json.loads(backend.payload("s", "u"))["provider"]
+        self.assertEqual(routing["order"], ["Parasail", "DeepInfra"])
+        self.assertEqual(routing["only"], ["Parasail", "DeepInfra"])
+        self.assertTrue(routing["allow_fallbacks"])
+        backend.limits = {"provider": "Darkbloom"}
+        self.assertFalse(json.loads(backend.payload("s", "u"))["provider"]["allow_fallbacks"])
+
     def test_pinned_openrouter_does_not_fall_back_to_anthropic(self):
         with patch.dict(os.environ, {"COMMANDER_HELPER_BACKEND": "openrouter",
                                    "OPENROUTER_API_KEY": "fake", "ANTHROPIC_API_KEY": "fake"}, clear=True):
@@ -113,6 +124,27 @@ class BudgetTests(unittest.TestCase):
                 with self.assertRaises(helper.ProviderError):
                     commander._ask("rules", "observation")
                 send.assert_not_called()
+
+
+class RateLimits(unittest.TestCase):
+    def test_capped_429_waits_and_is_asked_again(self):
+        limits = {"max_cost": 1, "max_calls": 5, "max_tokens": 4096,
+                  "prices": {"prompt": "0.000001", "completion": "0.000005", "input_bound": "0.000001"}}
+        limited = urllib.error.HTTPError("u", 429, "rate limited", {}, io.BytesIO(b'{"error":"rate-limited upstream"}'))
+        body = json.dumps({"choices": [{"message": {"content": json.dumps({"orders": [], "annotation": "fine", "notes": ""})},
+                                        "finish_reason": "stop"}], "provider": "DeepInfra", "usage": {"prompt_tokens": 1, "completion_tokens": 1, "cost": 0.0}})
+        class Reply:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self): return body.encode("utf-8")
+        with patch.dict(os.environ, {"COMMANDER_HELPER_BACKEND": "openrouter", "OPENROUTER_API_KEY": "fake"}, clear=True):
+            commander = helper.Commander(limits)
+            with patch.object(helper, "RATE_LIMIT_WAIT", 0),                  patch.object(helper.urllib.request, "urlopen", side_effect=[limited, Reply()]) as send:
+                request = DroppedConnections._request(None)
+                reply = commander.decide(request)
+                self.assertEqual(reply["annotation"], "fine")
+                self.assertEqual(reply["usage"]["provider"], "DeepInfra")
+                self.assertEqual(send.call_count, 2)
 
 
 class DroppedConnections(unittest.TestCase):

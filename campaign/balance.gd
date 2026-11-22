@@ -24,7 +24,7 @@ const PATH := "res://balance/RTS Buildout.xlsx"
 
 # Block titles and row names, normalised by key(), mapped to game ids.
 const UNIT_TITLES := {
-	"infantry":"infantry", "droneinfantry":"drone_infantry", "engineerinfantry":"engineer",
+	"infantry":"infantry", "commander":"commander", "droneinfantry":"drone_infantry", "engineerinfantry":"engineer",
 	"technical":"technical", "technicalvehicle":"technical", "unarmoredtechnical":"technical",
 	"engineertechnical":"engineer_technical", "engineertechnicalvehicle":"engineer_technical",
 	"antiarmortechnical":"anti_armor", "antiarmortechnicals":"anti_armor",
@@ -40,7 +40,7 @@ const UNIT_TITLES := {
 const TEAM_PARTS := {"mediumreconuavteam":["uas_team_medium","recon"], "mediumattackuavteam":["uas_team_medium","attack"],
 	"longrangereconuavteam":["uas_team_large","recon"], "longrangeattackuavteam":["uas_team_large","attack"]}
 const BUILDING_NAMES := {"barracks":"barracks", "vehiclefactory":"vehicle_factory", "goldmine":"gold_mine",
-	"constructioncenter":"construction_center", "uavfactory":"uav_factory", "embassy":"embassy",
+	"constructioncenter":"construction_center", "uavfactory":"uav_factory", "embassy":"embassy", "militarytrainingcomplex":"training_complex",
 	"ironmine":"iron_mine", "steelmill":"steel_mill", "rareearthmine":"rare_earth_mine", "chipfactory":"chip_factory",
 	"oilwell":"oil_well", "refinery":"refinery", "oilrefinery":"refinery",
 	"antiairbattery":"antiair_battery", "helofactory":"helo_factory", "airfactory":"air_factory",

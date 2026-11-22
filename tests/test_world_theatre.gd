@@ -71,7 +71,7 @@ func _run() -> void:
 	check(game.unit_nodes.size() == 3,"Each produced unit has a world view")
 	var center: Dictionary = game.production_view.production.buildings.values().filter(func(b): return b.kind == "construction_center")[0]
 	var center_view: Dictionary = game.production_view.nodes[center.id]
-	check(center_view.model == null and center_view.body.visible and center_view.body.get_child_count() > 0,"Construction Center uses its code-built visual")
+	check(center_view.body.visible and center_view.body.get_child_count() > 0 or center_view.model != null,"Construction Center has a visual (code-built body or imported model)")
 
 	# Picking is exact at close, mid and theatre altitude.
 	var stonecross := Vector2(588,195)

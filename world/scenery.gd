@@ -7,6 +7,7 @@ extends RefCounted
 # Render-only: nothing here changes passability, cover or picking.
 const World = preload("res://shared/world.gd")
 const TreeBuilder = preload("res://world/tree_builder.gd")
+const Ridge = preload("res://world/ridge_outcrops.gd")
 const DIR := "res://assets/third_party/kenney_nature/"
 # [kind, shape seed, height in metres] for each procedural tree variant (world/tree_builder.gd); a
 # placed tree's height varies by the 0.8-1.35 size factor of its spot.
@@ -130,7 +131,7 @@ static func rock_meshes(id: String) -> Dictionary:
 		_rock_meshes[id] = {"near":near,"far":far,"extent":maxf(maxf(size.x,size.y),size.z)}
 	return _rock_meshes[id]
 
-static func rocks(parent: Node3D, height_at: Callable, rng: RandomNumberGenerator) -> int:
+static func rocks(parent: Node3D, height_at: Callable, rng: RandomNumberGenerator, ridge_trial := true) -> int:
 	var chunks := {} # Vector2i -> Array of buckets (one per rock variant)
 	var count := 0
 	var step := 7.0 # Map units between candidates.
@@ -146,26 +147,35 @@ static func rocks(parent: Node3D, height_at: Callable, rng: RandomNumberGenerato
 				var m := World.to_metres(spot)
 				var size := rng.randf_range(8.0,22.0) if near_mountain else rng.randf_range(1.5,3.5)
 				var variant := rng.randi()%ROCKS.size()
-				var info := rock_meshes(ROCKS[variant])
-				var basis := Basis.from_euler(Vector3(rng.randf_range(-0.2,0.2),rng.randf()*TAU,rng.randf_range(-0.2,0.2))).scaled(Vector3.ONE*size/info.extent)
+				# Preserve RNG draw order so all other seeded scenery stays unchanged.
+				var rotation := Vector3(rng.randf_range(-0.2,0.2),rng.randf()*TAU,rng.randf_range(-0.2,0.2))
+				var custom: bool = ridge_trial and Ridge.contains(spot)
+				var info := Ridge.meshes(variant) if custom else rock_meshes(ROCKS[variant])
+				var basis := Basis.from_euler(rotation).scaled(Vector3.ONE*size/info.extent)
+				var placed := Transform3D(basis,Vector3(m.x,height_at.call(m)-size*0.08,m.y))
+				if custom:
+					placed = Ridge.transform(m,size*1.9,rotation.y,info.extent,height_at)
+					variant += ROCKS.size()
 				var key := Vector2i(floori(m.x/COVER_CHUNK),floori(m.y/COVER_CHUNK))
 				if not chunks.has(key):
 					chunks[key] = []
-					for i in ROCKS.size():
+					for i in ROCKS.size()+Ridge.VARIANTS:
 						chunks[key].append([])
-				chunks[key][variant].append(Transform3D(basis,Vector3(m.x,height_at.call(m)-size*0.08,m.y)))
+				chunks[key][variant].append(placed)
 				count += 1
 			x += step
 		y += step
 	for key: Vector2i in chunks:
-		for i in ROCKS.size():
+		for i in ROCKS.size()+Ridge.VARIANTS:
 			var placed: Array = chunks[key][i]
 			if placed.is_empty():
 				continue
-			var info := rock_meshes(ROCKS[i])
-			var near := layer(parent,"Rocks_%d_%d_%s_near" % [key.x,key.y,ROCKS[i]],info.near,placed,ROCK_NEAR_RANGE)
+			var custom: bool = i >= ROCKS.size()
+			var info := Ridge.meshes(i-ROCKS.size()) if custom else rock_meshes(ROCKS[i])
+			var name := "Ridge_%d_%d_%d" % [key.x,key.y,i-ROCKS.size()] if custom else "Rocks_%d_%d_%s" % [key.x,key.y,ROCKS[i]]
+			var near := layer(parent,name+"_near",info.near,placed,ROCK_NEAR_RANGE)
 			near.visibility_range_end_margin = 60.0
-			var far := layer(parent,"Rocks_%d_%d_%s_far" % [key.x,key.y,ROCKS[i]],info.far,placed,ROCK_RANGE)
+			var far := layer(parent,name+"_far",info.far,placed,ROCK_RANGE)
 			far.visibility_range_begin = ROCK_NEAR_RANGE
 			far.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			far.visibility_range_begin_margin = 60.0
@@ -200,6 +210,7 @@ static func grass_tuft(variant: int) -> ArrayMesh:
 			tool.set_color(Color(corners[k].y/height,0,0))
 			tool.set_uv(uvs[k])
 			tool.add_vertex(offset+basis*corners[k])
+	tool.index() # Share grass-card triangle corners.
 	var mesh := tool.commit()
 	mesh.surface_set_material(0,_grass_material)
 	return mesh

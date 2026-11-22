@@ -1,4 +1,5 @@
 extends Node3D
+const MuzzleFlash = preload("res://prototype3d/muzzle_flash.gd")
 
 # Animation for the procedural vehicle models (vehicle_models.gd): the turret traverses toward
 # the target, barrels slide back and flash on each shot, wheels roll with distance travelled, and
@@ -24,17 +25,7 @@ func add_slide(node: Node3D) -> void:
 	slide_rest.append(node.position)
 
 func make_muzzle(parent: Node3D, at: Vector3, radius: float) -> void:
-	muzzle = MeshInstance3D.new()
-	var ball := SphereMesh.new()
-	ball.radius = radius
-	ball.height = radius*2.0
-	ball.radial_segments = 8
-	ball.rings = 4
-	muzzle.mesh = ball
-	var glow := StandardMaterial3D.new()
-	glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	glow.albedo_color = Color("#ffe59a")
-	muzzle.material_override = glow
+	muzzle = MuzzleFlash.create(radius)
 	muzzle.position = at
 	muzzle.visible = false
 	muzzle.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -72,3 +63,4 @@ func update_motion(at: Vector2, alive: bool, shot_count: int, aim_world: Variant
 		slides[i].position = slide_rest[i]+Vector3(0,0,recoil_distance*recoil)
 	if muzzle != null:
 		muzzle.visible = alive and flash > 0.0
+		MuzzleFlash.fade(muzzle,flash/0.12)

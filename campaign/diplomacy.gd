@@ -46,6 +46,17 @@ var export_agreements := {}
 var export_prices := {} # Player choice; every shipment snapshots its own price.
 var orders: Array[Dictionary] = []
 var _next_order := 1
+# Standing orders (user, 2026-11-21): repeat a chosen quantity whenever stock/Gold allow, rather than
+# holding a target stock level. One per resource and direction: key "import:<stock key>" or
+# "export:<resource>" -> {"supplier","resource","quantity"}. A new shipment is ordered only when none of
+# that resource and direction is outstanding. Fuel imports keep their per-minute standing order.
+const STANDING_PERIOD := 1.0
+# Military advisors (user, 2026-11-22): foreign advisor training, bought at the Embassy. Level 1 costs 100g and
+# needs one supplier met; Level 2 costs 250g and needs two. One-time; the Formations unlocks read advisor_level.
+const ADVISOR_COSTS := [100.0,250.0]
+var advisor_level := 0
+var standing := {}
+var _standing_timer := STANDING_PERIOD
 
 static func reset_balance() -> void:
 	SUPPLIERS = DEFAULT_SUPPLIERS.duplicate(true)
@@ -89,8 +100,8 @@ static func production_inputs(kind: String, product := "") -> Dictionary:
 
 func export_state() -> Dictionary:
 	return {"agreements":agreements.duplicate(true),"orders":orders.duplicate(true),"next_order":_next_order,
-		"fuel_subscription":fuel_subscription,"fuel_timer":_fuel_timer,
-		"export_agreements":export_agreements.duplicate(),"export_prices":export_prices.duplicate()}
+		"fuel_subscription":fuel_subscription,"fuel_timer":_fuel_timer,"standing":standing.duplicate(true),"standing_timer":_standing_timer,
+		"export_agreements":export_agreements.duplicate(),"export_prices":export_prices.duplicate(),"advisor_level":advisor_level}
 
 func import_state(state: Dictionary) -> void:
 	agreements = state.agreements.duplicate(true)
@@ -98,8 +109,11 @@ func import_state(state: Dictionary) -> void:
 	_next_order = state.next_order
 	fuel_subscription = state.fuel_subscription
 	_fuel_timer = state.fuel_timer
+	standing = state.standing.duplicate(true)
+	_standing_timer = state.standing_timer
 	export_agreements = state.export_agreements.duplicate()
 	export_prices = state.export_prices.duplicate()
+	advisor_level = int(state.get("advisor_level",0))
 
 static func export_fee() -> float:
 	return float(Data.SETTINGS.export_agreement_cost)
@@ -164,6 +178,54 @@ func cancel_export_pickups(resource: String, forces) -> int:
 		cancelled += 1
 	return cancelled
 
+static func standing_key(direction: String, resource: String) -> String:
+	return "%s:%s" % [direction,resource]
+
+# Start, change (quantity > 0) or end (quantity 0) a repeating order. `resource` is the UAS stock key
+# for UAS imports and the supplier id otherwise. Error text or "".
+func set_standing(direction: String, supplier: String, quantity: int, resource := "", production = null) -> String:
+	var stock_resource := resource if supplier == "uas" else supplier
+	var key := standing_key(direction,stock_resource)
+	if quantity <= 0:
+		standing.erase(key)
+		return ""
+	if not SUPPLIERS.has(supplier): return "Unknown supplier"
+	if direction == "import":
+		if supplier == "fuel": return "Fuel repeats through its per-minute standing order"
+		if not agreements.get(supplier,false): return "Meet with the supplier first"
+		if supplier == "uas":
+			if not UAS_IMPORT_PRICES.has(resource): return "Choose a UAS type"
+			if quantity % UAS_IMPORT_GROUP != 0: return "UAV imports come in groups of %d" % UAS_IMPORT_GROUP
+	elif direction == "export":
+		if price_options(supplier).is_empty(): return "This resource cannot be exported"
+		if not export_agreements.get(supplier,false): return "Open an export agreement first"
+	else:
+		return "Unknown direction"
+	if quantity < MIN_ORDER: return "Minimum order is %d units" % MIN_ORDER
+	standing[key] = {"direction":direction,"supplier":supplier,"resource":stock_resource,"quantity":quantity}
+	_standing_timer = 0.0 # The first shipment is placed straight away.
+	return ""
+
+func standing_quantity(direction: String, resource: String) -> int:
+	return int(standing.get(standing_key(direction,resource),{}).get("quantity",0))
+
+func _outstanding(direction: String, resource: String) -> bool:
+	return orders.any(func(o): return o.get("direction","import") == direction and o.resource == resource)
+
+# Place the next shipment of every standing order that has none outstanding and can be paid or
+# supplied now. Silent when it cannot: the order simply waits for stock, Gold or a truck.
+func _run_standing(forces, economy, production, notices: Array[String]) -> void:
+	for key: String in standing.keys():
+		var entry: Dictionary = standing[key]
+		if _outstanding(entry.direction,entry.resource): continue
+		var error: String
+		if entry.direction == "import":
+			error = order_import(entry.supplier,entry.quantity,economy,forces,entry.resource if entry.supplier == "uas" else "",production)
+		else:
+			error = order_export(entry.supplier,entry.quantity,economy,forces)
+		if error == "":
+			notices.append("Standing %s: %d %s ordered" % [entry.direction,entry.quantity,SUPPLIERS[entry.supplier].resource if entry.supplier != "uas" else UAS_IMPORT_NAMES[entry.resource]])
+
 # Change the standing Fuel order by `steps` x FUEL_STEP per minute (never below zero). Error text or "".
 func change_fuel_subscription(steps: int) -> String:
 	if not agreements.get("fuel",false):
@@ -202,6 +264,23 @@ func entry() -> Vector2:
 
 func edge() -> String:
 	return "east" if side == "red" else "west"
+
+func suppliers_met() -> int:
+	return SUPPLIERS.keys().filter(func(s): return agreements.get(s,false)).size()
+
+func advisor_error(gold: float) -> String:
+	if advisor_level >= ADVISOR_COSTS.size(): return "Advisor training is complete"
+	if suppliers_met() < advisor_level+1:
+		return "Meet %d supplier%s first" % [advisor_level+1,"" if advisor_level == 0 else "s"]
+	if gold < ADVISOR_COSTS[advisor_level]: return "Needs %dg" % ceili(ADVISOR_COSTS[advisor_level])
+	return ""
+
+func hire_advisors(economy) -> String:
+	var error := advisor_error(economy.gold)
+	if error != "": return error
+	if not economy.spend(ADVISOR_COSTS[advisor_level]): return "Needs %dg" % ceili(ADVISOR_COSTS[advisor_level])
+	advisor_level += 1
+	return ""
 
 func negotiate(supplier: String, economy) -> String:
 	if not SUPPLIERS.has(supplier):
@@ -334,6 +413,10 @@ func step(delta: float, forces, economy, production) -> Array[String]:
 			_fuel_timer += FUEL_PERIOD
 			var error := order_import("fuel",fuel_subscription,economy,forces)
 			notices.append("Standing Fuel order: %d Fuel ordered" % fuel_subscription if error == "" else "Standing Fuel order skipped: %s" % error)
+	_standing_timer -= delta
+	if _standing_timer <= 0.0:
+		_standing_timer = STANDING_PERIOD
+		_run_standing(forces,economy,production,notices)
 	_dispatch(forces,production,notices)
 	return notices
 

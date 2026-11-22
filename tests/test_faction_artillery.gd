@@ -105,6 +105,8 @@ func buildings() -> void:
 		var own: Dictionary = f._enemies if red else f._units
 		var structures := Production.new()
 		var target := structures.add_building("barracks",BASE+Vector2(150,0),true)
+		structures.buildings[target].hp = 5000.0 # Unarmored buildings fall to a second volley otherwise.
+		structures.buildings[target].max_hp = 5000.0
 		if red:
 			f.set_world_buildings(structures.buildings)
 		else:

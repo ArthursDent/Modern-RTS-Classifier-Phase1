@@ -43,6 +43,8 @@ EFFORT = os.environ.get("COMMANDER_EFFORT", "medium")
 MAX_TOKENS = 16000
 # Seconds to wait for one OpenRouter reply before the connection counts as dropped.
 REQUEST_TIMEOUT = 180.0
+# Seconds to wait after a host says it is rate-limited (HTTP 429) before the one retry.
+RATE_LIMIT_WAIT = 5.0
 HISTORY = 5  # previous decisions shown to the model
 
 ORDER_TYPES = ["scout_area", "attack_objective", "defend_position", "withdraw", "hold",
@@ -174,9 +176,11 @@ class OpenRouter:
                 "prompt": float(Decimal(prices["prompt"]) * 1000000),
                 "completion": float(Decimal(prices["completion"]) * 1000000)}}
         if self.limits.get("provider"):
-            # Pinned host: every request goes to the same provider (same weights/precision) or fails; no silent fallback.
+            # Restrict fallback to the explicitly selected hosts; never route to an unverified host.
             body.setdefault("provider", {"require_parameters": True})
-            body["provider"].update({"order": [self.limits["provider"]], "allow_fallbacks": False})
+            hosts = self.limits["provider"]
+            hosts = hosts if isinstance(hosts, list) else [hosts]
+            body["provider"].update({"order": hosts, "only": hosts, "allow_fallbacks": len(hosts) > 1})
         return json.dumps(body).encode("utf-8")
 
     def quote(self, system, user):
@@ -212,6 +216,11 @@ class OpenRouter:
                 if error.code in (408, 429, 500, 502, 503, 504) and attempt + 1 < attempts:
                     time.sleep(2 ** attempt * 2)
                     continue
+                if error.code == 429:
+                    # Upstream rate limits pass in seconds (Parasail, 2026-11-20 speed test): wait, then let decide()
+                    # ask once more instead of losing the decision.
+                    time.sleep(RATE_LIMIT_WAIT)
+                    raise TransientError("OpenRouter HTTP 429: %s" % detail)
                 raise ProviderError("OpenRouter HTTP %d: %s" % (error.code, detail))
             except urllib.error.URLError as error:
                 if attempt + 1 < attempts:
@@ -229,7 +238,8 @@ class OpenRouter:
         text = choice["message"].get("content") or ""
         usage = data.get("usage", {})
         return text, {"input_tokens": usage.get("prompt_tokens", 0), "output_tokens": usage.get("completion_tokens", 0),
-                      "cost": usage.get("cost"), "finish": choice.get("finish_reason", "")}
+                      "cost": usage.get("cost"), "finish": choice.get("finish_reason", ""),
+                      "provider": data.get("provider", "")}
 
 
 class Anthropic:
@@ -530,8 +540,15 @@ class Commander:
     def probe(self):
         """One real, tiny request through the configured backend and budget: the model must answer in the order schema."""
         try:
-            text, usage, backend = self._ask("Reply with JSON in the required schema: no orders.",
-                                             "Probe: send an empty orders list, annotation 'ok' and notes ''.")
+            for attempt in range(2):  # Same single retry as decide(): a rate limit or dropped connection is asked again.
+                try:
+                    text, usage, backend = self._ask("Reply with JSON in the required schema: no orders.",
+                                                     "Probe: send an empty orders list, annotation 'ok' and notes ''.")
+                    break
+                except TransientError as error:
+                    print("[helper] probe: %s; %s" % (error, "asking again" if attempt == 0 else "giving up"), flush=True)
+                    if attempt == 1:
+                        raise
             with self.lock:
                 self.spent += usage["cost"]
                 self.calls += 1
@@ -668,7 +685,7 @@ def main():
     parser.add_argument("--pricing-file", help="verified preflight JSON for a capped OpenRouter run")
     parser.add_argument("--ledger", help="persist reservations across helper restarts")
     parser.add_argument("--effort", choices=["low", "medium", "high"], default=EFFORT)
-    parser.add_argument("--provider", help="pin one OpenRouter host (provider name) for every request; no fallback")
+    parser.add_argument("--provider", help="OpenRouter host, or comma-separated ordered allowlist for fallback")
     parser.add_argument("--request-timeout", type=float, default=180.0,
                         help="seconds to wait for one OpenRouter reply before treating the connection as dropped")
     args = parser.parse_args()
@@ -698,7 +715,7 @@ def main():
             parser.error("Invalid prompt/output limit")
         limits = {"max_cost": args.max_cost, "max_calls": args.max_calls, "max_tokens": args.max_tokens,
                   "max_prompt_bytes": args.max_prompt_bytes, "ledger": args.ledger, "effort": args.effort,
-                  "provider": args.provider}
+                  "provider": args.provider.split(",") if args.provider and "," in args.provider else args.provider}
         if args.backend == "openrouter":
             if not args.pricing_file or not args.model:
                 parser.error("Capped OpenRouter runs need --model and --pricing-file")

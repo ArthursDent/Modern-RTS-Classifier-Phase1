@@ -70,6 +70,10 @@ func _run() -> void:
 	check(stub.options.all(func(o): return int(o.by_type.get("set_economy",0)) == 10 and o.total > o.non_move),"options counted every decision")
 
 	# Expansions open at 300 s, announced to both sides.
+	# Buildings have no armor, so the 120 s raid would end the match at ~180 s. This section is about expansion timing.
+	for building: Dictionary in m.production.buildings.values():
+		building.hp = 1000000.0
+		building.max_hp = 1000000.0
 	run_to(m,311.0)
 	check(m.expansions.all(func(x): return x.open),"expansions open at 300 s")
 	check(stub.contexts.any(func(c): return c.events.any(func(e): return e.kind == "expansion_open")),"blue is told the sites opened")

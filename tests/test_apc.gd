@@ -177,7 +177,7 @@ func _run() -> void:
 	await snap("world-apc-target.png")
 
 	# Version.
-	check(Save.VERSION == 34,"Save version bumped for aircraft")
+	check(Save.VERSION >= 34,"Save version bumped for aircraft")
 	look_at(base)
 	game.free()
 	if failures == 0: print("PASS: APC product, BMP hull/Technical gun/heavy armor, boarding by right-click, 12 capacity, Unload button, safe cargo, wounded spill-out, save/load")

@@ -3,18 +3,20 @@ extends Control
 const World := preload("res://shared/world.gd")
 const MAP_PIXELS := Vector2i(144,243)
 const SURFACE_COLORS := [
-	Color("#84966e"), # Meadow
-	Color("#a69577"), # Gravel road
-	Color("#777d79"), # Mountain rock
-	Color("#536449"), # Forest floor
-	Color("#68828b"), # Riverbed
+	Color("#465647"), # Meadow: quiet enough for unit markers to stand out.
+	Color("#928269"), # Gravel road
+	Color("#747d7a"), # Mountain rock
+	Color("#263c31"), # Forest floor
+	Color("#467a91"), # Riverbed
 ]
-const PANEL_COLOR := Color("#17231eee")
-const FRAME_COLOR := Color("#c1b18c")
-const FRIEND_COLOR := Color("#4fc3ad")
-const ENEMY_COLOR := Color("#d87566")
+const PANEL_COLOR := Color("#222929")
+const FRAME_COLOR := Color("#626c68")
+const FRIEND_COLOR := Color("#69dfd0")
+const ENEMY_COLOR := Color("#ff8270")
 const BUILDING_COLOR := Color("#f0d47a")
-const VIEW_COLOR := Color("#fff1b2")
+const VIEW_COLOR := Color("#f4f2da")
+const MARKER_EDGE := Color("#101a19")
+const MUTED := Color("#aeb8b0")
 
 var world: Node
 var terrain_texture: ImageTexture
@@ -38,6 +40,7 @@ func configure(owner: Node) -> Control:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	focus_mode = Control.FOCUS_NONE
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	tooltip_text = "Theatre map · click to move the camera\nCyan circles: friendly units · white ring: selected\nRed diamonds: visible enemies · gold squares: buildings\nWhite outline: camera view · north is up"
 	return self
 
 func _ready() -> void:
@@ -151,12 +154,17 @@ func _draw() -> void:
 	var rect := _map_rect()
 	if terrain_texture != null:
 		draw_texture_rect(terrain_texture,rect,false)
+	# District seams are geographic guides, independent of fog and ownership.
+	for fraction in [1.0/3.0,2.0/3.0]:
+		var y: float = rect.position.y+rect.size.y*fraction
+		draw_line(Vector2(rect.position.x,y),Vector2(rect.end.x,y),Color(0.8,0.85,0.8,0.16),1)
 	var converted := PackedVector2Array()
 	for point: Vector2 in _view_outline:
 		converted.append(theatre_to_local(point))
 	if converted.size() >= 3:
-		draw_colored_polygon(converted,Color(VIEW_COLOR,0.16))
+		draw_colored_polygon(converted,Color(VIEW_COLOR,0.06))
 		converted.append(converted[0])
+		draw_polyline(converted,MARKER_EDGE,3.5,true)
 		draw_polyline(converted,VIEW_COLOR,1.5,true)
 	var oil = world.production_view.production.oil
 	for reservoir: Dictionary in oil.reservoirs:
@@ -175,20 +183,56 @@ func _draw() -> void:
 					draw_line(theatre_to_local(oil.centre(cell)),theatre_to_local(oil.centre(cell+direction)),ENEMY_COLOR,1.5)
 	for unit: Dictionary in friendly_positions():
 		_draw_marker(unit.position,FRIEND_COLOR,2.4)
+		if unit.id in world.selected_group and World.BOUNDS.has_point(unit.position):
+			draw_arc(theatre_to_local(unit.position),4.2,0,TAU,20,VIEW_COLOR,1,true)
 	for contact: Dictionary in visible_enemy_positions():
-		_draw_marker(contact.position,ENEMY_COLOR,2.8)
+		if World.BOUNDS.has_point(contact.position):
+			_draw_enemy(theatre_to_local(contact.position))
 	for report: Dictionary in world.forces.ew_reports.values():
 		var radius: float = float(report.radius)/World.BOUNDS.size.x*rect.size.x
 		draw_arc(theatre_to_local(report.position),maxf(3,radius),0,TAU,32,Color("#dfabed"),1.5)
 	for position: Vector2 in building_positions():
 		if World.BOUNDS.has_point(position):
 			var at := theatre_to_local(position)
+			draw_rect(Rect2(at-Vector2(3.5,3.5),Vector2(7.0,7.0)),MARKER_EDGE,true)
 			draw_rect(Rect2(at-Vector2(2.5,2.5),Vector2(5.0,5.0)),BUILDING_COLOR,true)
 	draw_rect(rect,FRAME_COLOR,false,1.2)
 	draw_rect(Rect2(Vector2.ZERO,size),FRAME_COLOR,false,1.0)
+	_draw_key(rect)
+
+func _draw_enemy(at: Vector2) -> void:
+	var diamond := PackedVector2Array([at+Vector2(0,-3.4),at+Vector2(3.4,0),at+Vector2(0,3.4),at+Vector2(-3.4,0)])
+	draw_colored_polygon(diamond,ENEMY_COLOR)
+	diamond.append(diamond[0])
+	draw_polyline(diamond,MARKER_EDGE,1.2,true)
+
+func _draw_key(rect: Rect2) -> void:
+	var font := get_theme_default_font()
+	# Use the side gutters; the map itself keeps its full height and true aspect.
+	draw_string(font,Vector2(13,19),"N",HORIZONTAL_ALIGNMENT_LEFT,-1,11,VIEW_COLOR)
+	draw_line(Vector2(17,26),Vector2(17,40),MUTED,1.5,true)
+	draw_colored_polygon(PackedVector2Array([Vector2(17,24),Vector2(13,30),Vector2(21,30)]),VIEW_COLOR)
+	var x := rect.end.x+5
+	for i in 3:
+		var y := size.y-43+i*15
+		var at := Vector2(x,y-3)
+		match i:
+			0:
+				draw_circle(at,2.4,FRIEND_COLOR)
+			1:
+				_draw_enemy(at)
+			2:
+				draw_rect(Rect2(at-Vector2(2.5,2.5),Vector2(5,5)),BUILDING_COLOR)
+		draw_string(font,Vector2(x+6,y),["Own","Foe","Site"][i],HORIZONTAL_ALIGNMENT_LEFT,-1,9,MUTED)
+	var scale_width := 1000.0/(World.BOUNDS.size.x*World.METRES_PER_UNIT)*rect.size.x
+	draw_line(Vector2(6,size.y-11),Vector2(6+scale_width,size.y-11),MUTED,1)
+	draw_line(Vector2(6,size.y-14),Vector2(6,size.y-8),MUTED,1)
+	draw_line(Vector2(6+scale_width,size.y-14),Vector2(6+scale_width,size.y-8),MUTED,1)
+	draw_string(font,Vector2(6,size.y-18),"1 km",HORIZONTAL_ALIGNMENT_LEFT,-1,9,MUTED)
 
 func _draw_marker(position: Vector2, color: Color, radius: float) -> void:
 	if World.BOUNDS.has_point(position):
+		draw_circle(theatre_to_local(position),radius+1,MARKER_EDGE)
 		draw_circle(theatre_to_local(position),radius,color)
 
 func _gui_input(event: InputEvent) -> void:

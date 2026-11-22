@@ -49,6 +49,7 @@ var shots: Array[Dictionary] = []
 # Direct-fire projectiles in flight (theatre): damage and suppression land on arrival.
 var rounds: Array[Dictionary] = []
 var combat_clock := 0.0
+var commander_best_kills := 0 # Most kills any Commander has reached; the army-wide formation unlocks read this.
 var player_kills := 0 # Global enemy formation kills; independent of individual XP eligibility.
 var combat_rng := RandomNumberGenerator.new()
 var raiding := false
@@ -108,7 +109,13 @@ static func parse_targets(text: String) -> Array:
 	return classes
 
 
+# Production buildings and enemy structures: no armor, and no weapon is off-target against them.
+static func is_building(unit: Dictionary) -> bool:
+	return unit.get("structure",false) or ProductionData.BUILDINGS.has(unit.get("kind",""))
+
 static func target_class(unit: Dictionary) -> String:
+	if is_building(unit):
+		return "building"
 	if unit.kind == "rifle":
 		return "infantry"
 	if unit.get("armor",1.0 if unit.kind == "armored_car" else 0.0) > 0.0:
@@ -118,7 +125,7 @@ static func target_class(unit: Dictionary) -> String:
 
 # Empty `targets` means a unit without sheet data: no target-type modifier.
 static func type_factor(targets: Array, victim: Dictionary) -> float:
-	if targets.is_empty() or targets.has("all") or targets.has(target_class(victim)):
+	if targets.is_empty() or targets.has("all") or targets.has(target_class(victim)) or is_building(victim):
 		return 1.0
 	return OFF_TARGET
 
@@ -317,6 +324,9 @@ func add_product(product: String, at: Vector2) -> String:
 			unit.speed = float(technical.movement[1])/ProductionData.SHEET_UNITS_PER_MAP_UNIT
 	if sim.get("anti_armor",false):
 		unit["anti_armor"] = true
+	if sim.get("commander",false):
+		unit["commander_officer"] = true
+		unit["unarmed"] = true
 	if sim.get("engineer",false):
 		specialize_engineer(id)
 	if sim.get("drone",false):
@@ -521,7 +531,7 @@ func _weapon_can_hit(weapon: Dictionary, target: Dictionary) -> bool:
 	if is_air(target):
 		return weapon.air
 	if weapon.kind == "missile":
-		return target_class(target) == "armored" or target.get("structure",false) or _world_buildings.has(target.id)
+		return target_class(target) == "armored" or is_building(target) or _world_buildings.has(target.id)
 	return true
 
 # Can this aircraft's side see `target` now? (Blue: the shared observation; red: its own sight.)
@@ -944,7 +954,7 @@ func _strike_damage(target: Dictionary, amount: float, source := "") -> void:
 		elif _neutrals.has(target.id):
 			_neutrals.erase(target.id)
 		elif _units.has(target.id):
-			_units.erase(target.id)
+			_remove_unit(target.id)
 		else:
 			_enemies.erase(target.id)
 			_remembered.erase(target.id)
@@ -1267,6 +1277,109 @@ func _detour_leg(a: Vector2, b: Vector2, rects: Array[Rect2], out: PackedVector2
 		prev = node
 
 
+# Right-drag formation (user, 2026-11-21): a line across `facing`, up to `per_rank` wide, further ranks
+# behind it. Offsets are centred on the order point and returned in slot order (front rank, left to right).
+# Starting formations (user, 2026-11-22): "line" and "column" (single file along `facing`, front first).
+const Formations = preload("res://campaign/formations.gd")
+const FORMATIONS := ["line","column"]
+# Rank sizes front to back. `weights` is in slot order (heavy, 0, first). Wedge: one at the point, then pairs
+# spreading back; Armor Front: the heavy units form the front rank, everyone else lines up behind.
+static func formation_ranks(count: int, shape: String, weights: Array = [], per_rank := 8) -> Array[int]:
+	var sizes: Array[int] = []
+	var left := count
+	if shape == "column": per_rank = 1
+	if shape == "wedge":
+		while left > 0:
+			var n := 1 if sizes.is_empty() else mini(2,left)
+			sizes.append(n)
+			left -= n
+		return sizes
+	if shape == "armor_front" or shape == "early_balanced":
+		var heavy := mini(weights.count(0),per_rank)
+		if heavy > 0:
+			sizes.append(heavy)
+			left -= heavy
+	while left > 0:
+		var n := mini(per_rank,left)
+		sizes.append(n)
+		left -= n
+	return sizes
+
+static func formation_offsets(count: int, facing: Vector2, spacing: float, per_rank := 8, shape := "line", weights: Array = []) -> Array[Vector2]:
+	var forward := facing.normalized() if facing.length() > 0.0001 else Vector2.LEFT
+	var right := Vector2(-forward.y,forward.x)
+	var offsets: Array[Vector2] = []
+	var ranks := formation_ranks(count,shape,weights,per_rank)
+	for r in ranks.size():
+		var n: int = ranks[r]
+		for j in n:
+			var lateral := j-(n-1)*0.5
+			if shape == "wedge" and r > 0: lateral = (-1.0 if j == 0 else 1.0)*r*0.8
+			if shape == "early_balanced" and r == 0 and not weights.is_empty() and weights[0] == 0: lateral *= 1.7 # Cavalry screen spread wide.
+			offsets.append(right*lateral*spacing-forward*(r-(ranks.size()-1)*0.5)*spacing)
+	return offsets
+
+# Heavy-in-front slot rule for mixed groups: lower weight value takes the front slots. Vehicles lead infantry.
+static func formation_weight(unit: Dictionary) -> int:
+	return {"cavalry":0,"armor":0,"infantry":1}.get(Formations.role_of(unit),2)
+
+# Commanders (user, 2026-11-22). A recruited Commander is an unarmed one-person unit. Binding him to a group
+# (Ctrl+G, or Ctrl+1-9) embeds him in the nearest other unit: he leaves the roster and rides inside that host as
+# host.commander = {id,hp,max_hp,kills,group}. Kills by the host or any unit in `group` add to his kills. He cannot
+# be hit while embedded; when the host dies he steps out where it fell ("dies last"), keeping his kills.
+func is_commander(id: String) -> bool:
+	return bool(_units.get(id,{}).get("commander_officer",false))
+
+func bind_commander(group: Array) -> String:
+	var members: Array[String] = []
+	for id in group:
+		if _units.has(id) and not members.has(id): members.append(id)
+	var officers: Array[String] = members.filter(func(id): return is_commander(id))
+	var troops: Array[String] = members.filter(func(id): return not is_commander(id))
+	if troops.is_empty(): return "Select a Commander with the units he will lead"
+	if officers.is_empty():
+		var led := troops.filter(func(id): return _units[id].has("commander"))
+		if led.is_empty(): return "No Commander in the selection"
+		for id in led: _units[id].commander.group = troops.duplicate() # Rebind an embedded Commander to this group.
+		return ""
+	var free := troops.filter(func(id): return not _units[id].has("commander"))
+	for officer in officers:
+		if free.is_empty(): return "Every unit in the group already has a Commander"
+		var unit: Dictionary = _units[officer]
+		free.sort_custom(func(a,b): return _units[a].position.distance_squared_to(unit.position) < _units[b].position.distance_squared_to(unit.position))
+		var host: Dictionary = _units[free.pop_front()]
+		host["commander"] = {"id":officer,"hp":unit.hp,"max_hp":unit.max_hp,"kills":int(unit.get("cdr_kills",0)),"group":troops.duplicate()}
+		_units.erase(officer)
+	return ""
+
+func _credit_commanders(source: String) -> void:
+	if source == "": return
+	for host: Dictionary in _units.values():
+		var record: Dictionary = host.get("commander",{})
+		if record.is_empty() or not (source == host.id or record.group.has(source)): continue
+		record.kills = int(record.kills)+1
+		commander_best_kills = maxi(commander_best_kills,int(record.kills))
+
+# Removes a dead unit; an embedded Commander steps out where it fell.
+func _remove_unit(id: String) -> void:
+	var unit: Dictionary = _units.get(id,{})
+	_units.erase(id)
+	var record: Dictionary = unit.get("commander",{})
+	if record.is_empty(): return
+	var out := add_product("commander",unit.position)
+	if out == "": return
+	_units[out].hp = record.hp
+	_units[out]["cdr_kills"] = int(record.kills)
+
+# Order a move that ends facing `direction` (a unit that cannot move there keeps its old facing).
+func submit_move_facing(id: String, target: Vector2, direction: Vector2) -> bool:
+	if not submit_move(id,target): return false
+	if direction.length() <= 0.0001: return true
+	var unit: Dictionary = _units[id]
+	if unit.destination == null: unit.watch_direction = direction.normalized() # Already there: turn now.
+	else: unit["arrive_facing"] = direction.normalized()
+	return true
+
 func submit_move(id: String, target: Vector2) -> bool:
 	if not _units.has(id) or not _in_bounds(target):
 		return false
@@ -1292,6 +1405,7 @@ func submit_move(id: String, target: Vector2) -> bool:
 	unit.erase("work_queue")
 	unit.erase("work_queue_error")
 	unit.erase("work_cell")
+	unit.erase("arrive_facing") # Any new move replaces an earlier right-drag facing.
 	if unit.destination != null:
 		unit.dug_in = false
 		unit.dig_remaining = 0.0
@@ -1530,10 +1644,10 @@ func wall_line_error(cells: Array[Vector2i], axis: Vector2i) -> String:
 static func builds_works(unit: Dictionary) -> bool:
 	return unit.get("engineer",false) or unit.get("builder",false)
 
-func order_wall_line(id: String, start: Vector2i, finish: Vector2i, bank) -> String:
+func order_wall_line(id: String, start: Vector2i, finish: Vector2i, bank, facing := Vector2i.RIGHT) -> String:
 	if not builds_works(_units.get(id,{})): return "Select an engineer or Bulldozer to build this wall line"
 	var cells := wall_cells(start,finish)
-	var axis := Vector2i.RIGHT if cells.size() == 1 or cells[0].y == cells[-1].y else Vector2i.DOWN
+	var axis := (facing if facing == Vector2i.DOWN else Vector2i.RIGHT) if cells.size() == 1 else (Vector2i.RIGHT if cells[0].y == cells[-1].y else Vector2i.DOWN)
 	var error := wall_line_error(cells,axis)
 	if error != "": return error
 	var cost := wall_line_cost(cells)
@@ -1552,6 +1666,45 @@ func order_wall_line(id: String, start: Vector2i, finish: Vector2i, bank) -> Str
 	_units[id]["work_queue"] = pending.slice(1)
 	return ""
 
+# Trench lengths (Ctrl-click start, click end): same straight cardinal cells as a wall line.
+# Existing and pending trenches are joined, not charged twice.
+func trench_line_error(cells: Array[Vector2i]) -> String:
+	if cells.is_empty(): return "Choose a trench start and end"
+	for cell in cells:
+		if field.structures.get(cell) == "trench" or work_sites.get(cell,{}).get("kind","") == "trench": continue
+		var error := work_error("trench",field.center_of(cell))
+		if error != "": return error
+	return ""
+
+func trench_line_cost(cells: Array[Vector2i]) -> float:
+	var count := 0
+	for cell in cells:
+		if field.structures.get(cell) != "trench" and not work_sites.has(cell): count += 1
+	return count*float(ProductionData.WORKS.trench.cost)
+
+func order_trench_line(id: String, start: Vector2i, finish: Vector2i, bank) -> String:
+	if not builds_works(_units.get(id,{})): return "Select an engineer or Bulldozer to dig this trench"
+	var cells := wall_cells(start,finish)
+	var facing := Vector2i.RIGHT if cells.size() == 1 or cells[0].y == cells[-1].y else Vector2i.DOWN
+	var error := trench_line_error(cells)
+	if error != "": return error
+	var cost := trench_line_cost(cells)
+	if bank.gold < cost: return "Needs %dg for this trench" % ceili(cost)
+	var pending: Array[Vector2i] = []
+	for cell in cells:
+		if field.structures.get(cell) != "trench": pending.append(cell)
+	if pending.is_empty(): return "This trench is already dug"
+	error = order_work(id,"trench",field.center_of(pending[0]),facing)
+	if error != "": return error
+	for cell in pending:
+		if not work_sites.has(cell):
+			work_sites[cell] = {"kind":"trench","remaining":float(ProductionData.WORKS.trench.seconds),"attended":false,"blocked":false,"side":"blue"}
+		if facing == Vector2i.DOWN: work_sites[cell]["facing"] = facing
+	bank.spend(cost)
+	_units[id]["work_queue"] = pending.slice(1)
+	_units[id]["work_queue_kind"] = "trench"
+	return ""
+
 func _advance_wall_queues() -> void:
 	for unit: Dictionary in _units.values():
 		if not unit.has("work_queue") or unit.has("work_cell") or unit.has("work_queue_error"): continue
@@ -1559,9 +1712,10 @@ func _advance_wall_queues() -> void:
 		while not queue.is_empty() and not work_sites.has(queue[0]): queue.pop_front()
 		if queue.is_empty():
 			unit.erase("work_queue")
+			unit.erase("work_queue_kind")
 			continue
 		var cell: Vector2i = queue.pop_front()
-		var error := order_work(unit.id,"wall",field.center_of(cell))
+		var error := order_work(unit.id,unit.get("work_queue_kind","wall"),field.center_of(cell))
 		if error != "":
 			queue.push_front(cell)
 			unit["work_queue_error"] = error
@@ -1604,7 +1758,7 @@ func work_error(kind: String, point: Vector2, side := "blue") -> String:
 
 # The engineer `id` starts (or rejoins) a site. Empty string on success. A red
 # engineer (enemy commander) builds the same works under the same rules.
-func order_work(id: String, kind: String, point: Vector2) -> String:
+func order_work(id: String, kind: String, point: Vector2, facing := Vector2i.RIGHT) -> String:
 	var team := "red" if _enemies.has(id) else "blue"
 	var unit: Dictionary = _enemies.get(id,_units.get(id,{}))
 	if unit.is_empty() or not builds_works(unit):
@@ -1646,6 +1800,7 @@ func order_work(id: String, kind: String, point: Vector2) -> String:
 	if site.is_empty():
 		work_sites[cell] = {"kind":kind,"remaining":float(ProductionData.WORKS[kind].seconds),"attended":false,"blocked":false,"side":team}
 		if kind == "bunker": work_sites[cell]["position"] = center
+		if kind == "trench" and facing == Vector2i.DOWN: work_sites[cell]["facing"] = facing # Trench runs north-south.
 	unit["work_cell"] = cell
 	return ""
 
@@ -1671,6 +1826,16 @@ func work_site_at(point: Vector2) -> Dictionary:
 	return work_sites.get(field.cell_at(point),{})
 
 
+# A wall-line section is built only by the builder assigned to it, so passers-by do not
+# build several sections at once. When the builder is redirected or lost, the section is
+# unclaimed and any builder standing beside it finishes it.
+func _work_claimed(cell: Vector2i, side := "blue") -> bool:
+	for unit: Dictionary in (_enemies if side == "red" else _units).values():
+		if unit.get("work_cell") == cell or unit.get("work_queue",[]).has(cell):
+			return true
+	return false
+
+
 func _engineers_at(cell: Vector2i, side := "blue", kind := "", assigned := false) -> bool:
 	var center: Vector2 = work_sites.get(cell,{}).get("position",field.center_of(cell))
 	if kind == "road":
@@ -1681,7 +1846,7 @@ func _engineers_at(cell: Vector2i, side := "blue", kind := "", assigned := false
 func _step_works(delta: float) -> void:
 	for cell: Vector2i in work_sites.keys():
 		var site: Dictionary = work_sites[cell]
-		site.attended = _engineers_at(cell,site.get("side","blue"),site.kind,site.has("axis"))
+		site.attended = _engineers_at(cell,site.get("side","blue"),site.kind,site.has("axis") and _work_claimed(cell,site.get("side","blue")))
 		if site.attended:
 			site.remaining = maxf(0.0,site.remaining-delta)
 		if site.remaining > 0.000001:
@@ -1697,6 +1862,7 @@ func _step_works(delta: float) -> void:
 			field.structures[cell] = site.kind
 			if site.kind == "bunker": field.structure_positions[cell] = site.get("position",field.center_of(cell))
 			if site.kind == "wall": wall_axes[cell] = site.get("axis",Vector2i.RIGHT)
+			elif site.kind == "trench" and site.get("facing",Vector2i.RIGHT) == Vector2i.DOWN: wall_axes[cell] = Vector2i.DOWN # Only turned trenches are stored.
 		for unit: Dictionary in _units.values()+_enemies.values():
 			if unit.get("work_cell") == cell:
 				unit.erase("work_cell")
@@ -1902,6 +2068,9 @@ func _advance(unit: Dictionary, delta: float) -> void:
 	unit.route = points
 	if points.is_empty():
 		unit.destination = null
+		if unit.has("arrive_facing"): # A right-drag order: turn to the chosen facing on arrival.
+			unit.watch_direction = unit.arrive_facing
+			unit.erase("arrive_facing")
 
 
 # One infantry company per bunker, either side. Red sheet formations (enemy commander)
@@ -2280,7 +2449,7 @@ func _fire(shooter: Dictionary, target: Dictionary, side: String, per_hit: float
 # cell occupies it (`_update_cover`). Inside it takes Bunker cover (hit chance and
 # suppression received cut by Combat.COVER.Bunker), at least the bunker's medium armor,
 # and +100 sheet units of range (scaled by the theatre range scale). A move order leaves.
-const BUNKER_ARMOR := 0.5 # Medium armor, like buildings.
+const BUNKER_ARMOR := 0.5 # Medium armor (buildings themselves have none).
 const BUNKER_RANGE_SHEET := 100.0
 
 func in_bunker(unit: Dictionary) -> bool:
@@ -2375,6 +2544,7 @@ func _award_kill_xp(victim: Dictionary, source: String, blue_credit := false) ->
 	else:
 		return # Friendly fire and neutral casualties grant neither XP nor player kills.
 	victim["kill_credited"] = true
+	if _enemies.has(victim.id): _credit_commanders(source)
 	if Combat.has_level(killer) and float(killer.get("hp",0.0)) > 0.0:
 		killer.xp = float(killer.xp)+Combat.KILL_XP[target_class(victim)]
 
@@ -2519,7 +2689,7 @@ func _theatre_combat(delta: float) -> void:
 					_remembered.erase(id)
 				_enemies.erase(id)
 			elif _units.has(id):
-				_units.erase(id)
+				_remove_unit(id)
 			else:
 				_neutrals.erase(id)
 	if raiding:

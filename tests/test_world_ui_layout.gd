@@ -1,0 +1,123 @@
+extends "res://tests/test_world_engineer_works.gd"
+
+# Integrated layout checks through the world scene after the November HUD pass.
+# Labels and buttons must fit at the project's normal 1184x752 viewport.
+var helper_pids: Array[int] = []
+
+func settle() -> void:
+	await process_frame
+	await process_frame
+
+func snapshot(file: String) -> void:
+	if not "render" in OS.get_cmdline_user_args(): return
+	for i in 8: await process_frame
+	await RenderingServer.frame_post_draw
+	check(root.get_texture().get_image().save_png("res://planning/media/"+file) == OK,"Integrated HUD screenshot saved")
+
+func inside(parent: Control, child: Control, message: String) -> void:
+	check(parent.get_global_rect().grow(0.1).encloses(child.get_global_rect()),message)
+
+func panel_bounds() -> void:
+	var view = game.production_view
+	check(Rect2(Vector2.ZERO,root.get_visible_rect().size).encloses(view.panel.get_global_rect()),"Command panel stays in viewport")
+	check(view.panel.get_global_rect().end.x < game.hud.get_node("StockPanel").get_global_rect().position.x,"Command panel clears stock and minimap")
+	for button: Button in view.product_buttons.values()+view.build_buttons.values()+view.work_buttons.values()+view.order_buttons.values()+view.queue_slots:
+		if button.is_visible_in_tree(): inside(view.panel,button,"Visible command button fits: "+str(button.name))
+	for button: Button in view.product_buttons.values()+view.build_buttons.values():
+		if not button.is_visible_in_tree(): continue
+		for label: Node in button.find_children("*","Label",true,false):
+			inside(button,label,"Card label fits: "+button.text)
+	if view.training_controls.frame.visible:
+		inside(view.panel,view.training_controls.frame,"Training fits command panel")
+		check(not view.cards.get_global_rect().intersects(view.training_controls.frame.get_global_rect()),"Cards clear training controls")
+
+func toolbar_bounds() -> void:
+	var controls: Array = [game.commander_focus,game.commander_style,game.commander_button,game.duel_button,game.duel_pause,game.duel_rate]
+	var backing: Control = game.hud.get_node("CommanderToolbar")
+	for i in controls.size():
+		var a: Control = controls[i]
+		if not a.visible: continue
+		inside(backing,a,"Toolbar control fits grouping")
+		for j in range(i+1,controls.size()):
+			var b: Control = controls[j]
+			if b.visible: check(not a.get_global_rect().grow(-0.1).intersects(b.get_global_rect().grow(-0.1)),"Toolbar controls do not overlap")
+
+func _run() -> void:
+	game = load(ProjectSettings.get_setting("application/run/main_scene")).instantiate()
+	root.add_child(game)
+	current_scene = game
+	game.set_physics_process(false)
+	await settle()
+	var view = game.production_view
+	var production = view.production
+	var f = game.forces
+	f._enemies.clear()
+	game.economy.gold = 5000
+	game._refresh()
+	toolbar_bounds()
+	inside(game.hud.get_node("ResourceReadout"),game.treasury,"Treasury fits resource backing")
+	check(game.treasury.get_global_rect().end.x < game.fit_button.position.x,"Treasury clears camera control")
+	for key: String in game.stock_labels:
+		inside(game.stock_labels[key].get_parent(),game.stock_labels[key],"Stock value fits row")
+		inside(game.stock_labels[key].get_parent(),game.stock_labels[key].get_parent().get_node("Name"),"Stock label fits row")
+	game.focus = World.to_metres(Vector2(300,330))
+	game.altitude = 420
+	game._update_camera()
+	game._sync_units(0)
+	await snapshot("world-hud-final-toolbar.png")
+	var dozer: String = game.player_bulldozers()[0]
+	mouse(game.screen_position(f._units[dozer].position),MOUSE_BUTTON_LEFT)
+	await settle()
+	check(view.mode() == "dozer","Normal Bulldozer selection opens construction")
+	for category: String in view.BUILD_CATEGORIES:
+		mouse(view.category_tabs[category].get_global_rect().get_center(),MOUSE_BUTTON_LEFT)
+		await settle()
+		check(view.build_category == category,"Normal category click switches construction tab")
+		check(view.placing == "","Category clicks do not arm building placement")
+		panel_bounds()
+		await snapshot("world-hud-final-construction-"+category+".png")
+	var rifle: String = f._units.values().filter(func(u): return u.get("variant","") == "infantry")[0].id
+	game.select_unit(rifle)
+	game._sync_units(0)
+	game._refresh()
+	await settle()
+	panel_bounds()
+	for order: String in ["move","attack","suppress","capture"]:
+		mouse(view.order_buttons[order].get_global_rect().get_center(),MOUSE_BUTTON_LEFT)
+		check(game.pending_order == order,"Normal order card arms "+order)
+		var escape := InputEventKey.new()
+		escape.keycode = KEY_ESCAPE
+		escape.pressed = true
+		root.push_input(escape,true)
+		check(game.pending_order == "","Escape cancels targeting")
+	game.notice_time = 0 # Fixture physics is paused; expire the previous order hint.
+	game._sync_units(0)
+	game._refresh()
+	await snapshot("world-hud-final-unit.png")
+	for kind: String in ["barracks","vehicle_factory","uav_factory","construction_center","helo_factory","air_factory","artillery_factory"]:
+		var id: String = production.add_building(kind,Vector2(380,333),true)
+		game.select_unit("")
+		view.select(id)
+		game._refresh()
+		await settle()
+		panel_bounds()
+		if kind in ["barracks","vehicle_factory","uav_factory"]:
+			await snapshot("world-hud-final-"+kind+".png")
+	# Explicit mock-only helpers ensure the spectator UI check never uses API keys.
+	for port in [8841,8842]:
+		helper_pids.append(OS.create_process("py",[ProjectSettings.globalize_path("res://tools/commander_helper/helper.py"),"--port",str(port),"--backend","mock"]))
+	await create_timer(1).timeout
+	game.start_model_duel({"port":8841,"blue_port":8842},false)
+	game._refresh()
+	await settle()
+	toolbar_bounds()
+	check(game.hud.get_node("CommanderReadout").visible,"Spectator status backing is visible")
+	inside(game.hud.get_node("CommanderReadout"),game.commander_label,"Spectator status fits backing")
+	check(not game.hud.get_node("PopulationReadout").visible,"Spectator hides inactive population backing")
+	await snapshot("world-hud-final-spectator.png")
+	game.queue_free()
+	await process_frame
+	for pid: int in helper_pids:
+		if pid > 0 and OS.is_process_running(pid): OS.kill(pid)
+	if failures == 0: print("PASS: integrated HUD bounds, construction tabs, normal order clicks, recruitment and mock spectator toolbar")
+	quit(1 if failures else 0)

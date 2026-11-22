@@ -29,11 +29,11 @@ func _run() -> void:
 	var names: Array = []
 	for key in ["steel","chips","munitions","drones"]:
 		names.append(game.stock_labels[key].get_parent().get_node("Name").text)
-	check(names == ["Steel","Chips","Munitions","UAV Parts"],"Stock squares are named: %s" % [names])
+	check(names == ["Steel","Chips","Munitions","UAV stock"],"Stock squares are named: %s" % [names])
 	game.economy.stockpiles.uas_small_isr = 3
 	game.economy.stockpiles.uas_large_attack = 2
 	game._refresh()
-	check(game.stock_labels.drones.text == "5","UAV Parts counts every UAV stock: %s" % game.stock_labels.drones.text)
+	check(game.stock_labels.drones.text == "5","UAV stock counts every UAV size and role: %s" % game.stock_labels.drones.text)
 
 	# Embassy: no agreements while it is a construction site.
 	var embassy: String = production.add_building("embassy",Vector2(240,300))

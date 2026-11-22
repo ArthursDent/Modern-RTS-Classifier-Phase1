@@ -1,6 +1,7 @@
 extends SceneTree
 
 const World = preload("res://shared/world.gd")
+const ShellVisual = preload("res://world/shell_visual.gd")
 const BASE := Vector2(300,262)
 var failures := 0
 var game
@@ -17,7 +18,8 @@ func snap(label: String) -> void:
 	if "render" not in OS.get_cmdline_user_args(): return
 	await process_frame
 	await RenderingServer.frame_post_draw
-	check(root.get_texture().get_image().save_png("res://planning/media/world-combat-%s.png" % label) == OK,"Rendered "+label)
+	var suffix := "-updated" if "polish" in OS.get_cmdline_user_args() else ""
+	check(root.get_texture().get_image().save_png("res://planning/media/world-combat-%s%s.png" % [label,suffix]) == OK,"Rendered "+label)
 
 func run() -> void:
 	game = load(ProjectSettings.get_setting("application/run/main_scene")).instantiate()
@@ -48,6 +50,7 @@ func run() -> void:
 	check(f.shell_effects.any(func(e): return e.type == "HE"),"World artillery creates its normal HE event")
 	check(game.projectiles.count("tracer") == 0 and game.projectiles.count("flash") == 1,"Artillery has a muzzle blast without invented rifle impacts")
 	check(game.shell_nodes.size() == 1 and game.shell_nodes[0].get_node("Flash").visible,"Impact flash follows the normal shell event")
+	check(game.shell_nodes[0].get_node("Core").visible and game.shell_nodes[0].get_node("Shockwave").visible,"Fresh HE has a hot core and dust wave")
 	await snap("flash")
 	game._physics_process(0.20)
 	check(not game.shell_nodes[0].get_node("Flash").visible,"Initial flash gives way to dust and smoke")
@@ -66,6 +69,11 @@ func run() -> void:
 	game._update_camera()
 	await snap("smoke")
 	check(game.shell_nodes.size() == 1 and game.shell_nodes[0].visible and not game.shell_nodes[0].get_node("Flash").visible,"Pooled impact is reused for a smoke screen without stale flash")
+	check(not game.shell_nodes[0].get_node("Core").visible and not game.shell_nodes[0].get_node("Shockwave").visible,"Pooled smoke has no stale explosion core or shockwave")
+	check(game.shell_nodes[0].material_override.albedo_color.a == 0.0,"Smoke hides the old dust sheet through material alpha on Compatibility")
+	var paints: int = ShellVisual.paints.size()
+	for i in 8: game._sync_units(0.0)
+	check(ShellVisual.paints.size() == paints,"Repeated smoke sync reuses the shared color palette")
 	game._physics_process(8.0)
 	check(game.shell_nodes.all(func(n): return not n.visible),"Smoke disappears when its simulation event expires")
 	game.free()
