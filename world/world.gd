@@ -102,6 +102,7 @@ var buildings: Array[Node3D] = []
 var trees: MultiMeshInstance3D # First tree layer (one per Kenney tree variant in tree_layers).
 var tree_layers: Array[MultiMeshInstance3D] = []
 var rock_count := 0
+@export var authored_scenery_enabled := true # Artist/performance comparison; not save state.
 @export var ridge_outcrops_enabled := true # Authoring comparison; render-only, not save state.
 var cover_count := 0
 var tree_spots: Array[Transform3D] = [] # Ground transforms; headless renderers keep no multimesh data.
@@ -443,7 +444,7 @@ func drape(points: Array, lift: float) -> PackedVector3Array:
 			result.append(ground(from.lerp(to,float(k)/steps),lift))
 	return result
 
-# Provisional scenery: Kenney houses beside each town; Kenney Nature Kit trees in the woods, rocks and grass.
+# Town houses and authored natural scenery, with atlas-seeded placement.
 func _build_scenery() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1996
@@ -503,12 +504,12 @@ func _build_scenery() -> void:
 						var size := rng.randf_range(0.7,1.1)
 						edge_spots.append(Transform3D(Basis.from_euler(Vector3(0,rng.randf()*TAU,0)).scaled(Vector3.ONE*size),Vector3(m.x,height_at(m),m.y)))
 	tree_spots = spots.duplicate()
-	# Kenney Nature Kit trees, rocks and ground cover (world/scenery.gd).
-	tree_layers = Scenery.trees(self,spots)
+	# Authored trees, rocks, cliffs and ground cover (world/scenery.gd).
+	tree_layers = Scenery.trees(self,spots,"Woods",authored_scenery_enabled)
 	trees = tree_layers[0]
-	Scenery.trees(self,edge_spots,"Edge")
-	rock_count = Scenery.rocks(self,height_at,rng,ridge_outcrops_enabled)
-	cover_count = Scenery.ground_cover(self,height_at,rng)
+	Scenery.trees(self,edge_spots,"Edge",authored_scenery_enabled)
+	rock_count = Scenery.rocks(self,height_at,rng,ridge_outcrops_enabled,authored_scenery_enabled)
+	cover_count = Scenery.ground_cover(self,height_at,rng,authored_scenery_enabled)
 
 func _label(text: String, at: Vector3, font_size: int, color: Color) -> Label3D:
 	var label := Label3D.new()

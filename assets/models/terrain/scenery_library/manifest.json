@@ -1,0 +1,725 @@
+{
+  "status": "authored; pending integration after parallel gameplay task",
+  "coordinate_system": "metres; Blender Z up, glTF/Godot Y up",
+  "source": "art_source/terrain/scenery_library.blend",
+  "textures": "shared existing ambientCG CC0 PNGs; external glTF image URIs",
+  "animation": "none; static foliage",
+  "assets": [
+    {
+      "id": "pine_01",
+      "kind": "conifer",
+      "path": "assets/models/terrain/scenery_library/pine_01.glb",
+      "target_height_m": 13,
+      "lods": {
+        "near": {
+          "node": "pine_01_Near",
+          "triangles": 276,
+          "surfaces": 2,
+          "dimensions_m": [
+            9.124151229858398,
+            8.862104415893555,
+            14.537118911743164
+          ]
+        },
+        "far": {
+          "node": "pine_01_Far",
+          "triangles": 64,
+          "surfaces": 2,
+          "dimensions_m": [
+            8.510890007019043,
+            8.539097785949707,
+            13.520000457763672
+          ]
+        }
+      },
+      "bytes": 36156,
+      "materials": [
+        "Scenery_BarkFir",
+        "Scenery_Needles"
+      ],
+      "texture_uris": [
+        "../../../third_party/ambientcg/bark_fir.png",
+        "../../../third_party/ambientcg/tree_needles.png"
+      ]
+    },
+    {
+      "id": "pine_02",
+      "kind": "conifer",
+      "path": "assets/models/terrain/scenery_library/pine_02.glb",
+      "target_height_m": 12,
+      "lods": {
+        "near": {
+          "node": "pine_02_Near",
+          "triangles": 276,
+          "surfaces": 2,
+          "dimensions_m": [
+            8.476067543029785,
+            8.058974266052246,
+            13.111465454101562
+          ]
+        },
+        "far": {
+          "node": "pine_02_Far",
+          "triangles": 64,
+          "surfaces": 2,
+          "dimensions_m": [
+            8.303858757019043,
+            8.163150787353516,
+            12.479999542236328
+          ]
+        }
+      },
+      "bytes": 36160,
+      "materials": [
+        "Scenery_BarkFir",
+        "Scenery_Needles"
+      ],
+      "texture_uris": [
+        "../../../third_party/ambientcg/bark_fir.png",
+        "../../../third_party/ambientcg/tree_needles.png"
+      ]
+    },
+    {
+      "id": "pine_03",
+      "kind": "conifer",
+      "path": "assets/models/terrain/scenery_library/pine_03.glb",
+      "target_height_m": 15,
+      "lods": {
+        "near": {
+          "node": "pine_03_Near",
+          "triangles": 276,
+          "surfaces": 2,
+          "dimensions_m": [
+            10.903748512268066,
+            9.766040802001953,
+            17.057741165161133
+          ]
+        },
+        "far": {
+          "node": "pine_03_Far",
+          "triangles": 64,
+          "surfaces": 2,
+          "dimensions_m": [
+            9.476970672607422,
+            9.430009841918945,
+            15.600000381469727
+          ]
+        }
+      },
+      "bytes": 36152,
+      "materials": [
+        "Scenery_BarkFir",
+        "Scenery_Needles"
+      ],
+      "texture_uris": [
+        "../../../third_party/ambientcg/bark_fir.png",
+        "../../../third_party/ambientcg/tree_needles.png"
+      ]
+    },
+    {
+      "id": "pine_04",
+      "kind": "conifer",
+      "path": "assets/models/terrain/scenery_library/pine_04.glb",
+      "target_height_m": 10.5,
+      "lods": {
+        "near": {
+          "node": "pine_04_Near",
+          "triangles": 276,
+          "surfaces": 2,
+          "dimensions_m": [
+            7.267691135406494,
+            7.320763111114502,
+            11.299002647399902
+          ]
+        },
+        "far": {
+          "node": "pine_04_Far",
+          "triangles": 64,
+          "surfaces": 2,
+          "dimensions_m": [
+            7.053961753845215,
+            7.463365077972412,
+            10.920000076293945
+          ]
+        }
+      },
+      "bytes": 36152,
+      "materials": [
+        "Scenery_BarkFir",
+        "Scenery_Needles"
+      ],
+      "texture_uris": [
+        "../../../third_party/ambientcg/bark_fir.png",
+        "../../../third_party/ambientcg/tree_needles.png"
+      ]
+    },
+    {
+      "id": "broadleaf_01",
+      "kind": "broadleaf",
+      "path": "assets/models/terrain/scenery_library/broadleaf_01.glb",
+      "target_height_m": 10,
+      "lods": {
+        "near": {
+          "node": "broadleaf_01_Near",
+          "triangles": 298,
+          "surfaces": 2,
+          "dimensions_m": [
+            6.772668838500977,
+            6.344156742095947,
+            9.895859718322754
+          ]
+        },
+        "far": {
+          "node": "broadleaf_01_Far",
+          "triangles": 80,
+          "surfaces": 2,
+          "dimensions_m": [
+            7.114039421081543,
+            6.217721462249756,
+            9.933999061584473
+          ]
+        }
+      },
+      "bytes": 38608,
+      "materials": [
+        "Scenery_BarkOak",
+        "Scenery_Leaves"
+      ],
+      "texture_uris": [
+        "../../../third_party/ambientcg/bark_oak.png",
+        "../../../third_party/ambientcg/tree_leaves.png"
+      ]
+    },
+    {
+      "id": "broadleaf_02",
+      "kind": "broadleaf",
+      "path": "assets/models/terrain/scenery_library/broadleaf_02.glb",
+      "target_height_m": 9,
+      "lods": {
+        "near": {
+          "node": "broadleaf_02_Near",
+          "triangles": 298,
+          "surfaces": 2,
+          "dimensions_m": [
+            6.02171516418457,
+            5.474282264709473,
+            9.006726264953613
+          ]
+        },
+        "far": {
+          "node": "broadleaf_02_Far",
+          "triangles": 80,
+          "surfaces": 2,
+          "dimensions_m": [
+            6.6085920333862305,
+            5.882107734680176,
+            8.6895170211792
+          ]
+        }
+      },
+      "bytes": 38604,
+      "materials": [
+        "Scenery_BarkOak",
+        "Scenery_Leaves"
+      ],
+      "texture_uris": [
+        "../../../third_party/ambientcg/bark_oak.png",
+        "../../../third_party/ambientcg/tree_leaves.png"
+      ]
+    },
+    {
+      "id": "broadleaf_03",
+      "kind": "broadleaf",
+      "path": "assets/models/terrain/scenery_library/broadleaf_03.glb",
+      "target_height_m": 11,
+      "lods": {
+        "near": {
+          "node": "broadleaf_03_Near",
+          "triangles": 298,
+          "surfaces": 2,
+          "dimensions_m": [
+            7.454659461975098,
+            6.356573581695557,
+            10.720279693603516
+          ]
+        },
+        "far": {
+          "node": "broadleaf_03_Far",
+          "triangles": 80,
+          "surfaces": 2,
+          "dimensions_m": [
+            7.912408351898193,
+            6.641534805297852,
+            10.359737396240234
+          ]
+        }
+      },
+      "bytes": 38608,
+      "materials": [
+        "Scenery_BarkOak",
+        "Scenery_Leaves"
+      ],
+      "texture_uris": [
+        "../../../third_party/ambientcg/bark_oak.png",
+        "../../../third_party/ambientcg/tree_leaves.png"
+      ]
+    },
+    {
+      "id": "broadleaf_04",
+      "kind": "broadleaf",
+      "path": "assets/models/terrain/scenery_library/broadleaf_04.glb",
+      "target_height_m": 8.5,
+      "lods": {
+        "near": {
+          "node": "broadleaf_04_Near",
+          "triangles": 298,
+          "surfaces": 2,
+          "dimensions_m": [
+            5.888051986694336,
+            5.209855556488037,
+            8.497638702392578
+          ]
+        },
+        "far": {
+          "node": "broadleaf_04_Far",
+          "triangles": 80,
+          "surfaces": 2,
+          "dimensions_m": [
+            6.265408515930176,
+            5.957917213439941,
+            8.630206108093262
+          ]
+        }
+      },
+      "bytes": 38612,
+      "materials": [
+        "Scenery_BarkOak",
+        "Scenery_Leaves"
+      ],
+      "texture_uris": [
+        "../../../third_party/ambientcg/bark_oak.png",
+        "../../../third_party/ambientcg/tree_leaves.png"
+      ]
+    },
+    {
+      "id": "shrub_01",
+      "kind": "shrub",
+      "path": "assets/models/terrain/scenery_library/shrub_01.glb",
+      "target_height_m": 2.4,
+      "lods": {
+        "near": {
+          "node": "shrub_01_Near",
+          "triangles": 144,
+          "surfaces": 1,
+          "dimensions_m": [
+            2.929147481918335,
+            2.4661645889282227,
+            2.07136869430542
+          ]
+        },
+        "far": {
+          "node": "shrub_01_Far",
+          "triangles": 40,
+          "surfaces": 1,
+          "dimensions_m": [
+            3.278578519821167,
+            2.6957592964172363,
+            2.2993199825286865
+          ]
+        }
+      },
+      "bytes": 18304,
+      "materials": [
+        "Scenery_Leaves"
+      ],
+      "texture_uris": [
+        "../../../third_party/ambientcg/tree_leaves.png"
+      ]
+    },
+    {
+      "id": "shrub_02",
+      "kind": "shrub",
+      "path": "assets/models/terrain/scenery_library/shrub_02.glb",
+      "target_height_m": 1.6,
+      "lods": {
+        "near": {
+          "node": "shrub_02_Near",
+          "triangles": 144,
+          "surfaces": 1,
+          "dimensions_m": [
+            2.0732460021972656,
+            1.7252650260925293,
+            1.5754274129867554
+          ]
+        },
+        "far": {
+          "node": "shrub_02_Far",
+          "triangles": 40,
+          "surfaces": 1,
+          "dimensions_m": [
+            2.0035948753356934,
+            1.8155150413513184,
+            1.5571556091308594
+          ]
+        }
+      },
+      "bytes": 18308,
+      "materials": [
+        "Scenery_Leaves"
+      ],
+      "texture_uris": [
+        "../../../third_party/ambientcg/tree_leaves.png"
+      ]
+    },
+    {
+      "id": "grass_01",
+      "kind": "grass",
+      "path": "assets/models/terrain/scenery_library/grass_01.glb",
+      "target_height_m": 2.6,
+      "lods": {
+        "near": {
+          "node": "grass_01_Near",
+          "triangles": 24,
+          "surfaces": 1,
+          "dimensions_m": [
+            2.8376593589782715,
+            3.4638476371765137,
+            2.711472988128662
+          ]
+        },
+        "far": {
+          "node": "grass_01_Far",
+          "triangles": 8,
+          "surfaces": 1,
+          "dimensions_m": [
+            2.4512295722961426,
+            3.3667969703674316,
+            2.711472988128662
+          ]
+        }
+      },
+      "bytes": 5176,
+      "materials": [
+        "Scenery_Grass"
+      ],
+      "texture_uris": [
+        "../../../third_party/ambientcg/grass_sprigs.png"
+      ]
+    },
+    {
+      "id": "grass_02",
+      "kind": "grass",
+      "path": "assets/models/terrain/scenery_library/grass_02.glb",
+      "target_height_m": 1.9,
+      "lods": {
+        "near": {
+          "node": "grass_02_Near",
+          "triangles": 24,
+          "surfaces": 1,
+          "dimensions_m": [
+            2.5215516090393066,
+            2.4814529418945312,
+            1.8871477842330933
+          ]
+        },
+        "far": {
+          "node": "grass_02_Far",
+          "triangles": 8,
+          "surfaces": 1,
+          "dimensions_m": [
+            1.9897947311401367,
+            1.8880963325500488,
+            1.8871477842330933
+          ]
+        }
+      },
+      "bytes": 5176,
+      "materials": [
+        "Scenery_Grass"
+      ],
+      "texture_uris": [
+        "../../../third_party/ambientcg/grass_sprigs.png"
+      ]
+    },
+    {
+      "id": "boulder_01",
+      "kind": "boulder",
+      "path": "assets/models/terrain/scenery_library/boulder_01.glb",
+      "target_height_m": null,
+      "lods": {
+        "near": {
+          "node": "boulder_01_Near",
+          "triangles": 320,
+          "surfaces": 1,
+          "dimensions_m": [
+            12.927123069763184,
+            10.344582557678223,
+            7.861927032470703
+          ]
+        },
+        "far": {
+          "node": "boulder_01_Far",
+          "triangles": 80,
+          "surfaces": 1,
+          "dimensions_m": [
+            11.91977310180664,
+            9.887286186218262,
+            7.744283676147461
+          ]
+        }
+      },
+      "bytes": 52880,
+      "materials": [
+        "Scenery_Stone"
+      ],
+      "texture_uris": [
+        "../../../third_party/ambientcg/rock051_alb_ht.png"
+      ]
+    },
+    {
+      "id": "boulder_02",
+      "kind": "boulder",
+      "path": "assets/models/terrain/scenery_library/boulder_02.glb",
+      "target_height_m": null,
+      "lods": {
+        "near": {
+          "node": "boulder_02_Near",
+          "triangles": 320,
+          "surfaces": 1,
+          "dimensions_m": [
+            13.717369079589844,
+            9.105674743652344,
+            5.311005592346191
+          ]
+        },
+        "far": {
+          "node": "boulder_02_Far",
+          "triangles": 80,
+          "surfaces": 1,
+          "dimensions_m": [
+            13.623062133789062,
+            9.105674743652344,
+            5.225597858428955
+          ]
+        }
+      },
+      "bytes": 52880,
+      "materials": [
+        "Scenery_Stone"
+      ],
+      "texture_uris": [
+        "../../../third_party/ambientcg/rock051_alb_ht.png"
+      ]
+    },
+    {
+      "id": "boulder_03",
+      "kind": "boulder",
+      "path": "assets/models/terrain/scenery_library/boulder_03.glb",
+      "target_height_m": null,
+      "lods": {
+        "near": {
+          "node": "boulder_03_Near",
+          "triangles": 320,
+          "surfaces": 1,
+          "dimensions_m": [
+            9.688943862915039,
+            13.067333221435547,
+            10.092150688171387
+          ]
+        },
+        "far": {
+          "node": "boulder_03_Far",
+          "triangles": 80,
+          "surfaces": 1,
+          "dimensions_m": [
+            9.688943862915039,
+            13.067333221435547,
+            9.853044509887695
+          ]
+        }
+      },
+      "bytes": 52880,
+      "materials": [
+        "Scenery_Stone"
+      ],
+      "texture_uris": [
+        "../../../third_party/ambientcg/rock051_alb_ht.png"
+      ]
+    },
+    {
+      "id": "boulder_04",
+      "kind": "boulder",
+      "path": "assets/models/terrain/scenery_library/boulder_04.glb",
+      "target_height_m": null,
+      "lods": {
+        "near": {
+          "node": "boulder_04_Near",
+          "triangles": 320,
+          "surfaces": 1,
+          "dimensions_m": [
+            18.4593505859375,
+            10.48335075378418,
+            5.878720283508301
+          ]
+        },
+        "far": {
+          "node": "boulder_04_Far",
+          "triangles": 80,
+          "surfaces": 1,
+          "dimensions_m": [
+            18.4593505859375,
+            9.970792770385742,
+            5.702441692352295
+          ]
+        }
+      },
+      "bytes": 52880,
+      "materials": [
+        "Scenery_Stone"
+      ],
+      "texture_uris": [
+        "../../../third_party/ambientcg/rock051_alb_ht.png"
+      ]
+    },
+    {
+      "id": "cliff_01",
+      "kind": "cliff",
+      "path": "assets/models/terrain/scenery_library/cliff_01.glb",
+      "target_height_m": null,
+      "lods": {
+        "near": {
+          "node": "cliff_01_Near",
+          "triangles": 220,
+          "surfaces": 1,
+          "dimensions_m": [
+            28.559999465942383,
+            9.190225601196289,
+            20.355083465576172
+          ]
+        },
+        "far": {
+          "node": "cliff_01_Far",
+          "triangles": 76,
+          "surfaces": 1,
+          "dimensions_m": [
+            28.559999465942383,
+            8.36484432220459,
+            20.355083465576172
+          ]
+        }
+      },
+      "bytes": 26652,
+      "materials": [
+        "Scenery_Stone"
+      ],
+      "texture_uris": [
+        "../../../third_party/ambientcg/rock051_alb_ht.png"
+      ]
+    },
+    {
+      "id": "cliff_02",
+      "kind": "cliff",
+      "path": "assets/models/terrain/scenery_library/cliff_02.glb",
+      "target_height_m": null,
+      "lods": {
+        "near": {
+          "node": "cliff_02_Near",
+          "triangles": 220,
+          "surfaces": 1,
+          "dimensions_m": [
+            31.007999420166016,
+            12.86711311340332,
+            20.374958038330078
+          ]
+        },
+        "far": {
+          "node": "cliff_02_Far",
+          "triangles": 76,
+          "surfaces": 1,
+          "dimensions_m": [
+            31.007999420166016,
+            12.86711311340332,
+            20.27434539794922
+          ]
+        }
+      },
+      "bytes": 26648,
+      "materials": [
+        "Scenery_Stone"
+      ],
+      "texture_uris": [
+        "../../../third_party/ambientcg/rock051_alb_ht.png"
+      ]
+    },
+    {
+      "id": "cliff_03",
+      "kind": "cliff",
+      "path": "assets/models/terrain/scenery_library/cliff_03.glb",
+      "target_height_m": null,
+      "lods": {
+        "near": {
+          "node": "cliff_03_Near",
+          "triangles": 220,
+          "surfaces": 1,
+          "dimensions_m": [
+            33.45600128173828,
+            13.786186218261719,
+            20.351337432861328
+          ]
+        },
+        "far": {
+          "node": "cliff_03_Far",
+          "triangles": 76,
+          "surfaces": 1,
+          "dimensions_m": [
+            33.45600128173828,
+            13.308372497558594,
+            20.351337432861328
+          ]
+        }
+      },
+      "bytes": 26644,
+      "materials": [
+        "Scenery_Stone"
+      ],
+      "texture_uris": [
+        "../../../third_party/ambientcg/rock051_alb_ht.png"
+      ]
+    },
+    {
+      "id": "cliff_04",
+      "kind": "cliff",
+      "path": "assets/models/terrain/scenery_library/cliff_04.glb",
+      "target_height_m": null,
+      "lods": {
+        "near": {
+          "node": "cliff_04_Near",
+          "triangles": 220,
+          "surfaces": 1,
+          "dimensions_m": [
+            38.3489990234375,
+            11.531892776489258,
+            20.374427795410156
+          ]
+        },
+        "far": {
+          "node": "cliff_04_Far",
+          "triangles": 76,
+          "surfaces": 1,
+          "dimensions_m": [
+            38.3489990234375,
+            10.607999801635742,
+            20.374427795410156
+          ]
+        }
+      },
+      "bytes": 26652,
+      "materials": [
+        "Scenery_Stone"
+      ],
+      "texture_uris": [
+        "../../../third_party/ambientcg/rock051_alb_ht.png"
+      ]
+    }
+  ]
+}

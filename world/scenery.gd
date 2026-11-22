@@ -1,15 +1,15 @@
 extends RefCounted
 
-# Natural scenery from the Kenney Nature Kit (CC0, assets/third_party/kenney_nature): mixed
-# conifers and broadleaf trees in the woods, boulders on and around the mountains, and grass
-# tufts and bushes on open ground. Everything is MultiMesh: one instance per mesh variant, and
+# Authored Blender scenery: mixed conifers/broadleaf trees, rocks, cliffs, grass and shrubs.
+# Original procedural/scanned assets remain available for controlled art comparisons. Everything is MultiMesh: one instance per mesh variant, and
 # the ground cover is split into chunks with a short visibility range so only nearby tufts draw.
 # Render-only: nothing here changes passability, cover or picking.
 const World = preload("res://shared/world.gd")
 const TreeBuilder = preload("res://world/tree_builder.gd")
+const Assets = preload("res://world/scenery_assets.gd")
 const Ridge = preload("res://world/ridge_outcrops.gd")
 const DIR := "res://assets/third_party/kenney_nature/"
-# [kind, shape seed, height in metres] for each procedural tree variant (world/tree_builder.gd); a
+# [kind, legacy shape seed, height in metres] for each authored tree variant; a
 # placed tree's height varies by the 0.8-1.35 size factor of its spot.
 const TREES := [["conifer",1,13.0],["conifer",2,12.0],["conifer",3,15.0],["conifer",4,10.5],
 	["broadleaf",5,10.0],["broadleaf",6,9.0],["broadleaf",7,11.0],["broadleaf",8,8.5]]
@@ -20,7 +20,7 @@ const ROCK_NEAR_RANGE := 700.0
 const ROCK_SHADER := "res://world/rock.gdshader"
 const COVER := [["grass_large",2.2],["grass",1.8],["plant_bush",2.4],["plant_bushSmall",1.6]]
 # Open-ground grass is built from photo sprigs instead of the first two (Kenney) entries; the entries'
-# second value is the tuft height in metres. Bushes under the trees stay Kenney until the tree swap.
+# second value is the tuft height in metres. Authored foliage replaces the procedural comparison meshes.
 const GRASS_ATLAS := "res://assets/third_party/ambientcg/grass_sprigs.png"
 const GRASS_SHADER := "res://world/grass.gdshader"
 const GRASS_SIZES := [2.6,1.9]
@@ -31,6 +31,7 @@ const SPRIG_ROOT := [0.53,0.52,0.49,0.72,0.52,0.52,0.50,0.51,0.49]
 static var _grass_material: ShaderMaterial
 const COVER_SPACING := 9.0 # Metres between ground-cover candidates.
 const COVER_CHUNK := 500.0 # Metres per ground-cover chunk.
+const COVER_NEAR_RANGE := 180.0
 const COVER_RANGE := 420.0 # Metres from the camera at which ground cover disappears.
 const ROCK_RANGE := 5000.0
 const TREE_RANGE := 3000.0
@@ -81,7 +82,8 @@ static func layer(parent: Node3D, name: String, mesh: Mesh, transforms: Array, r
 # Trees for the given ground spots (origin on the terrain, yaw and a 0.8-1.35 size factor in the
 # basis); spot i goes to variant i % TREES.size(). Placement is chunked: each chunk draws the full mesh
 # up to TREE_NEAR_RANGE and a light one beyond it. Returns the near layers (they hold every spot once).
-static func trees(parent: Node3D, spots: Array[Transform3D], prefix := "Woods") -> Array[MultiMeshInstance3D]:
+static func trees(parent: Node3D, spots: Array[Transform3D], prefix := "Woods", authored := true) -> Array[MultiMeshInstance3D]:
+	parent.set_meta("scenery_trees_"+prefix,spots)
 	var chunks := {} # Vector2i -> Array of per-variant transform arrays
 	for i in spots.size():
 		var origin := spots[i].origin
@@ -93,8 +95,10 @@ static func trees(parent: Node3D, spots: Array[Transform3D], prefix := "Woods") 
 		var variant := i%TREES.size()
 		chunks[key][variant].append(Transform3D(spots[i].basis.scaled(Vector3.ONE*TREES[variant][2]),origin))
 	var meshes := []
-	for entry: Array in TREES:
-		meshes.append([TreeBuilder.build(entry[0],entry[1],0),TreeBuilder.build(entry[0],entry[1],1)])
+	for v in TREES.size():
+		var entry: Array = TREES[v]
+		var imported := Assets.tree(v) if authored else {}
+		meshes.append([imported.near,imported.far] if authored else [TreeBuilder.build(entry[0],entry[1],0),TreeBuilder.build(entry[0],entry[1],1)])
 	var layers: Array[MultiMeshInstance3D] = []
 	for key: Vector2i in chunks:
 		for v in TREES.size():
@@ -109,12 +113,14 @@ static func trees(parent: Node3D, spots: Array[Transform3D], prefix := "Woods") 
 			far.visibility_range_begin_margin = 60.0
 	return layers
 
-# Scanned boulders (Poly Haven, CC0), decimated by tools/decimate_rocks.gd into a near and a far mesh.
+# Authored boulders; the decimated Poly Haven meshes remain only for performance comparisons.
 # Big ones are scattered over the mountains and foothills, a few loose ones in the open. Placement is
 # chunked so each chunk draws the detailed mesh up to ROCK_NEAR_RANGE and the light one beyond it.
 static var _rock_meshes := {}
 
-static func rock_meshes(id: String) -> Dictionary:
+static func rock_meshes(id: String, authored := true) -> Dictionary:
+	if authored:
+		return Assets.pair("boulder_%02d" % (ROCKS.find(id)+1))
 	if not _rock_meshes.has(id):
 		var near: Mesh = load("%s%s/%s_near.res" % [ROCK_DIR,id,id])
 		var far: Mesh = load("%s%s/%s_far.res" % [ROCK_DIR,id,id])
@@ -131,7 +137,9 @@ static func rock_meshes(id: String) -> Dictionary:
 		_rock_meshes[id] = {"near":near,"far":far,"extent":maxf(maxf(size.x,size.y),size.z)}
 	return _rock_meshes[id]
 
-static func rocks(parent: Node3D, height_at: Callable, rng: RandomNumberGenerator, ridge_trial := true) -> int:
+static func rocks(parent: Node3D, height_at: Callable, rng: RandomNumberGenerator, ridge_trial := true, authored := true) -> int:
+	parent.set_meta("scenery_rock_seed",rng.seed)
+	parent.set_meta("scenery_rock_state",rng.state)
 	var chunks := {} # Vector2i -> Array of buckets (one per rock variant)
 	var count := 0
 	var step := 7.0 # Map units between candidates.
@@ -151,28 +159,30 @@ static func rocks(parent: Node3D, height_at: Callable, rng: RandomNumberGenerato
 				# scenery keeps its existing seeded placement.
 				var rotation := Vector3(rng.randf_range(-0.2,0.2),rng.randf()*TAU,rng.randf_range(-0.2,0.2))
 				var custom: bool = ridge_trial and Ridge.contains(spot)
-				var info := Ridge.meshes(variant) if custom else rock_meshes(ROCKS[variant])
+				var cliff: bool = custom and authored and (int(spot.x/step)+int(spot.y/step))%5 == 0
+				var info := Assets.pair("cliff_%02d" % (variant+1)) if cliff else (Ridge.meshes(variant) if custom else rock_meshes(ROCKS[variant],authored))
 				var basis := Basis.from_euler(rotation).scaled(Vector3.ONE*size/info.extent)
 				var placed := Transform3D(basis,Vector3(m.x,height_at.call(m)-size*0.08,m.y))
 				if custom:
 					placed = Ridge.transform(m,size*1.9,rotation.y,info.extent,height_at)
-					variant += ROCKS.size()
+					variant += ROCKS.size()+(Ridge.VARIANTS if cliff else 0)
 				var key := Vector2i(floori(m.x/COVER_CHUNK),floori(m.y/COVER_CHUNK))
 				if not chunks.has(key):
 					chunks[key] = []
-					for i in ROCKS.size()+Ridge.VARIANTS:
+					for i in ROCKS.size()+Ridge.VARIANTS*2:
 						chunks[key].append([])
 				chunks[key][variant].append(placed)
 				count += 1
 			x += step
 		y += step
 	for key: Vector2i in chunks:
-		for i in ROCKS.size()+Ridge.VARIANTS:
+		for i in ROCKS.size()+Ridge.VARIANTS*2:
 			var placed: Array = chunks[key][i]
 			if placed.is_empty():
 				continue
 			var custom: bool = i >= ROCKS.size()
-			var info := Ridge.meshes(i-ROCKS.size()) if custom else rock_meshes(ROCKS[i])
+			var cliff: bool = i >= ROCKS.size()+Ridge.VARIANTS
+			var info := Assets.pair("cliff_%02d" % (i-ROCKS.size()-Ridge.VARIANTS+1)) if cliff else (Ridge.meshes(i-ROCKS.size()) if custom else rock_meshes(ROCKS[i],authored))
 			var name := "Ridge_%d_%d_%d" % [key.x,key.y,i-ROCKS.size()] if custom else "Rocks_%d_%d_%s" % [key.x,key.y,ROCKS[i]]
 			var near := layer(parent,name+"_near",info.near,placed,ROCK_NEAR_RANGE)
 			near.visibility_range_end_margin = 60.0
@@ -217,11 +227,14 @@ static func grass_tuft(variant: int) -> ArrayMesh:
 	return mesh
 
 # Grass tufts and bushes on open ground, in chunks that only draw near the camera.
-static func ground_cover(parent: Node3D, height_at: Callable, rng: RandomNumberGenerator) -> int:
+static func ground_cover(parent: Node3D, height_at: Callable, rng: RandomNumberGenerator, authored := true) -> int:
+	parent.set_meta("scenery_cover_seed",rng.seed)
+	parent.set_meta("scenery_cover_state",rng.state)
 	var sources := []
 	for index in COVER.size():
 		var entry: Array = COVER[index]
-		var source := {"mesh":grass_tuft(index),"height":1.0} if index < GRASS_SIZES.size() else {"mesh":TreeBuilder.build("shrub",index,0),"height":1.0}
+		var source: Dictionary = Assets.cover(index).duplicate() if authored else ({"mesh":grass_tuft(index),"height":1.0} if index < GRASS_SIZES.size() else {"mesh":TreeBuilder.build("shrub",index,0),"height":1.0})
+		if authored: source["mesh"] = source.near
 		source["size"] = GRASS_SIZES[index] if index < GRASS_SIZES.size() else entry[1]
 		sources.append(source)
 	var bounds := Rect2(World.to_metres(World.BOUNDS.position),World.to_metres(World.BOUNDS.end)-World.to_metres(World.BOUNDS.position))
@@ -252,8 +265,13 @@ static func ground_cover(parent: Node3D, height_at: Callable, rng: RandomNumberG
 				gy += COVER_SPACING
 			for i in sources.size():
 				if not buckets[i].is_empty():
-					var node := layer(parent,"Cover_%d_%d_%d" % [int(cx),int(cy),i],sources[i].mesh,buckets[i],COVER_RANGE)
+					var name := "Cover_%d_%d_%d" % [int(cx),int(cy),i]
+					var node := layer(parent,name,sources[i].mesh,buckets[i],COVER_NEAR_RANGE if authored else COVER_RANGE)
 					node.visibility_range_end_margin = 40.0
+					if authored:
+						var far := layer(parent,name+"_far",sources[i].far,buckets[i],COVER_RANGE)
+						far.visibility_range_begin = COVER_NEAR_RANGE
+						far.visibility_range_begin_margin = 40.0
 					total += buckets[i].size()
 			cx += COVER_CHUNK
 		cy += COVER_CHUNK

@@ -1,0 +1,75 @@
+{
+  "status": "staged; integration after parallel task finishes",
+  "source": "art_source/terrain/bridge.blend",
+  "coordinate_system": "Blender metres Z up; glTF/Godot (x,z,-y)",
+  "clearances_m": {
+    "road_width": 14.4,
+    "deck_length": 36,
+    "total_length_with_ramps": 52,
+    "water_channel_width": 14,
+    "clear_span_between_abutments": 21.5,
+    "deck_road_z": 3.015,
+    "girder_bottom_z": 1.4,
+    "approach_road_z": 0.665,
+    "rail_top_z": 4.135
+  },
+  "deck_ports_blender": [
+    {
+      "position": [
+        0,
+        -26,
+        0.665
+      ],
+      "outward": [
+        0,
+        -1,
+        0
+      ]
+    },
+    {
+      "position": [
+        0,
+        26,
+        0.665
+      ],
+      "outward": [
+        0,
+        1,
+        0
+      ]
+    }
+  ],
+  "assets": [
+    {
+      "id": "bridge_girder",
+      "kind": "bridge",
+      "path": "assets/models/terrain/bridge/bridge_girder.glb",
+      "lods": {
+        "near": {
+          "node": "bridge_girder_Near",
+          "triangles": 732,
+          "surfaces": 1,
+          "dimensions_m": [
+            16.200000762939453,
+            52.09019088745117,
+            5.535000324249268
+          ]
+        },
+        "far": {
+          "node": "bridge_girder_Far",
+          "triangles": 246,
+          "surfaces": 1,
+          "dimensions_m": [
+            16.200000762939453,
+            52.09019088745117,
+            5.535000324249268
+          ]
+        }
+      },
+      "bytes": 86444,
+      "materials": [
+        "Bridge_VertexColour"
+      ]
+    }
+  ]
+}

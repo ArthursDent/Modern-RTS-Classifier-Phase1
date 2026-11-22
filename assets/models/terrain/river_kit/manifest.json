@@ -1,0 +1,332 @@
+{
+  "status": "staged; integrate after parallel gameplay task finishes",
+  "water": "opaque static surface; no refraction, reflection pass or animation",
+  "cross_section_m": {
+    "water_width": 14,
+    "bank_width_each": 6,
+    "water_z": 0,
+    "crest_z": 0.65,
+    "buried_outer_z": -0.9
+  },
+  "coordinate_system": "Blender metres Z up; glTF/Godot (x,z,-y)",
+  "source": "art_source/terrain/river_kit.blend",
+  "assets": [
+    {
+      "id": "river_straight",
+      "kind": "river",
+      "path": "assets/models/terrain/river_kit/river_straight.glb",
+      "lods": {
+        "near": {
+          "node": "river_straight_Near",
+          "triangles": 144,
+          "surfaces": 2,
+          "dimensions_m": [
+            26.0,
+            40.0,
+            1.5499999523162842
+          ]
+        },
+        "far": {
+          "node": "river_straight_Far",
+          "triangles": 48,
+          "surfaces": 2,
+          "dimensions_m": [
+            26.0,
+            40.0,
+            1.5499999523162842
+          ]
+        }
+      },
+      "ports_blender": [
+        {
+          "position": [
+            0.0,
+            0.0,
+            0
+          ],
+          "outward": [
+            -0.0,
+            -1.0,
+            0
+          ]
+        },
+        {
+          "position": [
+            0.0,
+            40.0,
+            0
+          ],
+          "outward": [
+            0.0,
+            1.0,
+            0
+          ]
+        }
+      ],
+      "bytes": 20584,
+      "materials": [
+        "River_Water",
+        "River_Bank"
+      ],
+      "texture_uris": [
+        "../../../third_party/ambientcg/ground054_alb_ht.png"
+      ]
+    },
+    {
+      "id": "river_bend45",
+      "kind": "river",
+      "path": "assets/models/terrain/river_kit/river_bend45.glb",
+      "lods": {
+        "near": {
+          "node": "river_bend45_Near",
+          "triangles": 144,
+          "surfaces": 2,
+          "dimensions_m": [
+            33.908119201660156,
+            37.47665786743164,
+            1.5499999523162842
+          ]
+        },
+        "far": {
+          "node": "river_bend45_Far",
+          "triangles": 48,
+          "surfaces": 2,
+          "dimensions_m": [
+            33.908119201660156,
+            37.47665786743164,
+            1.5499999523162842
+          ]
+        }
+      },
+      "ports_blender": [
+        {
+          "position": [
+            0.0,
+            0.0,
+            0
+          ],
+          "outward": [
+            -0.0,
+            -1.0,
+            0
+          ]
+        },
+        {
+          "position": [
+            11.715728759765625,
+            28.284271240234375,
+            0
+          ],
+          "outward": [
+            0.7071067690849304,
+            0.7071067690849304,
+            0
+          ]
+        }
+      ],
+      "bytes": 20696,
+      "materials": [
+        "River_Water",
+        "River_Bank"
+      ],
+      "texture_uris": [
+        "../../../third_party/ambientcg/ground054_alb_ht.png"
+      ]
+    },
+    {
+      "id": "river_bend90",
+      "kind": "river",
+      "path": "assets/models/terrain/river_kit/river_bend90.glb",
+      "lods": {
+        "near": {
+          "node": "river_bend90_Near",
+          "triangles": 288,
+          "surfaces": 2,
+          "dimensions_m": [
+            53.0,
+            53.0,
+            1.5499999523162842
+          ]
+        },
+        "far": {
+          "node": "river_bend90_Far",
+          "triangles": 96,
+          "surfaces": 2,
+          "dimensions_m": [
+            53.0,
+            53.0,
+            1.5499999523162842
+          ]
+        }
+      },
+      "ports_blender": [
+        {
+          "position": [
+            0.0,
+            0.0,
+            0
+          ],
+          "outward": [
+            -0.0,
+            -1.0,
+            0
+          ]
+        },
+        {
+          "position": [
+            40.0,
+            40.0,
+            0
+          ],
+          "outward": [
+            1.0,
+            6.123234262925839e-17,
+            0
+          ]
+        }
+      ],
+      "bytes": 37108,
+      "materials": [
+        "River_Water",
+        "River_Bank"
+      ],
+      "texture_uris": [
+        "../../../third_party/ambientcg/ground054_alb_ht.png"
+      ]
+    },
+    {
+      "id": "river_s_bend",
+      "kind": "river",
+      "path": "assets/models/terrain/river_kit/river_s_bend.glb",
+      "lods": {
+        "near": {
+          "node": "river_s_bend_Near",
+          "triangles": 288,
+          "surfaces": 2,
+          "dimensions_m": [
+            58.0,
+            55.42562484741211,
+            1.5499999523162842
+          ]
+        },
+        "far": {
+          "node": "river_s_bend_Far",
+          "triangles": 96,
+          "surfaces": 2,
+          "dimensions_m": [
+            58.0,
+            55.42562484741211,
+            1.5499999523162842
+          ]
+        }
+      },
+      "ports_blender": [
+        {
+          "position": [
+            0.0,
+            0.0,
+            0
+          ],
+          "outward": [
+            -0.0,
+            -1.0,
+            0
+          ]
+        },
+        {
+          "position": [
+            32.0,
+            55.42562484741211,
+            0
+          ],
+          "outward": [
+            0.0,
+            1.0,
+            0
+          ]
+        }
+      ],
+      "bytes": 37168,
+      "materials": [
+        "River_Water",
+        "River_Bank"
+      ],
+      "texture_uris": [
+        "../../../third_party/ambientcg/ground054_alb_ht.png"
+      ]
+    },
+    {
+      "id": "river_junction_y",
+      "kind": "river",
+      "path": "assets/models/terrain/river_kit/river_junction_y.glb",
+      "lods": {
+        "near": {
+          "node": "river_junction_y_Near",
+          "triangles": 108,
+          "surfaces": 2,
+          "dimensions_m": [
+            59.258331298828125,
+            68.42562866210938,
+            1.5499999523162842
+          ]
+        },
+        "far": {
+          "node": "river_junction_y_Far",
+          "triangles": 36,
+          "surfaces": 2,
+          "dimensions_m": [
+            59.258331298828125,
+            68.42562866210938,
+            1.5499999523162842
+          ]
+        }
+      },
+      "ports_blender": [
+        {
+          "position": [
+            32.0,
+            0.0,
+            0
+          ],
+          "outward": [
+            1.0,
+            0.0,
+            0
+          ]
+        },
+        {
+          "position": [
+            -15.999999999999993,
+            27.71281292110204,
+            0
+          ],
+          "outward": [
+            -0.4999999999999998,
+            0.8660254037844387,
+            0
+          ]
+        },
+        {
+          "position": [
+            -16.000000000000014,
+            -27.71281292110203,
+            0
+          ],
+          "outward": [
+            -0.5000000000000004,
+            -0.8660254037844385,
+            0
+          ]
+        }
+      ],
+      "bytes": 17408,
+      "materials": [
+        "River_Water",
+        "River_Bank"
+      ],
+      "texture_uris": [
+        "../../../third_party/ambientcg/ground054_alb_ht.png"
+      ]
+    }
+  ]
+}
