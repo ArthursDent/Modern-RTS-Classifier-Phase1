@@ -1397,13 +1397,20 @@ func _step_group_scripts(delta: float) -> void:
 	for host: Dictionary in _units.values():
 		var record: Dictionary = host.get("commander",{})
 		if record.get("script","") == "tactical_bombardment":
-			_script_tactical_bombardment(host,record)
+			_script_bombard(host,record,["small"],false)
+		elif record.get("script","") == "strategic_bombardment":
+			_script_bombard(host,record,["medium","large"],true)
 		elif record.get("script","") in ["left_flank","right_flank"]:
 			_script_flank(host,record)
 
 # Tactical Bombardment: Drone Infantry in the group hunt and kill with attack drones; artillery in the group fires on
 # what an ISR drone (else any infantry) of the group can see, when it is in range.
 func _script_tactical_bombardment(host: Dictionary, record: Dictionary) -> void:
+	_script_bombard(host,record,["small"],false)
+
+# Strategic Bombardment (Level 3) is the same hunt and call for fire with medium/long-range drone teams, plus the
+# group's F/A-18s as the alternative: they are sent up and may be called only while no enemy anti-air is visible.
+func _script_bombard(host: Dictionary, record: Dictionary, sizes: Array, jets: bool) -> void:
 	var members: Array[Dictionary] = []
 	for id in [host.id]+record.group:
 		if _units.has(id) and _units[id].hp > 0.0 and not members.any(func(m): return m.id == id): members.append(_units[id])
@@ -1413,7 +1420,7 @@ func _script_tactical_bombardment(host: Dictionary, record: Dictionary) -> void:
 		if enemy.hp > 0.0 and _visible.has(enemy.id) and not is_air(enemy) and not is_building(enemy): seen.append(enemy)
 	if seen.is_empty(): return
 	for squad: Dictionary in members:
-		if squad.get("variant","") != "drone_infantry": continue
+		if not squad.get("has_drone",false) or not sizes.has(squad.get("drone_size","small")): continue
 		var reach: float = squad.get("fire_range",300.0)
 		var prey := {}
 		var best := INF
@@ -1428,7 +1435,14 @@ func _script_tactical_bombardment(host: Dictionary, record: Dictionary) -> void:
 			drone_id = launch_drone(squad.id,"fpv",squad.get("drone_size","small"))
 		if drone_id != "" and not _enemies.has(String(_units.get(drone_id,{}).get("target",""))):
 			submit_attack(drone_id,prey.id)
-	var guns: Array = members.filter(func(m): return artillery_ready(m) and m.reload <= 0.000001 and not _enemies.has(String(m.get("focus",""))))
+	var anti_air := seen.any(func(e): return e.get("anti_air",false) or e.get("variant","") in ["s300","anti_air"] or e.get("sa7",false))
+	var callable: Array = ids
+	if jets:
+		for jet: Dictionary in members:
+			if jet.get("variant","") == "f18" and jet.get("landed",true) and not anti_air and not fuel_empty and not jet.has("returning"):
+				submit_move(jet.id,host.position)
+		if anti_air: callable = ids.filter(func(id): return _units[id].get("variant","") != "f18")
+	var guns: Array = members.filter(func(m): return callable.has(m.id) and ((artillery_ready(m) and m.reload <= 0.000001) or m.get("variant","") == "f18") and not _enemies.has(String(m.get("focus",""))))
 	if guns.is_empty(): return
 	var spotters: Array = []
 	for unit: Dictionary in _units.values():
@@ -1436,7 +1450,7 @@ func _script_tactical_bombardment(host: Dictionary, record: Dictionary) -> void:
 	spotters.append_array(members.filter(func(m): return can_call_fire(m)))
 	for enemy: Dictionary in seen:
 		for spotter: Dictionary in spotters:
-			if _can_see(spotter,enemy) and _call_fire(spotter,enemy.id,ids) == "": return
+			if _can_see(spotter,enemy) and _call_fire(spotter,enemy.id,callable) == "": return
 
 # Left/Right Flank (Level 3): the engaging half suppresses the nearest seen enemy from where it formed up; the
 # flanking half then arcs round that enemy at a radius outside its weapons' reach, past the side of the engaging

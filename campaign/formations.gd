@@ -6,12 +6,12 @@ extends RefCounted
 #   Level 3: an upgraded Military Training Complex + a Commander with 15 kills (and Level 2)
 # Army-wide once met. Using a Level 2-3 formation also needs a Commander in the group (world.gd checks that).
 const LEVELS := {"line":0,"column":0,"wedge":1,"armor_front":1,"early_balanced":1,
-	"tactical_bombardment":2,"armor_open":2,"balanced_open":2,"left_flank":3,"right_flank":3}
-const ORDER := ["line","column","wedge","armor_front","early_balanced","tactical_bombardment","armor_open","balanced_open","left_flank","right_flank"]
+	"tactical_bombardment":2,"armor_open":2,"balanced_open":2,"left_flank":3,"right_flank":3,"strategic_bombardment":3}
+const ORDER := ["line","column","wedge","armor_front","early_balanced","tactical_bombardment","armor_open","balanced_open","left_flank","right_flank","strategic_bombardment"]
 const NAMES := {"line":"Line","column":"Column","wedge":"Wedge","armor_front":"Armor Front","early_balanced":"Early Balanced",
-	"tactical_bombardment":"Tactical Bombardment","armor_open":"Armor Open Terrain","balanced_open":"Balanced Open Terrain","left_flank":"Left Flank","right_flank":"Right Flank"}
+	"tactical_bombardment":"Tactical Bombardment","armor_open":"Armor Open Terrain","balanced_open":"Balanced Open Terrain","left_flank":"Left Flank","right_flank":"Right Flank","strategic_bombardment":"Strategic Bombardment"}
 const SHORT := {"line":"Line","column":"Column","wedge":"Wedge","armor_front":"Armor Front","early_balanced":"Early Bal.",
-	"tactical_bombardment":"Tac. Bomb.","armor_open":"Armor Open","balanced_open":"Balanced","left_flank":"L. Flank","right_flank":"R. Flank"}
+	"tactical_bombardment":"Tac. Bomb.","armor_open":"Armor Open","balanced_open":"Balanced","left_flank":"L. Flank","right_flank":"R. Flank","strategic_bombardment":"Strat. Bomb."}
 
 # Level 2 slide layouts (user's deck): slots are [role, forward, lateral] in unit-spacing steps, forward up the slide.
 # A role with fewer units than slots spreads over its slots; extra units and roles the layout lacks go to rear rows.
@@ -25,6 +25,9 @@ const _ARMOR_OPEN := [
 const TEMPLATES := {
 	"tactical_bombardment": [["isr_drone",4,-2.5],["isr_drone",4,2.5],["attack_drone",3,-2.0],["attack_drone",3,2.0],
 		["infantry",0,-0.6],["infantry",0,0.6],["infantry",-1,-0.6],["infantry",-1,0.6],["artillery",-4,-1.2],["artillery",-4,1.2]],
+	"strategic_bombardment": [["isr_drone",6,-3.0],["isr_drone",6,0.0],["isr_drone",6,3.0],["drone_vehicle",3,-3.0],["drone_vehicle",3,-1.0],
+		["drone_vehicle",3,1.0],["drone_vehicle",3,3.0],["jet",0,-5.0],["jet",0,5.0],["infantry",-2,-1.0],["infantry",-2,1.0],
+		["artillery",-4,-3.0],["artillery",-4,-1.0],["artillery",-4,1.0],["artillery",-4,3.0]],
 	"armor_open": _ARMOR_OPEN,
 	"balanced_open": _ARMOR_OPEN + [["infantry",-3.3,-2.8],["infantry",-3.3,-0.95],["infantry",-3.3,0.95],["infantry",-3.3,2.8]],
 }
@@ -90,6 +93,7 @@ static func role_of(unit: Dictionary) -> String:
 	if unit.get("commander_officer",false): return "commander"
 	var variant: String = unit.get("variant","")
 	if unit.get("drone_role","") != "": return "attack_drone" if unit.drone_role == "fpv" else "isr_drone"
+	if unit.get("has_drone",false) and variant != "drone_infantry": return "drone_vehicle"
 	if variant == "abrams": return "armor"
 	if variant == "apache": return "apache"
 	if variant == "f18": return "jet"
@@ -99,8 +103,8 @@ static func role_of(unit: Dictionary) -> String:
 	return "support"
 const KILLS := [0,1,5,15]
 # Shapes that run a scripted behaviour for their group while it holds the formation.
-const SCRIPTS := {"tactical_bombardment":"tactical_bombardment","left_flank":"left_flank","right_flank":"right_flank"}
-const TAGS := {"tactical_bombardment":"TB","left_flank":"FL","right_flank":"FR"}
+const SCRIPTS := {"tactical_bombardment":"tactical_bombardment","left_flank":"left_flank","right_flank":"right_flank","strategic_bombardment":"strategic_bombardment"}
+const TAGS := {"tactical_bombardment":"TB","left_flank":"FL","right_flank":"FR","strategic_bombardment":"SB"}
 
 # Level 3 flanks (user's deck): the group splits evenly by role into an engaging half and a flanking half. Artillery,
 # Apache and ISR drones (and the Commander) always stay with the engaging half.
