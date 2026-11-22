@@ -8,7 +8,7 @@ func _run() -> void:
 	check(Formations.unlocked_level(0,0,0) == 0 and Formations.unlocked_level(1,1,0) == 0 and Formations.unlocked_level(0,1,1) == 0 and Formations.unlocked_level(1,0,1) == 0,"Level 1 needs advisors, the complex and a commander kill together")
 	check(Formations.unlocked_level(1,1,1) == 1 and Formations.unlocked_level(1,1,5) == 1 and Formations.unlocked_level(2,1,4) == 1,"Level 2 needs advisors L2 and 5 kills")
 	check(Formations.unlocked_level(2,1,5) == 2 and Formations.unlocked_level(2,1,15) == 2 and Formations.unlocked_level(2,2,14) == 2,"Level 3 needs the upgraded complex and 15 kills")
-	check(Formations.unlocked_level(2,2,15) == 3 and Formations.available(1) == ["line","column","wedge","armor_front","early_balanced"] and Formations.available(0) == ["line","column"],"Level 3 unlocks everything; Level 0 only Line and Column")
+	check(Formations.unlocked_level(2,2,15) == 3 and Formations.available(1) == ["line","column","wedge","armor_front","early_balanced"] and Formations.available(2).size() == 8 and Formations.available(0) == ["line","column"],"Level 3 unlocks everything; Level 0 only Line and Column")
 	check(Formations.requirement("wedge",0,0,0).contains("Embassy advisors L1") and Formations.requirement("wedge",1,1,0).contains("Commander with 1 kill") and Formations.requirement("wedge",1,1,1) == "","Requirement text names what is missing")
 
 	# Geometry. Wedge: apex first, then pairs spreading back (left then right).

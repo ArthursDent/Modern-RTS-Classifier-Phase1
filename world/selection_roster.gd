@@ -34,23 +34,20 @@ func _init(theatre, command_panel: Control) -> void:
 	heading.add_theme_color_override("font_color",Color("#f2d16b"))
 	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(heading)
-	var hint := Label.new()
-	hint.text = "Click to select one · Shift-click to remove · Scroll for more"
-	hint.add_theme_font_size_override("font_size",11)
-	hint.modulate = Color("#aeb8b0")
-	header.add_child(hint)
+	heading.tooltip_text = "Click to select one · Shift-click to remove · Scroll for more"
+	heading.mouse_filter = Control.MOUSE_FILTER_PASS
 	var shapes := Label.new()
-	shapes.text = "Right-drag formation"
+	shapes.text = "Formation"
 	shapes.add_theme_font_size_override("font_size",11)
 	shapes.modulate = Color("#aeb8b0")
 	header.add_child(shapes)
 	for shape: String in world.Formations.ORDER:
 		var pick := Button.new()
 		pick.name = "Formation_"+shape
-		pick.text = world.Formations.NAMES[shape]
+		pick.text = world.Formations.SHORT[shape]
 		pick.toggle_mode = true
 		pick.focus_mode = Control.FOCUS_NONE
-		pick.add_theme_font_size_override("font_size",11)
+		pick.add_theme_font_size_override("font_size",10)
 		pick.pressed.connect(func(): world.set_formation(shape))
 		header.add_child(pick)
 		formation_buttons[shape] = pick
@@ -104,7 +101,7 @@ func sync() -> void:
 		var locked: String = world.formation_requirement(shape)
 		formation_buttons[shape].disabled = locked != ""
 		formation_buttons[shape].set_pressed_no_signal(shape == world.formation)
-		formation_buttons[shape].tooltip_text = locked if locked != "" else "Right-drag forms the group as a %s" % world.Formations.NAMES[shape]
+		formation_buttons[shape].tooltip_text = locked if locked != "" else "Right-drag forms the group as a %s%s" % [world.Formations.NAMES[shape]," (needs a Commander in the group)" if world.Formations.needs_commander(shape) else ""]
 	heading.text = "SELECTED UNITS · %d" % ids.size()
 	for id in ids:
 		var unit: Dictionary = world.forces._units[id]

@@ -2434,7 +2434,7 @@ func _update_drag_preview(screen: Vector2) -> void:
 		lines.surface_add_vertex(ground(pair[0],1.5))
 		lines.surface_add_vertex(ground(pair[1],1.5))
 	var half := GROUP_SPACING*0.3
-	for offset: Vector2 in Forces.formation_offsets(units.size(),facing,GROUP_SPACING,8,formation,formation_weights(units)):
+	for offset: Vector2 in formation_slots(units,facing,active_formation(units,false)):
 		var centre: Vector2 = start+offset
 		var corners: Array[Vector2] = [centre+Vector2(-half,-half),centre+Vector2(half,-half),centre+Vector2(half,half),centre+Vector2(-half,half)]
 		for i in 4:
@@ -2459,6 +2459,19 @@ func set_formation(shape: String) -> void:
 		_notify("Right-drag forms a %s" % Formations.NAMES.get(shape,shape))
 	elif Formations.LEVELS.has(shape):
 		_notify(formation_requirement(shape))
+
+# The formation a right-drag really forms: Level 2-3 shapes need a Commander riding in the group, else a Line.
+func active_formation(units: Array, announce := true) -> String:
+	if Formations.needs_commander(formation) and not units.any(func(id): return forces._units.get(id,{}).has("commander")):
+		if announce: _notify("%s needs a Commander in the group: forming a Line" % Formations.NAMES[formation])
+		return "line"
+	return formation
+
+# Offsets for the group: role-slot layouts give one per unit in selection order; the rest are in slot order.
+func formation_slots(units: Array, facing: Vector2, shape: String) -> Array[Vector2]:
+	if Formations.is_template(shape):
+		return Formations.template_offsets(shape,units.map(func(id): return Formations.role_of(forces._units.get(id,{}))),facing,GROUP_SPACING)
+	return Forces.formation_offsets(units.size(),facing,GROUP_SPACING,8,shape,formation_weights(units))
 
 # Slot-order weights (heavy 0 first, infantry 1) for the group about to form up.
 func formation_weights(units: Array) -> Array:
@@ -2507,8 +2520,9 @@ func order_to_screen(screen: Vector2, facing := Vector2.ZERO) -> bool:
 	var offsets: Array[Vector2] = []
 	var order: Array = range(units.size())
 	if facing != Vector2.ZERO:
-		offsets = Forces.formation_offsets(units.size(),facing,GROUP_SPACING,8,formation,formation_weights(units))
-		order = formation_order(units,facing)
+		var shape := active_formation(units)
+		offsets = formation_slots(units,facing,shape)
+		if not Formations.is_template(shape): order = formation_order(units,facing)
 	for i in units.size():
 		var slot := Vector2(i%columns-(columns-1)*0.5,floori(i/float(columns))-(ceili(units.size()/float(columns))-1)*0.5)*GROUP_SPACING
 		if facing != Vector2.ZERO: slot = offsets[order.find(i)] # order[slot] = unit index
