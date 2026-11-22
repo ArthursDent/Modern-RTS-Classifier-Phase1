@@ -120,6 +120,7 @@ var box_from: Variant = null # Screen point where a left press started, until re
 var hud_wait := 0.0
 var view_delta := 0.0 # Simulated time not yet shown: views update once per rendered frame.
 var drag_preview: MeshInstance3D = null # Right-drag formation preview, built on first use.
+var trained_formations: Array = [] # Player Trained layouts: {name, slots} (max 3, saved)
 var formation := "line" # Shape a right-drag forms (selected-group HUD); a plain click is always the grid.
 var right_from: Variant = null # Screen point where a right press on open ground started: a click moves, a drag forms up and faces.
 var select_box := ColorRect.new()
@@ -2448,22 +2449,71 @@ func formation_level() -> int:
 	return Formations.unlocked_level(diplomacy.advisor_level,production_view.production.complex_level(),forces.commander_best_kills)
 
 func available_formations() -> Array:
-	return Formations.available(formation_level())
+	var shapes := Formations.available(formation_level())
+	if formation_level() >= 3:
+		for i in trained_formations.size(): shapes.append(Formations.TRAINED[i])
+	return shapes
+
+func formation_name(shape: String) -> String:
+	if Formations.is_trained(shape):
+		var i := Formations.TRAINED.find(shape)
+		return trained_formations[i].name if i < trained_formations.size() else "Empty trained slot"
+	return Formations.NAMES.get(shape,shape)
+
+const TRAIN_RANGE := 220.0 # Map units: the group must stand at an upgraded Training Complex.
+const MAX_TRAINED := 3
+
+# Save the selected group's current arrangement (relative to the lead's facing) as a named Player Trained layout.
+func save_trained_formation(label: String) -> String:
+	var units := selected_units().filter(func(id): return forces._units.has(id))
+	if units.size() < 2: return "Select at least two units to train a formation"
+	if formation_level() < 3: return formation_requirement("trained_1")
+	var centre := Vector2.ZERO
+	for id in units: centre += forces._units[id].position
+	centre /= units.size()
+	var near := false
+	for building: Dictionary in production_view.production.buildings.values():
+		if building.kind == "training_complex" and int(building.get("complex_level",1)) >= 2 and production_view.production.operational(building.id) and building.position.distance_to(centre) <= TRAIN_RANGE: near = true
+	if not near: return "Stand the group at an upgraded Military Training Complex to train a formation"
+	label = label.strip_edges().left(18)
+	var slot := -1
+	for i in trained_formations.size():
+		if trained_formations[i].name == label and label != "": slot = i
+	if slot < 0:
+		if trained_formations.size() >= MAX_TRAINED: return "Three trained formations already: right-click one to delete it, or reuse its name"
+		if label == "": label = "Trained %d" % (trained_formations.size()+1)
+	var lead: Dictionary = forces._units.get(selected_id,forces._units[units[0]])
+	var facing: Vector2 = lead.get("watch_direction",Vector2.LEFT)
+	var slots := Formations.snapshot_slots(units.map(func(id): return forces._units[id].position),units.map(func(id): return Formations.role_of(forces._units[id])),facing,GROUP_SPACING)
+	if slot < 0:
+		trained_formations.append({"name":label,"slots":slots})
+	else:
+		trained_formations[slot] = {"name":label,"slots":slots}
+	_notify("Trained formation \"%s\" saved" % label)
+	return ""
+
+func delete_trained_formation(index: int) -> void:
+	if index < 0 or index >= trained_formations.size(): return
+	if formation == Formations.TRAINED[index] or Formations.TRAINED.find(formation) > index: formation = "line"
+	_notify("Deleted trained formation \"%s\"" % trained_formations[index].name)
+	trained_formations.remove_at(index)
 
 func formation_requirement(shape: String) -> String:
+	if Formations.is_trained(shape) and Formations.TRAINED.find(shape) >= trained_formations.size() and formation_level() >= 3: return "No trained formation in that slot"
 	return Formations.requirement(shape,diplomacy.advisor_level,production_view.production.complex_level(),forces.commander_best_kills)
 
 func set_formation(shape: String) -> void:
 	if available_formations().has(shape):
 		formation = shape
-		_notify("Right-drag forms a %s" % Formations.NAMES.get(shape,shape))
+		_notify("Right-drag forms a %s" % formation_name(shape))
 	elif Formations.LEVELS.has(shape):
 		_notify(formation_requirement(shape))
 
 # The formation a right-drag really forms: Level 2-3 shapes need a Commander riding in the group, else a Line.
 func active_formation(units: Array, announce := true) -> String:
+	if Formations.is_trained(formation) and Formations.TRAINED.find(formation) >= trained_formations.size(): return "line"
 	if Formations.needs_commander(formation) and not units.any(func(id): return forces._units.get(id,{}).has("commander")):
-		if announce: _notify("%s needs a Commander in the group: forming a Line" % Formations.NAMES[formation])
+		if announce: _notify("%s needs a Commander in the group: forming a Line" % formation_name(formation))
 		return "line"
 	return formation
 
@@ -2471,6 +2521,9 @@ func active_formation(units: Array, announce := true) -> String:
 func formation_slots(units: Array, facing: Vector2, shape: String) -> Array[Vector2]:
 	if Formations.is_flank(shape):
 		return Formations.flank_offsets(shape,units.map(func(id): return Formations.role_of(forces._units.get(id,{}))),facing,GROUP_SPACING)
+	if Formations.is_trained(shape):
+		var i := Formations.TRAINED.find(shape)
+		if i < trained_formations.size(): return Formations.layout_offsets(trained_formations[i].slots,units.map(func(id): return Formations.role_of(forces._units.get(id,{}))),facing,GROUP_SPACING)
 	if Formations.is_template(shape):
 		return Formations.template_offsets(shape,units.map(func(id): return Formations.role_of(forces._units.get(id,{}))),facing,GROUP_SPACING)
 	return Forces.formation_offsets(units.size(),facing,GROUP_SPACING,8,shape,formation_weights(units))
@@ -2531,7 +2584,7 @@ func order_to_screen(screen: Vector2, facing := Vector2.ZERO) -> bool:
 		forces.set_group_script(units,Formations.SCRIPTS.get(shape,""),plan)
 		if Formations.SCRIPTS.has(shape): _notify("%s script active" % Formations.NAMES[shape])
 		offsets = formation_slots(units,facing,shape)
-		if not Formations.is_template(shape) and not Formations.is_flank(shape): order = formation_order(units,facing)
+		if not Formations.is_template(shape) and not Formations.is_flank(shape) and not Formations.is_trained(shape): order = formation_order(units,facing)
 	for i in units.size():
 		var slot := Vector2(i%columns-(columns-1)*0.5,floori(i/float(columns))-(ceili(units.size()/float(columns))-1)*0.5)*GROUP_SPACING
 		if facing != Vector2.ZERO: slot = offsets[order.find(i)] # order[slot] = unit index

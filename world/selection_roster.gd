@@ -6,7 +6,7 @@ const Icons = preload("res://world/product_icons.gd")
 const Data = preload("res://campaign/production_data.gd")
 const SteelTheme = preload("res://world/steel_theme.gd")
 const CARD_SIZE := Vector2(72,70)
-const HEIGHT := 116.0
+const HEIGHT := 142.0
 
 var world
 var commands: Control
@@ -14,6 +14,9 @@ var heading := Label.new()
 var scroll := ScrollContainer.new()
 var row := HBoxContainer.new()
 var formation_buttons := {} # formation id -> Button (right-drag shape)
+var trained_buttons: Array[Button] = [] # Player Trained slots
+var train_name := LineEdit.new()
+var train_save := Button.new()
 var entries := {} # unit id -> {button, health, icon_key}
 var _signature: Array = []
 
@@ -51,6 +54,41 @@ func _init(theatre, command_panel: Control) -> void:
 		pick.pressed.connect(func(): world.set_formation(shape))
 		header.add_child(pick)
 		formation_buttons[shape] = pick
+	var trained := HBoxContainer.new()
+	trained.name = "TrainedFormations"
+	column.add_child(trained)
+	var trained_label := Label.new()
+	trained_label.text = "Player Trained"
+	trained_label.add_theme_font_size_override("font_size",11)
+	trained_label.modulate = Color("#aeb8b0")
+	trained.add_child(trained_label)
+	train_name.name = "TrainName"
+	train_name.placeholder_text = "Name this layout"
+	train_name.custom_minimum_size.x = 150
+	train_name.max_length = 18
+	train_name.add_theme_font_size_override("font_size",11)
+	trained.add_child(train_name)
+	train_save.name = "TrainSave"
+	train_save.text = "Save layout"
+	train_save.focus_mode = Control.FOCUS_NONE
+	train_save.add_theme_font_size_override("font_size",10)
+	train_save.tooltip_text = "Arrange the group at an upgraded Military Training Complex, then save its layout (up to three)"
+	train_save.pressed.connect(func():
+		var error: String = world.save_trained_formation(train_name.text)
+		if error != "": world._notify(error)
+		else: train_name.text = "")
+	trained.add_child(train_save)
+	for i in 3:
+		var slot := Button.new()
+		slot.name = "Trained_%d" % (i+1)
+		slot.toggle_mode = true
+		slot.focus_mode = Control.FOCUS_NONE
+		slot.add_theme_font_size_override("font_size",10)
+		slot.pressed.connect(func(): world.set_formation(world.Formations.TRAINED[i]))
+		slot.gui_input.connect(func(event: InputEvent):
+			if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT: world.delete_trained_formation(i))
+		trained.add_child(slot)
+		trained_buttons.append(slot)
 	scroll.custom_minimum_size.y = 84
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -102,6 +140,12 @@ func sync() -> void:
 		formation_buttons[shape].disabled = locked != ""
 		formation_buttons[shape].set_pressed_no_signal(shape == world.formation)
 		formation_buttons[shape].tooltip_text = locked if locked != "" else "Right-drag forms the group as a %s%s" % [world.Formations.NAMES[shape]," (needs a Commander in the group)" if world.Formations.needs_commander(shape) else ""]
+	for i in trained_buttons.size():
+		var has_layout: bool = i < world.trained_formations.size()
+		trained_buttons[i].text = world.trained_formations[i].name if has_layout else "(empty)"
+		trained_buttons[i].disabled = not has_layout or world.formation_requirement(world.Formations.TRAINED[i]) != ""
+		trained_buttons[i].set_pressed_no_signal(has_layout and world.formation == world.Formations.TRAINED[i])
+		trained_buttons[i].tooltip_text = "Right-drag forms the group in this layout (needs a Commander in the group) · right-click to delete" if has_layout else "Save a layout to fill this slot"
 	heading.text = "SELECTED UNITS · %d" % ids.size()
 	for id in ids:
 		var unit: Dictionary = world.forces._units[id]

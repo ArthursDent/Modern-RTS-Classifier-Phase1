@@ -6,7 +6,7 @@ extends RefCounted
 #   Level 3: an upgraded Military Training Complex + a Commander with 15 kills (and Level 2)
 # Army-wide once met. Using a Level 2-3 formation also needs a Commander in the group (world.gd checks that).
 const LEVELS := {"line":0,"column":0,"wedge":1,"armor_front":1,"early_balanced":1,
-	"tactical_bombardment":2,"armor_open":2,"balanced_open":2,"left_flank":3,"right_flank":3,"strategic_bombardment":3}
+	"tactical_bombardment":2,"armor_open":2,"balanced_open":2,"left_flank":3,"right_flank":3,"strategic_bombardment":3,"trained_1":3,"trained_2":3,"trained_3":3}
 const ORDER := ["line","column","wedge","armor_front","early_balanced","tactical_bombardment","armor_open","balanced_open","left_flank","right_flank","strategic_bombardment"]
 const NAMES := {"line":"Line","column":"Column","wedge":"Wedge","armor_front":"Armor Front","early_balanced":"Early Balanced",
 	"tactical_bombardment":"Tactical Bombardment","armor_open":"Armor Open Terrain","balanced_open":"Balanced Open Terrain","left_flank":"Left Flank","right_flank":"Right Flank","strategic_bombardment":"Strategic Bombardment"}
@@ -41,11 +41,32 @@ static func needs_commander(shape: String) -> bool:
 
 # One offset per unit (in `roles` order) for a role-slot layout, centred on the order point.
 static func template_offsets(shape: String, roles: Array, facing: Vector2, spacing: float) -> Array[Vector2]:
+	return layout_offsets(TEMPLATES[shape],roles,facing,spacing)
+
+# Player Trained (Level 3): up to three layouts the player arranged and named at a Training Complex, stored as
+# [role, forward, lateral] slots in unit-spacing steps relative to the facing, and placed like any role-slot layout.
+const TRAINED := ["trained_1","trained_2","trained_3"]
+static func is_trained(shape: String) -> bool:
+	return TRAINED.has(shape)
+
+static func snapshot_slots(positions: Array, roles: Array, facing: Vector2, spacing: float) -> Array:
+	var forward := facing.normalized() if facing.length() > 0.0001 else Vector2.LEFT
+	var right := Vector2(-forward.y,forward.x)
+	var centre := Vector2.ZERO
+	for point: Vector2 in positions: centre += point
+	centre /= maxf(1.0,positions.size())
+	var slots: Array = []
+	for i in positions.size():
+		var d: Vector2 = positions[i]-centre
+		slots.append([roles[i],snappedf(d.dot(forward)/spacing,0.01),snappedf(d.dot(right)/spacing,0.01)])
+	return slots
+
+static func layout_offsets(slots_list: Array, roles: Array, facing: Vector2, spacing: float) -> Array[Vector2]:
 	var forward := facing.normalized() if facing.length() > 0.0001 else Vector2.LEFT
 	var right := Vector2(-forward.y,forward.x)
 	var cells := {}
 	var lowest := 0.0
-	for slot: Array in TEMPLATES[shape]:
+	for slot: Array in slots_list:
 		if not cells.has(slot[0]): cells[slot[0]] = []
 		cells[slot[0]].append(Vector2(slot[1],slot[2]))
 		lowest = minf(lowest,slot[1])
