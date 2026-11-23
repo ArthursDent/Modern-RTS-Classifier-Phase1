@@ -1084,7 +1084,8 @@ func _can_see(observer: Dictionary, subject: Dictionary) -> bool:
 	var point: Vector2 = subject.position
 	var distance := point.distance_squared_to(observer.position)
 	var airborne: bool = observer.kind == "large_drone"
-	var radius: float = observer.get("sight",base_sight(observer.kind))
+	# Dictionary.get evaluates its fallback eagerly; produced units already carry sight.
+	var radius: float = observer.sight if observer.has("sight") else base_sight(observer.kind)
 	if observer.get("kind","") == "antiair_battery" and float(observer.get("build_remaining",0.0)) <= 0.0:
 		radius = maxf(radius,AntiAir.sight(observer))
 	# Reject only beyond every possible sensor range before terrain/smoke work.
@@ -1118,15 +1119,31 @@ func _can_see(observer: Dictionary, subject: Dictionary) -> bool:
 
 
 func _observed(subject: Dictionary) -> bool:
-	for observer: Dictionary in _units.values():
+	return _observed_by(subject,_units.values())
+
+
+# The shortlist changes only which impossible observers are skipped. Every
+# candidate still runs the exact sensor/terrain/smoke/jammer/stealth rules.
+func _observed_by(subject: Dictionary, observers: Array, building_sensors: Variant = null) -> bool:
+	for observer: Dictionary in observers:
 		if _can_see(observer, subject):
 			return true
-	for building: Dictionary in _world_buildings.values():
+	# Direct queries keep the original fresh/lazy building calculation. Refreshes
+	# share only radius setup, never a cached visibility answer.
+	var prepared := building_sensors != null
+	var buildings: Array = building_sensors if prepared else _world_buildings.values()
+	for entry: Dictionary in buildings:
+		var building: Dictionary = entry.building if prepared else entry
 		if building.hp <= 0.0:
 			continue
 		var distance: float = building.position.distance_squared_to(subject.position)
-		var radius := maxf(building_sight(),AntiAir.sight(building)) if float(building.get("build_remaining",0.0)) <= 0.0 else building_sight()
-		if distance > radius*radius:
+		var radius_squared: float
+		if prepared:
+			radius_squared = entry.radius_squared
+		else:
+			var radius := maxf(building_sight(),AntiAir.sight(building)) if float(building.get("build_remaining",0.0)) <= 0.0 else building_sight()
+			radius_squared = radius*radius
+		if distance > radius_squared:
 			continue
 		if _screened(building.position,subject.position):
 			continue
@@ -1143,16 +1160,76 @@ func _observed(subject: Dictionary) -> bool:
 	return false
 
 
+func _building_sensors() -> Array:
+	var sensors := []
+	var standard := building_sight()
+	for building: Dictionary in _world_buildings.values():
+		if building.hp <= 0.0:
+			continue
+		var radius := maxf(standard,AntiAir.sight(building)) if float(building.get("build_remaining",0.0)) <= 0.0 else standard
+		sensors.append({"building":building,"radius_squared":radius*radius})
+	return sensors
+
+
+const OBSERVATION_CELL := 128.0 # Map units; unrelated to terrain/routing cells.
+const OBSERVATION_CELL_LIMIT := 256 # Fall back to full scans for very wide sensors.
+
+static func _observation_key(at: Vector2) -> Vector2i:
+	return Vector2i((at/OBSERVATION_CELL).floor())
+
+
+# Local to one synchronous refresh: positions/settings are never retained
+# across ticks. Keep these conservative bounds in sync with _can_see's maximum.
+func _observation_grid(observers: Array) -> Dictionary:
+	var grid := {}
+	for observer: Dictionary in observers:
+		var at: Vector2 = observer.position
+		var airborne: bool = observer.kind == "large_drone"
+		var radius: float = observer.sight if observer.has("sight") else base_sight(observer.kind)
+		if observer.kind == "antiair_battery" and float(observer.get("build_remaining",0.0)) <= 0.0:
+			radius = maxf(radius,AntiAir.sight(observer))
+		var maximum := absf(radius) if airborne else absf(radius)*maxf(1.0,HILL_SIGHT_BONUS)
+		if not airborne and observer.get("drone_active",false):
+			maximum = maxf(maximum,absf(attached_sight()))
+		if not at.is_finite() or not is_finite(maximum) or maximum > OBSERVATION_CELL*8.0:
+			return {} # Invalid/unbounded input uses the unchanged full-scan path.
+		if absf(at.x)>100000000.0 or absf(at.y)>100000000.0:
+			return {} # Avoid converting extreme coordinates to integer cell keys.
+		# Pad the bounding square for float-rounded positions and cell boundaries.
+		var margin := maxf(0.001,(absf(at.x)+absf(at.y)+maximum)*0.000001)
+		var extent := Vector2.ONE*(maximum+margin)
+		var first := _observation_key(at-extent)
+		var last := _observation_key(at+extent)
+		if (last.x-first.x+1)*(last.y-first.y+1) > OBSERVATION_CELL_LIMIT:
+			return {}
+		for y in range(first.y,last.y+1):
+			for x in range(first.x,last.x+1):
+				var key := Vector2i(x,y)
+				if not grid.has(key): grid[key] = []
+				grid[key].append(observer) # Preserve original observer order per cell.
+	return grid
+
+
+func _observation_candidates(subject: Dictionary, observers: Array, grid: Dictionary) -> Array:
+	var at: Vector2 = subject.position
+	if grid.is_empty() or not at.is_finite() or absf(at.x)>100000000.0 or absf(at.y)>100000000.0:
+		return observers
+	return grid.get(_observation_key(at),[])
+
+
 func _update_observations() -> void:
 	_visible.clear()
 	_visible_buildings.clear()
+	var observers := _units.values()
+	var grid := _observation_grid(observers)
+	var building_sensors := _building_sensors()
 	for enemy: Dictionary in _enemies.values():
-		if _observed(enemy):
+		if _observed_by(enemy,_observation_candidates(enemy,observers,grid),building_sensors):
 			var report := {"id":enemy.id, "kind":enemy.kind, "position":enemy.position}
 			_remembered[enemy.id] = report
 			_visible[enemy.id] = report.merged({"hp":enemy.hp, "max_hp":enemy.max_hp})
 	for neutral: Dictionary in _neutrals.values():
-		if _in_bounds(neutral.position) and _observed(neutral):
+		if _in_bounds(neutral.position) and _observed_by(neutral,_observation_candidates(neutral,observers,grid),building_sensors):
 			_visible[neutral.id] = {"id":neutral.id,"kind":neutral.kind,"position":neutral.position,
 				"hp":neutral.hp,"max_hp":neutral.max_hp}
 	for id: String in _world_buildings:
@@ -2519,9 +2596,12 @@ func _nearest(unit: Dictionary, candidates: Dictionary, reach: float) -> Diction
 		return _preferred(unit,candidates,reach,priority)
 	var closest := {}
 	var best := INF
+	var reach_squared := reach*reach
 	for other: Dictionary in candidates.values():
 		var squared: float = unit.position.distance_squared_to(other.position)
-		if squared < best and _can_engage(unit, other, reach):
+		# Preserve exact engagement checks for nearby candidates; reject distant
+		# ones before the function call (and special-forces visibility work).
+		if squared <= reach_squared and squared < best and _can_engage(unit, other, reach):
 			best = squared
 			closest = other
 	return closest
@@ -2963,7 +3043,14 @@ const BUNKER_ARMOR := 0.5 # Medium armor (buildings themselves have none).
 const BUNKER_RANGE_SHEET := 100.0
 
 func in_bunker(unit: Dictionary) -> bool:
-	return cover_of(unit) == "Bunker"
+	# Match cover_of's bunker rule without calculating unrelated terrain/building
+	# cover on every armor/range query. Occupancy is refreshed by _update_cover.
+	if unit.get("cover","") == "Bunker":
+		return true
+	if not unit.get("garrison",false):
+		return false
+	var cell := Battlefield.cell_at(unit.position)
+	return field.structures.get(cell,"") == "bunker" or field.piece_at(unit.position) == "bunker"
 
 
 func armor_of(unit: Dictionary, default := 0.0) -> float:
