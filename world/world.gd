@@ -1211,6 +1211,19 @@ func _free_view(view: Dictionary) -> void:
 	view.group.queue_free()
 	view.symbol.queue_free()
 
+const OFF_SCREEN_MARGIN := 0.3 # Fraction of the viewport kept posed beyond each edge (shadows, flying units, fast pans).
+
+# True when a point is well outside the camera's view. Detailed member poses and animation are skipped
+# for such units; the group and symbol positions stay live.
+func _off_screen(at: Vector3) -> bool:
+	if camera == null or not camera.is_inside_tree():
+		return false
+	if camera.is_position_behind(at):
+		return true
+	var size := get_viewport().get_visible_rect().size
+	var margin := size*OFF_SCREEN_MARGIN
+	return not Rect2(-margin,size+margin*2.0).has_point(camera.unproject_position(at))
+
 func _pose(view: Dictionary, unit: Dictionary, delta: float) -> void:
 	# Symbols and formation origins remain live at every zoom. Detailed meshes,
 	# terrain draping and manual animation only update while models can be seen.
@@ -1219,8 +1232,8 @@ func _pose(view: Dictionary, unit: Dictionary, delta: float) -> void:
 	var flying: bool = unit.kind == "large_drone" and not unit.get("landed",false)
 	view.group.position = Vector3(at.x,base,at.y)
 	view.symbol.position = Vector3(at.x,base+(DRONE_HEIGHT if flying else 6.0),at.y)
-	if altitude >= MODEL_CUTOFF:
-		view["detail_dirty"] = true
+	if altitude >= MODEL_CUTOFF or (delta > 0.0 and _off_screen(view.group.position)):
+		view["detail_dirty"] = true # Resumes (and re-poses every member) when the unit is next on screen.
 		return
 	var resuming: bool = view.get("detail_dirty",false)
 	view["detail_dirty"] = false
