@@ -55,7 +55,7 @@ const DEFAULT_BUILDINGS := {
 	"refinery": {"name":"Oil Refinery", "cost":250.0, "seconds":45.0, "health":400.0, "size":Vector3(26,12,20),
 		"color":Color("#6b6152"), "inputs":["Gold"], "products":[], "requires":["oil_well"]},
 	# Military Training Complex (user, 2026-11-22): a large open drill ground. 350g/45s, one upgrade of 350g/30s.
-	# Formation unlocks and player-trained formations will hang off it; the Balance workbook has no row yet.
+	# Formation unlocks and player-trained formations use it; base stats and upgrade settings are in the workbook.
 	"training_complex": {"name":"Military Training Complex", "cost":350.0, "seconds":45.0, "health":400.0, "size":Vector3(70,6,60),
 		"color":Color("#6f7a55"), "inputs":["Gold"], "products":[]},
 	"embassy": {"name":"Embassy", "cost":250.0, "seconds":30.0, "health":300.0, "size":Vector3(20,8,16),
@@ -148,7 +148,7 @@ const DEFAULT_PRODUCTS := {
 		"sim":{"kind":"rifle","drone":true}, "members":4, "health":80.0, "personnel":12,
 		"sheet":{"weapon":"FPV drone","damage":"Armor-piercing","attack":25,"rate":"1 in air at a time","shots_per_second":1.0,"armor":"unarmored","range":1200,"observation":1500,"targets":"All types","armor_pen":50}},
 	# Commander (user, 2026-11-22): one unarmed officer, recruited at once from any Barracks. Embeds in a unit
-	# (Ctrl+G / Ctrl+1-9) and earns experience as that group kills. The Balance workbook has no block for it yet.
+	# (Ctrl+G / Ctrl+1-9) and earns experience as that group kills. Stats are editable in the Infantry workbook tab.
 	"commander": {"name":"Commander", "cost":150.0, "seconds":10.0, "building":"barracks", "requires":[],
 		"sim":{"kind":"rifle","commander":true}, "members":1, "health":100.0, "personnel":1,
 		"sheet":{"weapon":"None","damage":"Non-armor-piercing","attack":0,"rate":"None","shots_per_second":1.0,"armor":"unarmored","range":400,"observation":600,"targets":"Infantry, unarmored","armor_pen":0,"accuracy":50}},
@@ -199,7 +199,7 @@ const DEFAULT_WORKS := {
 	"minefield": {"name":"Minefield", "cost":50.0, "seconds":15.0, "placeholder":true,
 		"blurb":"Hits the first enemy to enter for 75, then is spent"},
 	"road": {"name":"Road", "cost":5.0, "seconds":5.0, "placeholder":true,
-		"blurb":"A Bulldozer makes one mountain cell passable to vehicles"},
+		"blurb":"A Bulldozer lays 5 m pieces of road that make a mountain passable to vehicles"},
 }
 # "road" is a Bulldozer-built mountain road (economy design, 2026-11-14): 5g and 5s per 20-unit
 # cell. It is not in WORK_ORDER, so no engineer menu offers it.
@@ -212,6 +212,7 @@ static var WORKS: Dictionary = DEFAULT_WORKS.duplicate(true)
 
 # Placeholder game settings, from the workbook's "Game Placeholders" tab when it has them.
 const DEFAULT_SETTINGS := {
+	"complex_upgrade_cost":350.0, "complex_upgrade_seconds":30.0,
 	"uav_small_per_min":10.0, "uav_medium_per_min":3.0, "uav_large_per_min":1.0,
 	# Aircraft and transports (planning/air-units.md; applied by apply_aircraft_settings()).
 	"air_chinook_fuel":3.0, "air_apache_fuel":4.0, "air_f18_fuel":6.0,
@@ -240,6 +241,8 @@ const DEFAULT_SETTINGS := {
 	"starting_gold":500.0, "gold_mine_income":0.25, "miner_load_rate":1.25, "miner_capacity":50.0,
 	"ore_load_rate":1.25, "ore_per_steel":5.0, "steel_seconds":10.0,
 	"ree_per_chip":5.0, "chip_seconds":10.0,
+	# Crowding: the first 3 Miners at a deposit work at full rate, each extra one adds 20% less than the one before.
+	"miner_full_rate_count":3, "miner_crowd_loss_pct":20.0, "month_seconds":60.0,
 	# Fuel matches Steel/Chip output at 6/min: 0.5 crude/s, 5 crude per Fuel, 10 s per Fuel.
 	# Vehicles burn 1/min moving or 0.1/min idle; start with 100 Fuel.
 	"crude_rate":0.5, "crude_per_fuel":5.0, "fuel_seconds":10.0, "fuel_per_min":1.0, "fuel_idle_per_min":0.1, "empty_fuel_speed":0.5, "starting_fuel":100.0,

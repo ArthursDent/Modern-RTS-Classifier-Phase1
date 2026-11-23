@@ -74,7 +74,9 @@ func _run() -> void:
 	f._units[jet].erase("focus")
 	f._units[jet].position = f._enemies[foe].position+Vector2(-20,0)
 	f._units[jet].weapon_cd.cannon = 0.0
-	var spotter: String = f.launch_drone(team,"isr","medium")
+	var spotter: String = f._units[team].drones.get("isr","")
+	check(spotter != "","The script itself launched the medium ISR drone that spots for the group")
+	if spotter == "": spotter = f.launch_drone(team,"isr","medium")
 	f._units[spotter].position = f._enemies[foe].position+Vector2(-45,0)
 	f._script_bombard(f._units[host],f._units[host].commander,["medium","large"],true)
 	check(f._units[jet].get("focus","") == "","Visible anti-air: the jet is not called")

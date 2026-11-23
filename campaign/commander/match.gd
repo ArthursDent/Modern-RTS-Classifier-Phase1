@@ -458,8 +458,8 @@ func _red_sites(side := "red") -> Array:
 		var spec: Dictionary = original.duplicate(true)
 		if side == "blue": spec.position = BASE+Vector2(RED_HOME.x-spec.position.x,spec.position.y-RED_HOME.y)
 		var cell: Vector2i = forces.field.cell_at(spec.position)
-		var built: String = forces.field.structures.get(cell,"")
-		var site: Dictionary = forces.work_sites.get(cell,{})
+		var built: String = forces.built_at(spec.position)
+		var site: Dictionary = forces.work_site_at(spec.position)
 		var state := "built" if built != "" else ("under_way" if not site.is_empty() else "empty")
 		var occupant := ""
 		for unit: Dictionary in _red_units(side).values():

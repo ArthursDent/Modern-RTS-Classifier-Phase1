@@ -20,7 +20,7 @@ func _run() -> void:
 				checked_terrain[terrain] = true
 	check(checked_terrain.size() == 2,"Both river and mountain rules exercised")
 	var spot := work_spot(f,"trench",Vector2(360,350))
-	var cell := Field.cell_at(spot)
+	var cell := Field.fine_key(spot)
 	var engineer := f.add_product("engineer_technical",open_point(spot+Vector2(-45,0)))
 	game.focus = World.to_metres(spot+Vector2(-10,0))
 	game.altitude = 420.0
@@ -29,7 +29,7 @@ func _run() -> void:
 	game._sync_units(0.0)
 	mouse(game.screen_position(f._units[engineer].position),MOUSE_BUTTON_LEFT)
 	check(game.selected_id == engineer and view.work_buttons.has("trench"),"Normal map selection exposes Trench")
-	check(view.work_buttons.trench.icon != null and view.work_buttons.trench.text.begins_with("Trench\n25g"),"Trench card has icon and provisional price")
+	check(view.work_buttons.trench.icon != null and view.work_buttons.trench.text.begins_with("Trench\n1.5g"),"Trench card has icon and provisional price")
 	check(Rect2(Vector2.ZERO,root.get_visible_rect().size).encloses(view.panel.get_global_rect()),"Four engineer cards fit the window")
 	var gold: float = game.economy.gold
 	view.work_buttons.trench.pressed.emit()
@@ -57,7 +57,7 @@ func _run() -> void:
 	check(f.work_sites.is_empty() and game.economy.gold == gold,"Enemy in cell rejects new trench without spending")
 	f._enemies.erase(blocker)
 	mouse(game.screen_position(spot),MOUSE_BUTTON_LEFT)
-	check(f.work_sites.has(cell) and game.economy.gold == gold-25 and view.placing == "","Normal map click starts trench and charges once")
+	check(f.work_sites.has(cell) and is_equal_approx(game.economy.gold,gold-1.5) and view.placing == "","Normal map click starts trench and charges once")
 	check(view._works_under("barracks",spot) != "" and f.work_error("bunker",spot) != "","Site reserves ground against other works and buildings")
 	var occupant := f.add_product("infantry",spot)
 	check(f.cover_of(f._units[occupant]) != "Trench","Unfinished trench gives no protection")
@@ -65,7 +65,7 @@ func _run() -> void:
 	check(f.submit_move(engineer,open_point(spot+Vector2(-70,0))),"Engineer can leave site")
 	step(1)
 	var remaining: float = f.work_sites[cell].remaining
-	check(remaining == 10.0,"Unattended site does not advance")
+	check(is_equal_approx(remaining,0.6),"Unattended site does not advance")
 	var saved := Save.snapshot(game)
 	check(Save.restore(game,saved) == "" and f.work_sites[cell].remaining == remaining,"Active trench restores with remaining construction")
 	game.select_unit(engineer)

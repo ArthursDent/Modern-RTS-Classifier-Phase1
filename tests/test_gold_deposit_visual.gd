@@ -14,14 +14,15 @@ func _run() -> void:
 	await process_frame
 	game.set_fog(false)
 	var mesh: Mesh
+	var meshes := {}
 	for site: Dictionary in game.mining.deposits:
 		var visual: MeshInstance3D = game.get_node("Deposit_"+site.id)
-		if site.resource != "gold":
-			check(visual.mesh is BoxMesh,"Other resource presentation retained")
-			continue
+		check(not (visual.mesh is BoxMesh),"%s shows a rock outcrop, not a box" % site.id)
 		check(visual.position == game.ground(site.position),"Ore bed rests at the normal terrain height")
 		check(visual.mesh.get_surface_count() == 2,"Rock and gold share one two-surface mesh")
-		if mesh != null: check(visual.mesh == mesh,"Gold deposits share mesh/material resources")
+		var shared: Mesh = meshes.get(site.resource)
+		if shared != null: check(visual.mesh == shared,"%s deposits share mesh/material resources" % site.resource)
+		meshes[site.resource] = visual.mesh
 		mesh = visual.mesh
 		for surface in mesh.get_surface_count():
 			for normal: Vector3 in mesh.surface_get_arrays(surface)[Mesh.ARRAY_NORMAL]:

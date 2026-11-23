@@ -2,13 +2,19 @@ extends RefCounted
 
 # One shared, two-surface outcrop; all geometry stays inside the 28 x 22 m
 # interaction footprint. Presentation only: no collision or simulation state.
-static var _mesh: ArrayMesh
+# Gold, iron and rare earth share the outcrop shape and differ in rock, ore colour and finish (user, 2026-11-22).
+const LOOKS := {
+	"gold": {"rock":"#706b60","ore":"#e6b94c","metal":0.55},
+	"iron": {"rock":"#55504b","ore":"#a9482a","metal":0.3}, # Dark rock with rust-red banded ore.
+	"rare_earth": {"rock":"#3f4552","ore":"#8d74e0","metal":0.7}, # Slate with violet crystal veins.
+}
+static var _meshes := {}
 
-static func build() -> MeshInstance3D:
-	if _mesh == null:
-		_mesh = _build_mesh()
+static func build(resource := "gold") -> MeshInstance3D:
+	if not _meshes.has(resource):
+		_meshes[resource] = _build_mesh(LOOKS[resource])
 	var visual := MeshInstance3D.new()
-	visual.mesh = _mesh
+	visual.mesh = _meshes[resource]
 	return visual
 
 static func _material(color: Color, metallic := 0.0) -> StandardMaterial3D:
@@ -26,13 +32,13 @@ static func _triangle(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, 
 	surface.add_vertex(c)
 	surface.add_vertex(b)
 
-static func _build_mesh() -> ArrayMesh:
+static func _build_mesh(look: Dictionary) -> ArrayMesh:
 	var rock := SurfaceTool.new()
 	var ore := SurfaceTool.new()
 	rock.begin(Mesh.PRIMITIVE_TRIANGLES)
 	ore.begin(Mesh.PRIMITIVE_TRIANGLES)
-	rock.set_material(_material(Color("#706b60")))
-	ore.set_material(_material(Color("#e6b94c"),0.55))
+	rock.set_material(_material(Color(look.rock)))
+	ore.set_material(_material(Color(look.ore),look.metal))
 	# Offset layered mounds give an exposed ore bed rather than a stockpile of bars.
 	var mounds := [Vector4(-6.0,-2.0,7.5,4.0),Vector4(3.5,2.3,8.2,5.0),Vector4(8.0,-5.0,4.6,2.6),Vector4(-8.0,6.0,4.0,2.0)]
 	for m in mounds:

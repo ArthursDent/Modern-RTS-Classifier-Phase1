@@ -9,6 +9,7 @@ static func make(kind: String, cell_metres: float) -> Node3D:
 		"wall": _wall(root, cell_metres)
 		"trench", "dug_in": _trench(root, cell_metres)
 		"minefield": _minefield(root, cell_metres)
+		"road": _road(root, cell_metres)
 	return root
 
 static func _material(color: String) -> StandardMaterial3D:
@@ -83,6 +84,12 @@ static func _trench(root: Node3D, cell: float) -> void:
 	# Dark connecting passages at the two doglegs.
 	for x in [-length * 0.5, length * 0.5]:
 		_box(root, "Traverse", Vector3(1.8, 0.07, 4.6), Vector3(x, 0.06, 1.25), "#29281e")
+
+# One 5 m piece of mountain road: a graded gravel bed with a kerb stone at each corner of both edges.
+static func _road(root: Node3D, cell: float) -> void:
+	_box(root, "RoadBed", Vector3(cell, 0.22, cell), Vector3(0, 0.08, 0), "#8f8672")
+	for side in [-1.0, 1.0]:
+		_box(root, "RoadKerb", Vector3(0.5, 0.3, cell * 0.7), Vector3(side * (cell * 0.5 - 0.25), 0.2, 0), "#6c675b")
 
 static func _minefield(root: Node3D, cell: float) -> void:
 	var half := cell * 0.5 - 0.6

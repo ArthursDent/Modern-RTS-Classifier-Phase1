@@ -131,6 +131,7 @@ func run() -> void:
 	advance(0.4)
 	check(gun.gun_action == "lay" and gun.get("volleys",0) == 0,"Normal HUD click starts Lay Guns without premature fire")
 	check(visual.gun_elevation.rotation.x > packed_angle and absf(visual.gun_trails[0].rotation.y) > 0.1,"Barrel elevates and braces spread during deployment")
+	await image_state("laying")
 	check(game.status.text.contains("Lay Guns"),"HUD shows deployment phase")
 	var state := Save.snapshot(game)
 	gun.gun_deployment = 0.0
@@ -164,6 +165,20 @@ func run() -> void:
 		var packed: float = model.gun_elevation.rotation.x
 		model.set_gun_deployment(1.0)
 		check(model.gun_elevation.rotation.x > packed+0.3 and absf(model.gun_trails[0].rotation.y) > 0.5,"Both artillery models change barrel and brace stance")
+		model.set_gun_deployment(0.4)
+		var early_brace: float = absf(model.gun_trails[0].rotation.y)
+		var early_barrel: float = model.gun_elevation.rotation.x-packed
+		model.set_gun_deployment(1.0)
+		var full_rest: float = model.gun_elevation.rotation.x
+		check(early_brace > 0.5*0.7 and early_barrel < 0.35*(full_rest-packed),"Trails swing out before the barrel lifts (%.2f rad of brace, %.2f of barrel at 40%%)" % [early_brace,early_barrel])
+		var peak := 0.0
+		for step in 101: # Overshoot stays small and the end pose is exact.
+			model.set_gun_deployment(step/100.0)
+			peak = maxf(peak,model.gun_elevation.rotation.x-full_rest)
+		check(peak < 0.1 and is_equal_approx(model.gun_elevation.rotation.x,full_rest),"Barrel settles exactly at full elevation (overshoot %.3f)" % peak)
+		var dropped: float = model.hull.position.y
+		model.set_gun_deployment(0.0)
+		check(model.hull.position.y > dropped+0.05 and is_equal_approx(model.gun_elevation.rotation.x,packed),"Carriage squats when laid and rises again when recovered")
 		model.free()
 	Balance.load_workbook()
 	if failures == 0: print("PASS: explicit artillery deployment/recovery, both commanders, travel delay, no automatic deployment, stance, world HUD, combat, Call for Fire, smoke and v40 saves")

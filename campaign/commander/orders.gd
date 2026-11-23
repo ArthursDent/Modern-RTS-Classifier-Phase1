@@ -549,7 +549,7 @@ func track(forces, time: float) -> void:
 			continue
 		var alive: Array = order.units.filter(func(u): return _roster(forces).has(u))
 		if order.type == "build_work":
-			if forces.field.structures.get(forces.field.cell_at(order.point),"") == order.work:
+			if forces.built_at(order.point) == order.work:
 				_end(id,"completed","",time)
 			elif alive.is_empty():
 				_end(id,"interrupted","units lost",time)

@@ -15,7 +15,12 @@ func rules() -> void:
 	var a := Oil.new(42)
 	var b := Oil.new(42)
 	check(a.reservoirs == b.reservoirs and a.reservoirs != Oil.new(43).reservoirs,"Reservoir seed reproduces locations and another seed changes them")
-	check(a.reservoirs.size() == 5 and a.reservoirs.all(func(r): return World.terrain_at(r.position) == "Open" and World.passable(r.position,"technical") and not World.on_hill(r.position) and not r.known),"Five accessible lowland reservoirs start undiscovered")
+	var spaced := true
+	for i in a.reservoirs.size():
+		for j in range(i+1,a.reservoirs.size()):
+			spaced = spaced and a.reservoirs[i].position.distance_to(a.reservoirs[j].position) >= Oil.MIN_SPACING
+	check(a.reservoirs.size() == 5*Oil.WELLS_PER_BASIN and spaced,"Each of five areas holds a cluster of %d wells, all at least 50 m apart (%d wells)" % [Oil.WELLS_PER_BASIN,a.reservoirs.size()])
+	check(a.reservoirs.all(func(r): return World.terrain_at(r.position) == "Open" and World.passable(r.position,"technical") and not World.on_hill(r.position) and not r.known),"Five accessible lowland reservoirs start undiscovered")
 	var p := Production.new()
 	var bank := Economy.new()
 	bank.gold = 5000.0

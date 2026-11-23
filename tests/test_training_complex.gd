@@ -33,6 +33,27 @@ func _run() -> void:
 	for i in 31: production.step(1.0,[],game.economy)
 	check(production.complex_level() == 2 and production.complex_upgrade_error(id,5000.0) == "Complex is fully upgraded","After 30s it is level 2, and no further upgrade")
 	check(Save.restore(game,Save.snapshot(game)) == "" and game.production_view.production.complex_level() == 2,"Level 2 survives save/load")
+	# Workbook settings must drive both the normal upgrade card and its transaction.
+	Data.SETTINGS.complex_upgrade_cost = 480.0
+	Data.SETTINGS.complex_upgrade_seconds = 12.0
+	production.buildings[id].complex_level = 1
+	view = game.production_view
+	view.select(id)
+	view.refresh()
+	check(view.upgrade_button.text.contains("480g") and view.upgrade_button.text.contains("12s") and production.complex_upgrade_error(id,479.0) == "Needs 480g","Edited upgrade settings reach the card and affordability check")
+	before = game.economy.gold
+	await press(view.upgrade_button)
+	check(is_equal_approx(game.economy.gold,before-480.0) and is_equal_approx(production.buildings[id].complex_upgrade_remaining,12.0),"Edited upgrade cost and duration are used by the normal button")
+	production.step(11.0,[],game.economy)
+	check(production.complex_level() == 1,"Edited upgrade waits its full duration")
+	production.step(1.0,[],game.economy)
+	check(production.complex_level() == 2,"Edited upgrade finishes at 12 seconds")
+	Data.SETTINGS.complex_upgrade_cost = 0.0
+	Data.SETTINGS.complex_upgrade_seconds = 0.0
+	production.buildings[id].complex_level = 1
+	before = game.economy.gold
+	check(production.upgrade_complex(id,game.economy) and production.complex_level() == 2 and is_equal_approx(game.economy.gold,before),"Zero cost and time produce a free immediate upgrade")
+	Data.reset()
 	game.free()
 	if failures == 0: print("PASS: Military Training Complex cost, build, upgrade, level and save")
 	quit(1 if failures else 0)

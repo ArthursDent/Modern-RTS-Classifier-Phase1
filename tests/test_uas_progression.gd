@@ -109,7 +109,9 @@ func _run() -> void:
 	check(not ew_forces._units.has(small_isr) and ew_economy.stockpiles.uas_small_isr == 0
 		and ew_forces._units[ew_squad].drones.is_empty(),
 		"An EW vehicle shoots down a Small ISR drone without replenishing its stock")
-	var medium_squad := ew_forces.add_product("drone_infantry",at+Vector2(15,0))
+	var infantry_squad := ew_forces.add_product("drone_infantry",at+Vector2(30,0))
+	check(ew_forces.launch_error(infantry_squad,"isr","medium") != "" and ew_forces.launch_drone(infantry_squad,"isr","large") == "","Drone Infantry cannot launch Medium or Large UAVs")
+	var medium_squad := ew_forces.add_product("uas_team_medium",at+Vector2(15,0))
 	var medium_isr := ew_forces.launch_drone(medium_squad,"isr","medium")
 	for i in 8:
 		ew_forces.step(0.25)

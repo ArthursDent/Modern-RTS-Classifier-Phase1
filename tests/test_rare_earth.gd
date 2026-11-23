@@ -31,6 +31,13 @@ func _outside(access: Vector2i) -> Vector2:
 			return Field.center_of(access+side)
 	return Vector2(-1,-1)
 
+# Finished road pieces along the straight line from open ground to the pad (what a Bulldozer line would leave).
+func _pave(from: Vector2, to: Vector2) -> void:
+	var steps := ceili(from.distance_to(to)/(Field.FINE*0.5))
+	for i in steps+1:
+		var at := from.lerp(to,float(i)/steps)
+		if Landforms.kind_at(at) == "Mountain": Field.road_cells[Field.fine_key(at)] = true
+
 func _spot(production: Production, kind: String, around: Vector2) -> Vector2:
 	for radius in range(0,160,10):
 		for angle in 12:
@@ -83,12 +90,11 @@ func _rules() -> void:
 	check(World.route(outside,deposit.position,"technical",null).is_empty(),"Before the mine no vehicle can reach the deposit")
 	var id := production.place("rare_earth_mine",deposit.position+Vector2(3,2),economy,mining)
 	check(id != "" and production.buildings[id].position == deposit.position and deposit.owner == "blue" and economy.gold == 1750.0,"The mine snaps to the deposit, claims it and costs 250g")
-	check(Field.road_cells.has(Field.cell_at(deposit.position)),"The mine paves its own cell as a road pad")
+	check(Field.road_cells.has(Field.fine_key(deposit.position)),"The mine paves its own pad")
 	var field := Field.new()
 	check(field.route(outside,deposit.position,"technical").is_empty(),"Pad alone: still no way in from open ground")
-	check(Field.road_error(deposit.access) == "","The access cell takes a road")
-	Field.road_cells[deposit.access] = true
-	check(not field.route(outside,deposit.position,"technical").is_empty(),"One road on the access cell lets vehicles drive onto the pad")
+	_pave(outside,deposit.position)
+	check(not field.route(outside,deposit.position,"technical").is_empty(),"A road from open ground to the pad lets vehicles drive onto it")
 	check(production.placement_error("rare_earth_mine",deposit.position,mining) != "","A claimed deposit takes no second mine")
 	production.step(46.0)
 	check(production.requirement_error("chip_factory") == "","A finished Rare Earth Mine unlocks the Chip Factory")
@@ -104,9 +110,9 @@ func _loop() -> void:
 	var deposit: Dictionary = _ree(mining,"B")[0]
 	deposit.owner = "blue"
 	production.add_building("rare_earth_mine",deposit.position,true)
-	Field.road_cells[Field.cell_at(deposit.position)] = true
-	Field.road_cells[deposit.access] = true
 	var outside := _outside(deposit.access)
+	Field.pave_pad(deposit.position)
+	_pave(outside,deposit.position)
 	var factory_at := _spot(production,"chip_factory",outside+Vector2(0,40))
 	check(factory_at.x >= 0,"A spot for the Chip Factory")
 	var factory := production.add_building("chip_factory",factory_at,true)
@@ -176,7 +182,7 @@ func _world() -> void:
 	game.mining.ree_delivered = 0.0
 	Field.road_cells.clear()
 	check(game.load_game(path),"Loaded")
-	check(game.mining.chips_made == 3 and game.mining.ree_delivered == 17.0 and game.mining.deposit_by_id(deposit.id).owner == "blue" and Field.road_cells.has(Field.cell_at(deposit.position)),"The save keeps Chip counters, the claimed deposit and the pad")
+	check(game.mining.chips_made == 3 and game.mining.ree_delivered == 17.0 and game.mining.deposit_by_id(deposit.id).owner == "blue" and Field.road_cells.has(Field.fine_key(deposit.position)),"The save keeps Chip counters, the claimed deposit and the pad")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	if failures == 0:
 		print("PASS: Rare Earth deposits in mountains, Rare Earth Mine with a road pad and Miner, Chip Factory making 5 -> 1 Chips per 10 s, world placement and save")

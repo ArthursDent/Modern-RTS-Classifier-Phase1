@@ -1,0 +1,44 @@
+extends "res://tests/test_right_drag_formation.gd"
+
+# With a mixed selection, group commands act on every unit that can use them, not only the lead
+# (player feedback 2026-11-22): Launch/Recall UAV, order cards, Lay Guns, Deliver.
+func _run() -> void:
+	game = load(ProjectSettings.get_setting("application/run/main_scene")).instantiate()
+	root.add_child(game)
+	current_scene = game
+	game.set_physics_process(false)
+	await process_frame
+	var f: Forces = game.forces
+	var view = game.production_view
+	f._enemies.clear()
+	game.set_fog(false)
+	game.economy.gold = 5000.0
+	game.economy.stockpiles.uas_small_isr = 5
+	game.economy.stockpiles.uas_small_attack = 5
+	var factory: String = view.production.add_building("uav_factory",open_point(Vector2(260,330)),true)
+	view.production.buildings[factory]["uav_level"] = 3
+	var base := open_point(Vector2(300,330))
+	var rifle := f.add_product("infantry",open_point(base+Vector2(-60,0)))
+	var squad_a := f.add_product("drone_infantry",open_point(base+Vector2(-60,20)))
+	var squad_b := f.add_product("drone_infantry",open_point(base+Vector2(-60,40)))
+	var gun := f.add_product("artillery_155",open_point(base+Vector2(-60,60)))
+	frame_at(base)
+	game.select_unit(rifle) # A rifle company leads: the old bar showed no drone cards at all.
+	for id in [squad_a,squad_b,gun]: game.toggle_unit(id)
+	view.refresh()
+	check(view.mode() == "drone_squad","A drone squad inside a mixed selection brings the launch cards: %s" % view.mode())
+	check(view.drone_buttons.has("isr_small") and view.order_buttons.has("lay_guns") and view.order_buttons.has("capture"),"Cards show for any unit that can use them: %s %s" % [view.drone_buttons.keys(),view.order_buttons.keys()])
+	view.launch_drone("isr","small")
+	check(f._units[squad_a].drones.has("isr") and f._units[squad_b].drones.has("isr"),"Launch UAV launches from every selected squad")
+	check(game.economy.stockpiles.uas_small_isr == 3,"Each launch takes one UAV from stock (%d left)" % game.economy.stockpiles.uas_small_isr)
+	view.refresh()
+	var returning: Array = []
+	view.launch_drone("isr","small") # The card now reads Recall.
+	for squad in [squad_a,squad_b]:
+		returning.append(f._units[f._units[squad].drones.isr].mode == "returning")
+	check(returning == [true,true],"The same card recalls every squad's UAV")
+	game.begin_order("lay_guns")
+	check(f._units[gun].get("gun_action","") == "lay","Lay Guns still reaches the gun while a rifle company leads")
+	game.free()
+	if failures == 0: print("PASS: group commands apply to every selected unit")
+	quit(1 if failures else 0)

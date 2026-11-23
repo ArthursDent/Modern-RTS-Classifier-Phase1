@@ -13,7 +13,7 @@ func _initialize() -> void:
 		var forces := Forces.new()
 		var start := Vector2(310,250)
 		var wall := Vector2(330,250)
-		var cell := forces.field.cell_at(wall)
+		var cell := forces.field.fine_key(wall)
 		var id := forces.add_unit(kind,start)
 		check(forces.construct("wall",wall),"wall placed")
 		check(not forces.ground_order(id,wall),"ordinary formation cannot enter wall")

@@ -8,7 +8,6 @@ const World = preload("res://shared/world.gd")
 const TreeBuilder = preload("res://world/tree_builder.gd")
 const Assets = preload("res://world/scenery_assets.gd")
 const Ridge = preload("res://world/ridge_outcrops.gd")
-const DIR := "res://assets/third_party/kenney_nature/"
 # [kind, legacy shape seed, height in metres] for each authored tree variant; a
 # placed tree's height varies by the 0.8-1.35 size factor of its spot.
 const TREES := [["conifer",1,13.0],["conifer",2,12.0],["conifer",3,15.0],["conifer",4,10.5],
@@ -36,33 +35,6 @@ const COVER_RANGE := 420.0 # Metres from the camera at which ground cover disapp
 const ROCK_RANGE := 5000.0
 const TREE_RANGE := 3000.0
 
-# The kit's own material colours import teal in Godot, so each named material gets a natural
-# colour here (shape and vertex data are untouched).
-const COLOURS := {
-	"leafsGreen":Color("#456b30"), "leafsDark":Color("#2f5230"), "woodBark":Color("#6b4a32"), "woodBarkDark":Color("#4d3828"),
-	"grass":Color("#5f8a3a"), "dirt":Color("#8a8478"), "_defaultMat":Color("#7d786c"),
-}
-static var _cache := {}
-
-# Mesh and its height for a Kenney model (each is one MeshInstance3D with its materials).
-static func model(name: String) -> Dictionary:
-	if _cache.has(name):
-		return _cache[name]
-	var scene: Node = load(DIR+name+".glb").instantiate()
-	var mesh_node: MeshInstance3D = scene.find_children("*","MeshInstance3D",true,false)[0]
-	var mesh: Mesh = mesh_node.mesh.duplicate()
-	for i in mesh.get_surface_count():
-		var original := mesh.surface_get_material(i) as BaseMaterial3D
-		var material := StandardMaterial3D.new()
-		material.albedo_color = COLOURS.get(original.resource_name,Color("#7d786c"))
-		if name.begins_with("rock") and original.resource_name == "grass":
-			material.albedo_color = Color("#68735a") # Moss on boulders, not lawn green.
-		material.roughness = 1.0
-		mesh.surface_set_material(i,material)
-	var result := {"mesh":mesh,"height":maxf(mesh_node.get_aabb().size.y,0.01)}
-	scene.free()
-	_cache[name] = result
-	return result
 
 static func layer(parent: Node3D, name: String, mesh: Mesh, transforms: Array, range_end: float) -> MultiMeshInstance3D:
 	var multi := MultiMesh.new()

@@ -63,9 +63,6 @@ static func woods(id: String) -> Array:
 static func towns(id: String) -> Array:
 	return TOWNS.get(id,[])
 
-static func belts(id: String) -> Array:
-	return BELTS.get(id,[])
-
 static func terrain_at(id: String, point: Vector2) -> String:
 	if id == "central":
 		return Field.terrain_at(point)

@@ -122,6 +122,7 @@ var hud_wait := 0.0
 var view_delta := 0.0 # Simulated time not yet shown: views update once per rendered frame.
 var drag_preview: MeshInstance3D = null # Right-drag formation preview, built on first use.
 var trained_formations: Array = [] # Player Trained layouts: {name, slots} (max 3, saved)
+var formation_speed := false # Group moves at the slowest unit's speed (true) or every unit at its own (false).
 var formation := "line" # Shape a right-drag forms (selected-group HUD); a plain click is always the grid.
 var right_from: Variant = null # Screen point where a right press on open ground started: a click moves, a drag forms up and faces.
 var select_box := ColorRect.new()
@@ -155,6 +156,7 @@ var hud := CanvasLayer.new()
 var treasury := RichTextLabel.new()
 # Population (planning/population.md): pool readout and the War/Economy split slider under the top bar.
 var population_label := Label.new()
+var title_label := Label.new() # Top-left: the theatre and the game date (one minute is one month).
 var economy_slider := HSlider.new()
 var economy_share_label := Label.new()
 var dozer_button := Button.new()
@@ -560,16 +562,8 @@ func _build_deposits() -> void:
 	for deposit: Dictionary in mining.deposits:
 		var resource: String = deposit.get("resource","gold")
 		var visual: MeshInstance3D
-		if resource == "gold":
-			visual = preload("res://world/gold_deposit_visual.gd").build()
-			visual.position = ground(deposit.position)
-		else:
-			visual = MeshInstance3D.new()
-			var mesh := BoxMesh.new()
-			mesh.size = Vector3(Mining.DEPOSIT_SIZE.x,3.0,Mining.DEPOSIT_SIZE.y)
-			visual.mesh = mesh
-			visual.material_override = _flat(DEPOSIT_COLORS[resource])
-			visual.position = ground(deposit.position,1.5)
+		visual = preload("res://world/gold_deposit_visual.gd").build(resource)
+		visual.position = ground(deposit.position)
 		visual.name = "Deposit_"+deposit.id
 		add_child(visual)
 		var label: Label3D = _label("◆ %s deposit" % Mining.RESOURCE_NAMES[resource].replace(" Ore",""),ground(deposit.position,12),26,DEPOSIT_LABEL_COLORS[resource])
@@ -587,7 +581,7 @@ func _sync_deposits() -> void:
 			# Iron and Rare Earth deposits are claimed by building their mine on them; a Rare Earth Mine's
 			# Miner also needs a road from open ground to the mine's pad.
 			var mine_name: String = ProductionView.Data.BUILDINGS[Mining.mine_of(resource)].name
-			var free := "free: build a %s%s" % [mine_name," + 1 road cell" if resource == "rare_earth" else ""]
+			var free := "free: build a %s%s" % [mine_name," + a road in" if resource == "rare_earth" else ""]
 			label.text = "◆ %s deposit · %s" % [Mining.RESOURCE_NAMES[resource].replace(" Ore",""),{"blue":"your mine","red":"enemy mine","":free}.get(deposit.owner,"claimed")]
 			label.modulate = DEPOSIT_LABEL_COLORS[resource] if deposit.owner != "red" else Color("#c9c4b4")
 			continue
@@ -602,10 +596,10 @@ func _build_hud() -> void:
 	bar.position = Vector2.ZERO
 	bar.size = Vector2(1184,40)
 	hud.add_child(bar)
-	var title := Label.new()
-	title.text = "THEATRE  ·  produced units"
-	title.position = Vector2(10,8)
-	hud.add_child(title)
+	title_label.text = "THEATRE  ·  produced units"
+	title_label.name = "TheatreTitle"
+	title_label.position = Vector2(10,8)
+	hud.add_child(title_label)
 	var resource_back := Panel.new()
 	resource_back.name = "ResourceReadout"
 	resource_back.position = Vector2(250,2)
@@ -1983,7 +1977,7 @@ func _refresh() -> void:
 	dozer_button.disabled = dozers.is_empty()
 	dozer_button.visible = not spectator_mode
 	fog_button.disabled = spectator_mode
-	controls_help.text = "Space pause/resume · Wheel zoom · WASD / middle-drag pan · Ctrl+middle-drag tilt · Minimap navigate" if spectator_mode else "Click/drag select · Right-click move/target · M T F C orders · Hold Ctrl ranges · Wheel zoom · Middle-drag pan · Ctrl+middle-drag tilt · F6 balance"
+	controls_help.text = "Space pause/resume · Wheel zoom · WASD / middle-drag pan · Ctrl+middle-drag tilt · Minimap navigate" if spectator_mode else "Click/drag select · Right-click move/target · M T F C orders · Hold Shift ranges · Wheel zoom · Middle-drag pan · Ctrl+middle-drag tilt · F6 balance"
 	_update_hover()
 	if not stock_labels.is_empty():
 		stock_labels.steel.text = str(int(stock.get("steel",0)))
@@ -2034,10 +2028,13 @@ func _refresh() -> void:
 # A selection drag that started on the map finishes here, before the HUD, so
 # releasing over the command bar still completes it.
 func _input(event: InputEvent) -> void:
-	if event is InputEventKey and (event.keycode == KEY_CTRL or event.physical_keycode == KEY_CTRL):
+	if event is InputEventKey and (event.keycode == KEY_SHIFT or event.physical_keycode == KEY_SHIFT):
 		ranges_held = event.pressed
 		if range_rings != null: range_rings.sync(ranges_held)
 	if spectator_mode: return
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed and production_view.drag_line:
+		production_view.finish_drag(event.position)
+		return
 	if commander != null: commander.record_input(event)
 	if box_from == null:
 		return
@@ -2068,6 +2065,9 @@ func _notification(what: int) -> void:
 		if range_rings != null: range_rings.sync(false)
 
 func _update_population() -> void:
+	title_label.text = "THEATRE  ·  %s" % diplomacy.date_text()
+	title_label.tooltip_text = "Game clock: one minute is one month. Standing imports and exports place one shipment a month."
+	title_label.mouse_filter = Control.MOUSE_FILTER_STOP
 	hud.get_node("PopulationReadout").visible = not spectator_mode
 	population_label.visible = not spectator_mode
 	economy_slider.visible = not spectator_mode
@@ -2096,7 +2096,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				zoom_at(event.position,ZOOM_STEP)
 			MOUSE_BUTTON_LEFT:
 				if production_view.placing != "":
-					production_view.try_place(event.position,event.ctrl_pressed,event.shift_pressed)
+					if event.ctrl_pressed and production_view.lines_by_drag():
+						production_view.begin_drag(event.position) # Decided on release: a drag lays a line, a click one piece.
+					else:
+						production_view.try_place(event.position,event.ctrl_pressed,event.shift_pressed)
 				elif pending_order != "":
 					carry_out_order(event.position)
 				else:
@@ -2110,6 +2113,8 @@ func _unhandled_input(event: InputEvent) -> void:
 					smoke_at_screen(event.position)
 				elif selected_id != "" and pick_enemy(event.position) != "":
 					attack_at_screen(event.position)
+				elif selected_id != "" and board_commander_at_screen(event.position):
+					pass
 				elif selected_id != "" and board_at_screen(event.position):
 					pass
 				elif selected_id != "" and mine_at_screen(event.position):
@@ -2140,6 +2145,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			recall_control_group(event.keycode-KEY_0)
 	elif event is InputEventKey and event.pressed and not event.echo and event.ctrl_pressed and not event.alt_pressed and event.keycode == KEY_G:
 		bind_commander_selection()
+	elif event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_BACKSPACE:
+		right_from = null
+		_update_drag_preview(Vector2.ZERO)
+		cancel_order()
+		for id in selected_units(): forces.submit_stop(id)
 	elif event is InputEventKey and event.pressed and event.keycode == KEY_HOME:
 		tilt_camera(-tilt)
 	elif event is InputEventKey and event.pressed and event.keycode == KEY_F5:
@@ -2322,6 +2332,30 @@ func board_at_screen(screen: Vector2) -> bool:
 	_sync_units(0.0)
 	return true
 
+# Right-click on a friendly unit with a Commander selected: he walks over and rides in it. A transport keeps
+# its own right-click (infantry boarding), so it is left to board_at_screen.
+func board_commander_at_screen(screen: Vector2) -> bool:
+	var units := selected_units()
+	var officers := units.filter(func(id): return forces.is_commander(id))
+	if officers.is_empty():
+		return false
+	var host_id := pick_unit(screen)
+	if host_id == "" or not forces._units.has(host_id) or forces.is_commander(host_id) or forces.transport_capacity(forces._units[host_id]) > 0:
+		return false
+	var error: String = forces.submit_board_commander(officers[0],host_id,units)
+	_notify("Commander boarding %s" % host_id if error == "" else error)
+	_sync_units(0.0)
+	return true
+
+# Every selected unit carrying a Commander lets him step out.
+func leave_commander_selected() -> void:
+	var out := 0
+	for id in selected_units():
+		if forces._units.get(id,{}).has("commander") and forces.leave_commander(id) == "":
+			out += 1
+	_notify("Commander stepped out" if out > 0 else "No Commander aboard")
+	_sync_units(0.0)
+
 func return_selected_to_base() -> void:
 	var sent := 0
 	var error := ""
@@ -2503,12 +2537,38 @@ func formation_requirement(shape: String) -> String:
 	if Formations.is_trained(shape) and Formations.TRAINED.find(shape) >= trained_formations.size() and formation_level() >= 3: return "No trained formation in that slot"
 	return Formations.requirement(shape,diplomacy.advisor_level,production_view.production.complex_level(),forces.commander_best_kills)
 
+func set_formation_speed(on: bool) -> void:
+	formation_speed = on
+	_notify("Formation speed: the group moves at its slowest unit" if on else "Full speed: each unit moves at its own speed")
+
 func set_formation(shape: String) -> void:
 	if available_formations().has(shape):
 		formation = shape
-		_notify("Right-drag forms a %s" % formation_name(shape))
+		var units := selected_units()
+		if units.size() >= 2 and not spectator_mode:
+			form_up(units)
+		else:
+			_notify("Right-drag forms a %s" % formation_name(shape))
 	elif Formations.LEVELS.has(shape):
 		_notify(formation_requirement(shape))
+
+# Choosing a formation forms the selected group up where it stands: around its centre, facing the lead's way.
+func form_up(units: Array) -> void:
+	var centre := Vector2.ZERO
+	var count := 0
+	for id in units:
+		if forces._units.has(id):
+			centre += forces._units[id].position
+			count += 1
+	if count == 0:
+		return
+	var lead: Dictionary = forces._units.get(selected_id,forces._units[units[0]])
+	var facing: Vector2 = lead.get("watch_direction",Vector2.LEFT)
+	if facing.length() < 0.001: facing = Vector2.LEFT
+	var shape := active_formation(units)
+	var moved := _place_group(units,centre/count,facing.normalized(),shape,"",Vector2i.ZERO)
+	_notify("%s: %d units forming up" % [formation_name(shape),moved] if moved > 0 else "Right-drag forms a %s" % formation_name(formation))
+	_sync_units(0.0)
 
 # The formation a right-drag really forms: Level 2-3 shapes need a Commander riding in the group, else a Line.
 func active_formation(units: Array, announce := true) -> String:
@@ -2555,12 +2615,18 @@ func formation_order(units: Array, facing: Vector2) -> Array:
 
 # `facing` (a right-drag) lines the group up across that direction and turns it to face it on arrival.
 func order_to_screen(screen: Vector2, facing := Vector2.ZERO) -> bool:
-	var units := selected_units()
-	if units.is_empty():
+	if selected_units().is_empty():
 		return false
 	var target: Variant = screen_to_theatre(screen)
 	if target == null:
 		_notify("No route to that point")
+		return false
+	return order_to_point(target,facing)
+
+# The same move order to a theatre point (also used by a right-click on the minimap).
+func order_to_point(target: Vector2, facing := Vector2.ZERO) -> bool:
+	var units := selected_units()
+	if units.is_empty():
 		return false
 	# Right-click on a bunker: the first infantry company in the selection moves into it
 	# (one company per bunker); the rest of the group forms up around it as usual.
@@ -2571,19 +2637,33 @@ func order_to_screen(screen: Vector2, facing := Vector2.ZERO) -> bool:
 			if forces._units.has(id) and forces._units[id].kind == "rifle":
 				occupant = id
 				break
-	var columns := ceili(sqrt(units.size()))
-	var moved := 0
-	var offsets: Array[Vector2] = []
-	var order: Array = range(units.size())
 	forces.set_group_script(units,"") # A plain click-move ends any formation script.
+	var shape := "line"
 	if facing != Vector2.ZERO:
-		var shape := active_formation(units)
+		shape = active_formation(units)
 		var plan := {}
 		if Formations.is_flank(shape):
 			var halves := Formations.flank_halves(units.map(func(id): return Formations.role_of(forces._units.get(id,{}))))
 			plan = {"side":Formations.flank_side(shape),"flankers":units.filter(func(id): return halves[units.find(id)]),"point":target,"waypoints":{},"go":false}
 		forces.set_group_script(units,Formations.SCRIPTS.get(shape,""),plan)
 		if Formations.SCRIPTS.has(shape): _notify("%s script active" % Formations.NAMES[shape])
+	var moved := _place_group(units,target,facing,shape,occupant,cell)
+	if moved == 0:
+		_notify("No route to that point")
+		return false
+	_notify("%s moving" % (units[0] if units.size() == 1 else "%d units" % moved))
+	_sync_units(0.0)
+	return true
+
+# Sends each unit to its slot around `target` (a grid when `facing` is zero, else the formation `shape` turned to
+# `facing`). Returns how many accepted the order.
+func _place_group(units: Array, target: Vector2, facing: Vector2, shape: String, occupant: String, cell: Vector2i) -> int:
+	var columns := ceili(sqrt(units.size()))
+	var moved := 0
+	var offsets: Array[Vector2] = []
+	var order: Array = range(units.size())
+	forces.set_group_speed(units,formation_speed)
+	if facing != Vector2.ZERO:
 		offsets = formation_slots(units,facing,shape)
 		if not Formations.is_template(shape) and not Formations.is_flank(shape) and not Formations.is_trained(shape): order = formation_order(units,facing)
 	for i in units.size():
@@ -2595,9 +2675,4 @@ func order_to_screen(screen: Vector2, facing := Vector2.ZERO) -> bool:
 			slot = forces.field.structure_position(cell)-target
 		if forces.submit_move_facing(units[i],target+slot,facing) or forces.submit_move_facing(units[i],target,facing):
 			moved += 1
-	if moved == 0:
-		_notify("No route to that point")
-		return false
-	_notify("%s moving" % (units[0] if units.size() == 1 else "%d units" % moved))
-	_sync_units(0.0)
-	return true
+	return moved

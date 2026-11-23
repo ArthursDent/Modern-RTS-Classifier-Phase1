@@ -37,7 +37,7 @@ func _run() -> void:
 
 	# Trench: ghost turns, site and finished work keep the facing.
 	var spot := work_spot(f,"trench",Vector2(360,350))
-	var cell := Field.cell_at(spot)
+	var cell := Field.fine_key(spot)
 	var eng := f.add_product("engineer",spot+Vector2(-40,0))
 	game.select_unit(eng)
 	frame_at(spot)
@@ -62,7 +62,7 @@ func _run() -> void:
 
 	# Single wall: default east-west, turned north-south on request.
 	var wall_spot := work_spot(f,"wall",Vector2(380,330),[cell])
-	var wcell := Field.cell_at(wall_spot)
+	var wcell := Field.fine_key(wall_spot)
 	frame_at(wall_spot)
 	game.select_unit(eng)
 	view.begin_placing("wall")

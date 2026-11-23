@@ -1,6 +1,7 @@
 extends "res://simulation/model.gd"
 
 const Battlefield = preload("res://campaign/battlefield.gd")
+const Landforms = preload("res://shared/landforms.gd")
 const Atlas = preload("res://shared/campaign_atlas.gd")
 const World = preload("res://shared/world.gd")
 const ProductionData = preload("res://campaign/production_data.gd")
@@ -187,7 +188,7 @@ func add_unit(kind: String, at: Vector2, prefix := "") -> String:
 		kind = "large_drone"
 	if not UNIT_SPEED.has(kind) or not _in_bounds(at):
 		return ""
-	if kind != "large_drone" and (not _passable(at,kind) or field.structures.get(field.cell_at(at), "") == "wall"):
+	if kind != "large_drone" and (not _passable(at,kind) or field.wall_at(at)):
 		return ""
 	var id := "%s-%02d" % ["SF" if special else (prefix if prefix != "" else UNIT_PREFIX[kind]), _next_number]
 	_next_number += 1
@@ -379,9 +380,6 @@ const UNLOAD_RADIUS := 9.0
 func _roster_of(id: String) -> Dictionary:
 	return _enemies if _enemies.has(id) else _units
 
-func _opposing_of(id: String) -> Dictionary:
-	return _units if _enemies.has(id) else _enemies
-
 func transport_capacity(apc: Dictionary) -> int:
 	return int(ProductionData.PRODUCTS.get(apc.get("variant",""),{}).get("capacity",0))
 
@@ -486,7 +484,7 @@ func _place_cargo(cargo: Array, at: Vector2, remaining_strength: float, roster: 
 		var spot := at
 		for ring in [1.0,1.6,2.2]:
 			var candidate: Vector2 = at+Vector2.from_angle(angle)*UNLOAD_RADIUS*ring
-			if _in_bounds(candidate) and _passable(candidate,"rifle") and field.structures.get(field.cell_at(candidate),"") != "wall":
+			if _in_bounds(candidate) and _passable(candidate,"rifle") and not field.wall_at(candidate):
 				spot = candidate
 				break
 		passenger.position = spot
@@ -763,7 +761,7 @@ const DRONE_SIZE_SPECS := {
 		"attack_seconds":45.0,"attack_sight":60.0,"attack_speed":20.0,"attack_damage":1.0},
 	"medium":{"level":2,"range":400.0,"isr_seconds":120.0,"isr_sight":300.0,"isr_speed":14.0,
 		"attack_seconds":60.0,"attack_sight":80.0,"attack_speed":22.0,"attack_damage":1.5},
-	"large":{"level":3,"range":500.0,"isr_seconds":150.0,"isr_sight":380.0,"isr_speed":16.0,
+	"large":{"level":3,"range":500.0,"isr_seconds":300.0,"isr_sight":380.0,"isr_speed":16.0,
 		"attack_seconds":75.0,"attack_sight":100.0,"attack_speed":24.0,"attack_damage":2.0},
 }
 static func apply_settings(settings: Dictionary) -> void:
@@ -804,6 +802,8 @@ func launch_error(id: String, role: String, size := "small") -> String:
 		return "Unknown drone"
 	if unit.has("drone_size") and unit.drone_size != size:
 		return "This team flies %s UAVs" % unit.drone_size.capitalize()
+	if not unit.has("drone_size") and size != "small":
+		return "Drone Infantry fly only small UAVs" # Medium and Long Range drones need a UAS Team.
 	if unit.drones.has(role):
 		return "%s already up" % DRONE_ROLES[role].name
 	if unit.destination != null:
@@ -1012,16 +1012,6 @@ func visible_targets() -> Array:
 
 func contacts() -> Array:
 	return _visible.values().duplicate(true)
-
-
-func attach_drone(id: String) -> bool:
-	if not _units.has(id):
-		return false
-	var unit: Dictionary = _units[id]
-	if unit.kind == "large_drone" or unit.has_drone:
-		return false
-	unit.has_drone = true
-	return set_drone_active(id,true)
 
 
 func set_drone_active(id: String, active: bool) -> bool:
@@ -1351,9 +1341,59 @@ func bind_commander(group: Array) -> String:
 		if free.is_empty(): return "Every unit in the group already has a Commander"
 		var unit: Dictionary = _units[officer]
 		free.sort_custom(func(a,b): return _units[a].position.distance_squared_to(unit.position) < _units[b].position.distance_squared_to(unit.position))
-		var host: Dictionary = _units[free.pop_front()]
-		host["commander"] = {"id":officer,"hp":unit.hp,"max_hp":unit.max_hp,"kills":int(unit.get("cdr_kills",0)),"group":troops.duplicate()}
-		_units.erase(officer)
+		_embed_commander(officer,free.pop_front(),troops)
+	return ""
+
+func _embed_commander(officer_id: String, host_id: String, group: Array) -> void:
+	var unit: Dictionary = _units[officer_id]
+	_units[host_id]["commander"] = {"id":officer_id,"hp":unit.hp,"max_hp":unit.max_hp,"kills":int(unit.get("cdr_kills",0)),"group":group.duplicate()}
+	_units.erase(officer_id)
+
+func commander_board_error(officer_id: String, host_id: String) -> String:
+	if not is_commander(officer_id): return "Only a Commander can ride in a unit"
+	var host: Dictionary = _units.get(host_id,{})
+	if host.is_empty() or host_id == officer_id or is_commander(host_id): return "Pick another of your units to board"
+	if host.has("commander"): return "%s already has a Commander" % host_id
+	if host.get("drone_role","") != "": return "A Commander cannot ride in a UAV"
+	return ""
+
+# Right-click a unit with a Commander selected: he walks to it and embeds on arrival (at once when in reach).
+func submit_board_commander(officer_id: String, host_id: String, group: Array = []) -> String:
+	var error := commander_board_error(officer_id,host_id)
+	if error != "": return error
+	var troops: Array = group.filter(func(id): return _units.has(id) and not is_commander(id))
+	if not troops.has(host_id): troops.append(host_id)
+	var officer: Dictionary = _units[officer_id]
+	if officer.position.distance_to(_units[host_id].position) <= BOARD_REACH:
+		_embed_commander(officer_id,host_id,troops)
+		return ""
+	if not submit_move(officer_id,_units[host_id].position): return "No route to %s" % host_id
+	officer["embark"] = {"host":host_id,"group":troops}
+	return ""
+
+func _step_embark() -> void:
+	for id: String in _units.keys():
+		var officer: Dictionary = _units.get(id,{})
+		var plan: Dictionary = officer.get("embark",{})
+		if plan.is_empty(): continue
+		if commander_board_error(id,plan.host) != "":
+			officer.erase("embark")
+		elif officer.position.distance_to(_units[plan.host].position) <= BOARD_REACH:
+			_embed_commander(id,plan.host,plan.group)
+		elif officer.destination == null:
+			if not submit_move(id,_units[plan.host].position): officer.erase("embark")
+			else: officer["embark"] = plan
+
+# The host's Commander steps out beside it, keeping his hp and kills.
+func leave_commander(host_id: String) -> String:
+	var host: Dictionary = _units.get(host_id,{})
+	var record: Dictionary = host.get("commander",{})
+	if record.is_empty(): return "No Commander aboard"
+	var out := add_product("commander",host.position+Vector2(BOARD_REACH*0.5,0))
+	if out == "": return "No room to step out"
+	_units[out].hp = record.hp
+	_units[out]["cdr_kills"] = int(record.kills)
+	host.erase("commander")
 	return ""
 
 func _credit_commanders(source: String) -> void:
@@ -1415,6 +1455,17 @@ func _script_bombard(host: Dictionary, record: Dictionary, sizes: Array, jets: b
 	for id in [host.id]+record.group:
 		if _units.has(id) and _units[id].hp > 0.0 and not members.any(func(m): return m.id == id): members.append(_units[id])
 	var ids: Array = members.map(func(m): return m.id)
+	# The script launches a spotting ISR UAV from each drone squad of its size and keeps it ahead of the group,
+	# so enemies are found before the hunt and the call for fire begin.
+	for squad: Dictionary in members:
+		if not squad.get("has_drone",false) or not sizes.has(squad.get("drone_size","small")): continue
+		var size: String = squad.get("drone_size","small")
+		var scout_id: String = squad.drones.get("isr","")
+		if scout_id == "" and launch_error(squad.id,"isr",size) == "":
+			scout_id = launch_drone(squad.id,"isr",size)
+		if scout_id != "" and _units.has(scout_id) and _units[scout_id].destination == null and _units[scout_id].get("mode","") != "returning":
+			var ahead: Vector2 = host.get("watch_direction",Vector2.LEFT)
+			submit_move(scout_id,squad.position+ahead*drone_spec("isr",size).range*0.6)
 	var seen: Array = []
 	for enemy: Dictionary in _enemies.values():
 		if enemy.hp > 0.0 and _visible.has(enemy.id) and not is_air(enemy) and not is_building(enemy): seen.append(enemy)
@@ -1568,6 +1619,31 @@ func submit_move(id: String, target: Vector2) -> bool:
 		_update_cover()
 	return true
 
+# Formation speed: every ground unit of the group moves no faster than its slowest member (`speed_cap`);
+# otherwise any cap is lifted and each unit moves at its own speed.
+func set_group_speed(ids: Array, capped: bool) -> void:
+	var slowest := INF
+	for id in ids:
+		var unit: Dictionary = _units.get(id,{})
+		if not unit.is_empty() and not unit.get("aircraft",false) and unit.drone_role == "":
+			slowest = minf(slowest,float(unit.speed))
+	for id in ids:
+		if not _units.has(id): continue
+		if capped and ids.size() > 1 and slowest < INF: _units[id]["speed_cap"] = slowest
+		else: _units[id].erase("speed_cap")
+
+# Stop at once (Backspace): drop the route, queued work, chosen target and pending facing. Never deploys guns.
+func submit_stop(id: String) -> bool:
+	var unit: Dictionary = _units.get(id,{})
+	if unit.is_empty() or unit.get("aircraft",false): return false
+	unit.route = PackedVector2Array()
+	unit.destination = null
+	for key in ["focus","suppress_at","work_queue","work_queue_error","work_cell","arrive_facing","flank_leg","boarding","returning"]:
+		unit.erase(key)
+	unit.breach_cell = null
+	unit.sabotage_cell = null
+	return true
+
 func specialize_engineer(id: String) -> bool:
 	var unit: Dictionary = _units.get(id,{})
 	if unit.is_empty() or unit.kind not in ["rifle","technical"] or unit.engineer:
@@ -1581,25 +1657,29 @@ func ground_order(id: String, point: Vector2) -> bool:
 	var unit: Dictionary = _units.get(id,{})
 	var cell := field.cell_at(point)
 	var obstacle: String = field.structures.get(cell,"")
+	if obstacle == "" and field.piece_at(point) != "":
+		cell = Battlefield.fine_key(point) # A 5 m wall or minefield piece.
+		obstacle = field.structures.get(cell,"")
 	var sabotage: bool = unit.get("special_forces",false) and hostile_buildings.has(cell) and obstacle == "bunker"
 	if not sabotage and (not unit.get("engineer",false) or not BREACH_SECONDS.has(obstacle)):
 		return submit_move(id,point)
 	if unit.breach_cell == cell or unit.sabotage_cell == cell:
 		return true
-	var center := field.center_of(cell)
+	var center := Battlefield.key_center(cell)
 	var access: Array[Vector2] = []
+	var reach := Battlefield.FINE*3.0 if Battlefield.is_fine(cell) else float(Battlefield.CELL_SIZE)
 	for direction: Vector2 in [Vector2.LEFT,Vector2.RIGHT,Vector2.UP,Vector2.DOWN]:
-		access.append(center + direction * Battlefield.CELL_SIZE)
+		access.append(center + direction * reach)
 	access.sort_custom(func(a:Vector2,b:Vector2): return a.distance_squared_to(unit.position) < b.distance_squared_to(unit.position))
 	for at in access:
-		if field.structures.has(field.cell_at(at)) or not submit_move(id,at):
+		if field.structures.has(Battlefield.fine_key(at)) or field.structures.has(field.cell_at(at)) or not submit_move(id,at):
 			continue
 		if sabotage:
 			unit.sabotage_cell = cell
 			unit.sabotage_left = SABOTAGE_SECONDS
 		else:
 			unit.breach_cell = cell
-			unit.breach_remaining = BREACH_SECONDS[obstacle]
+			unit.breach_remaining = BREACH_SECONDS[obstacle] # Per piece: opening a gap in a wall stays costly.
 		return true
 	return false
 
@@ -1633,7 +1713,7 @@ func _work_obstacle(unit: Dictionary, delta: float) -> void:
 		unit.breach_cell = null
 		unit.breach_remaining = 0.0
 		return
-	if unit.destination != null or unit.position.distance_to(field.center_of(cell)) > Battlefield.CELL_SIZE+0.1:
+	if unit.destination != null or unit.position.distance_to(Battlefield.key_center(cell)) > Battlefield.CELL_SIZE+0.1:
 		return
 	unit.breach_remaining = maxf(0,unit.breach_remaining-delta)
 	if unit.breach_remaining <= 0.000001:
@@ -1659,20 +1739,20 @@ func dig_in(id: String) -> bool:
 func construct(kind: String, point: Vector2) -> bool:
 	if not point.is_finite() or not MAP_BOUNDS.has_point(point):
 		return false
-	var cell := field.cell_at(point)
-	var center := field.center_of(cell)
+	var cell := Battlefield.work_key(kind,point)
+	var center := Battlefield.key_center(cell)
 	if preload("res://shared/trade_route.gd").DEPOT_PICK.intersects(Rect2(center - Vector2(10,10),Vector2(20,20))):
 		return false
 	for facility: Rect2 in FACILITIES:
 		if facility.grow(10.0).has_point(center):
 			return false
 	for reserved: Vector2 in ASSEMBLY_POINTS + RAID_SPAWNS + [RAID_GOAL]:
-		if field.cell_at(reserved) == cell:
+		if Battlefield.work_key(kind,reserved) == cell:
 			return false
 	var units := _units.values() + _enemies.values()
 	if kind == "wall":
 		for unit: Dictionary in units:
-			if unit.kind != "large_drone" and field.cell_at(unit.position) == cell:
+			if unit.kind != "large_drone" and Battlefield.work_key(kind,unit.position) == cell:
 				return false
 	if not field.place(kind, point):
 		return false
@@ -1742,7 +1822,7 @@ func raid(armored := false) -> bool:
 # an engineer stands within WORK_REACH of it and is not moving, like a building
 # with its Bulldozer. Gold is the caller's business (charged per new site).
 const WORK_REACH := Battlefield.CELL_SIZE*0.5+6.0
-const ROAD_REACH := 30.0 # A stopped Bulldozer this close (map units) to a road cell builds it.
+const ROAD_REACH := WORK_REACH # A stopped Bulldozer this close (map units) to a road piece builds it.
 var work_sites := {} # Vector2i cell -> {"kind","remaining","attended","blocked"}
 var wall_axes := {} # Finished wall cell -> cardinal line direction; collision remains cell-based.
 
@@ -1750,8 +1830,8 @@ var wall_axes := {} # Finished wall cell -> cardinal line direction; collision r
 # Cell-local snapping keeps the pad inside the cell; existing sites never move
 # when a different builder rejoins them.
 func work_position(kind: String, point: Vector2) -> Vector2:
-	var cell := field.cell_at(point)
-	var center := field.center_of(cell)
+	var cell := Battlefield.work_key(kind,point)
+	var center := Battlefield.key_center(cell)
 	var site: Dictionary = work_sites.get(cell,{})
 	if not site.is_empty(): return site.get("position",center)
 	if field.structures.has(cell): return field.structure_position(cell)
@@ -1773,7 +1853,7 @@ func wall_line_cost(cells: Array[Vector2i]) -> float:
 	var count := 0
 	for cell in cells:
 		if field.structures.get(cell) != "wall" and not work_sites.has(cell): count += 1
-	return count*float(ProductionData.WORKS.wall.cost)
+	return count*float(ProductionData.WORKS.wall.cost)*Battlefield.PIECE_FRACTION
 
 # Validate the whole proposed barrier together, including pending walls, before reserving anything.
 func wall_line_error(cells: Array[Vector2i], axis: Vector2i) -> String:
@@ -1784,7 +1864,7 @@ func wall_line_error(cells: Array[Vector2i], axis: Vector2i) -> String:
 		if site.get("kind","") == "wall" and site.get("side","blue") == "blue":
 			if site.get("axis",axis) != axis: return "An unfinished wall faces another direction"
 			continue
-		var error := work_error("wall",field.center_of(cell))
+		var error := work_error("wall",Battlefield.key_center(cell),"blue",false)
 		if error != "": return error
 	var added: Array[Vector2i] = []
 	for cell: Vector2i in cells+work_sites.keys():
@@ -1800,7 +1880,18 @@ func wall_line_error(cells: Array[Vector2i], axis: Vector2i) -> String:
 static func builds_works(unit: Dictionary) -> bool:
 	return unit.get("engineer",false) or unit.get("builder",false)
 
-func order_wall_line(id: String, start: Vector2i, finish: Vector2i, bank, facing := Vector2i.RIGHT) -> String:
+# True while a builder has a site to work or sites queued behind it.
+func _work_busy(id: String) -> bool:
+	var unit: Dictionary = _units.get(id,{})
+	return unit.has("work_cell") or not unit.get("work_queue",[]).is_empty()
+
+func _new_site(kind: String, cell: Vector2i, center: Vector2, team := "blue", facing := Vector2i.RIGHT) -> Dictionary:
+	var site := {"kind":kind,"remaining":float(ProductionData.WORKS[kind].seconds)*(Battlefield.PIECE_FRACTION if Battlefield.is_fine(cell) else 1.0),"attended":false,"blocked":false,"side":team}
+	if kind == "bunker": site["position"] = center
+	if kind == "trench" and facing == Vector2i.DOWN: site["facing"] = facing # Trench runs north-south.
+	return site
+
+func order_wall_line(id: String, start: Vector2i, finish: Vector2i, bank, facing := Vector2i.RIGHT, queued := false) -> String:
 	if not builds_works(_units.get(id,{})): return "Select an engineer or Bulldozer to build this wall line"
 	var cells := wall_cells(start,finish)
 	var axis := (facing if facing == Vector2i.DOWN else Vector2i.RIGHT) if cells.size() == 1 else (Vector2i.RIGHT if cells[0].y == cells[-1].y else Vector2i.DOWN)
@@ -1812,14 +1903,17 @@ func order_wall_line(id: String, start: Vector2i, finish: Vector2i, bank, facing
 	for cell in cells:
 		if field.structures.get(cell) != "wall": pending.append(cell)
 	if pending.is_empty(): return "This wall is already built"
-	error = order_work(id,"wall",field.center_of(pending[0]))
-	if error != "": return error
+	var behind := queued and _work_busy(id) # Ctrl: join the end of the builder's queue.
+	if not behind:
+		error = order_work(id,"wall",Battlefield.key_center(pending[0]))
+		if error != "": return error
 	for cell in pending:
 		if not work_sites.has(cell):
-			work_sites[cell] = {"kind":"wall","remaining":float(ProductionData.WORKS.wall.seconds),"attended":false,"blocked":false,"side":"blue"}
+			work_sites[cell] = _new_site("wall",cell,Battlefield.key_center(cell))
 		work_sites[cell]["axis"] = axis
 	bank.spend(cost)
-	_units[id]["work_queue"] = pending.slice(1)
+	if behind: _units[id]["work_queue"] = _units[id].get("work_queue",[]) + pending
+	else: _units[id]["work_queue"] = pending.slice(1)
 	return ""
 
 # Trench lengths (Ctrl-click start, click end): same straight cardinal cells as a wall line.
@@ -1828,7 +1922,7 @@ func trench_line_error(cells: Array[Vector2i]) -> String:
 	if cells.is_empty(): return "Choose a trench start and end"
 	for cell in cells:
 		if field.structures.get(cell) == "trench" or work_sites.get(cell,{}).get("kind","") == "trench": continue
-		var error := work_error("trench",field.center_of(cell))
+		var error := work_error("trench",Battlefield.key_center(cell),"blue",false)
 		if error != "": return error
 	return ""
 
@@ -1836,9 +1930,9 @@ func trench_line_cost(cells: Array[Vector2i]) -> float:
 	var count := 0
 	for cell in cells:
 		if field.structures.get(cell) != "trench" and not work_sites.has(cell): count += 1
-	return count*float(ProductionData.WORKS.trench.cost)
+	return count*float(ProductionData.WORKS.trench.cost)*Battlefield.PIECE_FRACTION
 
-func order_trench_line(id: String, start: Vector2i, finish: Vector2i, bank) -> String:
+func order_trench_line(id: String, start: Vector2i, finish: Vector2i, bank, queued := false) -> String:
 	if not builds_works(_units.get(id,{})): return "Select an engineer or Bulldozer to dig this trench"
 	var cells := wall_cells(start,finish)
 	var facing := Vector2i.RIGHT if cells.size() == 1 or cells[0].y == cells[-1].y else Vector2i.DOWN
@@ -1850,15 +1944,55 @@ func order_trench_line(id: String, start: Vector2i, finish: Vector2i, bank) -> S
 	for cell in cells:
 		if field.structures.get(cell) != "trench": pending.append(cell)
 	if pending.is_empty(): return "This trench is already dug"
-	error = order_work(id,"trench",field.center_of(pending[0]),facing)
-	if error != "": return error
+	var behind := queued and _work_busy(id)
+	if not behind:
+		error = order_work(id,"trench",Battlefield.key_center(pending[0]),facing)
+		if error != "": return error
 	for cell in pending:
 		if not work_sites.has(cell):
-			work_sites[cell] = {"kind":"trench","remaining":float(ProductionData.WORKS.trench.seconds),"attended":false,"blocked":false,"side":"blue"}
+			work_sites[cell] = _new_site("trench",cell,Battlefield.key_center(cell),"blue",facing)
 		if facing == Vector2i.DOWN: work_sites[cell]["facing"] = facing
 	bank.spend(cost)
-	_units[id]["work_queue"] = pending.slice(1)
-	_units[id]["work_queue_kind"] = "trench"
+	if behind: _units[id]["work_queue"] = _units[id].get("work_queue",[]) + pending
+	else: _units[id]["work_queue"] = pending.slice(1)
+	return ""
+
+# Minefield lengths (Ctrl-drag): a straight chain of mine pieces, paid and queued like a trench.
+func mine_line_error(cells: Array[Vector2i]) -> String:
+	if cells.is_empty(): return "Choose a minefield start and end"
+	for cell in cells:
+		if field.structures.get(cell) == "minefield" or work_sites.get(cell,{}).get("kind","") == "minefield": continue
+		var error := work_error("minefield",Battlefield.key_center(cell),"blue",false)
+		if error != "": return error
+	return ""
+
+func mine_line_cost(cells: Array[Vector2i]) -> float:
+	var count := 0
+	for cell in cells:
+		if field.structures.get(cell) != "minefield" and not work_sites.has(cell): count += 1
+	return count*float(ProductionData.WORKS.minefield.cost)*Battlefield.PIECE_FRACTION
+
+func order_mine_line(id: String, start: Vector2i, finish: Vector2i, bank, queued := false) -> String:
+	if not builds_works(_units.get(id,{})): return "Select an engineer or Bulldozer to lay this minefield"
+	var cells := wall_cells(start,finish)
+	var error := mine_line_error(cells)
+	if error != "": return error
+	var cost := mine_line_cost(cells)
+	if bank.gold < cost: return "Needs %dg for this minefield" % ceili(cost)
+	var pending: Array[Vector2i] = []
+	for cell in cells:
+		if field.structures.get(cell) != "minefield": pending.append(cell)
+	if pending.is_empty(): return "This minefield is already laid"
+	var behind := queued and _work_busy(id)
+	if not behind:
+		error = order_work(id,"minefield",Battlefield.key_center(pending[0]))
+		if error != "": return error
+	for cell in pending:
+		if not work_sites.has(cell):
+			work_sites[cell] = _new_site("minefield",cell,Battlefield.key_center(cell))
+	bank.spend(cost)
+	if behind: _units[id]["work_queue"] = _units[id].get("work_queue",[]) + pending
+	else: _units[id]["work_queue"] = pending.slice(1)
 	return ""
 
 func _advance_wall_queues() -> void:
@@ -1871,38 +2005,65 @@ func _advance_wall_queues() -> void:
 			unit.erase("work_queue_kind")
 			continue
 		var cell: Vector2i = queue.pop_front()
-		var error := order_work(unit.id,unit.get("work_queue_kind","wall"),field.center_of(cell))
+		var site: Dictionary = work_sites[cell]
+		var error := order_work(unit.id,site.kind,site.get("position",Battlefield.key_center(cell)),site.get("facing",Vector2i.RIGHT))
 		if error != "":
 			queue.push_front(cell)
 			unit["work_queue_error"] = error
 		unit["work_queue"] = queue
 
 
+# A bunker keeps its whole 15 m earth pad: 5 m pieces may not sit on it, nor a bunker on existing pieces.
+func _bunker_pad_conflict(kind: String, center: Vector2) -> String:
+	var half := 7.5/World.METRES_PER_UNIT
+	if Battlefield.is_fine_kind(kind):
+		var cell := field.cell_at(center)
+		var bunker := Vector2.INF
+		if field.structures.get(cell) == "bunker": bunker = field.structure_position(cell)
+		elif work_sites.get(cell,{}).get("kind","") == "bunker": bunker = work_sites[cell].get("position",field.center_of(cell))
+		if bunker != Vector2.INF and absf(center.x-bunker.x) <= half+Battlefield.FINE*0.5 and absf(center.y-bunker.y) <= half+Battlefield.FINE*0.5:
+			return "This ground already has a bunker"
+	elif kind == "bunker":
+		# Only pieces that actually touch the 15 m pad (they may stand right beside it).
+		var origin := Battlefield.fine_key(center)
+		for dx in range(-3,4):
+			for dy in range(-3,4):
+				var key := origin+Vector2i(dx,dy)
+				var at := Battlefield.key_center(key)
+				if absf(at.x-center.x) >= half+Battlefield.FINE*0.5 or absf(at.y-center.y) >= half+Battlefield.FINE*0.5:
+					continue
+				if field.structures.has(key) or work_sites.has(key):
+					return "This ground already has a %s" % field.structures.get(key,work_sites.get(key,{}).get("kind","work"))
+	return ""
+
 # Empty string when a new site of `kind` may go at `point`, otherwise why not.
 # `side` "red" is the enemy commander's engineers (the opposing roster is then blue).
-func work_error(kind: String, point: Vector2, side := "blue") -> String:
+func work_error(kind: String, point: Vector2, side := "blue", check_seal := true) -> String:
 	if not ProductionData.WORKS.has(kind):
 		return "Unknown work"
 	if not point.is_finite() or not Battlefield.BOUNDS.has_point(point):
 		return "Engineer works are limited to the Stonecross district"
-	var cell := field.cell_at(point)
+	var cell := Battlefield.work_key(kind,point)
 	var center := work_position(kind,point)
 	if kind == "road":
 		if work_sites.has(cell):
 			return "A road is already under way here"
-		return Battlefield.road_error(cell)
+		return Battlefield.road_error(cell,_road_sites())
 	if kind == "trench" and Battlefield.terrain_at(center) in ["River","Mountain"]:
 		return "Trenches need ground outside rivers and mountains"
 	if field.structures.has(cell):
 		return "This ground already has a %s" % field.structures[cell]
+	var pad := _bunker_pad_conflict(kind,center)
+	if pad != "":
+		return pad
 	if work_sites.has(cell):
 		return "A %s is already under way here" % ProductionData.WORKS[work_sites[cell].kind].name.to_lower()
 	if not _passable(center,"rifle"):
 		return "Needs passable ground"
 	var opposing := _units if side == "red" else _enemies
-	if opposing.values().any(func(e): return field.cell_at(e.position) == cell):
+	if opposing.values().any(func(e): return Battlefield.work_key(kind,e.position) == cell):
 		return "Enemy in the way"
-	if kind == "wall" and side == "blue":
+	if kind == "wall" and side == "blue" and check_seal:
 		# Keep the raid lane open: the wall may not seal the outpost.
 		field.structures[cell] = "wall"
 		var sealed: bool = RAID_SPAWNS.any(func(origin): return field.route(origin,RAID_GOAL).is_empty())
@@ -1914,14 +2075,14 @@ func work_error(kind: String, point: Vector2, side := "blue") -> String:
 
 # The engineer `id` starts (or rejoins) a site. Empty string on success. A red
 # engineer (enemy commander) builds the same works under the same rules.
-func order_work(id: String, kind: String, point: Vector2, facing := Vector2i.RIGHT) -> String:
+func order_work(id: String, kind: String, point: Vector2, facing := Vector2i.RIGHT, queued := false) -> String:
 	var team := "red" if _enemies.has(id) else "blue"
 	var unit: Dictionary = _enemies.get(id,_units.get(id,{}))
 	if unit.is_empty() or not builds_works(unit):
 		return "Only Bulldozers build roads" if kind == "road" else "Only engineers and Bulldozers build works"
 	if kind == "road" and not unit.get("builder",false):
 		return "Only Bulldozers build roads"
-	var cell := field.cell_at(point)
+	var cell := Battlefield.work_key(kind,point)
 	var site: Dictionary = work_sites.get(cell,{})
 	if not site.is_empty() and site.get("side","blue") != team:
 		return "The enemy is building here"
@@ -1932,8 +2093,20 @@ func order_work(id: String, kind: String, point: Vector2, facing := Vector2i.RIG
 	# Work from just outside the cell, on the engineer's side, so a finished wall
 	# never closes over its builder.
 	var center := work_position(kind,point)
+	if queued and team == "blue" and _work_busy(id):
+		# Ctrl: the site is reserved now and the builder reaches it after the sites already queued.
+		if site.is_empty(): work_sites[cell] = _new_site(kind,cell,center,team,facing)
+		var waiting: Array = unit.get("work_queue",[])
+		if not waiting.has(cell) and unit.get("work_cell") != cell: waiting.append(cell)
+		unit["work_queue"] = waiting
+		return ""
 	var side: Vector2 = center.direction_to(unit.position) if unit.position != center else Vector2.LEFT
-	var stand := center+side*(Battlefield.CELL_SIZE*0.5+3.0)
+	# 5 m pieces are worked from a few metres away, and a builder already within reach stays where it is, so a
+	# line is built piece after piece without stepping away from it each time.
+	var gap := Battlefield.FINE*3.0 if Battlefield.is_fine(cell) else Battlefield.CELL_SIZE*0.5+3.0
+	var stay: bool = Battlefield.is_fine(cell) and team == "blue" and unit.destination == null and unit.position.distance_to(center) <= WORK_REACH*0.75 \
+		and not (kind == "wall" and Battlefield.fine_key(unit.position) == cell)
+	var stand := center+side*gap
 	if kind == "road":
 		stand = _road_stand(cell,unit.position)
 	var candidates: Array[Vector2] = [stand,center]
@@ -1943,43 +2116,113 @@ func order_work(id: String, kind: String, point: Vector2, facing := Vector2i.RIG
 		candidates = [stand]
 		var sides: Array[Vector2] = []
 		for direction: Vector2 in [Vector2.LEFT,Vector2.RIGHT,Vector2.UP,Vector2.DOWN]:
-			sides.append(center+direction*(Battlefield.CELL_SIZE*0.5+3.0))
+			sides.append(center+direction*gap)
 		sides.sort_custom(func(a,b): return unit.position.distance_squared_to(a) < unit.position.distance_squared_to(b))
 		candidates.append_array(sides)
-	var moved := false
+	var moved := stay
 	for candidate in candidates:
+		if moved: break
 		if team == "red": moved = _assign_route(unit,candidate)
 		else: moved = submit_move(id,candidate)
-		if moved: break
 	if not moved:
 		return "No route to the site"
 	if site.is_empty():
-		work_sites[cell] = {"kind":kind,"remaining":float(ProductionData.WORKS[kind].seconds),"attended":false,"blocked":false,"side":team}
-		if kind == "bunker": work_sites[cell]["position"] = center
-		if kind == "trench" and facing == Vector2i.DOWN: work_sites[cell]["facing"] = facing # Trench runs north-south.
+		work_sites[cell] = _new_site(kind,cell,center,team,facing)
 	unit["work_cell"] = cell
 	return ""
 
 
-# Where a Bulldozer waits to build a road in `cell`: the centre of the nearest neighbouring cell
-# a vehicle can drive across (open ground or a finished road), within BUILD_REACH of the site.
+# Where a Bulldozer waits to build a road piece: the nearest spot a vehicle can stand (open ground or a finished road
+# piece) within a few pieces of the site.
 func _road_stand(cell: Vector2i, from: Vector2) -> Vector2:
-	var best := field.center_of(cell)
+	var best := Battlefield.key_center(cell)
 	var best_distance := INF
-	for dy in range(-1,2):
-		for dx in range(-1,2):
+	for dy in range(-6,7):
+		for dx in range(-6,7):
 			var other := cell+Vector2i(dx,dy)
-			if other == cell or not (Battlefield.road_cells.has(other) or Battlefield.is_open_cell(other)):
+			if other == cell: continue
+			var spot := Battlefield.key_center(other)
+			if not Battlefield.BOUNDS.has_point(spot) or not Battlefield.passable(spot,"technical") or Battlefield.terrain_at(spot) == "River":
 				continue
-			var spot := field.center_of(other)
 			if from.distance_to(spot) < best_distance:
 				best = spot
 				best_distance = from.distance_to(spot)
 	return best
 
 
+# Pending road pieces (unfinished sites), used so a line may grow from its own earlier pieces.
+func _road_sites() -> Dictionary:
+	var pending := {}
+	for key: Vector2i in work_sites:
+		if work_sites[key].kind == "road": pending[key] = true
+	return pending
+
+
+# The mountain pieces of a straight line that still need a road, in an order each can be built from the last (from
+# open ground or the existing road). Empty when no order works. `error` explains why.
+func road_line_pieces(cells: Array[Vector2i]) -> Dictionary:
+	var pieces: Array[Vector2i] = []
+	for cell in cells:
+		if Battlefield.road_cells.has(cell) or work_sites.get(cell,{}).get("kind","") == "road": continue
+		if Landforms.kind_at(Battlefield.key_center(cell)) == "Mountain": pieces.append(cell)
+	if pieces.is_empty():
+		return {"pieces":pieces,"error":"No new road needed: this line crosses no unroaded mountain"}
+	var error := ""
+	for attempt in 2:
+		var ordered: Array[Vector2i] = pieces.duplicate()
+		if attempt == 1: ordered.reverse()
+		var pending := _road_sites()
+		var failure := ""
+		for cell in ordered:
+			failure = Battlefield.road_error(cell,pending)
+			if failure != "": break
+			pending[cell] = true
+		if failure == "": return {"pieces":ordered,"error":""}
+		if attempt == 0: error = failure
+	return {"pieces":[] as Array[Vector2i],"error":error}
+
+
+func road_line_cost(cells: Array[Vector2i]) -> float:
+	var count: int = road_line_pieces(cells).pieces.size()
+	return count*float(ProductionData.WORKS.road.cost)*Battlefield.PIECE_FRACTION
+
+
+func road_line_error(cells: Array[Vector2i]) -> String:
+	if cells.is_empty(): return "Choose a road start and end"
+	return road_line_pieces(cells).error
+
+
+# A Bulldozer lays a straight line of road pieces across the mountain, paid and queued like a minefield line.
+func order_road_line(id: String, start: Vector2i, finish: Vector2i, bank, queued := false) -> String:
+	if not _units.get(id,{}).get("builder",false): return "Only Bulldozers build roads"
+	var cells := wall_cells(start,finish)
+	var plan := road_line_pieces(cells)
+	if plan.error != "": return plan.error
+	var pending: Array[Vector2i] = plan.pieces
+	var cost := road_line_cost(cells)
+	if bank.gold < cost: return "Needs %dg for this road" % ceili(cost)
+	var behind := queued and _work_busy(id)
+	if not behind:
+		var error := order_work(id,"road",Battlefield.key_center(pending[0]))
+		if error != "": return error
+	for cell in pending:
+		if not work_sites.has(cell):
+			work_sites[cell] = _new_site("road",cell,Battlefield.key_center(cell))
+	bank.spend(cost)
+	if behind: _units[id]["work_queue"] = _units[id].get("work_queue",[]) + pending
+	else: _units[id]["work_queue"] = pending.slice(1)
+	return ""
+
+
+# What stands at `point`: a coarse structure (bunker) or a 5 m wall/trench/minefield piece, else "".
+func built_at(point: Vector2) -> String:
+	var kind: String = field.structures.get(field.cell_at(point),"")
+	return kind if kind != "" else field.piece_at(point)
+
+
 func work_site_at(point: Vector2) -> Dictionary:
-	return work_sites.get(field.cell_at(point),{})
+	var piece: Dictionary = work_sites.get(Battlefield.fine_key(point),{})
+	return piece if not piece.is_empty() else work_sites.get(field.cell_at(point),{})
 
 
 # A wall-line section is built only by the builder assigned to it, so passers-by do not
@@ -1993,7 +2236,7 @@ func _work_claimed(cell: Vector2i, side := "blue") -> bool:
 
 
 func _engineers_at(cell: Vector2i, side := "blue", kind := "", assigned := false) -> bool:
-	var center: Vector2 = work_sites.get(cell,{}).get("position",field.center_of(cell))
+	var center: Vector2 = work_sites.get(cell,{}).get("position",Battlefield.key_center(cell))
 	if kind == "road":
 		return (_enemies if side == "red" else _units).values().any(func(u): return u.get("builder",false) and u.destination == null and u.position.distance_to(center) <= ROAD_REACH)
 	return (_enemies if side == "red" else _units).values().any(func(u): return builds_works(u) and (not assigned or u.get("work_cell") == cell) and u.destination == null and u.position.distance_to(center) <= WORK_REACH)
@@ -2008,7 +2251,7 @@ func _step_works(delta: float) -> void:
 		if site.remaining > 0.000001:
 			continue
 		# A wall waits until nobody stands inside its cell.
-		site.blocked = site.kind == "wall" and (_units.values()+_enemies.values()).any(func(u): return u.kind != "large_drone" and field.cell_at(u.position) == cell)
+		site.blocked = site.kind == "wall" and (_units.values()+_enemies.values()).any(func(u): return u.kind != "large_drone" and Battlefield.fine_key(u.position) == cell)
 		if site.blocked:
 			continue
 		work_sites.erase(cell)
@@ -2043,6 +2286,7 @@ func step(delta: float) -> void:
 		var carriers := _transport_snapshot()
 		_step_once(slice)
 		_step_boarding()
+		_step_embark()
 		if not carriers.is_empty():
 			_eject_from_destroyed(carriers)
 		remaining -= slice
@@ -2142,9 +2386,9 @@ func _step_once(delta: float) -> void:
 			elif target.dug_in or target.cover == "Trench":
 				multiplier = 0.5
 			_hit(damage, target.id, 13.0 * multiplier * delta)
-		var cell := field.cell_at(enemy.position)
-		if field.structures.get(cell, "") == "minefield":
-			field.remove_structure(cell)
+		var mine := _mine_stepped_on(enemy)
+		if mine != Vector2i(-1,-1):
+			field.remove_structure(mine)
 			_hit(damage, enemy.id, MINE_DAMAGE)
 	for unit: Dictionary in _units.values():
 		if unit.special_forces and not unit.spotted:
@@ -2209,6 +2453,8 @@ func _advance(unit: Dictionary, delta: float) -> void:
 				speed = by_terrain[ground]
 			else:
 				speed *= factor
+		if unit.has("speed_cap"):
+			speed = minf(speed,float(unit.speed_cap)) # Formation speed: no faster than the slowest in the group.
 		speed *= 1.0-Combat.penalty(unit) # Suppression slows a formation (up to 50%).
 		if unit.get("drone_role","") == "": # ISR/explosive drones keep their own workbook speeds.
 			speed *= move_scale()
@@ -2233,6 +2479,12 @@ func _advance(unit: Dictionary, delta: float) -> void:
 			unit.erase("arrive_facing")
 
 
+# The minefield piece an enemy crossed since its last check (it moves several pieces per tick), or (-1,-1).
+func _mine_stepped_on(unit: Dictionary) -> Vector2i:
+	var previous: Vector2 = unit.get("mine_prev",unit.position)
+	unit["mine_prev"] = unit.position
+	return field.mine_on_segment(previous,unit.position)
+
 # One infantry company per bunker, either side. Red sheet formations (enemy commander)
 # occupy bunkers by the same rule; older raiders do not.
 func _update_cover() -> void:
@@ -2242,7 +2494,7 @@ func _update_cover() -> void:
 		if unit.kind != "rifle" or unit.destination != null:
 			continue
 		var cell := field.cell_at(unit.position)
-		if field.structures.get(cell, "") == "trench":
+		if field.piece_at(unit.position) == "trench":
 			unit.cover = "Trench"
 			unit.dig_remaining = 0.0
 		if field.structures.get(cell, "") == "bunker" and not occupied.has(cell):
@@ -2727,6 +2979,7 @@ func bunker_range_bonus(unit: Dictionary) -> float:
 func cover_of(unit: Dictionary) -> String:
 	var cell := Battlefield.cell_at(unit.position)
 	var structure: String = field.structures.get(cell,"")
+	if structure != "bunker": structure = field.piece_at(unit.position)
 	if unit.get("cover","") == "Bunker" or (unit.get("garrison",false) and structure == "bunker"):
 		return "Bunker"
 	var best := ""
@@ -2735,8 +2988,9 @@ func cover_of(unit: Dictionary) -> String:
 		candidates.append("Trench")
 	if unit.get("dug_in",false):
 		candidates.append("Dug in")
+	var piece_key := Battlefield.fine_key(unit.position)
 	for offset: Vector2i in [Vector2i.ZERO,Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN]:
-		if field.structures.get(cell+offset,"") == "wall":
+		if field.structures.get(piece_key+offset,"") == "wall":
 			candidates.append("Wall")
 			break
 	var ground := _terrain(unit.position)
@@ -2896,9 +3150,9 @@ func _theatre_combat(delta: float) -> void:
 			# Bunkers and dug-in positions now act through cover (Combat.COVER) on each round.
 			if multiplier > 0.0: # Immune targets draw no fire (the minefield check below still runs).
 				_fire(enemy, target, "red", Combat.damage_per_hit(enemy, ENEMY_DAMAGE * multiplier, FIRE_INTERVAL))
-		var cell := field.cell_at(enemy.position)
-		if field.structures.get(cell, "") == "minefield":
-			field.remove_structure(cell)
+		var mine := _mine_stepped_on(enemy)
+		if mine != Vector2i(-1,-1):
+			field.remove_structure(mine)
 			_hit(damage, enemy.id, MINE_DAMAGE)
 			blue_credit[enemy.id] = true
 	for unit: Dictionary in _units.values():

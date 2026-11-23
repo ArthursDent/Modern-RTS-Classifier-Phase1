@@ -23,13 +23,27 @@ var gun_elevation: Node3D
 var gun_elevation_rest := 0.0
 var gun_trails: Array[Node3D] = []
 
+# Laying is staged so it reads as a crew at work: the trails swing out and plant first (0-55%), the barrel then
+# elevates with a small overshoot that settles (35-100%), and the carriage squats as the spades bite (70-100%).
+# Recovering plays the same curves backwards because everything is a pure function of the deployment amount.
+var hull_rest_y := 0.0
+var hull_rest_known := false
+
 func set_gun_deployment(amount: float) -> void:
 	var deployed := clampf(amount,0.0,1.0)
+	var trail_stage := smoothstep(0.0,0.55,deployed)
+	var barrel_stage := smoothstep(0.35,1.0,deployed)
+	var settle := sin(barrel_stage*PI)*0.12*(1.0-barrel_stage) # Overshoot that dies out at full elevation.
 	if gun_elevation != null:
-		gun_elevation.rotation.x = gun_elevation_rest-deg_to_rad(22.0)*(1.0-deployed)
+		gun_elevation.rotation.x = gun_elevation_rest-deg_to_rad(22.0)*(1.0-minf(barrel_stage+settle,1.06))
 	for i in gun_trails.size():
-		gun_trails[i].rotation.y = (-1.0 if i == 0 else 1.0)*0.7*deployed
-		gun_trails[i].rotation.x = lerpf(-0.2,0.15,deployed)
+		gun_trails[i].rotation.y = (-1.0 if i == 0 else 1.0)*0.7*trail_stage
+		gun_trails[i].rotation.x = lerpf(-0.2,0.15,trail_stage)
+	if hull != null:
+		if not hull_rest_known:
+			hull_rest_y = hull.position.y
+			hull_rest_known = true
+		hull.position.y = hull_rest_y-0.1*smoothstep(0.7,1.0,deployed)
 
 func add_slide(node: Node3D) -> void:
 	slides.append(node)

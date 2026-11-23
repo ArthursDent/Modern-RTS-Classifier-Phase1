@@ -104,7 +104,7 @@ func place(kind: String, at: Vector2, economy, mining = null, side := "blue") ->
 		deposit.owner = side
 		at = deposit.position
 		if Data.BUILDINGS[kind].get("mountain",false):
-			Battlefield.road_cells[Battlefield.cell_at(at)] = true # The mine's own pad: vehicles may drive onto it.
+			Battlefield.pave_pad(at) # The mine's own pad: vehicles may drive onto it.
 	if kind == "oil_well": at = oil.site_at(at,true).position
 	if kind == "antiair_battery": economy.spend_stockpile({"advanced_munitions":1})
 	return add_building(kind,at)
@@ -155,8 +155,11 @@ func upgrade(id: String, economy) -> bool:
 	return true
 
 # Military Training Complex: level 1 when built, level 2 after its one upgrade (350g, 30s).
-const COMPLEX_UPGRADE_COST := 350.0
-const COMPLEX_UPGRADE_SECONDS := 30.0
+func complex_upgrade_cost() -> float:
+	return Data.SETTINGS.complex_upgrade_cost
+
+func complex_upgrade_seconds() -> float:
+	return Data.SETTINGS.complex_upgrade_seconds
 
 func complex_level() -> int:
 	var level := 0
@@ -171,12 +174,14 @@ func complex_upgrade_error(id: String, gold: float) -> String:
 	if not operational(id): return "Under construction"
 	if int(building.get("complex_level",1)) >= 2: return "Complex is fully upgraded"
 	if float(building.get("complex_upgrade_remaining",0.0)) > EPSILON: return "Upgrade in progress"
-	if gold < COMPLEX_UPGRADE_COST: return "Needs %dg" % ceili(COMPLEX_UPGRADE_COST)
+	if gold < complex_upgrade_cost(): return "Needs %dg" % ceili(complex_upgrade_cost())
 	return ""
 
 func upgrade_complex(id: String, economy) -> bool:
-	if complex_upgrade_error(id,economy.gold) != "" or not economy.spend(COMPLEX_UPGRADE_COST): return false
-	buildings[id]["complex_upgrade_remaining"] = COMPLEX_UPGRADE_SECONDS
+	if complex_upgrade_error(id,economy.gold) != "" or not economy.spend(complex_upgrade_cost()): return false
+	buildings[id]["complex_upgrade_remaining"] = complex_upgrade_seconds()
+	if complex_upgrade_seconds() <= EPSILON:
+		buildings[id]["complex_level"] = 2
 	return true
 
 # Names of the operational buildings `kind` still needs, in the sheet's order.

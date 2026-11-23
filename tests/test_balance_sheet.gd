@@ -75,6 +75,9 @@ func write_fixture() -> void:
 		10:{"A":"Laser Tank"},
 		11:header,
 		12:{"A":"999","P":"1"},
+		13:{"A":"Commander"},
+		14:header,
+		15:{"A":"120","B":"1","D":"None","F":"0","G":"1","H":"unarmored","I":"400","N":"600","P":"175","Q":"1","R":"12","T":"0"},
 	}
 	var buildings := {
 		1:{"B":"Cost","C":"Build Time","D":"Health"},
@@ -83,6 +86,9 @@ func write_fixture() -> void:
 		4:{"A":"Defensive Buildings"},
 		5:{"A":"Dug in Bunkers","B":"30g","C":"twelve","D":"500"},
 		6:{"A":"Mine field","B":"12g","C":"9s","D":"100"},
+		7:{"A":"Military Training Complex","B":"500","C":"21","D":"600"},
+		8:{"A":"Military Training Complex upgrade cost (g)","B":"480"},
+		9:{"A":"Military Training Complex upgrade time (s)","B":"12"},
 	}
 	var parts := {
 		"xl/workbook.xml":'<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Buildings" sheetId="1" r:id="rId1"/><sheet name="Units &amp; Vehicles" sheetId="2" r:id="rId2"/></sheets></workbook>',
@@ -135,6 +141,8 @@ func _fixture() -> void:
 	check(drones.sheet.shots_per_second == 1.0 and drones.sheet.armor == "unarmored" and drones.sheet.observation == 1500.0 and drones.sheet.armor_pen == 50.0,"Unusable cells keep their built-in values")
 	check(Balance.warnings.any(func(w): return w.begins_with("Units & Vehicles!G9") and w.contains("1 in air at a time")) and Balance.warnings.any(func(w): return w.begins_with("Units & Vehicles!H9") and w.contains("plywood")),"Unusable cells are reported by tab and cell: %s" % [Balance.warnings])
 	check(Data.BUILDINGS.barracks.cost == 220.0 and Data.BUILDINGS.barracks.seconds == 35.0 and Data.BUILDINGS.barracks.health == 320.0,"Barracks row applied")
+	check(Data.PRODUCTS.commander.cost == 175.0 and Data.PRODUCTS.commander.seconds == 12.0 and Data.PRODUCTS.commander.health == 120.0 and Data.PRODUCTS.commander.personnel == 1,"Commander block applies edited recruitment values")
+	check(Data.BUILDINGS.training_complex.cost == 500.0 and Data.BUILDINGS.training_complex.seconds == 21.0 and Data.BUILDINGS.training_complex.health == 600.0 and Data.SETTINGS.complex_upgrade_cost == 480.0 and Data.SETTINGS.complex_upgrade_seconds == 12.0,"Complex row and upgrade settings apply edited values")
 	check(Data.WORKS.bunker.cost == 30.0 and Data.WORKS.bunker.seconds == Data.DEFAULT_WORKS.bunker.seconds and not Data.WORKS.bunker.placeholder and Data.WORKS.minefield.cost == 12.0 and Data.WORKS.minefield.seconds == 9.0,"'Dug in Bunkers' and 'Mine field' rows applied to the works")
 	check(Balance.warnings.any(func(w): return w.begins_with("Buildings!C5") and w.contains("twelve")),"Unusable building cells are reported")
 	check(Balance.warnings.any(func(w): return w.contains("Technical is not in the workbook")) and Balance.warnings.any(func(w): return w.contains("Wall is not in the workbook")),"Missing units and works are reported and keep built-in values")
@@ -152,6 +160,7 @@ func _fixture() -> void:
 
 # Where each item setting lives after the 2026-11-19 cleanup; every other setting is on Global Settings.
 const SETTING_HOME := {
+	"complex_upgrade_cost":"Buildings", "complex_upgrade_seconds":"Buildings",
 	"gold_mine_income":"Buildings","ore_per_steel":"Buildings","steel_seconds":"Buildings","ree_per_chip":"Buildings","chip_seconds":"Buildings",
 	"crude_rate":"Buildings","pipeline_section_cost":"Buildings","crude_per_fuel":"Buildings","fuel_seconds":"Buildings",
 	"munitions_seconds":"Buildings","munitions_steel":"Buildings","munitions_chips":"Buildings","munitions_fuel":"Buildings",
@@ -202,10 +211,11 @@ func _real_workbook() -> void:
 		var spec: Dictionary = Data.PRODUCTS[id]
 		if spec.get("pending",false):
 			continue
-		check(not Balance.warnings.any(func(w): return w.begins_with(spec.name+" is not in the workbook")) or id in ["engineer_technical","commander"],"%s is in the workbook" % spec.name)
+		check(not Balance.warnings.any(func(w): return w.begins_with(spec.name+" is not in the workbook")) or id == "engineer_technical","%s is in the workbook" % spec.name)
 		check(spec.cost > 0 and spec.seconds > 0 and spec.health > 0 and spec.members > 0 and spec.sheet.range >= 0 and spec.sheet.observation > 0 and spec.sheet.armor in Forces.ARMOR_BLOCK,"%s has usable numbers" % spec.name)
 	for id: String in Data.BUILDINGS:
 		var building: Dictionary = Data.BUILDINGS[id]
+		if id == "training_complex": check(not Balance.warnings.any(func(w): return w.begins_with(building.name+" is not in the workbook")),"Military Training Complex is in the workbook")
 		check(building.cost > 0 and building.seconds > 0 and building.health > 0,"%s has usable numbers" % building.name)
 	# Every setting row is read, none was unusable or repeated, and each sits on its planned sheet (2026-11-19 cleanup:
 	# item settings under their line item, the rest on Global Settings).

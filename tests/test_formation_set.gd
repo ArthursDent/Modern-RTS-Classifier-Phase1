@@ -30,6 +30,39 @@ func _run() -> void:
 	check(roster.formation_buttons["line"].button_pressed and game.formation == "line","Line is the default")
 	roster.formation_buttons["column"].pressed.emit()
 	check(game.formation == "column","Column button sets the formation")
+	# Choosing a formation forms the group up on the spot, without a move order.
+	check(ids.any(func(id): return f._units[id].destination != null),"Choosing Column sends units to their slots at once")
+	settle(f,ids)
+	var lead_facing: Vector2 = f._units[game.selected_id].watch_direction.normalized()
+	var cross_axis := Vector2(-lead_facing.y,lead_facing.x)
+	var lateral_spread: float = ids.map(func(id): return f._units[id].position.dot(cross_axis)).max()-ids.map(func(id): return f._units[id].position.dot(cross_axis)).min()
+	check(lateral_spread < 3.0,"The group stands in one file along its facing (%.1f)" % lateral_spread)
+	roster.formation_buttons["line"].pressed.emit()
+	settle(f,ids)
+	var along_spread: float = ids.map(func(id): return f._units[id].position.dot(lead_facing)).max()-ids.map(func(id): return f._units[id].position.dot(lead_facing)).min()
+	check(along_spread < 3.0,"Choosing Line spreads it cross_axis the facing instead (%.1f)" % along_spread)
+	# Full Speed / Formation Speed toggle: the group moves at the slowest unit's pace, or each at its own.
+	check(roster.speed_button != null and roster.speed_button.text == "Full speed" and not game.formation_speed,"The group HUD starts on Full speed")
+	var slowest: float = ids.map(func(id): return float(f._units[id].speed)).min()
+	var fastest: float = ids.map(func(id): return float(f._units[id].speed)).max()
+	check(fastest > slowest,"The fixture mixes slow infantry and a faster vehicle")
+	roster.speed_button.button_pressed = true
+	roster.speed_button.pressed.emit()
+	check(game.formation_speed and roster.speed_button.text == "Formation speed","The toggle switches to Formation speed")
+	roster.formation_buttons["line"].pressed.emit()
+	check(ids.all(func(id): return is_equal_approx(float(f._units[id].get("speed_cap",-1.0)),slowest)),"Every unit is capped at the slowest unit's speed")
+	var before: Dictionary = {}
+	for id in ids: before[id] = f._units[id].position
+	for i in 120: f.step(1.0/60)
+	var tank_run: float = f._units[tank].position.distance_to(before[tank])
+	var foot_run: float = f._units[ids[0]].position.distance_to(before[ids[0]])
+	check(tank_run <= foot_run*1.25+0.5 or tank_run < 1.0,"The vehicle keeps pace with the infantry (%.1f vs %.1f)" % [tank_run,foot_run])
+	settle(f,ids)
+	roster.speed_button.button_pressed = false
+	roster.speed_button.pressed.emit()
+	roster.formation_buttons["column"].pressed.emit()
+	check(ids.all(func(id): return not f._units[id].has("speed_cap")),"Full speed lifts the cap")
+	settle(f,ids)
 	game.set_formation("wedge")
 	check(game.formation == "column","A locked formation cannot be chosen")
 

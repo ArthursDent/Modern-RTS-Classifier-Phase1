@@ -15,6 +15,8 @@ var scroll := ScrollContainer.new()
 var row := HBoxContainer.new()
 var formation_buttons := {} # formation id -> Button (right-drag shape)
 var trained_buttons: Array[Button] = [] # Player Trained slots
+var speed_button: Button # Full Speed / Formation Speed
+var formation_label: Label # "Formation", or the persistent no-Commander warning
 var train_name := LineEdit.new()
 var train_save := Button.new()
 var entries := {} # unit id -> {button, health, icon_key}
@@ -40,6 +42,7 @@ func _init(theatre, command_panel: Control) -> void:
 	heading.tooltip_text = "Click to select one · Shift-click to remove · Scroll for more"
 	heading.mouse_filter = Control.MOUSE_FILTER_PASS
 	var shapes := Label.new()
+	formation_label = shapes
 	shapes.text = "Formation"
 	shapes.add_theme_font_size_override("font_size",11)
 	shapes.modulate = Color("#aeb8b0")
@@ -62,6 +65,14 @@ func _init(theatre, command_panel: Control) -> void:
 	trained_label.add_theme_font_size_override("font_size",11)
 	trained_label.modulate = Color("#aeb8b0")
 	trained.add_child(trained_label)
+	speed_button = Button.new()
+	speed_button.name = "FormationSpeed"
+	speed_button.toggle_mode = true
+	speed_button.add_theme_font_size_override("font_size",11)
+	speed_button.pressed.connect(func():
+		world.set_formation_speed(speed_button.button_pressed)
+		speed_button.text = "Formation speed" if world.formation_speed else "Full speed")
+	trained.add_child(speed_button)
 	train_name.name = "TrainName"
 	train_name.placeholder_text = "Name this layout"
 	train_name.custom_minimum_size.x = 150
@@ -135,16 +146,29 @@ func sync() -> void:
 		entries.clear()
 		for id in ids: _add_card(id)
 		scroll.scroll_horizontal = 0
+	# Level 2-3 shapes only form by role with a Commander riding in the group; say so while they would fall back to a Line.
+	var has_commander: bool = ids.any(func(id): return world.forces._units[id].has("commander"))
+	var warn := Color("#ff9b57")
+	var chosen_needs: bool = (world.Formations.needs_commander(world.formation) or world.Formations.is_trained(world.formation)) and not has_commander
+	formation_label.text = "No Commander · Line" if chosen_needs else "Formation"
+	formation_label.modulate = warn if chosen_needs else Color("#aeb8b0")
+	formation_label.tooltip_text = "This formation needs a Commander riding in the group (select a Commander and press Ctrl+G); until then the group forms a plain Line." if chosen_needs else ""
 	for shape: String in formation_buttons:
 		var locked: String = world.formation_requirement(shape)
 		formation_buttons[shape].disabled = locked != ""
 		formation_buttons[shape].set_pressed_no_signal(shape == world.formation)
-		formation_buttons[shape].tooltip_text = locked if locked != "" else "Right-drag forms the group as a %s%s" % [world.Formations.NAMES[shape]," (needs a Commander in the group)" if world.Formations.needs_commander(shape) else ""]
+		var wants: bool = world.Formations.needs_commander(shape) and not has_commander
+		formation_buttons[shape].modulate = warn if wants and locked == "" else Color.WHITE
+		formation_buttons[shape].tooltip_text = locked if locked != "" else "Right-drag forms the group as a %s%s" % [world.Formations.NAMES[shape],(" (no Commander in this group: forms a Line · Ctrl+G binds one)" if wants else " (Commander in the group)") if world.Formations.needs_commander(shape) else ""]
+	speed_button.set_pressed_no_signal(world.formation_speed)
+	speed_button.text = "Formation speed" if world.formation_speed else "Full speed"
+	speed_button.tooltip_text = "Formation speed: every unit moves at the slowest unit's speed so the group arrives together.\nFull speed: each unit moves at its own speed."
 	for i in trained_buttons.size():
 		var has_layout: bool = i < world.trained_formations.size()
 		trained_buttons[i].text = world.trained_formations[i].name if has_layout else "(empty)"
 		trained_buttons[i].disabled = not has_layout or world.formation_requirement(world.Formations.TRAINED[i]) != ""
 		trained_buttons[i].set_pressed_no_signal(has_layout and world.formation == world.Formations.TRAINED[i])
+		trained_buttons[i].modulate = warn if has_layout and not has_commander and not trained_buttons[i].disabled else Color.WHITE
 		trained_buttons[i].tooltip_text = "Right-drag forms the group in this layout (needs a Commander in the group) · right-click to delete" if has_layout else "Save a layout to fill this slot"
 	heading.text = "SELECTED UNITS · %d" % ids.size()
 	for id in ids:

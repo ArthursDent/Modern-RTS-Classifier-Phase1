@@ -137,26 +137,42 @@ static func is_flank(shape: String) -> bool:
 static func flank_side(shape: String) -> int:
 	return -1 if shape == "left_flank" else 1
 
-# One bool per unit (in `roles` order): true = flanking half. A role with an odd count gives its spare unit to
-# alternating halves so single units do not all engage.
+# One bool per unit (in `roles` order): true = flanking half. The group splits as close to half and half as it can
+# (flankers = half of everyone, rounded down); artillery, Apache, ISR drones and the Commander always engage, so the
+# flankers come from the other roles, each giving in proportion to its numbers (largest remainders get the spares).
 static func flank_halves(roles: Array) -> Array:
 	var out := []
 	out.resize(roles.size())
 	out.fill(false)
-	var seen := {}
-	var spare_flanks := true
-	for role: String in roles:
-		if seen.has(role) or ENGAGE_ONLY.has(role): continue
-		seen[role] = true
-		var members: Array = []
-		for i in roles.size():
-			if roles[i] == role: members.append(i)
-		var n := members.size()
-		var half := n/2
-		if n%2 == 1:
-			if spare_flanks: half += 1
-			spare_flanks = not spare_flanks
-		for k in range(n-half,n): out[members[k]] = true
+	var by_role := {}
+	var order: Array = []
+	var eligible := 0
+	for i in roles.size():
+		var role: String = roles[i]
+		if ENGAGE_ONLY.has(role): continue
+		if not by_role.has(role):
+			by_role[role] = []
+			order.append(role)
+		by_role[role].append(i)
+		eligible += 1
+	var want := mini(eligible,roles.size()/2)
+	if want <= 0: return out
+	var give := {}
+	var given := 0
+	var remainders: Array = []
+	for role: String in order:
+		var exact: float = by_role[role].size()*float(want)/eligible
+		give[role] = int(floor(exact))
+		given += give[role]
+		remainders.append([role,exact-floor(exact),order.find(role)])
+	remainders.sort_custom(func(a,b): return a[1] > b[1] or (a[1] == b[1] and a[2] < b[2]))
+	for entry: Array in remainders:
+		if given >= want: break
+		give[entry[0]] += 1
+		given += 1
+	for role: String in order:
+		var members: Array = by_role[role]
+		for k in range(members.size()-give[role],members.size()): out[members[k]] = true
 	return out
 
 # Engaging half in a line across the order point; flanking half a gap off to `side`, a little behind.

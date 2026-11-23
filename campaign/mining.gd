@@ -63,6 +63,8 @@ static func apply_settings(settings: Dictionary) -> void:
 	STEEL_SECONDS = settings.steel_seconds
 	REE_PER_CHIP = settings.get("ree_per_chip",5.0)
 	CHIP_SECONDS = settings.get("chip_seconds",10.0)
+	FULL_MINERS = maxi(0,int(settings.get("miner_full_rate_count",3)))
+	CROWD_LOSS = clampf(float(settings.get("miner_crowd_loss_pct",20.0))/100.0,0.0,1.0)
 
 # Deposit ownership (user, 2026-11-14): Miners load only at deposits the player owns.
 # The central deposits start owned; the rest start neutral. Infantry given a Capture
@@ -252,10 +254,6 @@ func nearest_operational(production, kind: String, from: Vector2) -> Dictionary:
 			best = building
 	return best
 
-# The operational Gold Mine nearest `from`, or an empty dictionary.
-func nearest_gold_mine(production, from: Vector2) -> Dictionary:
-	return nearest_operational(production,GOLD_MINE,from)
-
 # Where a Miner of `resource` delivers: a Gold Mine for gold, otherwise its processor (Steel Mill, Chip Factory).
 func nearest_sink(production, resource: String, from: Vector2) -> Dictionary:
 	return nearest_operational(production,PROCESSORS[resource].building if PROCESSORS.has(resource) else GOLD_MINE,from)
@@ -263,6 +261,30 @@ func nearest_sink(production, resource: String, from: Vector2) -> Dictionary:
 # A Miner's resource is what the mine that built it produces; the mine tags it once.
 static func resource_of_mine(kind: String) -> String:
 	return {IRON_MINE:"iron",RARE_EARTH_MINE:"rare_earth"}.get(kind,"gold")
+
+# Crowding (user, 2026-11-22): the first FULL_MINERS Miners loading at one deposit work at full rate; each extra one
+# adds CROWD_LOSS less than the one before (the 4th at 80%, the 5th at 64%, ...).
+static var FULL_MINERS := 3 # Workbook "Full-rate Miners per deposit".
+static var CROWD_LOSS := 0.2 # Workbook "Extra Miner output loss (%)" / 100.
+var _loaders: Dictionary = {} # deposit id -> Miners already counted this step
+
+static func crowd_factor(rank: int) -> float:
+	return pow(1.0-CROWD_LOSS,maxi(0,rank-FULL_MINERS))
+
+# Miners working the same deposit as `unit` (heading there or loading), this one's place in that queue and the
+# rate it loads at: for the Miner HUD. Empty `deposit` when it has none yet.
+func crowd_info(unit: Dictionary, roster: Dictionary) -> Dictionary:
+	var deposit: String = unit.get("mining",{}).get("deposit","")
+	var count := 0
+	var rank := 0
+	if deposit != "":
+		for other: Dictionary in roster.values():
+			if not other.get("miner",false): continue
+			var job: Dictionary = other.get("mining",{})
+			if job.get("deposit","") != deposit or job.get("state","") not in ["to_deposit","loading"]: continue
+			count += 1
+			if other.id == unit.id: rank = count
+	return {"deposit":deposit,"count":count,"rank":rank,"factor":crowd_factor(rank) if rank > 0 else 1.0}
 
 # Iron Ore and Rare Earth load at the same rate (economy design: 1.25 units/s each).
 static func load_rate(resource: String) -> float:
@@ -279,10 +301,6 @@ func operational_mines(production) -> int:
 func baseline_rate(production) -> float:
 	return BASELINE*operational_mines(production)
 
-# Seconds a full trip takes, ignoring terrain, for a miner at `miner` (a quick guide for the UI).
-func trip_estimate(deposit: Vector2, mine: Vector2, speed: float) -> float:
-	return CAPACITY/LOAD_RATE+2.0*deposit.distance_to(mine)/speed
-
 # `side` "red" runs the enemy commander's economy (slice 2): red Miners in
 # `forces._enemies`, red's Gold Mines in `production`, red-owned deposits, red gold.
 # Economy workers raise every resource output (planning/population.md); 1.0 for economies without population.
@@ -298,6 +316,7 @@ func step(delta: float, forces, production, economy, side := "blue") -> void:
 		baseline_earned += earned
 		_step_captures(delta,forces)
 	var roster: Dictionary = forces._enemies if side == "red" else forces._units
+	_loaders.clear()
 	for unit: Dictionary in roster.values():
 		if unit.get("miner",false):
 			_work(unit,delta,forces,production,economy,side)
@@ -350,7 +369,9 @@ func _work(unit: Dictionary, delta: float, forces, production, economy, side := 
 			if unit.destination != null:
 				job.state = "idle" # Ordered away mid-load; the load so far is kept.
 				return
-			job.load = minf(CAPACITY,job.load+load_rate(resource)*delta)
+			var rank: int = _loaders.get(job.get("deposit",""),0)+1
+			_loaders[job.get("deposit","")] = rank
+			job.load = minf(CAPACITY,job.load+load_rate(resource)*crowd_factor(rank)*delta)
 			if job.load >= CAPACITY - 0.000001:
 				_haul(unit,job,forces,production)
 		"to_mine":

@@ -113,6 +113,20 @@ func _run() -> void:
 	var camera_focus: Vector2 = World.from_metres(game.focus)
 	check(camera_focus.distance_to(target) < 0.1,"Clicking the minimap moves the camera to the chosen point")
 	check(not game.focus.is_equal_approx(old_focus),"The minimap click changes camera focus")
+	# Right-click on the minimap sends the selected unit there without moving the camera.
+	var mover: String = game.forces.snapshot_for("blue").filter(func(u): return u.kind == "rifle")[0].id
+	game.select_unit(mover)
+	var goal: Vector2 = game.forces._units[mover].position+Vector2(50,0)
+	var goal_local: Vector2 = minimap.call("theatre_to_local",goal)
+	var focus_before: Vector2 = game.focus
+	var right := InputEventMouseButton.new()
+	right.position = goal_local
+	right.button_index = MOUSE_BUTTON_RIGHT
+	right.pressed = true
+	minimap.call("_gui_input",right)
+	var ordered: Variant = game.forces._units[mover].destination
+	check(ordered != null and Vector2(ordered).distance_to(goal) < 8.0,"Right-clicking the minimap orders the selected unit there (%s)" % [ordered])
+	check(game.focus.is_equal_approx(focus_before),"A minimap right-click does not move the camera")
 	for point: Vector2 in [World.BOUNDS.position,World.BOUNDS.get_center(),World.BOUNDS.end]:
 		var local: Vector2 = minimap.call("theatre_to_local",point)
 		check(point.distance_to(minimap.call("local_to_theatre",local)) < 0.01,"Map coordinates round-trip at edges and centre")

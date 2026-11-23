@@ -241,3 +241,10 @@ func _gui_input(event: InputEvent) -> void:
 			world.set("focus",World.to_metres(local_to_theatre(event.position)))
 			world.call("_update_camera")
 		accept_event()
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
+		# Right-click on the minimap sends the selected units there (the camera stays put).
+		if _map_rect().has_point(event.position) and not world.get("spectator_mode"):
+			world.call("order_to_point",local_to_theatre(event.position))
+		accept_event()
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
+		accept_event()

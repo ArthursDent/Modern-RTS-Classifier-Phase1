@@ -1,6 +1,6 @@
 extends RefCounted
 
-# Player-only, held-Control overlay. Never changes observation or targeting.
+# Player-only, held-Shift overlay. Never changes observation or targeting.
 const World = preload("res://shared/world.gd")
 const Data = preload("res://campaign/production_data.gd")
 const COLORS := {"ground":Color("#f5cf79"),"air":Color("#7de5ef"),"control":Color("#9ee899")}

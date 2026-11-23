@@ -35,8 +35,11 @@ func _frontier() -> Vector2i:
 	for y in range(1,26):
 		for x in range(1,47):
 			var cell := Vector2i(x,y)
-			if Field.road_error(cell) == "" and Landforms.kind_at(Field.center_of(cell)) == "Mountain":
-				return cell
+			if not Field.is_mountain_cell(cell) or Field.is_open_cell(cell): continue
+			for fy in range(0,4):
+				for fx in range(0,4):
+					var key := Field.fine_key(Vector2(cell*Field.CELL_SIZE)+Vector2(fx,fy)*Field.FINE*4.0)
+					if Field.road_error(key) == "": return key
 	return Vector2i(-1,-1)
 
 func _run() -> void:
@@ -101,7 +104,7 @@ func _run() -> void:
 	# A Bulldozer road across a mountain cell.
 	var cell := _frontier()
 	check(cell.x >= 0,"A mountain cell beside open ground exists")
-	var center := Field.center_of(cell)
+	var center := Field.key_center(cell)
 	game.economy.gold = 100.0
 	view.selected = ""
 	game.select_unit(dozer)
@@ -111,7 +114,7 @@ func _run() -> void:
 	view.begin_placing("road")
 	check(view.placing == "road","The Road card starts placement")
 	check(view.try_place(game.screen_position(center)),"Clicking the mountain cell orders the road")
-	check(is_equal_approx(game.economy.gold,95.0),"A road cell costs 5g: %.0f" % game.economy.gold)
+	check(is_equal_approx(game.economy.gold,100.0-5.0*Field.PIECE_FRACTION),"A 5 m road piece costs %.1fg: %.2f" % [5.0*Field.PIECE_FRACTION,game.economy.gold])
 	run_for(120.0) # The Bulldozer drives from the outpost to the ridge, then builds for 5 s.
 	check(Field.road_cells.has(cell) and Field.passable(center,"technical"),"The Bulldozer builds the road cell and it opens to vehicles")
 	look_at(center,300.0)

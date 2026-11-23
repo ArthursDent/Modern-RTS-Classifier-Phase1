@@ -14,7 +14,7 @@ func _initialize() -> void:
 	call_deferred("run")
 
 func hostile_launch(f, size := "medium") -> Dictionary:
-	var pilot: String = f.add_product("drone_infantry",Vector2(523,337))
+	var pilot: String = f.add_product("uas_team_medium" if size == "medium" else ("uas_team_large" if size == "large" else "drone_infantry"),Vector2(523,337))
 	var drone: String = f.launch_drone(pilot,"isr",size)
 	var squad: Dictionary = f._units[pilot]
 	var aircraft: Dictionary = f._units[drone]

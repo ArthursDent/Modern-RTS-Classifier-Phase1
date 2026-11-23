@@ -13,7 +13,10 @@ func _run() -> void:
 		for i in roles.size():
 			if roles[i] == role and halves[i]: n += 1
 		return n
-	check(flank_count.call("infantry") == 2 and flank_count.call("cavalry") == 1,"Infantry and cavalry split evenly")
+	var flankers_total: int = halves.count(true)
+	check(flankers_total == roles.size()/2 and flank_count.call("infantry") == 3 and flank_count.call("cavalry") == 1 and flank_count.call("armor") == 1,"The group splits as close to half as it can (%d of %d), every eligible role giving its share" % [flankers_total,roles.size()])
+	var odd := Formations.flank_halves(["infantry","infantry","infantry","infantry","infantry","artillery"])
+	check(odd.count(true) == 3,"Six units with an engage-only gun: three flank, three engage")
 	check(flank_count.call("artillery") == 0 and flank_count.call("apache") == 0 and flank_count.call("isr_drone") == 0 and flank_count.call("commander") == 0,"Artillery, Apache, ISR and the Commander stay with the engaging half")
 	var left := Formations.flank_offsets("left_flank",roles,Vector2.RIGHT,10.0)
 	var right := Formations.flank_offsets("right_flank",roles,Vector2.RIGHT,10.0)

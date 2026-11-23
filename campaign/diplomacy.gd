@@ -51,6 +51,19 @@ var _next_order := 1
 # "export:<resource>" -> {"supplier","resource","quantity"}. A new shipment is ordered only when none of
 # that resource and direction is outstanding. Fuel imports keep their per-minute standing order.
 const STANDING_PERIOD := 1.0
+# Game clock (user, 2026-11-22): one minute is one month (workbook "Seconds per game month"). Standing import and
+# export orders place one shipment per month: due in the current month when started, then each month after.
+static var MONTH_SECONDS := 60.0
+const MONTH_NAMES := ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"]
+var clock := 0.0 # Game seconds since the start.
+
+func month_index() -> int:
+	return floori(clock/MONTH_SECONDS)
+
+# "Mar, Year 1": the game starts in January of Year 1.
+func date_text() -> String:
+	var month := month_index()
+	return "%s, Year %d" % [MONTH_NAMES[month%12],month/12+1]
 # Military advisors (user, 2026-11-22): foreign advisor training, bought at the Embassy. Level 1 costs 100g and
 # needs one supplier met; Level 2 costs 250g and needs two. One-time; the Formations unlocks read advisor_level.
 const ADVISOR_COSTS := [100.0,250.0]
@@ -66,6 +79,7 @@ static func reset_balance() -> void:
 static func apply_settings(settings: Dictionary) -> void:
 	TRUCK_COUNT = clampi(int(settings.get("diplomacy_truck_count",4)),0,TRUCK_STAGING.size())
 	TRUCK_HEALTH = maxf(1.0,float(settings.get("diplomacy_truck_health",25.0)))
+	MONTH_SECONDS = maxf(1.0,float(settings.get("month_seconds",60.0)))
 
 static func resource_id(value: String) -> String:
 	var key := ""
@@ -101,7 +115,7 @@ static func production_inputs(kind: String, product := "") -> Dictionary:
 func export_state() -> Dictionary:
 	return {"agreements":agreements.duplicate(true),"orders":orders.duplicate(true),"next_order":_next_order,
 		"fuel_subscription":fuel_subscription,"fuel_timer":_fuel_timer,"standing":standing.duplicate(true),"standing_timer":_standing_timer,
-		"export_agreements":export_agreements.duplicate(),"export_prices":export_prices.duplicate(),"advisor_level":advisor_level}
+		"export_agreements":export_agreements.duplicate(),"export_prices":export_prices.duplicate(),"advisor_level":advisor_level,"clock":clock}
 
 func import_state(state: Dictionary) -> void:
 	agreements = state.agreements.duplicate(true)
@@ -114,6 +128,7 @@ func import_state(state: Dictionary) -> void:
 	export_agreements = state.export_agreements.duplicate()
 	export_prices = state.export_prices.duplicate()
 	advisor_level = int(state.get("advisor_level",0))
+	clock = float(state.get("clock",0.0))
 
 static func export_fee() -> float:
 	return float(Data.SETTINGS.export_agreement_cost)
@@ -202,8 +217,8 @@ func set_standing(direction: String, supplier: String, quantity: int, resource :
 	else:
 		return "Unknown direction"
 	if quantity < MIN_ORDER: return "Minimum order is %d units" % MIN_ORDER
-	standing[key] = {"direction":direction,"supplier":supplier,"resource":stock_resource,"quantity":quantity}
-	_standing_timer = 0.0 # The first shipment is placed straight away.
+	standing[key] = {"direction":direction,"supplier":supplier,"resource":stock_resource,"quantity":quantity,"due":month_index()}
+	_standing_timer = 0.0 # The first shipment is placed straight away, then once a month.
 	return ""
 
 func standing_quantity(direction: String, resource: String) -> int:
@@ -212,18 +227,19 @@ func standing_quantity(direction: String, resource: String) -> int:
 func _outstanding(direction: String, resource: String) -> bool:
 	return orders.any(func(o): return o.get("direction","import") == direction and o.resource == resource)
 
-# Place the next shipment of every standing order that has none outstanding and can be paid or
-# supplied now. Silent when it cannot: the order simply waits for stock, Gold or a truck.
+# Place this month's shipment of every standing order that is due, has none outstanding and can be paid or supplied
+# now. Silent when it cannot: it keeps trying through the month, then skips to the next (no catching up).
 func _run_standing(forces, economy, production, notices: Array[String]) -> void:
 	for key: String in standing.keys():
 		var entry: Dictionary = standing[key]
-		if _outstanding(entry.direction,entry.resource): continue
+		if int(entry.get("due",0)) > month_index() or _outstanding(entry.direction,entry.resource): continue
 		var error: String
 		if entry.direction == "import":
 			error = order_import(entry.supplier,entry.quantity,economy,forces,entry.resource if entry.supplier == "uas" else "",production)
 		else:
 			error = order_export(entry.supplier,entry.quantity,economy,forces)
 		if error == "":
+			entry["due"] = month_index()+1
 			notices.append("Standing %s: %d %s ordered" % [entry.direction,entry.quantity,SUPPLIERS[entry.supplier].resource if entry.supplier != "uas" else UAS_IMPORT_NAMES[entry.resource]])
 
 # Change the standing Fuel order by `steps` x FUEL_STEP per minute (never below zero). Error text or "".
@@ -333,6 +349,7 @@ func step(delta: float, forces, economy, production) -> Array[String]:
 	var notices: Array[String] = []
 	if delta <= 0.0 or not is_finite(delta):
 		return notices
+	clock += delta
 	for truck: Dictionary in trucks(forces).values(): forces.configure_truck_speed(truck)
 	var completed_orders := []
 	for index in range(orders.size()-1,-1,-1):

@@ -15,26 +15,27 @@ func capture(name: String) -> void:
 func find_line(f) -> Array[Vector2i]:
 	for y in range(11,20):
 		for x in range(10,25):
-			var cells: Array[Vector2i] = Forces.wall_cells(Vector2i(x,y),Vector2i(x+2,y))
-			if cells.all(func(c): return World.passable(Field.center_of(c),"technical")) and f.wall_line_error(cells,Vector2i.RIGHT) == "" and World.passable(Field.center_of(cells[0])+Vector2(0,20),"technical"):
+			var base := Field.fine_key(Field.center_of(Vector2i(x,y)))
+			var cells: Array[Vector2i] = Forces.wall_cells(base,base+Vector2i(2,0))
+			if cells.all(func(c): return World.passable(Field.key_center(c),"technical")) and f.wall_line_error(cells,Vector2i.RIGHT) == "" and World.passable(Field.key_center(cells[0])+Vector2(0,20),"technical"):
 				return cells
 	return []
 
 func rule_edges() -> void:
 	var f := Forces.new()
 	f.theatre = true
-	var goal := Field.cell_at(Forces.RAID_GOAL)
+	var goal := Field.fine_key(Forces.RAID_GOAL)
 	var verified := false
 	for side in 4:
 		f.field.structures.clear()
-		for x in range(-2,3):
-			for y in range(-2,3):
-				if absi(x) == 2 or absi(y) == 2: f.field.structures[goal+Vector2i(x,y)] = "wall"
-		var gap := goal+([Vector2i(-1,-2),Vector2i(-1,2),Vector2i(-2,-1),Vector2i(2,-1)][side] as Vector2i)
+		for x in range(-6,7):
+			for y in range(-6,7):
+				if absi(x) == 6 or absi(y) == 6: f.field.structures[goal+Vector2i(x,y)] = "wall"
+		var gap := goal+([Vector2i(-1,-6),Vector2i(-1,6),Vector2i(-6,-1),Vector2i(6,-1)][side] as Vector2i)
 		var axis := Vector2i.RIGHT if side < 2 else Vector2i.DOWN
 		var cells: Array[Vector2i] = [gap,gap+axis]
 		for cell in cells: f.field.structures.erase(cell)
-		if cells.any(func(c): return f.work_error("wall",Field.center_of(c)) != ""): continue
+		if cells.any(func(c): return f.work_error("wall",Field.key_center(c),"blue",false) != ""): continue
 		var before: Dictionary = f.field.structures.duplicate()
 		check(f.wall_line_error(cells,axis).contains("seal"),"Whole line cannot close the last two gaps even when each section is valid alone")
 		check(f.field.structures == before,"Line validation restores structures after checking combined barrier")
@@ -45,7 +46,7 @@ func rule_edges() -> void:
 	check(verified,"Tested a real two-gap outpost barrier")
 	f.field.structures.clear()
 	f.work_sites.clear()
-	check(f.wall_line_error([Vector2i(1,-1)],Vector2i.RIGHT).contains("Stonecross"),"Out-of-district section rejected")
+	check(f.wall_line_error([Field.fine_key(Vector2(-5,-5))],Vector2i.RIGHT).contains("Stonecross"),"Out-of-district section rejected")
 
 func _run() -> void:
 	rule_edges()
@@ -61,11 +62,11 @@ func _run() -> void:
 	if cells.is_empty():
 		quit(1)
 		return
-	var start := Field.center_of(cells[0])
-	var end := Field.center_of(cells[-1])
+	var start := Field.key_center(cells[0])
+	var end := Field.key_center(cells[-1])
 	var id: String = f.add_product("engineer_technical",start+Vector2(0,20))
 	game.focus = World.to_metres(start.lerp(end,0.5)+Vector2(0,10))
-	game.altitude = 650.0
+	game.altitude = 150.0
 	game.set_fog(false)
 	game._update_camera()
 	game._sync_units(0.0)
@@ -75,11 +76,11 @@ func _run() -> void:
 	var gold: float = game.economy.gold
 	mouse(game.screen_position(start),MOUSE_BUTTON_LEFT)
 	check(view.wall_anchor == cells[0] and f.work_sites.is_empty() and game.economy.gold == gold,"Start click reserves nothing and charges nothing")
-	motion(game.screen_position(end+Vector2(0,3)))
+	motion(game.screen_position(end+Vector2(0,0.3)))
 	check(view.wall_preview == cells and view.ghost.visible,"Mouse motion previews a straight snapped three-section line")
-	check(view.ghost_label.text.contains("75g"),"Preview quotes whole line")
+	check(view.ghost_label.text.contains("5g"),"Preview quotes whole line")
 	var size: Vector2 = view.ghost_footprint.mesh.size
-	check(size.x > 240.0 and size.y < 1.0,"Wall footprint is a narrow model-sized strip")
+	check(size.x > 12.0 and size.x < 20.0 and size.y < 1.0,"Wall footprint is a narrow model-sized strip: %s" % [size])
 	await capture("preview")
 	mouse(game.screen_position(end),MOUSE_BUTTON_RIGHT)
 	check(view.placing == "" and view.wall_anchor == null and not view.ghost.visible and f.work_sites.is_empty() and game.economy.gold == gold,"Right-click cancels unconfirmed line without charge")
@@ -92,21 +93,21 @@ func _run() -> void:
 	check(view.wall_anchor == null and view.placing == "","Escape clears start anchor")
 	view.begin_placing("wall")
 	mouse(game.screen_position(start),MOUSE_BUTTON_LEFT)
-	game.economy.gold = 50.0
+	game.economy.gold = 1.0
 	motion(game.screen_position(end))
 	mouse(game.screen_position(end),MOUSE_BUTTON_LEFT)
-	check(f.work_sites.is_empty() and game.economy.gold == 50.0 and view.placing == "wall","Unaffordable whole line creates no partial sites or charge")
+	check(f.work_sites.is_empty() and game.economy.gold == 1.0 and view.placing == "wall","Unaffordable whole line creates no partial sites or charge")
 	game.economy.gold = gold
 	f.field.structures[cells[1]] = "bunker"
 	mouse(game.screen_position(end),MOUSE_BUTTON_LEFT)
 	check(f.work_sites.is_empty() and game.economy.gold == gold,"Occupied interior rejects whole line atomically")
 	f.field.structures.erase(cells[1])
-	var building: String = view.production.add_building("barracks",Field.center_of(cells[1]),true)
+	var building: String = view.production.add_building("barracks",Field.key_center(cells[1]),true)
 	mouse(game.screen_position(end),MOUSE_BUTTON_LEFT)
 	check(f.work_sites.is_empty() and game.economy.gold == gold,"Building inside line prevents placement")
 	view.production.buildings.erase(building)
 	mouse(game.screen_position(end),MOUSE_BUTTON_LEFT)
-	check(f.work_sites.size() == 3 and game.economy.gold == gold-75.0 and view.placing == "","Normal end click reserves entire line and charges exactly once")
+	check(f.work_sites.size() == 3 and is_equal_approx(game.economy.gold,gold-4.5) and view.placing == "","Normal end click reserves entire line and charges exactly once")
 	check(f._units[id].work_queue == cells.slice(1),"Engineer queues remaining sections in line order")
 	var saved: Dictionary = Save.snapshot(game)
 	check(Save.restore(game,saved) == "" and f._units[id].work_queue == cells.slice(1),"In-progress wall queue restores")
@@ -119,7 +120,7 @@ func _run() -> void:
 		elapsed += 0.25
 	check(cells.all(func(c): return f.field.structures.get(c) == "wall") and not f._units[id].has("work_queue"),"Engineer travels and completes every queued section: %.1fs, %s" % [elapsed,f._units[id]])
 	check(cells.all(func(c): return f.wall_axes.get(c) == Vector2i.RIGHT),"Finished horizontal directions retained")
-	check(not f.field.clear_segment(start+Vector2(0,-30),start+Vector2(0,30)),"Completed wall blocks fire through the cell")
+	check(not f.field.clear_segment(start+Vector2(0,-30),start+Vector2(0,30)),"Completed wall blocks fire through the piece")
 	game._sync_units(0.0)
 	await capture("finished")
 	saved = Save.snapshot(game)
@@ -159,7 +160,7 @@ func _run() -> void:
 			var cell := cells[0]+Vector2i(index,-2)
 			if index == 0: f.field.structures[cell] = "bunker"
 			elif index == 1: f.field.structures[cell] = "trench"
-			else: f.field.road_cells[cell] = true
+			else: f.field.road_cells[f.field.fine_key(f.field.center_of(cell))] = true
 		game.select_unit(id)
 		game.focus = World.to_metres(start+Vector2(20,-35))
 		game.altitude = 360.0

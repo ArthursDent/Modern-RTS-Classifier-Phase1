@@ -91,6 +91,7 @@ var land_button := Button.new() # Helicopters: set down here (needed to load or 
 var return_button := Button.new() # Aircraft: fly to the factory, land, repair and rearm.
 var cargo_box := HBoxContainer.new() # One card per carried company.
 var cargo_signature := ""
+var leave_button := Button.new() # Any unit carrying a Commander: let him step out.
 var unload_button := Button.new() # Armored Personnel Carrier: drop all passengers.
 var _shape := ""
 const BAY_GAP := Production.BAY_GAP_M # Metres between a building front and its production bay.
@@ -156,6 +157,14 @@ func _ready() -> void:
 	unload_button.visible = false
 	unload_button.pressed.connect(func(): world.unload_selected(); refresh())
 	info.add_child(unload_button)
+	leave_button.name = "LeaveCommander"
+	leave_button.focus_mode = Control.FOCUS_NONE
+	leave_button.add_theme_font_size_override("font_size",12)
+	leave_button.visible = false
+	leave_button.text = "Commander\nleave unit"
+	leave_button.tooltip_text = "The Commander steps out beside the unit that carries him. Right-click a unit with him selected to board it."
+	leave_button.pressed.connect(func(): world.leave_commander_selected(); refresh())
+	info.add_child(leave_button)
 	land_button.name = "LandHere"
 	land_button.focus_mode = Control.FOCUS_NONE
 	land_button.add_theme_font_size_override("font_size",12)
@@ -259,6 +268,40 @@ func choose_building(kind: String) -> void:
 func _lead() -> Dictionary:
 	return world.forces._units.get(world.selected_id,{})
 
+# Every selected unit (lead first). Group commands act on all of them, not just the lead.
+func _group() -> Array[Dictionary]:
+	var units: Array[Dictionary] = []
+	for id: String in world.selected_units():
+		if world.forces._units.has(id):
+			units.append(world.forces._units[id])
+	return units
+
+# The lead when `test` accepts it, else the first selected unit that passes; the lead if none does.
+func _first_where(test: Callable) -> Dictionary:
+	var lead := _lead()
+	if not lead.is_empty() and test.call(lead):
+		return lead
+	for unit: Dictionary in _group():
+		if test.call(unit):
+			return unit
+	return lead
+
+func _is_squad(unit: Dictionary) -> bool:
+	return unit.get("has_drone",false) and unit.get("drone_role","") == ""
+
+func _drone_lead() -> Dictionary:
+	return _first_where(_is_squad)
+
+func _group_signature() -> String:
+	var parts := PackedStringArray()
+	for unit: Dictionary in _group():
+		if _is_squad(unit): parts.append("d")
+		if unit.has("artillery"): parts.append("a")
+		if unit.get("kind","") == "rifle" and unit.get("drone_role","") == "": parts.append("i")
+		if world.forces.FIRE_RANGE.has(unit.get("kind","")) and not unit.get("unarmed",false) and not unit.has("artillery"): parts.append("w")
+	parts.sort()
+	return "".join(parts)
+
 func begin_placing(kind: String) -> void:
 	work_facing = Vector2i.RIGHT
 	wall_anchor = null
@@ -291,7 +334,7 @@ func begin_placing(kind: String) -> void:
 		_tint(ghost_work,GHOST_GREY)
 		ghost.add_child(ghost_work)
 		_fit_work_footprint()
-		ghost_label.text = "%s · %dg" % [work.name,work.cost]
+		ghost_label.text = "%s · %sg" % [work.name,String.num(work_cost(kind),1)]
 		if kind == "bunker": ghost_label.text += " · 5m placement"
 		ghost_label.position.y = 10.0
 	else:
@@ -330,6 +373,7 @@ func rotate_work() -> bool:
 
 func cancel_placing() -> void:
 	placing = ""
+	drag_line = false
 	wall_anchor = null
 	wall_preview.clear()
 	_wall_shape.clear()
@@ -355,24 +399,41 @@ func hover(screen: Vector2) -> void:
 		ok = not pipe_preview.is_empty() and production.oil.placement_error(cell) == "" and world.economy.gold >= production.oil.quote(pipe_preview)
 		ghost_label.text = "Pipe · %dg (%d new sections)\nClick to lay · Shift-click remove · Esc ends" % [ceili(production.oil.quote(pipe_preview)),roundi(production.oil.quote(pipe_preview)/maxf(0.01,Production.OilNetwork.section_cost()))]
 	elif placing == "wall":
-		var cell := Field.cell_at(target)
+		var cell := Field.fine_key(target)
 		wall_preview = world.forces.wall_cells(cell if wall_anchor == null else wall_anchor,cell)
 		var axis := work_facing if wall_preview.size() == 1 else (Vector2i.RIGHT if wall_preview[0].y == wall_preview[-1].y else Vector2i.DOWN)
 		var error := _wall_error(wall_preview,axis)
 		ok = error == ""
 		_wall_ghost(wall_preview,axis)
-		target = Field.center_of(wall_preview[0])
-		ghost_label.text = "Wall · %d sections · %dg\n%s" % [wall_preview.size(),ceili(world.forces.wall_line_cost(wall_preview)),("Click start" if wall_anchor == null else "Click end to build") if ok else error]
+		target = Field.key_center(wall_preview[0])
+		ghost_label.text = "Wall · %d pieces (%d m) · %dg\n%s" % [wall_preview.size(),wall_preview.size()*5,ceili(world.forces.wall_line_cost(wall_preview)),("Click start" if wall_anchor == null else "Click end to build") if ok else error]
 	elif placing == "trench" and wall_anchor != null:
-		wall_preview = world.forces.wall_cells(wall_anchor,Field.cell_at(target))
+		wall_preview = world.forces.wall_cells(wall_anchor,Field.fine_key(target))
 		var axis := Vector2i.RIGHT if wall_preview.size() == 1 or wall_preview[0].y == wall_preview[-1].y else Vector2i.DOWN
 		var error: String = world.forces.trench_line_error(wall_preview)
 		if error == "" and world.economy.gold < world.forces.trench_line_cost(wall_preview): error = "Not enough Gold for this trench"
 		ok = error == ""
 		_wall_ghost(wall_preview,axis,"trench")
-		target = Field.center_of(wall_preview[0])
-		ghost_label.text = "Trench · %d sections · %dg
-%s" % [wall_preview.size(),ceili(world.forces.trench_line_cost(wall_preview)),"Click end to dig" if ok else error]
+		target = Field.key_center(wall_preview[0])
+		ghost_label.text = "Trench · %d pieces (%d m) · %dg
+%s" % [wall_preview.size(),wall_preview.size()*5,ceili(world.forces.trench_line_cost(wall_preview)),"Click end to dig" if ok else error]
+	elif placing == "road" and wall_anchor != null:
+		wall_preview = world.forces.wall_cells(wall_anchor,Field.fine_key(target))
+		var error: String = world.forces.road_line_error(wall_preview)
+		var plan: Dictionary = world.forces.road_line_pieces(wall_preview)
+		if error == "" and world.economy.gold < world.forces.road_line_cost(wall_preview): error = "Not enough Gold for this road"
+		ok = error == ""
+		_wall_ghost(plan.pieces if ok else wall_preview,Vector2i.RIGHT,"road")
+		target = Field.key_center(wall_preview[0])
+		ghost_label.text = "Road · %d pieces (%d m) · %sg\n%s" % [plan.pieces.size(),plan.pieces.size()*5,String.num(world.forces.road_line_cost(wall_preview),1),"Release to build" if ok else error]
+	elif placing == "minefield" and wall_anchor != null:
+		wall_preview = world.forces.wall_cells(wall_anchor,Field.fine_key(target))
+		var error: String = world.forces.mine_line_error(wall_preview)
+		if error == "" and world.economy.gold < world.forces.mine_line_cost(wall_preview): error = "Not enough Gold for this minefield"
+		ok = error == ""
+		_wall_ghost(wall_preview,Vector2i.RIGHT,"minefield")
+		target = Field.key_center(wall_preview[0])
+		ghost_label.text = "Minefield · %d pieces (%d m) · %dg\n%s" % [wall_preview.size(),wall_preview.size()*5,ceili(world.forces.mine_line_cost(wall_preview)),"Release to lay" if ok else error]
 	elif Data.WORKS.has(placing):
 		target = world.forces.work_position(placing,target)
 		ok = _work_error(placing,target) == ""
@@ -415,7 +476,7 @@ func try_place(screen: Vector2, queued := false, remove_pipe := false) -> bool:
 		world._sync_units(0.0)
 		return true
 	if placing == "wall":
-		var cell := Field.cell_at(target)
+		var cell := Field.fine_key(target)
 		if wall_anchor == null:
 			var error := _wall_error([cell],Vector2i.RIGHT)
 			if error != "":
@@ -432,33 +493,12 @@ func try_place(screen: Vector2, queued := false, remove_pipe := false) -> bool:
 		if error != "":
 			world.notify(error)
 			return false
-		world.notify("Wall line started · %d sections · engineer builds in sequence" % cells.size())
-		cancel_placing()
-		world._sync_units(0.0)
-		return true
-	if placing == "trench" and (queued or wall_anchor != null):
-		var cell := Field.cell_at(target)
-		if wall_anchor == null:
-			var start_error: String = world.forces.trench_line_error([cell] as Array[Vector2i])
-			if start_error != "":
-				world.notify(start_error)
-				return false
-			wall_anchor = cell
-			_wall_shape.clear()
-			hover(screen)
-			refresh()
-			return false
-		var cells: Array[Vector2i] = world.forces.wall_cells(wall_anchor,cell)
-		var line_error: String = world.forces.order_trench_line(world.selected_id,wall_anchor,cell,world.economy)
-		if line_error != "":
-			world.notify(line_error)
-			return false
-		world.notify("Trench started · %d sections · engineer digs in sequence" % cells.size())
+		world.notify("Wall line started · %d pieces · engineer builds in sequence" % cells.size())
 		cancel_placing()
 		world._sync_units(0.0)
 		return true
 	if Data.WORKS.has(placing):
-		return _try_place_work(target)
+		return _try_place_work(target,queued)
 	var error := production.placement_error(placing,target,world.mining)
 	if error == "":
 		error = _works_under(placing,target)
@@ -510,11 +550,16 @@ var order_buttons := {} # order kind -> Button
 # weapons, Capture only for infantry).
 func _order_cards() -> void:
 	order_buttons.clear()
-	var lead := _lead()
-	var armed: bool = world.forces.FIRE_RANGE.has(lead.get("kind","")) and not lead.get("unarmed",false) and not lead.has("artillery")
-	var infantry: bool = lead.get("kind","") == "rifle" and lead.get("drone_role","") == ""
+	# A card shows when any selected unit can use it; the order then goes to every unit that can.
+	var armed := false
+	var infantry := false
+	var artillery := false
+	for unit: Dictionary in _group():
+		armed = armed or (world.forces.FIRE_RANGE.has(unit.get("kind","")) and not unit.get("unarmed",false) and not unit.has("artillery"))
+		infantry = infantry or (unit.get("kind","") == "rifle" and unit.get("drone_role","") == "")
+		artillery = artillery or unit.has("artillery")
 	for entry: Array in ORDER_CARDS:
-		if entry[0] in ["lay_guns","recover_guns"] and not lead.has("artillery"): continue
+		if entry[0] in ["lay_guns","recover_guns"] and not artillery: continue
 		if entry[0] == "suppress" and not armed or entry[0] in ["capture","call_fire"] and not infantry:
 			continue
 		var card := _card("Order_"+entry[0],"order_"+entry[0],world.begin_order.bind(entry[0]))
@@ -688,7 +733,7 @@ func cancel_site() -> void:
 func _wall_error(cells: Array[Vector2i], axis: Vector2i) -> String:
 	for cell in cells:
 		if world.forces.field.structures.get(cell) == "wall": continue
-		var error := _work_error("wall",Field.center_of(cell))
+		var error := _work_error("wall",Field.key_center(cell))
 		if error != "": return error
 	var error: String = world.forces.wall_line_error(cells,axis)
 	if error == "" and world.economy.gold < world.forces.wall_line_cost(cells): return "Not enough Gold for this wall line"
@@ -720,17 +765,40 @@ func _wall_ghost(cells: Array[Vector2i], axis: Vector2i, kind := "wall") -> void
 		ghost_work.queue_free()
 	ghost_work = Node3D.new()
 	ghost.add_child(ghost_work)
-	var origin: Vector3 = world.ground(Field.center_of(cells[0]))
+	var origin: Vector3 = world.ground(Field.key_center(cells[0]))
 	for cell in cells:
-		var model := _work_model(kind)
-		model.position = world.ground(Field.center_of(cell))-origin
+		var model := _road_model(Field.key_center(cell)) if kind == "road" else _work_model(kind)
+		model.position = world.ground(Field.key_center(cell))-origin
 		model.rotation.y = PI*0.5 if axis == Vector2i.DOWN else 0.0
 		_tint(model,GHOST_GREY)
 		ghost_work.add_child(model)
 	_fit_work_footprint()
 
-func _cell_rect(point: Vector2) -> Rect2:
+func _cell_rect(point: Vector2, kind := "") -> Rect2:
+	if Field.is_fine_kind(kind):
+		return Rect2(Field.key_center(Field.fine_key(point))-Vector2.ONE*Field.FINE*0.5,Vector2.ONE*Field.FINE)
 	return Rect2(Vector2(Field.cell_at(point)*Field.CELL_SIZE),Vector2.ONE*Field.CELL_SIZE)
+
+# Tooltip lines for the linear works: how to draw a line and rotate a single piece.
+func _work_tip(kind: String) -> String:
+	match kind:
+		"wall": return "\nClick a start, then an end (or hold Ctrl and drag): the wall runs straight in 5 m pieces. Hold Ctrl and keep clicking or dragging to queue more. Press R to rotate a single piece (E-W / N-S)."
+		"trench": return "\nClick to dig one 5 m piece. Hold Ctrl and drag for a length, or keep Ctrl-clicking to queue more. Press R to rotate a single piece (E-W / N-S)."
+		"minefield": return "\nClick to lay one 5 m piece. Hold Ctrl and drag for a line, or keep Ctrl-clicking to queue more."
+		"road": return "
+Only mountain ground takes a road. Click one 5 m piece beside open ground or an existing road, or hold Ctrl and drag a straight line from open ground across the mountain."
+		"bunker": return "\nHold Ctrl and keep clicking to queue more bunkers."
+	return ""
+
+# Gold and seconds for one placement: a 5 m piece for walls, trenches and minefields.
+func work_cost(kind: String) -> float:
+	return float(Data.WORKS[kind].cost)*(Field.PIECE_FRACTION if Field.is_fine_kind(kind) else 1.0)
+
+func work_seconds(kind: String) -> float:
+	return float(Data.WORKS[kind].seconds)*(Field.PIECE_FRACTION if Field.is_fine_kind(kind) else 1.0)
+
+func _price(kind: String) -> String:
+	return "%sg · %ss%s" % [String.num(work_cost(kind),1).trim_suffix(".0"),String.num(work_seconds(kind),1).trim_suffix(".0"),"\nper 5 m" if Field.is_fine_kind(kind) else ""]
 
 func _building_rect(kind: String, at: Vector2) -> Rect2:
 	var size: Vector3 = Data.BUILDINGS[kind].size/World.METRES_PER_UNIT
@@ -745,7 +813,7 @@ func _work_error(kind: String, point: Vector2) -> String:
 	if error != "":
 		return error
 	for building: Dictionary in production.buildings.values():
-		if _building_rect(building.kind,building.position).intersects(_cell_rect(point)):
+		if _building_rect(building.kind,building.position).intersects(_cell_rect(point,kind)):
 			return "Too close to the %s" % Data.BUILDINGS[building.kind].name
 	return ""
 
@@ -753,31 +821,92 @@ func _work_error(kind: String, point: Vector2) -> String:
 func _works_under(kind: String, at: Vector2) -> String:
 	var rect := _building_rect(kind,at)
 	for cell: Vector2i in world.forces.field.structures.keys()+world.forces.work_sites.keys():
-		if rect.intersects(Rect2(Vector2(cell*Field.CELL_SIZE),Vector2.ONE*Field.CELL_SIZE)):
+		var span: float = Field.FINE if Field.is_fine(cell) else float(Field.CELL_SIZE)
+		if rect.intersects(Rect2(Field.key_center(cell)-Vector2.ONE*span*0.5,Vector2.ONE*span)):
 			return "Engineer works in the way"
 	return ""
 
 # Left click while carrying a work: the selected engineer goes to build it.
-func _try_place_work(target: Vector2) -> bool:
+func _try_place_work(target: Vector2, queued := false) -> bool:
 	var kind := placing
 	var work: Dictionary = Data.WORKS[kind]
 	var site: Dictionary = world.forces.work_site_at(target)
 	var joining: bool = not site.is_empty() and site.kind == kind
 	var error := _work_error(kind,target)
-	if error == "" and not joining and world.economy.gold < work.cost:
-		error = "Needs %dg for a %s" % [ceili(work.cost),work.name.to_lower()]
+	if error == "" and not joining and world.economy.gold < work_cost(kind):
+		error = "Needs %dg for a %s" % [ceili(work_cost(kind)),work.name.to_lower()]
 	if error == "":
-		error = world.forces.order_work(world.selected_id,kind,target,work_facing)
+		error = world.forces.order_work(world.selected_id,kind,target,work_facing,queued)
 	if error != "":
 		world.notify(error)
 		return false
 	if not joining:
-		world.economy.spend(work.cost)
-	world.notify("%s %s: %s on its way" % [work.name,"resumed" if joining else "started",world.selected_id])
+		world.economy.spend(work_cost(kind))
+	world.notify("%s %s: %s %s" % [work.name,"resumed" if joining else ("queued" if queued else "started"),world.selected_id,"· Ctrl+click for more, right-click or Esc to stop" if queued else "on its way"])
+	if queued: # Ctrl keeps the work in hand for the next one.
+		sync(0.0)
+		hover(world.get_viewport().get_mouse_position())
+		return true
 	placing = ""
 	ghost.visible = false
 	sync(0.0)
 	return true
+
+# Ctrl + drag lays a straight line of pieces; Ctrl + click (no drag) queues one piece. Either keeps the work in hand.
+const DRAG_PIXELS := 8.0
+var drag_line := false
+var drag_from := Vector2.ZERO
+
+func lines_by_drag() -> bool:
+	return placing in ["wall","trench","minefield","road"]
+
+func begin_drag(screen: Vector2) -> void:
+	var target: Variant = world.screen_to_theatre(screen)
+	if target == null or not lines_by_drag():
+		return
+	wall_anchor = Field.fine_key(target)
+	drag_line = true
+	drag_from = screen
+	_wall_shape.clear()
+	hover(screen)
+
+func finish_drag(screen: Vector2) -> void:
+	if not drag_line:
+		return
+	drag_line = false
+	var anchor: Vector2i = wall_anchor
+	wall_anchor = null
+	_wall_shape.clear()
+	var target: Variant = world.screen_to_theatre(screen)
+	if target == null or not lines_by_drag():
+		hover(screen)
+		return
+	var finish := Field.fine_key(target) if drag_from.distance_to(screen) > DRAG_PIXELS else anchor
+	var cells: Array[Vector2i] = world.forces.wall_cells(anchor,finish)
+	var axis := work_facing if cells.size() == 1 else (Vector2i.RIGHT if cells[0].y == cells[-1].y else Vector2i.DOWN)
+	var error := ""
+	match placing:
+		"wall":
+			error = _wall_error(cells,axis)
+			if error == "": error = world.forces.order_wall_line(world.selected_id,anchor,finish,world.economy,work_facing,true)
+		"trench":
+			error = world.forces.trench_line_error(cells)
+			if error == "" and world.economy.gold < world.forces.trench_line_cost(cells): error = "Not enough Gold for this trench"
+			if error == "": error = world.forces.order_trench_line(world.selected_id,anchor,finish,world.economy,true)
+		"road":
+			error = world.forces.road_line_error(cells)
+			if error == "" and world.economy.gold < world.forces.road_line_cost(cells): error = "Not enough Gold for this road"
+			if error == "": error = world.forces.order_road_line(world.selected_id,anchor,finish,world.economy,true)
+		"minefield":
+			error = world.forces.mine_line_error(cells)
+			if error == "" and world.economy.gold < world.forces.mine_line_cost(cells): error = "Not enough Gold for this minefield"
+			if error == "": error = world.forces.order_mine_line(world.selected_id,anchor,finish,world.economy,true)
+	if error != "":
+		world.notify(error)
+	else:
+		world.notify("%s queued · %d pieces · Ctrl+drag or Ctrl+click for more, right-click or Esc to stop" % [Data.WORKS[placing].name,cells.size()])
+		world._sync_units(0.0)
+	hover(screen)
 
 func _box(parent: Node3D, size: Vector3, at: Vector3, color: Color) -> void:
 	var box := MeshInstance3D.new()
@@ -788,10 +917,45 @@ func _box(parent: Node3D, size: Vector3, at: Vector3, color: Color) -> void:
 	box.material_override = world._flat(color)
 	parent.add_child(box)
 
+# A mountain road piece that follows the slope: a graded gravel bed whose corners are sampled from the terrain, so
+# neighbouring pieces join without gaps or steps, inside a darker cut shoulder that blends it into the hillside.
+func _road_model(center: Vector2) -> Node3D:
+	var root := Node3D.new()
+	root.name = "Defense_road"
+	var origin: Vector3 = world.ground(center)
+	for layer: Array in [[7.0,0.08,Color("#6d6650")],[5.0,0.16,Color("#9a917a")]]:
+		var size: float = layer[0]
+		var tool := SurfaceTool.new()
+		tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var steps := 4
+		for iz in steps+1:
+			for ix in steps+1:
+				var at := Vector3((float(ix)/steps-0.5)*size,0.0,(float(iz)/steps-0.5)*size)
+				var point := center+Vector2(at.x,at.z)/World.METRES_PER_UNIT
+				at.y = world.ground(point).y-origin.y+layer[1]
+				tool.set_uv(Vector2(float(ix)/steps,float(iz)/steps))
+				tool.add_vertex(at)
+		for iz in steps:
+			for ix in steps:
+				var a := iz*(steps+1)+ix
+				for index: int in [a,a+1,a+steps+1,a+1,a+steps+2,a+steps+1]:
+					tool.add_index(index)
+		tool.generate_normals()
+		var node := MeshInstance3D.new()
+		node.mesh = tool.commit()
+		var material := StandardMaterial3D.new()
+		material.albedo_color = layer[2]
+		material.roughness = 0.97
+		material.cull_mode = BaseMaterial3D.CULL_DISABLED
+		node.material_override = material
+		node.set_meta("detail","RoadBed")
+		root.add_child(node)
+	return root
+
 # Work models use a cell-centred origin; defensive models live in one shared helper.
 func _work_model(kind: String) -> Node3D:
-	if kind in ["wall","minefield","trench","dug_in"]:
-		return preload("res://world/defensive_models.gd").make(kind,24.0 if kind in ["trench","dug_in"] else CELL_METRES)
+	if kind in ["wall","minefield","trench","dug_in","road"]:
+		return preload("res://world/defensive_models.gd").make(kind,5.0 if Field.is_fine_kind(kind) else (24.0 if kind == "dug_in" else CELL_METRES))
 	var root := Node3D.new()
 	var half := CELL_METRES*0.5
 	match kind:
@@ -832,9 +996,39 @@ func _tint(model: Node3D, color: Color) -> void:
 			child.material_override = material
 
 # Finished works keep their colours; sites are grey and rise with their progress.
+const RoadCut = preload("res://world/road_cut.gd")
+var road_cut: RoadCut
+
+func _exit_tree() -> void:
+	if road_cut != null and is_instance_valid(road_cut.terrain): road_cut.restore_all() # The terrain resource outlives this world.
+
+# Finished road pieces are cut into the slope; pieces that no longer exist give their ground back. Returns true when
+# the terrain changed, so the road surfaces can be rebuilt on it.
+func _cut_roads() -> bool:
+	if world.terrain == null: return false
+	if road_cut == null: road_cut = RoadCut.new(world.terrain)
+	var roads: Dictionary = world.forces.field.road_cells
+	var changed := false
+	for key: Vector2i in road_cut.pieces.keys():
+		if not roads.has(key):
+			road_cut.remove(key)
+			changed = true
+	for key: Vector2i in roads:
+		if not road_cut.has_piece(key):
+			road_cut.cut(key,World.to_metres(Field.key_center(key)))
+			changed = true
+	return changed
+
 func _sync_works() -> void:
 	var forces = world.forces
 	var present := {}
+	var regrade := _cut_roads()
+	if regrade: # New cuts change the ground under neighbouring road surfaces: rebuild those.
+		for cell: Vector2i in work_nodes.keys():
+			if work_nodes[cell].kind == "road":
+				work_nodes[cell].root.queue_free()
+				work_nodes[cell].label.queue_free()
+				work_nodes.erase(cell)
 	for cell: Vector2i in forces.field.structures:
 		present[cell] = {"kind":forces.field.structures[cell],"site":false}
 	for cell: Vector2i in forces.field.road_cells:
@@ -849,8 +1043,8 @@ func _sync_works() -> void:
 			work_nodes.erase(cell)
 	for cell: Vector2i in present:
 		if not work_nodes.has(cell):
-			var center: Vector2 = forces.work_sites[cell].get("position",Field.center_of(cell)) if present[cell].site else forces.field.structure_position(cell)
-			var root := _work_model(present[cell].kind)
+			var center: Vector2 = forces.work_sites[cell].get("position",Field.key_center(cell)) if present[cell].site else forces.field.structure_position(cell)
+			var root := _road_model(center) if present[cell].kind == "road" else _work_model(present[cell].kind)
 			root.name = "Work_%d_%d" % [cell.x,cell.y]
 			root.position = world.ground(center)
 			if present[cell].site:
@@ -865,11 +1059,11 @@ func _sync_works() -> void:
 		elif view.kind == "trench":
 			var facing: Vector2i = forces.work_sites[cell].get("facing",Vector2i.RIGHT) if view.site else forces.wall_axes.get(cell,Vector2i.RIGHT)
 			view.root.rotation.y = PI*0.5 if facing == Vector2i.DOWN else 0.0
-		view.label.visible = view.site
+		view.label.visible = view.site and not Field.is_fine(cell)
 		if view.site:
 			var site: Dictionary = forces.work_sites[cell]
 			var work: Dictionary = Data.WORKS[site.kind]
-			var done: float = 1.0-site.remaining/work.seconds
+			var done: float = 1.0-site.remaining/work_seconds(site.kind)
 			view.root.scale.y = lerpf(0.15,1.0,done)
 			var state := "%d%%" % roundi(done*100) if site.attended else "waiting for an engineer"
 			if site.get("blocked",false):
@@ -1119,7 +1313,7 @@ func mode() -> String:
 		return "miner"
 	if lead.get("drone_role","") != "":
 		return "drone_unit"
-	if lead.get("has_drone",false): # Drone Infantry and the UAS Teams.
+	if lead.get("has_drone",false) or (not lead.is_empty() and _group().any(_is_squad)): # Drone Infantry and the UAS Teams, also inside a mixed selection.
 		return "drone_squad"
 	if not lead.is_empty():
 		return "orders"
@@ -1133,7 +1327,7 @@ func _structure() -> String:
 		"embassy":
 			return "embassy|%s|%s" % [selected,production.operational(selected)]
 		"dozer", "engineer", "drone_squad", "drone_unit", "miner", "orders":
-			return "%s|%s" % [mode(),world.selected_id]
+			return "%s|%s|%s" % [mode(),world.selected_id,_group_signature()]
 	return ""
 
 func refresh() -> void:
@@ -1146,11 +1340,11 @@ func refresh() -> void:
 	if placing == "pipeline":
 		hint.text = "Pipeline: click start, then route endpoints · %dg per new section · Shift-click removes without refund · Esc ends" % Production.OilNetwork.section_cost()
 	elif placing == "wall":
-		hint.text = "Wall: click %s · E–W / N–S · %dg/section · Esc or right-click cancels" % ["start" if wall_anchor == null else "end",Data.WORKS.wall.cost]
+		hint.text = "Wall: click %s · Ctrl+drag a line, Ctrl+click to queue more · R rotates a single piece · %sg per 5 m · Esc or right-click cancels" % ["start" if wall_anchor == null else "end",String.num(work_cost("wall"),1)]
 	elif placing == "trench":
-		hint.text = "Trench (%dg/section): click to dig one · Ctrl-click a start, then click the end for a length · R turns · Esc cancels" % Data.WORKS.trench.cost if wall_anchor == null else "Trench: click the end to dig the length · Esc cancels"
+		hint.text = "Trench (%sg per 5 m): click to dig one piece · Ctrl+drag a length, Ctrl+click to queue more · R rotates a single piece · Esc cancels" % String.num(work_cost("trench"),1)
 	elif Data.WORKS.has(placing):
-		hint.text = "Place %s (%dg): click ground in the Stonecross district · right-click or Esc cancels" % [Data.WORKS[placing].name,Data.WORKS[placing].cost]
+		hint.text = "Place %s (%sg): click ground in the Stonecross district · Ctrl+click queues more%s · right-click or Esc cancels" % [Data.WORKS[placing].name,String.num(work_cost(placing),1)," · Ctrl+drag lays a line" if placing in ["minefield","road"] else ""]
 	elif placing != "":
 		hint.text = "Place %s (%dg): click open ground near the outpost · right-click or Esc cancels" % [Data.BUILDINGS[placing].name,Data.BUILDINGS[placing].cost]
 	if selected != "" and not production.buildings.has(selected):
@@ -1189,6 +1383,7 @@ func refresh() -> void:
 			_update_orders()
 		"miner":
 			_update_miner()
+	leave_button.visible = panel.visible and _group().any(func(u): return u.has("commander"))
 	_sync_order_cards()
 	if training_controls != null:
 		training_controls.refresh()
@@ -1210,6 +1405,7 @@ func _card(node_name: String, icon: String, on_press: Callable) -> Button:
 	return card
 
 func _rebuild_bar() -> void:
+	detail.tooltip_text = "" # Only some modes explain themselves here (the Miner crowding rule).
 	for child in cards.get_children():
 		cards.remove_child(child)
 		if child != cargo_box: # The cargo cards live beside the order cards and are reused.
@@ -1258,7 +1454,7 @@ func _rebuild_bar() -> void:
 		"drone_squad":
 			_order_cards()
 			# Drone Infantry may fly any size in stock; a UAS Team flies only its own.
-			var team_size: String = _lead().get("drone_size","")
+			var team_size: String = _drone_lead().get("drone_size","")
 			for size: String in Data.UAV_SIZES if team_size == "" else [team_size]:
 				for role: String in ["isr","fpv"]:
 					var key := "%s_%s" % [role,size]
@@ -1663,7 +1859,7 @@ func _embassy_repeat(direction: String, supplier: String) -> void:
 	elif running:
 		world.notify("Standing %s ended" % direction)
 	else:
-		world.notify("Standing %s: %d each time stock and Gold allow" % [direction,quantity])
+		world.notify("Standing %s: %d every month (one minute) while stock and Gold allow" % [direction,quantity])
 	refresh()
 
 func _export_price_selected(index: int, supplier: String) -> void:
@@ -1789,19 +1985,19 @@ func _update_embassy() -> void:
 		var import_running: int = world.diplomacy.standing_quantity("import",import_key)
 		import_repeat.visible = agreed and supplier != "fuel"
 		import_repeat.text = "Repeating %d · stop" % import_running if import_running > 0 else "Repeat order"
-		import_repeat.tooltip_text = "Orders %d again whenever the last shipment is done and Gold allows." % quantity if import_running == 0 else "Stops the standing import."
+		import_repeat.tooltip_text = "Orders %d every month (one minute) when Gold allows." % quantity if import_running == 0 else "Stops the standing import."
 		if control.has("repeat_export"):
 			var export_repeat: Button = control.repeat_export
 			var export_running: int = world.diplomacy.standing_quantity("export",supplier)
 			export_repeat.visible = world.diplomacy.export_agreements.get(supplier,false)
 			export_repeat.text = "Repeating %d · stop" % export_running if export_running > 0 else "Repeat export"
-			export_repeat.tooltip_text = "Exports %d again whenever the last shipment is done and free stock allows." % quantity if export_running == 0 else "Stops the standing export."
+			export_repeat.tooltip_text = "Exports %d every month (one minute) when free stock allows." % quantity if export_running == 0 else "Stops the standing export."
 
 func _update_dozer() -> void:
 	var lead: Dictionary = world.forces._units[world.selected_id]
 	title.text = "Bulldozer  (%s)" % lead.id
 	if placing == "road":
-		detail.text = "Placing Road: click a mountain cell beside open ground or another road · Esc cancels"
+		detail.text = "Placing Road (5 m pieces): click a mountain piece beside open ground or another road, or Ctrl+drag a line · Esc cancels"
 	elif placing == "pipeline":
 		detail.text = "Click a well, then route to a refinery.\nShift-click removes a section without refund."
 	elif Data.WORKS.has(placing):
@@ -1816,19 +2012,19 @@ func _update_dozer() -> void:
 	work_buttons.pipeline.modulate = SELECT if placing == "pipeline" else Color.WHITE
 	var road_card: Button = work_buttons["road"]
 	var road: Dictionary = Data.WORKS.road
-	road_card.text = "Road\n%dg · %ds\nper cell" % [road.cost,road.seconds]
-	road_card.disabled = gold < road.cost
+	road_card.text = "Road\n%s" % _price("road")
+	road_card.disabled = gold < work_cost("road")
 	road_card.modulate = SELECT if placing == "road" else Color.WHITE
 	road_card.tooltip_text = "%s: %s" % [road.name,road.blurb]
 	for kind: String in Data.WORK_ORDER:
 		var work: Dictionary = Data.WORKS[kind]
 		var work_card: Button = work_buttons[kind]
 		var resume_work: bool = world.forces.work_sites.values().any(func(s): return s.kind == kind and s.get("side","blue") == "blue")
-		var short_work: bool = gold < work.cost and not resume_work
-		work_card.text = "%s\n%dg · %ds%s" % [work.name,work.cost,work.seconds,"\nNeeds %dg" % ceili(work.cost) if short_work else ""]
+		var short_work: bool = gold < work_cost(kind) and not resume_work
+		work_card.text = "%s\n%s%s" % [work.name,_price(kind),"\nNeeds %dg" % ceili(work_cost(kind)) if short_work else ""]
 		work_card.disabled = short_work
 		work_card.modulate = SELECT if placing == kind else Color.WHITE
-		work_card.tooltip_text = "%s: %s\n%s" % [work.name,work.blurb,"Placeholder cost and time: not in the balance workbook yet." if work.get("placeholder",false) else "Cost and time from the balance workbook."]
+		work_card.tooltip_text = "%s: %s\n%s%s" % [work.name,work.blurb,"Placeholder cost and time: not in the balance workbook yet." if work.get("placeholder",false) else "Cost and time from the balance workbook.",_work_tip(kind)]
 	for kind: String in BUILD_ORDER:
 		var spec: Dictionary = Data.BUILDINGS[kind]
 		var button: Button = build_buttons[kind]
@@ -1859,36 +2055,52 @@ func _update_dozer() -> void:
 # Launch a stocked UAS from the selected Drone Infantry. Intact returns replenish stock;
 # the active ISR/Attack slot can be recalled from its corresponding card.
 func launch_drone(role: String, size := "small") -> void:
-	var lead := _lead()
+	# Group command: every selected squad launches (or, if the card shows the drone up, recalls) its own.
+	var lead := _drone_lead()
 	var spec: Dictionary = world.forces.drone_spec(role,size)
-	var slot := role
+	var squads: Array[Dictionary] = _group().filter(_is_squad)
 	if lead.get("drones",{}).has(role):
-		var drone: String = lead.drones[slot]
-		if world.forces.recall_drone(drone):
-			world.notify("%s returning" % drone)
+		var recalled: Array[String] = []
+		for squad: Dictionary in squads:
+			if squad.drones.has(role) and world.forces.recall_drone(squad.drones[role]):
+				recalled.append(squad.drones[role])
+		if not recalled.is_empty():
+			world.notify("%s returning" % ", ".join(recalled))
 		refresh()
 		return
-	var error: String = world.forces.launch_error(lead.get("id",""),role,size)
 	var required_level: int = spec.get("level",4)
-	if error == "" and production.uav_level() < required_level:
-		error = "Needs UAV Factory level %d" % required_level
-	if error != "":
+	var launched: Array[String] = []
+	var error := ""
+	for squad: Dictionary in squads:
+		var failure: String = world.forces.launch_error(squad.id,role,size)
+		if failure == "" and production.uav_level() < required_level:
+			failure = "Needs UAV Factory level %d" % required_level
+		var drone := ""
+		if failure == "":
+			drone = world.forces.launch_drone(squad.id,role,size)
+			if drone == "": failure = "No %s in stock" % spec.name
+		if drone != "":
+			launched.append(drone)
+		elif error == "":
+			error = failure
+	if launched.is_empty():
 		world.notify(error)
+	elif launched.size() == 1:
+		world.notify("%s launched: %s. Select it to fly it." % [spec.name,launched[0]])
 	else:
-		var drone: String = world.forces.launch_drone(lead.id,role,size)
-		if drone == "":
-			world.notify("No %s in stock" % spec.name)
-		else:
-			world.notify("%s launched: %s. Select it to fly it." % [spec.name,drone])
+		world.notify("%d %s launched: %s" % [launched.size(),spec.name,", ".join(launched)])
 	refresh()
 
 func recall_drone() -> void:
-	if world.forces.recall_drone(world.selected_id):
-		world.notify("%s returning" % world.selected_id)
+	var recalled := 0
+	for id: String in world.selected_units():
+		if world.forces.recall_drone(id): recalled += 1
+	if recalled > 0:
+		world.notify("%s returning" % world.selected_id if recalled == 1 else "%d drones returning" % recalled)
 	refresh()
 
 func _update_drone_squad() -> void:
-	var lead := _lead()
+	var lead := _drone_lead()
 	title.text = "%s  (%s)" % [Data.PRODUCTS.get(lead.get("variant",""),{}).get("name","Drone Infantry"),lead.id]
 	var out: bool = not lead.drones.is_empty()
 	detail.text = "Drones up: the squad holds position until they land.\nSelect a drone to fly it, or click its active card to recall it." if out 		else "Stop the squad, then launch from stock. It cannot move while a drone is up. One ISR and one Attack drone at a time."
@@ -1923,7 +2135,7 @@ func _update_drone_squad() -> void:
 		button.tooltip_text = "%s · %ds flight. Intact returns replenish stock; losses consume it." % [spec.name,spec.seconds]
 
 func go_to_drone(role: String) -> void:
-	var drone: String = _lead().get("drones",{}).get(role,"")
+	var drone: String = _drone_lead().get("drones",{}).get(role,"")
 	if not world.forces._units.has(drone):
 		return
 	world.focus = World.to_metres(world.forces._units[drone].position)
@@ -1934,11 +2146,14 @@ func go_to_drone(role: String) -> void:
 
 # Miner Vehicle: gold carried out of capacity, and a card that sends it to the Gold Mine early.
 func deliver_gold() -> void:
-	var lead := _lead()
-	if not lead.get("miner",false):
-		return
-	var error: String = world.mining.deliver_early(lead,world.forces,production)
-	if error != "":
+	var error := ""
+	var sent := 0
+	for unit: Dictionary in _group():
+		if not unit.get("miner",false): continue
+		var result: String = world.mining.deliver_early(unit,world.forces,production)
+		if result == "": sent += 1
+		elif error == "": error = result
+	if sent == 0 and error != "":
 		world.notify(error)
 
 func _update_miner() -> void:
@@ -1952,6 +2167,12 @@ func _update_miner() -> void:
 	var mine: Dictionary = world.mining.nearest_sink(production,resource,lead.position)
 	detail.text = "%s %d / %d · %s%s" % [material,floori(job.load),int(world.mining.CAPACITY),states.get(job.state,"Idle"),"" if not mine.is_empty() else "\nBuild a %s to start mining." % sink]
 	detail.text += "\nDeposit: %s\nRight-click a deposit to assign it." % job.get("deposit","automatic")
+	var crowd: Dictionary = world.mining.crowd_info(lead,world.forces._units)
+	if crowd.count > 1:
+		detail.text += "\nCrowded: %d Miners here" % crowd.count
+		if crowd.factor < 1.0:
+			detail.text += " · this one loads at %d%%" % roundi(crowd.factor*100.0)
+	detail.tooltip_text = "The first %d Miners at a deposit load at full rate; each extra Miner adds %d%% less than the one before. Send extras to another deposit." % [world.mining.FULL_MINERS,roundi(world.mining.CROWD_LOSS*100.0)]
 	var button: Button = drone_buttons["deliver"]
 	button.text = "Deliver now\n%d %s" % [floori(job.load),material.to_lower()]
 	button.disabled = job.load < 1.0 or mine.is_empty() or job.state == "to_mine"
@@ -1976,9 +2197,9 @@ func _update_engineer() -> void:
 		detail.text = "Placing %s: click ground · Esc cancels" % Data.WORKS[placing].name
 	elif not site.is_empty():
 		detail.text = "Building a %s · %ds left%s" % [Data.WORKS[site.kind].name.to_lower(),ceili(site.remaining),"" if site.attended else " (on the way)"]
-		if not lead.get("work_queue",[]).is_empty(): detail.text += "\n%d wall sections queued" % lead.work_queue.size()
+		if not lead.get("work_queue",[]).is_empty(): detail.text += "\n%d wall pieces queued" % lead.work_queue.size()
 	elif lead.has("work_queue_error"):
-		detail.text = "Wall line paused: %s. Select Wall to resume unfinished sections." % lead.work_queue_error
+		detail.text = "Wall line paused: %s. Select Wall to resume unfinished pieces." % lead.work_queue_error
 	else:
 		detail.text = "Choose a work, then click ground in the Stonecross district. The engineers build while they stay beside it."
 	var gold: float = world.economy.gold
@@ -1986,11 +2207,11 @@ func _update_engineer() -> void:
 		var work: Dictionary = Data.WORKS[kind]
 		var button: Button = work_buttons[kind]
 		var resume_work: bool = world.forces.work_sites.values().any(func(s): return s.kind == kind and s.get("side","blue") == "blue")
-		var short: bool = gold < work.cost and not resume_work
-		button.text = "%s\n%dg · %ds%s" % [work.name,work.cost,work.seconds,"\nNeeds %dg" % ceili(work.cost) if short else ""]
+		var short: bool = gold < work_cost(kind) and not resume_work
+		button.text = "%s\n%s%s" % [work.name,_price(kind),"\nNeeds %dg" % ceili(work_cost(kind)) if short else ""]
 		button.disabled = short
 		button.modulate = SELECT if placing == kind else Color.WHITE
-		button.tooltip_text = "%s: %s\n%s" % [work.name,work.blurb,"Placeholder cost and time: not in the balance workbook yet." if work.get("placeholder",false) else "Cost and time from the balance workbook."]
+		button.tooltip_text = "%s: %s\n%s%s" % [work.name,work.blurb,"Placeholder cost and time: not in the balance workbook yet." if work.get("placeholder",false) else "Cost and time from the balance workbook.",_work_tip(kind)]
 
 func _update_building() -> void:
 	var building: Dictionary = production.buildings[selected]
@@ -2018,7 +2239,7 @@ func _update_building() -> void:
 		upgrade_button.visible = true
 		if tier >= 2: upgrade_button.text = "Complex · fully upgraded"
 		elif left > Production.EPSILON: upgrade_button.text = "Upgrading · %ds" % ceili(left)
-		else: upgrade_button.text = "Upgrade complex\n%dg · %ds" % [Production.COMPLEX_UPGRADE_COST,Production.COMPLEX_UPGRADE_SECONDS]
+		else: upgrade_button.text = "Upgrade complex\n%dg · %ds" % [production.complex_upgrade_cost(),production.complex_upgrade_seconds()]
 		upgrade_button.disabled = failure != ""
 		upgrade_button.tooltip_text = failure if failure != "" else "Upgrades the drill ground; unlocks Level 3 formations."
 		detail.text = "Level %d · HP %d/%d%s\nDrill ground: ranges, helipad, woods and hills.\nFormation training happens here." % [tier,building.hp,building.max_hp," · upgrading" if left > Production.EPSILON else ""]

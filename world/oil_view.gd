@@ -52,6 +52,43 @@ func sync() -> void:
 			ring.mesh = torus
 			ring.material_override = world._flat(Color("#d6a957"))
 			root.add_child(ring)
+			# A seep: a glossy black crude pool with a darker stained apron and two tar mounds, inside the marker ring.
+			var apron := MeshInstance3D.new()
+			var apron_mesh := CylinderMesh.new()
+			apron_mesh.top_radius = 8.2
+			apron_mesh.bottom_radius = 8.8
+			apron_mesh.height = 0.12
+			apron_mesh.radial_segments = 20
+			apron.mesh = apron_mesh
+			var stain := StandardMaterial3D.new()
+			stain.albedo_color = Color("#2d281f")
+			stain.roughness = 1.0
+			apron.material_override = stain
+			apron.position.y = -0.5
+			root.add_child(apron)
+			var pool := MeshInstance3D.new()
+			var pool_mesh := CylinderMesh.new()
+			pool_mesh.top_radius = 5.4
+			pool_mesh.bottom_radius = 5.8
+			pool_mesh.height = 0.14
+			pool_mesh.radial_segments = 20
+			pool.mesh = pool_mesh
+			var crude := StandardMaterial3D.new()
+			crude.albedo_color = Color("#0e0d0b")
+			crude.metallic = 0.6
+			crude.roughness = 0.12
+			pool.material_override = crude
+			pool.position = Vector3(-0.6,-0.38,0.4)
+			root.add_child(pool)
+			for mound: Vector3 in [Vector3(5.5,0,-4.0),Vector3(-4.6,0,-5.0)]:
+				var tar := MeshInstance3D.new()
+				var tar_mesh := SphereMesh.new()
+				tar_mesh.radius = 1.7
+				tar_mesh.height = 1.6
+				tar.mesh = tar_mesh
+				tar.material_override = crude
+				tar.position = mound+Vector3(0,-0.4,0)
+				root.add_child(tar)
 			var label: Label3D = world._label("Oil reservoir",Vector3.ZERO,24,Color("#e9c889"))
 			world.remove_child(label)
 			root.add_child(label)

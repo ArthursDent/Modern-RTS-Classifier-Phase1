@@ -23,19 +23,30 @@ const DEFAULT_GROVES := [Vector2(35, 82), Vector2(335, 110), Vector2(480, 147),
 # The woods in use: the drawn map, or a seeded layout for one headless match (shared/terrain_seed.gd).
 static var GROVES: Array = DEFAULT_GROVES.duplicate()
 const BOUNDS := Rect2(Vector2.ZERO, Sector.WORLD_SIZE)
+# Walls, trenches and minefields are built in 5 m pieces on a fine grid (user, 2026-11-22). Their keys live in
+# the same `structures` / work-site dictionaries as the coarse bunker/road cells but are offset by FINE_BASE so
+# the two key spaces never collide.
+const FINE := 5.0/(4000.0/960.0) # One piece: 5 m in map units.
+const FINE_BASE := 1 << 20
+const FINE_KINDS := ["wall","trench","minefield","road"]
+const NEAR_DETOUR := 150.0 # Longest order that detours round wall pieces directly on the fine grid.
+const PIECE_FRACTION := FINE/CELL_SIZE # A piece's share of the old whole-cell cost/time.
 
 var structures: Dictionary = {}
 var structure_positions: Dictionary = {} # Bunker cell -> chosen position inside its reserved cell.
 var _vehicle_solids: Array[Vector2i] = []
-# Road cells built by Bulldozers across mountain cells (economy design, 2026-11-14). Each completed
-# cell is vehicle-passable Road. Global like the terrain it edits; Forces clears it for a new game.
-static var road_cells: Dictionary = {} # Vector2i -> true
+# Mountain road pieces built by Bulldozers (economy design, 2026-11-14; 5 m pieces since 2026-11-22). Each finished
+# piece (a fine key) is a vehicle-passable Road; a road is a chain of orthogonally touching pieces that starts at
+# open ground. Global like the terrain it edits; Forces clears it for a new game.
+static var road_cells: Dictionary = {} # fine Vector2i -> true
+var _coarse_roads: Dictionary = {} # coarse cell -> Array of the road pieces inside it (route helper)
+var _coarse_roads_size := -1
 
 
 static func terrain_at(point: Vector2) -> String:
 	var landform := Landforms.kind_at(point)
 	if not landform.is_empty():
-		return "Road" if landform == "Mountain" and road_cells.has(cell_at(point)) else landform
+		return "Road" if landform == "Mountain" and road_cells.has(fine_key(point)) else landform
 	for i in range(1, ROAD.size()):
 		var closest := Geometry2D.get_closest_point_to_segment(point, ROAD[i - 1], ROAD[i])
 		if point.distance_squared_to(closest) <= ROAD_HALF_WIDTH * ROAD_HALF_WIDTH:
@@ -71,7 +82,7 @@ static func passable(point: Vector2, kind: String) -> bool:
 	if not point.is_finite() or not BOUNDS.has_point(point) or kind == "rifle":
 		return point.is_finite() and BOUNDS.has_point(point)
 	var landform := Landforms.kind_at(point)
-	return landform.is_empty() or (landform == "Mountain" and road_cells.has(cell_at(point)))
+	return landform.is_empty() or (landform == "Mountain" and road_cells.has(fine_key(point)))
 
 
 # True when the cell holds mountain (its edge or centre touches a mountain polygon). Rivers do not count.
@@ -88,25 +99,109 @@ static func is_open_cell(cell: Vector2i) -> bool:
 	return not (Landforms.RIVERS+Landforms.MOUNTAINS).any(func(polygon): return _cell_touches_polygon(rect,polygon))
 
 
-# Empty string when a Bulldozer may build a road in `cell`: a mountain cell beside open ground or
-# beside a road already built, so roads grow outward from the network.
-static func road_error(cell: Vector2i) -> String:
-	if not BOUNDS.has_point(center_of(cell)):
+# Empty string when a Bulldozer may build a road piece at fine key `key`: a mountain piece that touches open ground, a
+# built road piece, or (`pending`) another piece of the same order, so roads grow outward from the network.
+static func road_error(key: Vector2i, pending: Dictionary = {}) -> String:
+	var centre := key_center(key)
+	if not BOUNDS.has_point(centre):
 		return "Outside the Stonecross district"
-	if road_cells.has(cell):
+	if road_cells.has(key):
 		return "Already a road"
-	if not is_mountain_cell(cell):
+	var landform := Landforms.kind_at(centre)
+	if landform == "River":
+		return "Roads cannot cross a river"
+	if landform != "Mountain":
 		return "Roads are built across mountains"
-	for dy in range(-1,2):
-		for dx in range(-1,2):
-			var other := cell+Vector2i(dx,dy)
-			if other != cell and (road_cells.has(other) or is_open_cell(other)):
-				return ""
+	for step: Vector2i in [Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN]:
+		var other := key+step
+		if road_cells.has(other) or pending.has(other):
+			return ""
+		var other_centre := key_center(other)
+		if BOUNDS.has_point(other_centre) and Landforms.kind_at(other_centre) == "":
+			return ""
 	return "A road must start beside open ground or another road"
+
+
+# A mine's own pad: a 4 x 4 block of mountain pieces (20 m) around its deposit becomes road, so the Bulldozer only
+# has to join it to open ground.
+static func pave_pad(point: Vector2) -> void:
+	var origin := fine_key(point)
+	for dx in range(-2,2):
+		for dy in range(-2,2):
+			var key := origin+Vector2i(dx,dy)
+			if Landforms.kind_at(key_center(key)) == "Mountain":
+				road_cells[key] = true
+
+
+# True when a vehicle can drive the whole straight leg: every sample (twice per piece) is open ground or a road piece.
+# Mountains without a road under them are the only thing this adds to the older terrain tests.
+static func road_drivable(start: Vector2, end: Vector2) -> bool:
+	var steps := maxi(1,ceili(start.distance_to(end)/(FINE*0.5)))
+	for i in steps+1:
+		var point := start.lerp(end,float(i)/steps)
+		if Landforms.kind_at(point) == "Mountain" and not road_cells.has(fine_key(point)):
+			return false
+	return true
+
+
+# The road pieces inside each coarse cell, rebuilt when the set grows.
+func _roads_by_cell() -> Dictionary:
+	if _coarse_roads_size != road_cells.size():
+		_coarse_roads.clear()
+		for key: Vector2i in road_cells:
+			var cell := cell_at(key_center(key))
+			if not _coarse_roads.has(cell): _coarse_roads[cell] = []
+			_coarse_roads[cell].append(key)
+		_coarse_roads_size = road_cells.size()
+	return _coarse_roads
+
+
+# The road piece of `cell` nearest `to`, as a map point.
+func _road_port(cell: Vector2i, to: Vector2) -> Vector2:
+	var best := center_of(cell)
+	var best_distance := INF
+	for key: Vector2i in _roads_by_cell().get(cell,[]):
+		var at := key_center(key)
+		if at.distance_squared_to(to) < best_distance:
+			best_distance = at.distance_squared_to(to)
+			best = at
+	return best
 
 
 static func cell_at(point: Vector2) -> Vector2i:
 	return Vector2i((point / CELL_SIZE).floor())
+
+
+static func fine_key(point: Vector2) -> Vector2i:
+	return Vector2i(floori(point.x/FINE)+FINE_BASE,floori(point.y/FINE))
+
+
+static func is_fine(key: Vector2i) -> bool:
+	return key.x >= FINE_BASE/2
+
+
+static func is_fine_kind(kind: String) -> bool:
+	return FINE_KINDS.has(kind)
+
+
+# The work-site/structure key for `kind` at `point`: a 5 m piece or a coarse cell.
+static func work_key(kind: String, point: Vector2) -> Vector2i:
+	return fine_key(point) if is_fine_kind(kind) else cell_at(point)
+
+
+static func key_center(key: Vector2i) -> Vector2:
+	if is_fine(key): return (Vector2(key.x-FINE_BASE,key.y)+Vector2(0.5,0.5))*FINE
+	return center_of(key)
+
+
+# The wall/trench/minefield piece under `point`, or "".
+func piece_at(point: Vector2) -> String:
+	var kind: String = structures.get(fine_key(point),"")
+	return kind if is_fine_kind(kind) else ""
+
+
+func wall_at(point: Vector2) -> bool:
+	return structures.get(fine_key(point),"") == "wall"
 
 
 static func center_of(cell: Vector2i) -> Vector2:
@@ -114,6 +209,7 @@ static func center_of(cell: Vector2i) -> Vector2:
 
 
 func structure_position(cell: Vector2i) -> Vector2:
+	if is_fine(cell): return key_center(cell)
 	return structure_positions.get(cell,center_of(cell)) if structures.get(cell) == "bunker" else center_of(cell)
 
 
@@ -125,7 +221,7 @@ func remove_structure(cell: Vector2i) -> void:
 func place(kind: String, point: Vector2) -> bool:
 	if kind not in ["wall", "bunker", "minefield"] or not point.is_finite() or not BOUNDS.has_point(point):
 		return false
-	var cell := cell_at(point)
+	var cell := work_key(kind,point)
 	if structures.has(cell):
 		return false
 	structures[cell] = kind
@@ -138,11 +234,17 @@ func route(start: Vector2, target: Vector2, kind: String = "rifle") -> PackedVec
 		return PackedVector2Array()
 	var start_cell := cell_at(start)
 	var target_cell := cell_at(target)
-	if structures.get(start_cell) == "wall" or structures.get(target_cell) == "wall":
+	if wall_at(start) or wall_at(target):
 		return PackedVector2Array()
 	var vehicle := kind != "rifle"
 	if _travel_clear(start, target, vehicle):
 		return PackedVector2Array([target])
+	# Only 5 m wall pieces in the way: step round them on the fine grid. Going through coarse cell centres
+	# instead would send units round the whole 83 m cell a single piece stands in.
+	if start.distance_to(target) <= NEAR_DETOUR and _terrain_clear(start, target, vehicle) and _has_walls():
+		var near := _fine_route(start, target, vehicle)
+		if not near.is_empty():
+			return near
 
 	var grid := AStarGrid2D.new()
 	grid.region = Rect2i(Vector2i.ZERO, Vector2i(Sector.WORLD_SIZE / CELL_SIZE))
@@ -151,12 +253,10 @@ func route(start: Vector2, target: Vector2, kind: String = "rifle") -> PackedVec
 	if vehicle:
 		if _vehicle_solids.is_empty():
 			_cache_landform_cells()
+		var roads := _roads_by_cell()
 		for cell in _vehicle_solids:
-			if not road_cells.has(cell):
+			if not roads.has(cell): # A mountain cell holding road pieces is open; the legs inside it are routed on the 5 m grid.
 				grid.set_point_solid(cell)
-	for cell: Vector2i in structures:
-		if structures[cell] == "wall":
-			grid.set_point_solid(cell)
 	if vehicle:
 		start_cell = _anchor(grid, start)
 		target_cell = _anchor(grid, target)
@@ -169,19 +269,99 @@ func route(start: Vector2, target: Vector2, kind: String = "rifle") -> PackedVec
 	# Anchor both off-center endpoints inside their own cells before turning.
 	var path := PackedVector2Array()
 	var previous := start
+	var roads_here := _roads_by_cell() if vehicle else {}
 	for cell: Vector2i in cells:
 		var center := center_of(cell)
+		if roads_here.has(cell): center = _road_port(cell,previous) # Steer through a piece of road, not the cell centre.
 		if center != previous:
 			path.append(center)
 			previous = center
 	if previous != target:
 		path.append(target)
-	return path
+	return _detour_walls(start,path,vehicle)
+
+
+# The coarse route ignores 5 m walls and mountain road pieces; any leg they block is replaced by a fine-grid detour.
+func _detour_walls(start: Vector2, path: PackedVector2Array, vehicle: bool) -> PackedVector2Array:
+	var roads := vehicle and not road_cells.is_empty()
+	if not _has_walls() and not roads:
+		return path
+	var result := PackedVector2Array()
+	var from := start
+	for i in path.size():
+		var point := path[i]
+		if i < path.size()-1 and wall_at(point):
+			continue # A coarse cell centre can fall on a wall piece; route past it instead.
+		if clear_segment(from,point) and (not roads or road_drivable(from,point)):
+			result.append(point)
+		else:
+			var detour := _fine_route(from,point,vehicle)
+			if detour.is_empty():
+				if clear_segment(from,point):
+					result.append(point) # Only the road test failed; keep the coarse leg as before roads existed.
+					from = point
+					continue
+				return PackedVector2Array()
+			result.append_array(detour)
+		from = point
+	return result
+
+
+func _has_walls() -> bool:
+	for cell: Vector2i in structures:
+		if is_fine(cell) and structures[cell] == "wall":
+			return true
+	return false
+
+
+# A* over 5 m cells in a window around the blocked leg (grown until a way round is found).
+func _fine_route(a: Vector2, b: Vector2, vehicle: bool) -> PackedVector2Array:
+	for margin in [40.0,160.0,480.0]:
+		var window := Rect2(a,Vector2.ZERO).expand(b).grow(margin).intersection(BOUNDS)
+		var origin := Vector2i((window.position/FINE).floor())
+		var size := Vector2i((window.size/FINE).ceil())+Vector2i.ONE
+		var grid := AStarGrid2D.new()
+		grid.region = Rect2i(origin,size)
+		grid.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
+		grid.update()
+		for key: Vector2i in structures:
+			if is_fine(key) and structures[key] == "wall":
+				var cell := key-Vector2i(FINE_BASE,0)
+				if grid.region.has_point(cell): grid.set_point_solid(cell)
+		var roads := vehicle and not road_cells.is_empty()
+		if roads: # Mountain and river pieces are solid to vehicles unless a road runs over them.
+			for y in range(origin.y,origin.y+size.y):
+				for x in range(origin.x,origin.x+size.x):
+					var at := (Vector2(x,y)+Vector2(0.5,0.5))*FINE
+					if Landforms.kind_at(at) != "" and not road_cells.has(Vector2i(x+FINE_BASE,y)):
+						grid.set_point_solid(Vector2i(x,y))
+		var from_cell := Vector2i((a/FINE).floor())
+		var to_cell := Vector2i((b/FINE).floor())
+		if not grid.region.has_point(from_cell) or not grid.region.has_point(to_cell) or grid.is_point_solid(from_cell) or grid.is_point_solid(to_cell):
+			continue
+		var cells := grid.get_id_path(from_cell,to_cell)
+		if cells.is_empty():
+			continue
+		# Pull the grid path taut: from each point jump to the farthest later point still in clear sight.
+		var centres: Array[Vector2] = [a]
+		for i in range(1,cells.size()-1):
+			centres.append((Vector2(cells[i])+Vector2(0.5,0.5))*FINE)
+		centres.append(b)
+		var points := PackedVector2Array()
+		var at := 0
+		while at < centres.size()-1:
+			var reach := centres.size()-1
+			while reach > at+1 and not (clear_segment(centres[at],centres[reach]) and (not roads or road_drivable(centres[at],centres[reach]))):
+				reach -= 1
+			points.append(centres[reach])
+			at = reach
+		return points
+	return PackedVector2Array()
 
 
 func _anchor(grid: AStarGrid2D, point: Vector2) -> Vector2i:
 	var origin := cell_at(point)
-	if not grid.is_point_solid(origin) and _travel_clear(point, center_of(origin), true):
+	if not grid.is_point_solid(origin) and (_travel_clear(point, center_of(origin), true) or _roads_by_cell().has(origin)):
 		return origin
 	# A shoreline cell can contain both land and water. Connect the exact
 	# endpoint to a nearby dry center without crossing a bank or wall.
@@ -222,7 +402,12 @@ static func _cell_touches_polygon(rect: Rect2, polygon: Array) -> bool:
 
 
 func _travel_clear(start: Vector2, end: Vector2, vehicle: bool) -> bool:
-	if not clear_segment(start, end):
+	return clear_segment(start, end) and _terrain_clear(start, end, vehicle) and (not vehicle or road_cells.is_empty() or road_drivable(start, end))
+
+
+# Hills and, for vehicles, rivers and mountains only (no engineer works).
+func _terrain_clear(start: Vector2, end: Vector2, vehicle: bool) -> bool:
+	if Landforms.hill_blocks(start, end):
 		return false
 	if vehicle:
 		for polygon: Array in Landforms.RIVERS + Landforms.MOUNTAINS:
@@ -232,19 +417,39 @@ func _travel_clear(start: Vector2, end: Vector2, vehicle: bool) -> bool:
 	return true
 
 
+# First minefield piece on the straight path start -> end (sampled twice per piece), or Vector2i(-1,-1) for the
+# "no mine" key. Units move up to several pieces per tick, so a position test alone would step over mines.
+func mine_on_segment(start: Vector2, end: Vector2) -> Vector2i:
+	var steps := maxi(1,ceili(start.distance_to(end)/(FINE*0.5)))
+	for i in steps+1:
+		var key := fine_key(start.lerp(end,float(i)/steps))
+		if structures.get(key,"") == "minefield":
+			return key
+	return Vector2i(-1,-1)
+
+
 func clear_segment(start: Vector2, target: Vector2) -> bool:
 	if Landforms.hill_blocks(start,target):
 		return false
+	if structures.size() > start.distance_to(target)*1.5:
+		# Many pieces and a short segment: look the pieces up along the segment instead.
+		var steps := maxi(1,ceili(start.distance_to(target)/(FINE*0.5)))
+		for i in steps+1:
+			if structures.get(fine_key(start.lerp(target,float(i)/steps)),"") == "wall":
+				return false
+		return true
 	for cell: Vector2i in structures:
-		if structures[cell] == "wall" and _segment_touches_cell(start,target,center_of(cell)):
+		if structures[cell] != "wall":
+			continue
+		var half := FINE*0.5 if is_fine(cell) else CELL_SIZE*0.5
+		if _segment_touches_cell(start,target,key_center(cell),half):
 			return false
 	return true
 
 
-static func _segment_touches_cell(start: Vector2, end: Vector2, center: Vector2) -> bool:
+static func _segment_touches_cell(start: Vector2, end: Vector2, center: Vector2, half_cell := CELL_SIZE*0.5) -> bool:
 	# Separating-axis check includes corner grazes.
 	var direction := end - start
-	var half_cell := CELL_SIZE * 0.5
 	var offset := center - (start + end) * 0.5
 	return absf(offset.x) <= half_cell + absf(direction.x) * 0.5 \
 		and absf(offset.y) <= half_cell + absf(direction.y) * 0.5 \

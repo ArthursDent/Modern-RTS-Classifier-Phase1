@@ -46,6 +46,9 @@ func _run() -> void:
 	await process_frame
 	game.set_formation("armor_open")
 	check(game.formation == "armor_open" and game.active_formation(ids,false) == "line","Without a Commander in the group it falls back to a Line")
+	await process_frame
+	var roster = game.production_view.selection_roster
+	check(roster.formation_label.text.begins_with("No Commander") and roster.formation_buttons["armor_open"].modulate != Color.WHITE,"The group panel warns, persistently, that the shape needs a Commander")
 	var target := open_point(base+Vector2(60,0))
 	var from: Vector2 = game.screen_position(target)
 	var to: Vector2 = from+Vector2(0,-90)
@@ -59,6 +62,8 @@ func _run() -> void:
 	for id in ids.slice(1) + [cdr]: game.toggle_unit(id)
 	game.bind_commander_selection()
 	check(game.active_formation(ids,false) == "armor_open","With a Commander embedded the Level 2 shape is used")
+	await process_frame
+	check(roster.formation_label.text == "Formation" and roster.formation_buttons["armor_open"].modulate == Color.WHITE,"The warning clears once a Commander rides in the group")
 	right_drag(from,to)
 	var ahead_of := func(id: String) -> float: return f._units[id].destination.dot(direction)
 	check(ahead_of.call(truck) > ahead_of.call(tank) and ahead_of.call(tank) > ahead_of.call(ids[0]),"Cavalry ahead of armor ahead of infantry on the ground")

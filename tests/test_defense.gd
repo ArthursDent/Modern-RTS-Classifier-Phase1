@@ -56,10 +56,10 @@ func check_wall() -> void:
 	for tick in 300:
 		forces.step(1.0 / 60)
 		var pos: Vector2 = forces.snapshot_for("blue")[0].position
-		if forces.field.cell_at(pos) == forces.field.cell_at(wall):
+		if forces.field.fine_key(pos) == forces.field.fine_key(wall):
 			check(false, "unit entered blocked cell")
 			break
-	check(forces.snapshot_for("blue")[0].position == goal, "rerouted unit reaches original destination")
+	check(forces.snapshot_for("blue")[0].position == goal, "rerouted unit reaches original destination: %s" % [forces.snapshot_for("blue")[0]])
 
 func check_mines() -> void:
 	var forces := Forces.new()

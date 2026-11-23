@@ -4,6 +4,8 @@ const World = preload("res://shared/world.gd")
 const Data = preload("res://campaign/production_data.gd")
 const SECTION := 20.0 # Existing field grid, about 83 metres.
 const SNAP := 8.0
+const WELLS_PER_BASIN := 3 # Wells cluster in each area (user, 2026-11-22)...
+const MIN_SPACING := 50.0/(4000.0/960.0) # ...at least 50 m apart.
 const SIDES := [Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN]
 # Accessible lowland search areas, including one near each starting base.
 const BASINS := [Vector2(170,345),Vector2(860,365),Vector2(460,390),Vector2(140,-270),Vector2(160,780)]
@@ -24,6 +26,7 @@ func reseed(seed_value: int) -> void:
 	revision += 1
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value
+	var basin_candidates: Array = []
 	for basin: Vector2 in BASINS:
 		var candidates: Array[Vector2] = []
 		for y in range(-40,41,10):
@@ -33,6 +36,15 @@ func reseed(seed_value: int) -> void:
 					if not candidates.has(at): candidates.append(at)
 		if not candidates.is_empty():
 			reservoirs.append({"id":"OIL-%d" % (reservoirs.size()+1),"position":candidates[rng.randi_range(0,candidates.size()-1)],"known":false})
+		basin_candidates.append(candidates)
+	# The rest of each cluster: the first well of every basin is unchanged, so these come after all of them.
+	for candidates: Array in basin_candidates:
+		for extra in WELLS_PER_BASIN-1:
+			var open: Array[Vector2] = []
+			for at: Vector2 in candidates:
+				if reservoirs.all(func(r): return r.position.distance_to(at) >= MIN_SPACING): open.append(at)
+			if open.is_empty(): break
+			reservoirs.append({"id":"OIL-%d" % (reservoirs.size()+1),"position":open[rng.randi_range(0,open.size()-1)],"known":false})
 	_signature = ""
 
 static func cell(at: Vector2) -> Vector2i:

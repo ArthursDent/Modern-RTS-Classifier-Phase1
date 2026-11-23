@@ -2,8 +2,8 @@ extends "res://tests/test_world_selection.gd"
 
 func ctrl(pressed: bool) -> void:
 	var event := InputEventKey.new()
-	event.keycode = KEY_CTRL
-	event.physical_keycode = KEY_CTRL
+	event.keycode = KEY_SHIFT
+	event.physical_keycode = KEY_SHIFT
 	event.pressed = pressed
 	root.push_input(event,true)
 

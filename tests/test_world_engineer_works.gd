@@ -111,7 +111,7 @@ func _rules() -> void:
 	var sappers := f.add_product("engineer",open_point(at+Vector2(-40,60)))
 	var wall_spot := work_spot(f,"wall",f._units[sappers].position+Vector2(-50,30),[cell])
 	check(f.order_work(sappers,"wall",wall_spot) == "","Engineer Infantry order a wall")
-	var wall_cell := Field.cell_at(wall_spot)
+	var wall_cell := Field.fine_key(wall_spot)
 	var squatter := f.add_product("infantry",wall_spot)
 	until_idle(f,sappers)
 	ticks(f,10.5)
@@ -125,7 +125,7 @@ func _rules() -> void:
 	check(f.order_work(sappers,"minefield",mine_spot) == "","Minefield ordered")
 	until_idle(f,sappers)
 	ticks(f,15.2)
-	var mine_cell := Field.cell_at(mine_spot)
+	var mine_cell := Field.fine_key(mine_spot)
 	check(f.field.structures.get(mine_cell) == "minefield","Minefield completes")
 	f.add_garrison("M",mine_spot+Vector2(400,0),500.0)
 	f._enemies.M.position = mine_spot
@@ -188,7 +188,7 @@ func _world() -> void:
 		check(false,"Works bar: Wall, Trench, Bunker, Minefield (got %s); later world checks skipped" % [view.work_buttons.keys()])
 		return
 	check(view.work_buttons.values().all(func(b): return b.icon != null),"Works bar cards have icons")
-	check(view.work_buttons.wall.text == "Wall\n25g · 10s" and view.work_buttons.bunker.text == "Bunker\n75g · 20s" and view.work_buttons.minefield.text == "Minefield\n50g · 15s","Cards show placeholder costs and times")
+	check(view.work_buttons.wall.text == "Wall\n1.5g · 0.6s\nper 5 m" and view.work_buttons.bunker.text == "Bunker\n75g · 20s" and view.work_buttons.minefield.text == "Minefield\n3g · 0.9s\nper 5 m","Cards show placeholder costs and times")
 
 	# Carry a grey bunker, with fine placement inside its reserved cell.
 	view.begin_placing("bunker")
@@ -247,9 +247,9 @@ func _world() -> void:
 	var wall_spot := work_spot(forces,"wall",forces._units[et].position+Vector2(-40,50),[cell])
 	check(forces.order_work(et,"wall",wall_spot) == "","Wall ordered")
 	check(game.save_game("user://test_works_save.dat") and game.load_game("user://test_works_save.dat"),"Save and load with a work site")
-	check(game.forces.work_sites.has(Field.cell_at(wall_spot)) and game.forces.field.structures.get(cell) == "bunker","Site and bunker restored")
+	check(game.forces.work_sites.has(Field.fine_key(wall_spot)) and game.forces.field.structures.get(cell) == "bunker","Site and bunker restored")
 	game._sync_units(0.0)
-	check(game.production_view.work_nodes.has(Field.cell_at(wall_spot)) and game.production_view.work_nodes.has(cell),"Works redrawn after load")
+	check(game.production_view.work_nodes.has(Field.fine_key(wall_spot)) and game.production_view.work_nodes.has(cell),"Works redrawn after load")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://test_works_save.dat"))
 
 	if "render" in OS.get_cmdline_user_args():

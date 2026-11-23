@@ -12,7 +12,7 @@ func _run() -> void:
 	var view = game.production_view
 	f._enemies.clear()
 	var spot := work_spot(f,"trench",Vector2(360,350))
-	var cell := Field.cell_at(spot)
+	var cell := Field.fine_key(spot)
 	var dozer := f.add_product("bulldozer",open_point(spot+Vector2(-40,0)))
 	game.focus = World.to_metres(spot+Vector2(-10,0))
 	game.altitude = 420.0
@@ -27,14 +27,14 @@ func _run() -> void:
 	view.category_tabs.defense.pressed.emit()
 	check(view.work_buttons.trench.visible and view.work_buttons.wall.visible and view.work_buttons.bunker.visible and view.work_buttons.minefield.visible and view.build_buttons.antiair_battery.visible and not view.work_buttons.road.visible,"Defense tab shows Anti-Air Battery and the four works")
 	view.refresh()
-	check(view.work_buttons.trench.text.begins_with("Trench\n25g") and view.work_buttons.bunker.text.begins_with("Bunker\n75g"),"Work cards show the engineer prices")
+	check(view.work_buttons.trench.text.begins_with("Trench\n1.5g") and view.work_buttons.bunker.text.begins_with("Bunker\n75g"),"Work cards show the engineer prices")
 
 	# Trench by card and map click.
 	game.economy.gold = 1000.0
 	view.work_buttons.trench.pressed.emit()
 	check(view.placing == "trench","The Trench card arms placement for a Bulldozer")
 	mouse(game.screen_position(spot),MOUSE_BUTTON_LEFT)
-	check(f.work_sites.has(cell) and is_equal_approx(game.economy.gold,975.0) and view.placing == "","Map click starts the trench and charges 25g")
+	check(f.work_sites.has(cell) and is_equal_approx(game.economy.gold,998.5) and view.placing == "","Map click starts the trench and charges 25g")
 	var elapsed := 0
 	while f.work_sites.has(cell) and elapsed < 120:
 		step(1)
@@ -55,7 +55,7 @@ func _run() -> void:
 	while not f.work_sites.is_empty() and elapsed < 120:
 		step(1)
 		elapsed += 1
-	check(f.field.structures.get(Field.cell_at(spot3),"") == "minefield","The Bulldozer builds the minefield (%ds)" % elapsed)
+	check(f.field.structures.get(Field.fine_key(spot3),"") == "minefield","The Bulldozer builds the minefield (%ds)" % elapsed)
 
 	# Wall line by cards: two clicks.
 	view.work_buttons.wall.pressed.emit()
@@ -66,19 +66,19 @@ func _run() -> void:
 	game._sync_units(0.0)
 	mouse(game.screen_position(a),MOUSE_BUTTON_LEFT)
 	mouse(game.screen_position(a),MOUSE_BUTTON_LEFT)
-	check(f.work_sites.has(Field.cell_at(a)),"Two clicks start a one-cell wall from the Bulldozer")
+	check(f.work_sites.has(Field.fine_key(a)),"Two clicks start a one-cell wall from the Bulldozer")
 	elapsed = 0
 	while not f.work_sites.is_empty() and elapsed < 120:
 		step(1)
 		elapsed += 1
-	check(f.field.structures.get(Field.cell_at(a),"") == "wall","The Bulldozer finishes the wall")
+	check(f.field.structures.get(Field.fine_key(a),"") == "wall","The Bulldozer finishes the wall")
 
 	# Unchanged restrictions.
 	var infantry := f.add_product("infantry",open_point(spot+Vector2(0,-40)))
 	check(f.order_work(infantry,"trench",spot) != "","Ordinary infantry still cannot build works")
 	var engineer := f.add_product("engineer",open_point(spot+Vector2(20,-40)))
 	check(f.order_work(engineer,"road",spot) == "Only Bulldozers build roads","Engineers still cannot build roads")
-	check(f.order_wall_line(infantry,Field.cell_at(a),Field.cell_at(a),game.economy).contains("engineer"),"Infantry cannot order wall lines")
+	check(f.order_wall_line(infantry,Field.fine_key(a),Field.fine_key(a),game.economy).contains("engineer"),"Infantry cannot order wall lines")
 	view.set_build_category("military")
 	game.free()
 	if failures == 0: print("PASS: Bulldozer Defense tab builds walls, trenches, bunkers and minefields; roads and infantry rules unchanged")
