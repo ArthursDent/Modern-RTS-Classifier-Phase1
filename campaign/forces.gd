@@ -2522,10 +2522,10 @@ func _advance(unit: Dictionary, delta: float) -> void:
 		var speed: float = unit.speed
 		var movement_kind: String = unit.get("move_kind",unit.kind)
 		if movement_kind != "large_drone":
-			var factor := 1.0 if unit.kind == "delivery_truck" and not World.BOUNDS.has_point(point) \
-				else _speed_factor(point,movement_kind)
-			var by_terrain: Dictionary = unit.get("terrain_speed",{})
 			var ground := _terrain(point)
+			var factor := 1.0 if unit.kind == "delivery_truck" and not World.BOUNDS.has_point(point) \
+				else _terrain_speed_factor(ground,movement_kind)
+			var by_terrain: Dictionary = unit.get("terrain_speed",{})
 			if factor > 0.0 and by_terrain.has(ground):
 				speed = by_terrain[ground]
 			else:
@@ -3034,6 +3034,20 @@ func _in_bounds(point: Vector2) -> bool:
 
 func _terrain(point: Vector2) -> String:
 	return World.terrain_at(point) if theatre else Atlas.terrain_at(terrain_district,point)
+
+
+# The speed factor for a terrain name already looked up: the same table Battlefield/Atlas.speed_factor apply
+# after their own terrain lookup, so a step does one lookup instead of two. Off the theatre map (no terrain) it is 0.
+func _terrain_speed_factor(ground: String, kind: String) -> float:
+	var rifle := kind == "rifle"
+	match ground:
+		"River": return 0.42 if rifle else 0.0
+		"Mountain": return 0.55 if rifle else 0.0
+		"Road": return 1.12 if rifle else 1.35
+		"Woods": return 0.80 if rifle else 0.55
+		"Hills": return 0.85 if rifle else 0.70
+		"": return 0.0 if theatre else 1.0
+	return 1.0
 
 
 func _speed_factor(point: Vector2, kind: String) -> float:
