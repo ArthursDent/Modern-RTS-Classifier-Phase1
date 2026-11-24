@@ -1232,9 +1232,12 @@ var view_snap := false # Set while a direct (non-frame) update runs: place views
 func _place(view: Dictionary, group_to: Vector3, symbol_to: Vector3, delta: float) -> void:
 	var group: Node3D = view.group
 	var symbol: Node3D = view.symbol
-	if delta > 0.0 and not view_snap and view.has("glerp_to") and group.position.distance_to(group_to) <= INTERPOLATE_MAX:
-		view["glerp_from"] = group.position
-		view["slerp_from"] = symbol.position
+	# Ease from the previous target, not the shown position: a sync runs only once VIEW_PERIOD has passed, so the
+	# previous ease is due complete. Starting from the shown position froze units whenever every frame synced
+	# (30 fps or slower): t restarted at 0 each frame and the group never moved until it snapped 60 m on.
+	if delta > 0.0 and not view_snap and view.has("glerp_to") and (view.glerp_to as Vector3).distance_to(group_to) <= INTERPOLATE_MAX:
+		view["glerp_from"] = view.glerp_to
+		view["slerp_from"] = view.slerp_to
 	else:
 		group.position = group_to
 		symbol.position = symbol_to
@@ -1804,7 +1807,7 @@ func _physics_process(delta: float) -> void:
 # The deferred view update for the physics ticks that ran since the last rendered frame.
 # Rendered frames faster than VIEW_PERIOD share one view update: the simulated time of the skipped frames
 # stays in view_delta, so animation catches up. Slow frames (below 30 fps) still update every frame.
-const VIEW_PERIOD := 0.001 # Was 1.0/30.0; 30 Hz throttle disabled after a playtest showed infantry models left behind (see handoff). Never 0: interpolation divides by it.
+const VIEW_PERIOD := 1.0/30.0 # Never 0: interpolation divides by it.
 var view_wait := 0.0
 
 func _process(delta: float) -> void:
