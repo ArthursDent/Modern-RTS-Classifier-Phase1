@@ -2670,16 +2670,20 @@ func _nearest(unit: Dictionary, candidates: Dictionary, reach: float) -> Diction
 		var pad := reach+1.0
 		var first := Vector2i(((at-Vector2(pad,pad))/NEAREST_CELL).floor())
 		var last := Vector2i(((at+Vector2(pad,pad))/NEAREST_CELL).floor())
-		var best_index := INF
+		# Nearest first (roster order on ties), so the costly line-of-fire check stops at the first target it
+		# allows: the same choice as checking every closer candidate, with far fewer checks in a dense fight.
+		var reachable: Array = []
 		for y in range(first.y,last.y+1):
 			for x in range(first.x,last.x+1):
 				for entry: Array in grid.get(Vector2i(x,y),[]):
-					var other: Dictionary = entry[1]
-					var squared: float = at.distance_squared_to(other.position)
-					if squared <= reach_squared and (squared < best or (squared == best and entry[0] < best_index)) and _can_engage(unit, other, reach):
-						best = squared
-						best_index = entry[0]
-						closest = other
+					var squared: float = at.distance_squared_to(entry[1].position)
+					if squared <= reach_squared:
+						reachable.append([squared,entry[0],entry[1]])
+		if reachable.size() > 1:
+			reachable.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0] or (a[0] == b[0] and a[1] < b[1]))
+		for hit: Array in reachable:
+			if _can_engage(unit, hit[2], reach):
+				return hit[2]
 		return closest
 	for other: Dictionary in candidates.values():
 		var squared: float = at.distance_squared_to(other.position)
@@ -3204,10 +3208,14 @@ func _footprint(building: Dictionary) -> Rect2:
 func _building_blocks(from: Vector2, to: Vector2, subject := "", observer := "") -> bool:
 	if not theatre:
 		return false
+	# A footprint clear of the segment's bounding box can neither hold an end nor cross the segment.
+	var span := Rect2(from,Vector2.ZERO).expand(to).grow(0.01)
 	for id: String in _world_buildings:
 		if id == subject or id == observer:
 			continue
 		var rect := _footprint(_world_buildings[id])
+		if not rect.intersects(span,true):
+			continue
 		if rect.has_point(from) or rect.has_point(to):
 			continue
 		var corners := [rect.position,Vector2(rect.end.x,rect.position.y),rect.end,Vector2(rect.position.x,rect.end.y)]
