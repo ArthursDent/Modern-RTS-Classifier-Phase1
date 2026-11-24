@@ -109,6 +109,7 @@ func run() -> void:
 				if not closest.is_empty() and full != closest.id: nearest_blocked += 1
 	# _building_blocks skips footprints clear of the segment's bounding box; it must answer as the full check.
 	var block_mismatches := 0
+	var pass_mismatches := 0
 	var blocks := 0
 	for round in 40:
 		var buildings := {}
@@ -130,8 +131,15 @@ func run() -> void:
 			var got: bool = f._building_blocks(from,to,subject)
 			if got: blocks += 1
 			if got != reference_blocks(f,from,to,subject): block_mismatches += 1
+			# Inside a pass the footprints come from the per-pass list; the answer must not change.
+			f._begin_pass_footprints()
+			var in_pass: bool = f._building_blocks(from,to,subject)
+			f._end_pass_footprints()
+			if in_pass != got: pass_mismatches += 1
 	check(block_mismatches == 0,"Building blocking matches the full footprint check on 2400 segments (%d mismatches)" % block_mismatches)
 	check(blocks > 300,"Buildings block %d of the segments" % blocks)
+	check(pass_mismatches == 0,"Per-pass footprints give the same answer on 2400 segments (%d mismatches)" % pass_mismatches)
+	check(not f._pass_footprints_ready and f._pass_footprints.is_empty(),"Per-pass footprints are cleared after the pass")
 	f.shell_effects.clear()
 	f._world_buildings = saved_buildings
 	f.theatre = saved_theatre

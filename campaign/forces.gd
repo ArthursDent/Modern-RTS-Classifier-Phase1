@@ -1227,19 +1227,33 @@ func _observation_grid(observers: Array) -> Dictionary:
 		for y in range(first.y,last.y+1):
 			for x in range(first.x,last.x+1):
 				var key := Vector2i(x,y)
-				if not grid.has(key): grid[key] = []
-				grid[key].append(observer) # Preserve original observer order per cell.
+				if not grid.has(key): grid[key] = [[],PackedFloat64Array()]
+				grid[key][0].append(observer) # Preserve original observer order per cell.
+				grid[key][1].append(maximum)
 	return grid
 
 
+# The cell's observers, less those _can_see would reject at its first (maximum-range) test: the
+# same maximum and comparison, so skipping them changes no answer and saves most calls in a fight.
 func _observation_candidates(subject: Dictionary, observers: Array, grid: Dictionary) -> Array:
 	var at: Vector2 = subject.position
 	if grid.is_empty() or not at.is_finite() or absf(at.x)>100000000.0 or absf(at.y)>100000000.0:
 		return observers
-	return grid.get(_observation_key(at),[])
+	var cell: Array = grid.get(_observation_key(at),[])
+	if cell.is_empty():
+		return []
+	var cell_observers: Array = cell[0]
+	var maxima: PackedFloat64Array = cell[1]
+	var result := []
+	for i in cell_observers.size():
+		var maximum: float = maxima[i]
+		if not at.distance_squared_to(cell_observers[i].position) > maximum*maximum:
+			result.append(cell_observers[i])
+	return result
 
 
 func _update_observations() -> void:
+	_begin_pass_footprints()
 	_visible.clear()
 	_visible_buildings.clear()
 	var observers := _units.values()
@@ -1270,6 +1284,7 @@ func _update_observations() -> void:
 			if observer.kind != "large_drone" and observer.position.distance_to(report.position) <= Sector.PICK_RADIUS and _can_see(observer,report):
 				_remembered.erase(id)
 				break
+	_end_pass_footprints()
 
 
 func _assign_route(unit: Dictionary, target: Vector2) -> bool:
@@ -3210,19 +3225,45 @@ func _building_blocks(from: Vector2, to: Vector2, subject := "", observer := "")
 		return false
 	# A footprint clear of the segment's bounding box can neither hold an end nor cross the segment.
 	var span := Rect2(from,Vector2.ZERO).expand(to).grow(0.01)
+	if _pass_footprints_ready:
+		for entry: Array in _pass_footprints:
+			if entry[1].intersects(span,true) and entry[0] != subject and entry[0] != observer and _rect_blocks(entry[1],from,to):
+				return true
+		return false
 	for id: String in _world_buildings:
 		if id == subject or id == observer:
 			continue
 		var rect := _footprint(_world_buildings[id])
-		if not rect.intersects(span,true):
-			continue
-		if rect.has_point(from) or rect.has_point(to):
-			continue
-		var corners := [rect.position,Vector2(rect.end.x,rect.position.y),rect.end,Vector2(rect.position.x,rect.end.y)]
-		for i in 4:
-			if Geometry2D.segment_intersects_segment(from,to,corners[i],corners[(i+1)%4]) != null:
-				return true
+		if rect.intersects(span,true) and _rect_blocks(rect,from,to):
+			return true
 	return false
+
+
+func _rect_blocks(rect: Rect2, from: Vector2, to: Vector2) -> bool:
+	if rect.has_point(from) or rect.has_point(to):
+		return false
+	var corners := [rect.position,Vector2(rect.end.x,rect.position.y),rect.end,Vector2(rect.position.x,rect.end.y)]
+	for i in 4:
+		if Geometry2D.segment_intersects_segment(from,to,corners[i],corners[(i+1)%4]) != null:
+			return true
+	return false
+
+
+# Building footprints for one synchronous pass (combat targeting, an observation refresh), during which
+# no building is placed, moved or removed. Never kept across passes; outside one they are computed fresh.
+var _pass_footprints: Array = []
+var _pass_footprints_ready := false
+
+func _begin_pass_footprints() -> void:
+	_pass_footprints.clear()
+	for id: String in _world_buildings:
+		_pass_footprints.append([id,_footprint(_world_buildings[id])])
+	_pass_footprints_ready = true
+
+
+func _end_pass_footprints() -> void:
+	_pass_footprints_ready = false
+	_pass_footprints.clear()
 
 
 func _combatant(id: String) -> Dictionary:
@@ -3290,6 +3331,7 @@ func _theatre_combat(delta: float) -> void:
 			red_targets[id] = _neutrals[id]
 	for id: String in _world_buildings:
 		red_targets[id] = _world_buildings[id]
+	_begin_pass_footprints()
 	_use_target_grid(red_targets)
 	for enemy: Dictionary in _enemies.values():
 		enemy.reload = maxf(0.0,enemy.reload-delta)
@@ -3384,6 +3426,7 @@ func _theatre_combat(delta: float) -> void:
 			if not aim.is_empty():
 				_he_salvo(unit, aim.position, damage, credit, blue_credit)
 	_clear_target_grids()
+	_end_pass_footprints()
 	for id: String in damage:
 		var victim := _combatant(id)
 		if victim.is_empty():
