@@ -1804,7 +1804,7 @@ func _physics_process(delta: float) -> void:
 # The deferred view update for the physics ticks that ran since the last rendered frame.
 # Rendered frames faster than VIEW_PERIOD share one view update: the simulated time of the skipped frames
 # stays in view_delta, so animation catches up. Slow frames (below 30 fps) still update every frame.
-const VIEW_PERIOD := 1.0/30.0
+const VIEW_PERIOD := 0.001 # Was 1.0/30.0; 30 Hz throttle disabled after a playtest showed infantry models left behind (see handoff). Never 0: interpolation divides by it.
 var view_wait := 0.0
 
 func _process(delta: float) -> void:
