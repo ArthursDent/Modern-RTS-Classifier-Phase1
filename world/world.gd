@@ -1455,9 +1455,16 @@ func _sync_neutrals(delta: float) -> void:
 			_free_view(neutral_nodes[id])
 			neutral_nodes.erase(id)
 
+# Friendly sight circles in metres. One view sync shares a single result (oil view and fog both ask, and the
+# simulation does not step during a sync); callers only read it. Reads the live roster: a deep snapshot of
+# every unit cost about half of each call.
+var _sync_revealers: Variant = null
+
 func revealers() -> Dictionary:
+	if _sync_revealers != null:
+		return _sync_revealers
 	var result := {}
-	for unit: Dictionary in forces.snapshot_for("blue"):
+	for unit: Dictionary in forces._units.values():
 		var sight: float = unit.get("sight",forces.base_sight(unit.kind))
 		if unit.get("drone_active",false):
 			sight = maxf(sight,forces.attached_sight())
@@ -1490,6 +1497,7 @@ func alive_members(unit: Dictionary) -> int:
 	return clampi(ceili(count*unit.hp/maxf(unit.max_hp,0.001)),0,count)
 
 func _sync_units(delta: float) -> void:
+	_sync_revealers = null # Never reuse a result from an earlier sync (even one a script error cut short).
 	if ew_view == null:
 		ew_view = EWReports.new(self)
 	ew_view.sync()
@@ -1530,9 +1538,12 @@ func _sync_units(delta: float) -> void:
 	# Cosmetic panels refresh ten times a second in real play; an explicit sync (delta 0) always refreshes.
 	hud_wait += delta
 	var hud_due := delta <= 0.0 or hud_wait >= HUD_PERIOD
+	if hud_due or fog_enabled:
+		_sync_revealers = revealers()
 	if hud_due: oil_view.sync()
 	if fog_enabled:
 		fog.sync(revealers())
+	_sync_revealers = null
 	projectiles.size_scale = clampf(altitude/80.0,1.0,16.0)
 	projectiles.round_budget = clampi(roundi(1200.0/maxf(altitude,1.0)),2,12) # Fewer tracers per volley as the camera rises.
 	if show_projectiles:
