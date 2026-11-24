@@ -1118,15 +1118,23 @@ func _make_member(kind: String, index: int, hostile := false, variant := "") -> 
 	member.scale = Vector3.ONE*UNIT_VISUAL_SCALE
 	return member
 
+# Depends only on kind and member count, so each pair is worked out once (hover picking asks every refresh).
+var _visual_radius_cache := {}
+
 func _unit_visual_radius(unit: Dictionary) -> float:
 	if unit.get("structure",false):
 		return 9.0
+	var count: int = unit.get("members",MEMBERS.get(unit.kind,1))
+	var key := "%s|%d" % [unit.kind,count]
+	var cached: Variant = _visual_radius_cache.get(key)
+	if cached != null:
+		return cached
 	var radius := 7.0
 	var kind: String = "heavy" if unit.kind == "armored_car" else unit.kind
-	var count: int = unit.get("members",MEMBERS.get(unit.kind,1))
 	for i in count:
 		var offset := Vector2.ZERO if count == 1 else _offset(kind,i)
 		radius = maxf(radius,offset.length()+6.0)
+	_visual_radius_cache[key] = radius*UNIT_VISUAL_SCALE
 	return radius*UNIT_VISUAL_SCALE
 
 func _offset(kind: String, index: int) -> Vector2:
@@ -1709,7 +1717,7 @@ func box_select(rect: Rect2, additive := false) -> Array[String]:
 
 # Nearest unit to a screen point, measured on screen so it works at any zoom.
 func pick_unit(screen: Vector2) -> String:
-	return _pick(screen,forces.snapshot_for("blue"))
+	return _pick(screen,forces._units.values()) # _pick only reads, so no deep snapshot copy.
 
 # Observed enemy under a screen point, or "".
 func pick_enemy(screen: Vector2) -> String:
@@ -2095,7 +2103,7 @@ func _refresh() -> void:
 		selection = "%s selected" % production_view.selected
 	var carried := 0
 	for carrier: Dictionary in forces._units.values(): carried += carrier.get("cargo",[]).size()
-	status.text = "%s  |  Camera %s  |  %d units%s%s" % [selection,scale_text,forces.snapshot_for("blue").size(),"" if carried == 0 else " (+%d carried)" % carried,
+	status.text = "%s  |  Camera %s  |  %d units%s%s" % [selection,scale_text,forces._units.size(),"" if carried == 0 else " (+%d carried)" % carried,
 		"  |  "+notice if notice_time > 0 else ""]
 	if spectator_mode:
 		status.text = "Watching | Camera %s | Blue %d formations / Red %d formations | Commanders control armies" % [scale_text,commander._red_units("blue").size(),commander._red_units().size()]
