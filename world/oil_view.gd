@@ -153,6 +153,7 @@ func _sync_red() -> void:
 				for direction: Vector2i in directions:
 					_tube(root,world.ground(at,1.4),world.ground(at+Vector2(direction)*Oil.SECTION*0.5,1.4))
 				red_pipe_nodes[cell] = root
+	if red_pipe_nodes.is_empty(): return
 	var revealers: Dictionary = world.revealers()
 	for cell: Vector2i in red_pipe_nodes:
 		red_pipe_nodes[cell].visible = enemy_pipe_visible(cell,revealers)
