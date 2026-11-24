@@ -1260,11 +1260,13 @@ func _update_observations() -> void:
 		if building.hp > 0.0:
 			_visible_buildings[id] = {"id":id,"kind":building.kind,"position":building.position,
 				"hp":building.hp,"max_hp":building.max_hp,"armor":building.armor,"owner":"blue"}
+	# _can_see rejects observers beyond their maximum sensor range, so the same
+	# refresh-local shortlist is exact here; it still runs every rule fresh.
 	for id in _remembered.keys():
 		if _visible.has(id):
 			continue
 		var report: Dictionary = _remembered[id]
-		for observer: Dictionary in _units.values():
+		for observer: Dictionary in _observation_candidates(report,observers,grid):
 			if observer.kind != "large_drone" and observer.position.distance_to(report.position) <= Sector.PICK_RADIUS and _can_see(observer,report):
 				_remembered.erase(id)
 				break

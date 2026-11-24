@@ -131,6 +131,15 @@ func visibility_cases(f) -> void:
 	f._units.fresh = observer
 	parity(f,"Observer revisits empty last-known position")
 	check(not f._remembered.has("B"),"Revisited empty position clears memory")
+	# The memory re-check uses the refresh shortlist; a neighbour cell's observer still clears it.
+	f._units.clear()
+	f._remembered.B = {"id":"B","kind":"technical","position":Vector2(260,340)}
+	parity(f,"Stale memory kept with no observer")
+	check(f._remembered.has("B"),"Stale memory survives with no observer nearby")
+	observer.position = Vector2(250,340)
+	f._units.fresh = observer
+	parity(f,"Observer across a cell edge revisits memory")
+	check(not f._remembered.has("B"),"Observer in the neighbouring grid cell clears memory")
 	for building: Dictionary in f._world_buildings.values(): building.hp = 0.0
 	f._units.clear()
 	f._enemies.B.position = Vector2(300,340)
