@@ -1,0 +1,69 @@
+extends SceneTree
+
+# Between 30 Hz view syncs, unit groups and symbols ease toward the latest simulated position. Explicit
+# syncs (delta 0) and large jumps snap, so tests, teleports and spawns never drift.
+const World = preload("res://shared/world.gd")
+var failures := 0
+var game
+
+func check(ok: bool, label: String) -> void:
+	if not ok:
+		failures += 1
+		printerr("FAIL: "+label)
+
+func _initialize() -> void:
+	call_deferred("run")
+
+func run() -> void:
+	game = load(ProjectSettings.get_setting("application/run/main_scene")).instantiate()
+	root.add_child(game)
+	current_scene = game
+	game.set_physics_process(false)
+	game.set_process(false)
+	await process_frame
+	var f = game.forces
+	var id: String = f.add_product("technical",Vector2(300,330))
+	game._sync_units(0.0)
+	var view: Dictionary = game.unit_nodes[id]
+	var unit: Dictionary = f._units[id]
+	var start: Vector3 = view.group.position
+	check(start.is_equal_approx(Vector3(World.to_metres(unit.position).x,game.height_at(World.to_metres(unit.position)),World.to_metres(unit.position).y)),"An explicit sync places the group exactly")
+	check(view.symbol.position.is_equal_approx(view.slerp_to),"An explicit sync places the symbol exactly")
+	# A normal sync after a small move keeps the shown position until interpolation advances it.
+	unit.position += Vector2(8,0)
+	var target_x: float = World.to_metres(unit.position).x
+	game._sync_units(0.05)
+	check(is_equal_approx(view.group.position.x,start.x),"A timed sync does not jump the group")
+	game.view_wait = game.VIEW_PERIOD*0.5
+	game._interpolate_views()
+	var mid: float = view.group.position.x
+	check(mid > start.x and mid < target_x and absf(mid-(start.x+target_x)*0.5) < 0.01,"Halfway through the period the group is halfway: %.3f in (%.3f, %.3f)" % [mid,start.x,target_x])
+	var symbol_mid: float = view.symbol.position.x
+	check(absf(symbol_mid-mid) < 0.001,"The symbol follows the group")
+	game.view_wait = game.VIEW_PERIOD
+	game._interpolate_views()
+	check(is_equal_approx(view.group.position.x,target_x),"At the end of the period the group is at the target")
+	game.view_wait = game.VIEW_PERIOD*10.0
+	game._interpolate_views()
+	check(is_equal_approx(view.group.position.x,target_x),"Waiting longer never overshoots")
+	# A second sync begins from the shown position, so there is no jump back.
+	game.view_wait = game.VIEW_PERIOD*0.5
+	unit.position += Vector2(8,0)
+	var shown: float = view.group.position.x
+	game._sync_units(0.05)
+	check(is_equal_approx(view.group.position.x,shown),"The next sync starts where the unit was shown")
+	# A jump beyond the interpolation limit snaps, as does an explicit sync.
+	unit.position += Vector2(game.INTERPOLATE_MAX,0)*2.0
+	game._sync_units(0.05)
+	var far_target: float = World.to_metres(unit.position).x
+	check(is_equal_approx(view.group.position.x,far_target),"A large jump snaps instead of sliding across the map")
+	unit.position += Vector2(8,0)
+	game._sync_units(0.0)
+	game.view_wait = 0.0
+	game._interpolate_views()
+	check(is_equal_approx(view.group.position.x,World.to_metres(unit.position).x),"An explicit sync snaps and stays snapped")
+	game.free()
+	current_scene = null
+	await process_frame
+	if failures == 0: print("PASS: 30 Hz view interpolation eases groups and symbols, never overshoots, restarts from the shown position, and snaps on explicit syncs and large jumps")
+	quit(0 if failures == 0 else 1)

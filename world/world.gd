@@ -1224,15 +1224,47 @@ func _off_screen(at: Vector3) -> bool:
 	var margin := size*OFF_SCREEN_MARGIN
 	return not Rect2(-margin,size+margin*2.0).has_point(camera.unproject_position(at))
 
+# Group and symbol positions move toward their latest simulated position between view syncs, so motion stays
+# smooth when the sync runs at 30 Hz. Explicit syncs (delta 0) and jumps over INTERPOLATE_MAX snap.
+const INTERPOLATE_MAX := 60.0 # Metres.
+var view_snap := false # Set while a direct (non-frame) update runs: place views exactly instead of easing.
+
+func _place(view: Dictionary, group_to: Vector3, symbol_to: Vector3, delta: float) -> void:
+	var group: Node3D = view.group
+	var symbol: Node3D = view.symbol
+	if delta > 0.0 and not view_snap and view.has("glerp_to") and group.position.distance_to(group_to) <= INTERPOLATE_MAX:
+		view["glerp_from"] = group.position
+		view["slerp_from"] = symbol.position
+	else:
+		group.position = group_to
+		symbol.position = symbol_to
+		view["glerp_from"] = group_to
+		view["slerp_from"] = symbol_to
+	view["glerp_to"] = group_to
+	view["slerp_to"] = symbol_to
+
+# Each rendered frame: ease every view from where it was shown at the last sync to its latest position.
+func _interpolate_views() -> void:
+	var t := clampf(view_wait/VIEW_PERIOD,0.0,1.0)
+	for roster: Dictionary in [unit_nodes,enemy_nodes,neutral_nodes]:
+		for view: Dictionary in roster.values():
+			if not view.has("glerp_to"):
+				continue
+			var group_from: Vector3 = view.glerp_from
+			var group_to: Vector3 = view.glerp_to
+			if group_from != group_to or view.group.position != group_to:
+				view.group.position = group_from.lerp(group_to,t)
+				view.symbol.position = view.slerp_from.lerp(view.slerp_to,t)
+
 func _pose(view: Dictionary, unit: Dictionary, delta: float) -> void:
 	# Symbols and formation origins remain live at every zoom. Detailed meshes,
 	# terrain draping and manual animation only update while models can be seen.
 	var at := World.to_metres(unit.position)
 	var base := height_at(at)
 	var flying: bool = unit.kind == "large_drone" and not unit.get("landed",false)
-	view.group.position = Vector3(at.x,base,at.y)
-	view.symbol.position = Vector3(at.x,base+(DRONE_HEIGHT if flying else 6.0),at.y)
-	if altitude >= MODEL_CUTOFF or (delta > 0.0 and _off_screen(view.group.position)):
+	var group_to := Vector3(at.x,base,at.y)
+	_place(view,group_to,Vector3(at.x,base+(DRONE_HEIGHT if flying else 6.0),at.y),delta)
+	if altitude >= MODEL_CUTOFF or (delta > 0.0 and _off_screen(group_to)):
 		view["detail_dirty"] = true # Resumes (and re-poses every member) when the unit is next on screen.
 		return
 	var resuming: bool = view.get("detail_dirty",false)
@@ -1765,7 +1797,9 @@ func _physics_process(delta: float) -> void:
 	if Engine.is_in_physics_frame():
 		view_delta += delta
 	else:
+		view_snap = true # Scripted drivers expect views exactly in place after the call.
 		_sync_units(delta)
+		view_snap = false
 
 # The deferred view update for the physics ticks that ran since the last rendered frame.
 # Rendered frames faster than VIEW_PERIOD share one view update: the simulated time of the skipped frames
@@ -1774,15 +1808,13 @@ const VIEW_PERIOD := 1.0/30.0
 var view_wait := 0.0
 
 func _process(delta: float) -> void:
-	if view_delta <= 0.0:
-		return
-	view_wait += delta
-	if view_wait < VIEW_PERIOD:
-		return
-	view_wait = 0.0
-	var elapsed := view_delta
-	view_delta = 0.0
-	_sync_units(elapsed)
+	view_wait = minf(view_wait+delta,1.0) # A long pause cannot bank an unbounded wait.
+	if view_delta > 0.0 and view_wait >= VIEW_PERIOD:
+		view_wait = 0.0
+		var elapsed := view_delta
+		view_delta = 0.0
+		_sync_units(elapsed)
+	_interpolate_views()
 
 # A free spot at a rally point: rings of RALLY_SPACING around it, clear of other units'
 # positions and destinations, so units gathering there do not stack.
