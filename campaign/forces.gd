@@ -2590,6 +2590,48 @@ func _can_engage(unit: Dictionary, other: Dictionary, reach: float) -> bool:
 		and not _building_blocks(unit.position,other.position,other.id)
 
 
+# Spatial hash of a target roster, built for one combat pass (positions do not change while it is used) so
+# _nearest scans only the cells a weapon can reach. Entries keep their roster index, so equal-distance ties
+# still go to the earliest candidate exactly as in the full scan. A roster is matched by identity.
+const NEAREST_CELL := 128.0 # Map units.
+const NEAREST_MAX_REACH := 640.0 # Longer reaches use the full scan.
+var _grid_sources: Array[Dictionary] = []
+var _grids: Array[Dictionary] = []
+
+func _target_grid(candidates: Dictionary) -> Dictionary:
+	var cells := {}
+	var index := 0
+	for other: Dictionary in candidates.values():
+		var at: Vector2 = other.position
+		if not at.is_finite() or absf(at.x) > 100000000.0 or absf(at.y) > 100000000.0:
+			return {} # Invalid input uses the unchanged full scan.
+		var key := Vector2i((at/NEAREST_CELL).floor())
+		if not cells.has(key):
+			cells[key] = []
+		cells[key].append([index,other])
+		index += 1
+	return cells
+
+
+func _use_target_grid(candidates: Dictionary) -> void:
+	var grid := _target_grid(candidates)
+	if not grid.is_empty():
+		_grid_sources.append(candidates)
+		_grids.append(grid)
+
+
+func _clear_target_grids() -> void:
+	_grid_sources.clear()
+	_grids.clear()
+
+
+func _grid_of(candidates: Dictionary) -> Dictionary:
+	for i in _grid_sources.size():
+		if is_same(_grid_sources[i],candidates):
+			return _grids[i]
+	return {}
+
+
 func _nearest(unit: Dictionary, candidates: Dictionary, reach: float) -> Dictionary:
 	var priority: String = unit.get("priority","")
 	if priority != "" and priority != "nearest":
@@ -2597,8 +2639,25 @@ func _nearest(unit: Dictionary, candidates: Dictionary, reach: float) -> Diction
 	var closest := {}
 	var best := INF
 	var reach_squared := reach*reach
+	var at: Vector2 = unit.position
+	var grid := _grid_of(candidates) if not _grids.is_empty() else {}
+	if not grid.is_empty() and reach <= NEAREST_MAX_REACH and at.is_finite() and absf(at.x) < 100000000.0 and absf(at.y) < 100000000.0:
+		var pad := reach+1.0
+		var first := Vector2i(((at-Vector2(pad,pad))/NEAREST_CELL).floor())
+		var last := Vector2i(((at+Vector2(pad,pad))/NEAREST_CELL).floor())
+		var best_index := INF
+		for y in range(first.y,last.y+1):
+			for x in range(first.x,last.x+1):
+				for entry: Array in grid.get(Vector2i(x,y),[]):
+					var other: Dictionary = entry[1]
+					var squared: float = at.distance_squared_to(other.position)
+					if squared <= reach_squared and (squared < best or (squared == best and entry[0] < best_index)) and _can_engage(unit, other, reach):
+						best = squared
+						best_index = entry[0]
+						closest = other
+		return closest
 	for other: Dictionary in candidates.values():
-		var squared: float = unit.position.distance_squared_to(other.position)
+		var squared: float = at.distance_squared_to(other.position)
 		# Preserve exact engagement checks for nearby candidates; reject distant
 		# ones before the function call (and special-forces visibility work).
 		if squared <= reach_squared and squared < best and _can_engage(unit, other, reach):
@@ -3184,6 +3243,7 @@ func _theatre_combat(delta: float) -> void:
 			red_targets[id] = _neutrals[id]
 	for id: String in _world_buildings:
 		red_targets[id] = _world_buildings[id]
+	_use_target_grid(red_targets)
 	for enemy: Dictionary in _enemies.values():
 		enemy.reload = maxf(0.0,enemy.reload-delta)
 		if burns_fuel(enemy) and not _moves_before_combat(enemy):
@@ -3242,6 +3302,8 @@ func _theatre_combat(delta: float) -> void:
 			field.remove_structure(mine)
 			_hit(damage, enemy.id, MINE_DAMAGE)
 			blue_credit[enemy.id] = true
+	_clear_target_grids()
+	_use_target_grid(_enemies) # Red formations have finished moving for this pass.
 	for unit: Dictionary in _units.values():
 		if unit.special_forces and not unit.spotted:
 			continue
@@ -3274,6 +3336,7 @@ func _theatre_combat(delta: float) -> void:
 			var aim := _artillery_target(unit)
 			if not aim.is_empty():
 				_he_salvo(unit, aim.position, damage, credit, blue_credit)
+	_clear_target_grids()
 	for id: String in damage:
 		var victim := _combatant(id)
 		if victim.is_empty():
