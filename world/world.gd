@@ -1758,11 +1758,21 @@ func _physics_process(delta: float) -> void:
 		_sync_units(delta)
 
 # The deferred view update for the physics ticks that ran since the last rendered frame.
-func _process(_delta: float) -> void:
-	if view_delta > 0.0:
-		var elapsed := view_delta
-		view_delta = 0.0
-		_sync_units(elapsed)
+# Rendered frames faster than VIEW_PERIOD share one view update: the simulated time of the skipped frames
+# stays in view_delta, so animation catches up. Slow frames (below 30 fps) still update every frame.
+const VIEW_PERIOD := 1.0/30.0
+var view_wait := 0.0
+
+func _process(delta: float) -> void:
+	if view_delta <= 0.0:
+		return
+	view_wait += delta
+	if view_wait < VIEW_PERIOD:
+		return
+	view_wait = 0.0
+	var elapsed := view_delta
+	view_delta = 0.0
+	_sync_units(elapsed)
 
 # A free spot at a rally point: rings of RALLY_SPACING around it, clear of other units'
 # positions and destinations, so units gathering there do not stack.
