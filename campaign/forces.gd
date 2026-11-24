@@ -1124,10 +1124,14 @@ func _observed(subject: Dictionary) -> bool:
 
 # The shortlist changes only which impossible observers are skipped. Every
 # candidate still runs the exact sensor/terrain/smoke/jammer/stealth rules.
-func _observed_by(subject: Dictionary, observers: Array, building_sensors: Variant = null) -> bool:
+func _observed_by(subject: Dictionary, observers: Array, building_sensors: Variant = null, sensor_reach: Variant = null) -> bool:
 	for observer: Dictionary in observers:
 		if _can_see(observer, subject):
 			return true
+	# A subject outside every building's sight circle cannot be seen by one; non-finite
+	# positions keep the full loop so odd input behaves as before.
+	if sensor_reach != null and subject.position.is_finite() and not (sensor_reach as Rect2).has_point(subject.position):
+		return false
 	# Direct queries keep the original fresh/lazy building calculation. Refreshes
 	# share only radius setup, never a cached visibility answer.
 	var prepared := building_sensors != null
@@ -1169,6 +1173,24 @@ func _building_sensors() -> Array:
 		var radius := maxf(standard,AntiAir.sight(building)) if float(building.get("build_remaining",0.0)) <= 0.0 else standard
 		sensors.append({"building":building,"radius_squared":radius*radius})
 	return sensors
+
+
+# Bounding box of every building sight circle for one refresh (unbounded if any input is odd).
+func _sensor_reach(sensors: Array) -> Rect2:
+	var unbounded := Rect2(Vector2(-1e18,-1e18),Vector2(2e18,2e18))
+	var low := Vector2(INF,INF)
+	var high := Vector2(-INF,-INF)
+	for entry: Dictionary in sensors:
+		var at: Vector2 = entry.building.position
+		var radius_squared: float = entry.radius_squared
+		if not at.is_finite() or not is_finite(radius_squared):
+			return unbounded
+		var radius := sqrt(radius_squared)*1.000001+0.001
+		low = low.min(at-Vector2.ONE*radius)
+		high = high.max(at+Vector2.ONE*radius)
+	if sensors.is_empty():
+		return Rect2()
+	return Rect2(low,high-low)
 
 
 const OBSERVATION_CELL := 128.0 # Map units; unrelated to terrain/routing cells.
@@ -1223,13 +1245,14 @@ func _update_observations() -> void:
 	var observers := _units.values()
 	var grid := _observation_grid(observers)
 	var building_sensors := _building_sensors()
+	var reach := _sensor_reach(building_sensors)
 	for enemy: Dictionary in _enemies.values():
-		if _observed_by(enemy,_observation_candidates(enemy,observers,grid),building_sensors):
+		if _observed_by(enemy,_observation_candidates(enemy,observers,grid),building_sensors,reach):
 			var report := {"id":enemy.id, "kind":enemy.kind, "position":enemy.position}
 			_remembered[enemy.id] = report
 			_visible[enemy.id] = report.merged({"hp":enemy.hp, "max_hp":enemy.max_hp})
 	for neutral: Dictionary in _neutrals.values():
-		if _in_bounds(neutral.position) and _observed_by(neutral,_observation_candidates(neutral,observers,grid),building_sensors):
+		if _in_bounds(neutral.position) and _observed_by(neutral,_observation_candidates(neutral,observers,grid),building_sensors,reach):
 			_visible[neutral.id] = {"id":neutral.id,"kind":neutral.kind,"position":neutral.position,
 				"hp":neutral.hp,"max_hp":neutral.max_hp}
 	for id: String in _world_buildings:
