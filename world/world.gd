@@ -1501,13 +1501,23 @@ func _sync_units(delta: float) -> void:
 	projectiles.size_scale = clampf(altitude/80.0,1.0,16.0)
 	projectiles.round_budget = clampi(roundi(1200.0/maxf(altitude,1.0)),2,12) # Fewer tracers per volley as the camera rises.
 	if show_projectiles:
-		projectiles.update(forces.shots,func(shot): return spectator_mode or (shot.get("observed",false) if (shot.has("impact") or shot.has("anti_air")) else shot.side == "blue" or forces._visible.has(shot.id)),
+		projectiles.update(forces.shots,func(shot): return (delta <= 0.0 or _shot_on_screen(shot)) and (spectator_mode or (shot.get("observed",false) if (shot.has("impact") or shot.has("anti_air")) else shot.side == "blue" or forces._visible.has(shot.id))),
 			func(point: Vector2, lift: float): return ground(point,lift),camera,delta)
 	_apply_detail()
 	if battlefield_feedback != null: battlefield_feedback.sync()
 	if is_node_ready() and hud_due:
 		hud_wait = 0.0
 		_refresh()
+
+# A volley is drawn only when its muzzle or its target is within the (padded) view; fire elsewhere spawns no effects.
+func _shot_on_screen(shot: Dictionary) -> bool:
+	var located := false
+	for key: String in ["from","to"]:
+		if shot.has(key):
+			located = true
+			if not _off_screen(ground(shot[key],1.0)):
+				return true
+	return not located
 
 # Selected units, lead first. A lead set directly (no box) is a group of one.
 func selected_units() -> Array[String]:

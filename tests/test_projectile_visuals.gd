@@ -23,6 +23,7 @@ func _open(show: bool) -> Node:
 	game.set_physics_process(false)
 	await process_frame
 	game.altitude = 100.0 # Close view: every round of a volley gets its tracer (the world thins them out with height).
+	game.focus = World.to_metres(STONE) # Volleys outside the view are not drawn.
 	game._update_camera()
 	game.forces.add_product("infantry",STONE+Vector2(-40,0))
 	return game
@@ -63,6 +64,9 @@ func _run() -> void:
 
 	var game = await _open(true)
 	var fx = game.projectiles
+	check(game._shot_on_screen({"from":STONE,"to":STONE+Vector2(30,0)}),"A volley in view is drawn")
+	check(not game._shot_on_screen({"from":STONE+Vector2(900,900),"to":STONE+Vector2(930,900)}),"A volley far outside the view spawns no effects")
+	check(game._shot_on_screen({"from":STONE+Vector2(900,900),"to":STONE}),"A volley landing in view is drawn")
 	for texture in [fx.MUZZLE,fx.TRACE,fx.DIRT,fx.SMOKE]:
 		check(texture.resource_path.begins_with("res://assets/third_party/kenney_particle_pack/"),"Kenney sprite in use: %s" % texture.resource_path)
 	advance(game,1.0/60)

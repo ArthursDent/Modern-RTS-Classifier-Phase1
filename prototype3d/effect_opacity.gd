@@ -21,6 +21,8 @@ func apply(node: MeshInstance3D, opacity: float, source: StandardMaterial3D = nu
 		paint.albedo_color = color
 		buckets[key][level] = paint
 	var material: StandardMaterial3D = buckets[key][level]
+	if node.material_override == material and node.transparency == 0.0 and node.has_meta("effect_opacity"):
+		return # Same level as last time: nothing to write.
 	if node.material_override != material: node.material_override = material
 	node.transparency = 0.0 # Avoid applying the fade twice on Forward+.
 	node.set_meta("effect_opacity",float(level)/LEVELS)
