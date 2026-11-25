@@ -103,6 +103,7 @@ var _visible_buildings: Dictionary = {}
 var _remembered: Dictionary = {}
 var _world_buildings: Dictionary = {}
 var destroyed_buildings: Array[String] = []
+var destroyed_building_events: Array[Dictionary] = []
 var _next_number := 1
 var hostile_buildings := {}
 const SABOTAGE_SECONDS := 6.0
@@ -2472,6 +2473,7 @@ func step(delta: float) -> void:
 	if not is_finite(delta) or delta <= 0:
 		return
 	destroyed_buildings.clear()
+	destroyed_building_events.clear()
 	_replan_for_new_buildings()
 	var remaining := delta
 	while remaining > 0.0000001:
@@ -3141,6 +3143,8 @@ func _remove_world_building(id: String) -> void:
 	if building.is_empty():
 		return
 	destroyed_buildings.append(building.get("kind","building"))
+	destroyed_building_events.append({"id":id,"kind":building.get("kind","building"),"side":building.get("side","blue"),
+		"workers":int(building.get("workers",ProductionData.SETTINGS.get("building_staff",20.0))),"home_site_id":building.get("home_site_id","")})
 	_world_buildings.erase(id)
 	for site: Dictionary in linked_buildings: site.erase(id)
 	_visible_buildings.erase(id)
@@ -3151,9 +3155,49 @@ func _remove_world_building(id: String) -> void:
 func _remove_controlled_building(id: String) -> void:
 	if controlled_side != "red" or not controlled_buildings.has(id):
 		return
-	destroyed_buildings.append(controlled_buildings[id].get("kind","building"))
+	var building: Dictionary = controlled_buildings[id]
+	destroyed_buildings.append(building.get("kind","building"))
+	destroyed_building_events.append({"id":id,"kind":building.get("kind","building"),"side":building.get("side","red"),
+		"workers":int(building.get("workers",ProductionData.SETTINGS.get("building_staff",20.0))),"home_site_id":building.get("home_site_id","")})
 	controlled_buildings.erase(id)
 	for site: Dictionary in linked_buildings: site.erase(id)
+
+static func demobilize_personnel(unit: Dictionary) -> int:
+	var spec: Dictionary = ProductionData.PRODUCTS.get(unit.get("variant",""),{})
+	var crew := int(spec.get("personnel",0))
+	if crew <= 0:
+		return 0
+	var ratio := clampf(float(unit.get("hp",0.0))/maxf(1.0,float(unit.get("max_hp",1.0))),0.0,1.0)
+	return floori(float(crew)*ratio+0.000001)
+
+func demobilize_error(id: String) -> String:
+	var unit: Dictionary = controlled_units().get(id,{})
+	if unit.is_empty() or float(unit.get("hp",0.0)) <= 0.0:
+		return "Unit not available"
+	if unit.get("structure",false) or unit.get("kind","") == "delivery_truck" or unit.get("drone_role","") != "":
+		return "Cannot demobilize this unit"
+	if not unit.get("cargo",[]).is_empty():
+		return "Unload passengers before demobilizing"
+	return ""
+
+func demobilize(id: String, economy = null, production = null) -> int:
+	if demobilize_error(id) != "":
+		return -1
+	var roster := controlled_units()
+	var unit: Dictionary = roster[id]
+	if unit.has("commander"):
+		leave_commander(id)
+	if unit.get("has_drone",false):
+		for drone_id: String in unit.get("drones",{}).values().duplicate():
+			var drone: Dictionary = roster.get(drone_id,{})
+			if not drone.is_empty():
+				_land(drone,false)
+	var refunded := demobilize_personnel(unit)
+	roster.erase(id)
+	_update_observations()
+	if economy != null and economy.has_method("refund_working_age"):
+		economy.refund_working_age(refunded,production)
+	return refunded
 
 
 func _in_bounds(point: Vector2) -> bool:

@@ -213,7 +213,7 @@ func _world() -> void:
 	var road := Vector2(184,260)
 	view.hover(game.screen_position(road))
 	var body: Color = view.ghost_body.material_override.albedo_color
-	check(view.ghost_body.mesh.size == Data.BUILDINGS.barracks.size and body.s < 0.1 and body.a < 0.8 and view.ghost_label.text == "Barracks · 200g","The Bulldozer carries a greyed-out Barracks of the real size")
+	check(view.ghost_body.mesh.size == Data.BUILDINGS.barracks.size and body.s < 0.1 and body.a < 0.8 and view.ghost_label.text == "Barracks · 200g · 20 workers","The Bulldozer carries a greyed-out Barracks of the real size")
 	check(view.ghost.visible and view.ghost_footprint.material_override.albedo_color.r > 0.9 and view.ghost.position.distance_to(game.ground(road)) < 0.5,"Ghost follows the cursor; its footprint is red over a road")
 	mouse(game.screen_position(road),MOUSE_BUTTON_LEFT)
 	check(view.placing == "barracks" and production.buildings.size() == 3 and game.economy.gold == gold,"Clicking a road places nothing and charges nothing")

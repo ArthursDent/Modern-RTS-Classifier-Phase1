@@ -34,7 +34,7 @@ class Counting extends RefCounted:
 
 func _run() -> void:
 	var counting := Counting.new(Scripted.new({"name":"balanced","air":true}))
-	var m := Match.new({"scenario":"economy","seed":1,"air_base":OS.get_environment("AIR_BASE") == "1","record":false,"time_limit":float(OS.get_environment("AIR_SECONDS") if OS.get_environment("AIR_SECONDS") != "" else "900"),
+	var m := Match.new({"scenario":"economy","seed":1,"air_base":OS.get_environment("AIR_BASE") == "1","record":false,"time_limit":float(OS.get_environment("AIR_SECONDS") if OS.get_environment("AIR_SECONDS") != "" else "1050"),
 		"provider":counting})
 	# Model replies arrive with unused fields dropped; malformed build_structure orders are refused, not crashed on.
 	var first: Dictionary = m.observation("red")
@@ -42,6 +42,7 @@ func _run() -> void:
 	check(m.orders.validate({"type":"build_structure","kind":"iron_mine"},first) == "build_structure needs exactly one Bulldozer in units","Missing units refused")
 	check(m.orders.validate({"type":"build_structure","units":["E-05"],"kind":"iron_mine"},first) == "A Bulldozer must build it","A non-Bulldozer is refused")
 	m.red_economy.population = 100000.0 # Commander behaviour only; population limits are covered by test_population.
+	m.red_economy.working_age = 100000.0
 	var kinds := {}
 	var products := {}
 	var seen_types := {}

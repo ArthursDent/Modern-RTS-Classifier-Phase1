@@ -24,7 +24,6 @@ func rig(mine_at: Vector2, miner_at: Vector2) -> Dictionary:
 	forces.theatre = true
 	var production := Production.new()
 	var economy := Economy.new()
-	economy.economy_share = 0.0 # Base rates; the worker bonus is covered by test_population.
 	economy.income_per_minute = 0.0
 	economy.gold = 0.0
 	var mining := Mining.new()
@@ -56,7 +55,6 @@ func _rules() -> void:
 	# A Gold Mine is placed like any building, anywhere on open ground, and pays only once built.
 	var production := Production.new()
 	var economy := Economy.new()
-	economy.economy_share = 0.0 # Base rates; the worker bonus is covered by test_population.
 	economy.gold = 1000.0
 	var at := Production.OUTPOST+Vector2(30,0)
 	var id := production.place("gold_mine",at,economy)

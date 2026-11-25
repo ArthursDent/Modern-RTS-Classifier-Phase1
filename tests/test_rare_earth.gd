@@ -82,7 +82,6 @@ func _rules() -> void:
 
 	var production := Production.new()
 	var economy := Economy.new()
-	economy.economy_share = 0.0 # Base rates; the worker bonus is covered by test_population.
 	economy.gold = 2000.0
 	var deposit: Dictionary = blue[0]
 	check(production.placement_error("rare_earth_mine",_outside(deposit.access),mining) != "","Not on open ground away from a deposit")
@@ -107,7 +106,6 @@ func _loop() -> void:
 	forces.theatre = true
 	var production := Production.new()
 	var economy := Economy.new()
-	economy.economy_share = 0.0 # Base rates; the worker bonus is covered by test_population.
 	var mining := Mining.new(0)
 	var deposit: Dictionary = _ree(mining,"B")[0]
 	deposit.owner = "blue"

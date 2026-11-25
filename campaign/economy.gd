@@ -17,42 +17,87 @@ var stockpiles := {
 	"uas_large_isr":0,"uas_large_attack":0,
 }
 
-# Population (planning/population.md): an uncommitted pool that grows at a fixed rate. `economy_share` of it works
-# in the economy (re-assignable at any time) and raises resource output; recruiting draws only on the rest.
+# Population (planning/population.md, 2026-11-24): Total Population and Working-Age pool per site.
+# Growth enters Total Population (+20/min baseline, 2x when Subsidize Birthrate is active) and 50% of
+# growth enters Working-Age, auto-refilling understaffed buildings before surplus accumulates.
 const Data = preload("res://campaign/production_data.gd")
-var population := float(Data.SETTINGS.get("population_start",150.0))
-var economy_share := float(Data.SETTINGS.get("population_economy_share",25.0))/100.0
+var population := float(Data.SETTINGS.get("population_start",300.0))
+var working_age := float(Data.SETTINGS.get("population_working_start",150.0))
+var subsidize_remaining := 0.0
 
-func workers() -> int:
-	return floori(population*economy_share+0.000001)
+func working_age_count() -> int:
+	return floori(working_age+0.000001)
 
 func war_population() -> int:
-	return floori(population+0.000001)-workers()
+	return working_age_count()
 
-# Multiplier on every resource output: +1% per `population_workers_per_percent` workers, capped.
 func output_factor() -> float:
-	var per := maxf(0.001,float(Data.SETTINGS.get("population_workers_per_percent",10.0)))
-	var cap := maxf(0.0,float(Data.SETTINGS.get("population_bonus_cap",50.0)))
-	return 1.0+minf(cap,workers()/per)/100.0
+	return 1.0
 
-func set_economy_share(share: float) -> bool:
-	if not is_finite(share) or share < 0.0 or share > 1.0:
+func add_population(total_gain: float, production = null) -> void:
+	if total_gain <= 0.0 or not is_finite(total_gain):
+		return
+	population += total_gain
+	working_age += total_gain*0.5
+	if production != null:
+		production.refill_workers(self)
+
+func spend_working_age(amount: int, production = null) -> bool:
+	if amount < 0:
 		return false
-	economy_share = share
+	var pool := working_age_count()
+	var building_pool: int = production.staffed_workers() if production != null else 0
+	if pool+building_pool < amount:
+		return false
+	var take := mini(pool,amount)
+	working_age -= float(take)
+	var shortfall := amount-take
+	if shortfall > 0 and production != null:
+		production.drain_workers(shortfall)
 	return true
+
+func refund_working_age(amount: int, production = null) -> void:
+	working_age += float(maxi(0,amount))
+	if production != null:
+		production.refill_workers(self)
 
 func spend_population(amount: int) -> bool:
-	if amount < 0 or war_population() < amount:
-		return false
-	population -= amount
-	return true
+	return spend_working_age(amount,null)
 
 func refund_population(amount: int) -> void:
-	population += maxi(0,amount)
+	refund_working_age(amount,null)
 
-func step_population(delta: float) -> void:
-	if delta > 0.0 and is_finite(delta):
-		population += maxf(0.0,float(Data.SETTINGS.get("population_growth",20.0)))*delta/60.0
+func subsidize_cost() -> float:
+	return float(Data.SETTINGS.get("birthrate_subsidy_cost",200.0))
+
+func subsidize_duration() -> float:
+	return float(Data.SETTINGS.get("birthrate_subsidy_seconds",180.0))
+
+func subsidize_error(production = null) -> String:
+	if production != null and not production.has_operational("construction_center"):
+		return "Needs an operational Construction Center"
+	if subsidize_remaining > TIMER_EPSILON:
+		return "Birthrate already subsidized (%ds)" % ceili(subsidize_remaining)
+	if gold < subsidize_cost():
+		return "Needs %dg" % ceili(subsidize_cost())
+	return ""
+
+func subsidize_birthrate(production = null) -> bool:
+	if subsidize_error(production) != "" or not spend(subsidize_cost()):
+		return false
+	subsidize_remaining = subsidize_duration()
+	return true
+
+func step_population(delta: float, production = null) -> void:
+	if delta <= 0.0 or not is_finite(delta):
+		return
+	var base_rate := maxf(0.0,float(Data.SETTINGS.get("population_growth",20.0)))
+	var sub_time := minf(delta,subsidize_remaining) if subsidize_remaining > TIMER_EPSILON else 0.0
+	if subsidize_remaining > 0.0:
+		subsidize_remaining = maxf(0.0,subsidize_remaining-delta)
+		if subsidize_remaining <= TIMER_EPSILON:
+			subsidize_remaining = 0.0
+	add_population(base_rate*(delta+sub_time)/60.0,production)
 
 func spend(amount: float) -> bool:
 	if not is_finite(amount) or amount < 0 or gold < amount:
@@ -80,11 +125,11 @@ func add_stock(resource: String, quantity: int) -> bool:
 	return true
 
 
-func step(delta: float) -> void:
+func step(delta: float, production = null) -> void:
 	if delta <= 0.0 or not is_finite(delta):
 		return
 	_accrue_income(delta)
-	step_population(delta)
+	step_population(delta,production)
 
 
 func _accrue_income(delta: float) -> void:

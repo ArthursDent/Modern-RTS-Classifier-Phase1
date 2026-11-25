@@ -74,10 +74,10 @@ static func _setup_site(game, site: String, template: String, oil = null) -> voi
 	var source_anchor := Vector2(940,290) if red else Vector2(212,333)
 	var buildings: Array = []
 	var products: Array = []
+	game.economy.population = float(Data.SETTINGS.get("population_start",300.0))
+	game.economy.working_age = float(Data.SETTINGS.get("population_working_start",150.0))
 	if template == "normal":
 		game.economy.gold = float(Data.SETTINGS.starting_gold)
-		game.economy.population = float(Data.SETTINGS.population_start)
-		game.economy.economy_share = float(Data.SETTINGS.population_economy_share)/100.0
 		buildings = game.STARTING_BUILDINGS.duplicate(true)
 		products = [["infantry",Vector2(196,257)],["bulldozer",Vector2(235,330)]]
 	elif red:
@@ -108,7 +108,7 @@ static func _setup_site(game, site: String, template: String, oil = null) -> voi
 	game.map_source_snapshot = {"buildings":production.buildings.duplicate(true),
 		"units":(game.forces._enemies if red else game.forces._units).duplicate(true),
 		"gold":game.economy.gold,"stocks":game.economy.stockpiles.duplicate(true),
-		"population":game.economy.population,"share":game.economy.economy_share,"anchor":source_anchor}
+		"population":game.economy.population,"working_age":game.economy.working_age,"anchor":source_anchor}
 	Map.configure(true)
 	var anchor: Vector2 = Map.site_anchor(site)
 	var offset := anchor-source_anchor

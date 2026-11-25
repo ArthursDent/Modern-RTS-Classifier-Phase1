@@ -11,6 +11,7 @@ const GROUND_COLORS := {"Open": Color(0.32,0.39,0.22), "Woods": Color(0.18,0.29,
 var tree_positions := PackedVector2Array()
 var terrain_vertices := PackedVector3Array()
 var active_site := ""
+var capture_visuals := {}
 
 func setup(game) -> void:
 	name = "TwoSiteView"
@@ -18,6 +19,7 @@ func setup(game) -> void:
 		remove_child(child)
 		child.queue_free()
 	tree_positions.clear()
+	capture_visuals.clear()
 	active_site = str(game.map_site_id)
 	var definition: Dictionary = Map.definition()
 	var layout: Dictionary = definition.layout
@@ -175,7 +177,52 @@ func _build_references(layout: Dictionary) -> void:
 		flag.material_override = _material(Color(0.93,0.93,0.85))
 		flag.position = Vector3(4,4.5,0)
 		pole.add_child(flag)
-		_label(str(point.id)+"Label","Neutral • "+str(point.id).replace("_"," "),center+Vector2(0,65),Color(0.95,0.9,0.65))
+		var label := Label3D.new()
+		label.name = str(point.id)+"Label"
+		label.text = "Neutral • "+str(point.id).replace("_"," ")
+		label.position = _position(center+Vector2(0,65),12)
+		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		label.pixel_size = 0.8
+		label.font_size = 32
+		label.modulate = Color(0.95,0.9,0.65)
+		label.no_depth_test = true
+		add_child(label)
+		capture_visuals[str(point.id)] = {"cloth":flag,"label":label}
+
+func sync_capture_points(points: Array) -> void:
+	for point: Dictionary in points:
+		var id := str(point.id)
+		if not capture_visuals.has(id):
+			continue
+		var visual: Dictionary = capture_visuals[id]
+		var cloth: MeshInstance3D = visual.cloth
+		var label: Label3D = visual.label
+		var owner: String = point.get("owner","")
+		var cloth_color := Color(0.93,0.93,0.85)
+		var label_color := Color(0.95,0.9,0.65)
+		var owner_text := "Neutral"
+		if owner == "blue":
+			cloth_color = Color(0.28,0.65,0.95)
+			label_color = Color(0.55,0.84,1.0)
+			var site_id: String = point.get("credited_site_id","")
+			owner_text = site_id.replace("_"," ").capitalize() if site_id != "" else "Blue"
+		elif owner == "red":
+			cloth_color = Color(0.9,0.35,0.3)
+			label_color = Color(1.0,0.58,0.52)
+			var site_id: String = point.get("credited_site_id","")
+			owner_text = site_id.replace("_"," ").capitalize() if site_id != "" else "Red"
+		var mat := cloth.material_override as StandardMaterial3D
+		if mat != null and mat.albedo_color != cloth_color:
+			mat.albedo_color = cloth_color
+		var text := "%s • %s" % [owner_text,id.replace("_"," ")]
+		if point.get("contested",false):
+			text += " · Contested"
+		elif point.get("capturing_side","") != "":
+			text += " · %s %d%%" % [String(point.capturing_side).capitalize(),roundi(float(point.get("progress",0.0))/30.0*100.0)]
+		if label.text != text:
+			label.text = text
+		if label.modulate != label_color:
+			label.modulate = label_color
 
 func _build_trees(layout: Dictionary) -> void:
 	var rng := RandomNumberGenerator.new()

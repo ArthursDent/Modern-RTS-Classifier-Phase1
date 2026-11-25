@@ -100,7 +100,6 @@ func _loop() -> void:
 	forces.theatre = true
 	var production := Production.new()
 	var economy := Economy.new()
-	economy.economy_share = 0.0 # Base mill timing; the worker bonus is covered by test_population.
 	var mining := Mining.new(0)
 	var deposit: Dictionary = _iron(mining,"B")[0]
 	deposit.owner = "blue"

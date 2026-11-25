@@ -1,6 +1,6 @@
 extends SceneTree
 
-# Expanded commander decisions (user, 2026-11-19): set_economy, allocate_uav and upgrade_uav_factory orders; scheduled
+# Expanded commander decisions (user, 2026-11-19): subsidize_birthrate, allocate_uav and upgrade_uav_factory orders; scheduled
 # raids and expansion sites; the "contested" start; the aggressive scripted opponent; legal-option counts per decision;
 # expansion owners hidden by fog.
 const Match = preload("res://campaign/commander/match.gd")
@@ -58,16 +58,16 @@ func _run() -> void:
 		check(absf(d.call(id,m.BASE)-d.call(id,m.RED_HOME)) < 80.0,"%s is about equidistant (%d vs %d)" % [id,d.call(id,m.BASE),d.call(id,m.RED_HOME)])
 	check(m.EXPANSIONS[2].yield.gold > m.EXPANSIONS[0].yield.gold,"the middle sites are richer")
 
-	# The aggressive scripted opponent: economy share 10% at its first decision, then waves; it raids at 120 s.
+	# The aggressive scripted opponent queues waves and launches raids at 120 s.
 	var stub: Stub = m.blue_provider
 	run_to(m,1.0)
-	check(absf(m.red_economy.economy_share-0.10) < 0.001,"aggressive sets its economy share to 10%% (%s)" % m.red_economy.economy_share)
+	check(m.red_economy.working_age_count() <= 150,"aggressive starts with working-age pool (%d)" % m.red_economy.working_age_count())
 	run_to(m,121.0)
 	check(m._spawned.red == 2 and m._spawned.blue == 0,"raid at 120 s: two red units, none for the stub side (%s)" % m._spawned)
 	var raiders: Array = m._red_units().values().filter(func(u): return m.orders.order_of(u.id).get("type","") == "attack_objective")
 	check(raiders.size() >= 2,"raiders attack the enemy base (%d)" % raiders.size())
 	check(not stub.contexts.any(func(c): return c.events.any(func(e): return e.kind == "raid_launched")),"the raided side is not told of the raid")
-	check(stub.options.all(func(o): return int(o.by_type.get("set_economy",0)) == 10 and o.total > o.non_move),"options counted every decision")
+	check(stub.options.all(func(o): return int(o.by_type.get("subsidize_birthrate",0)) == 1 and o.total > o.non_move),"options counted every decision")
 
 	# Expansions open at 300 s, announced to both sides.
 	# Buildings have no armor, so the 120 s raid would end the match at ~180 s. This section is about expansion timing.
@@ -107,14 +107,20 @@ func _run() -> void:
 		m2._step_expansions(1.0/60.0)
 	check(oil.owner == "","a contested site is not captured")
 
-	# Economy policy orders.
+	# Economy policy orders: Subsidize Birthrate (200g, 2x growth for 180 s, one active window).
 	var m3 = make("advanced",Stub.new(),Stub.new(),false)
 	var obs := blue_view(m3)
 	var side := {"production":m3.production,"economy":m3.blue_economy,"diplomacy":m3.blue_diplomacy,"mining":m3.mining}
-	var r: Dictionary = m3.blue_orders.execute({"type":"set_economy","share":60},obs,m3.forces,0.0,side)
-	check(r.status == "accepted" and absf(m3.blue_economy.economy_share-0.6) < 0.001,"set_economy 60%% (%s)" % r)
-	r = m3.blue_orders.execute({"type":"set_economy","share":150},obs,m3.forces,0.0,side)
-	check(r.status == "rejected","set_economy rejects 150%")
+	var gold_before: float = m3.blue_economy.gold
+	var r: Dictionary = m3.blue_orders.execute({"type":"subsidize_birthrate"},obs,m3.forces,0.0,side)
+	check(r.status == "accepted" and absf(m3.blue_economy.gold-(gold_before-200.0)) < 0.001 and absf(m3.blue_economy.subsidize_remaining-180.0) < 0.001,"subsidize_birthrate spends 200g for 180s (%s)" % r)
+	r = m3.blue_orders.execute({"type":"subsidize_birthrate"},obs,m3.forces,0.0,side)
+	check(r.status == "rejected","subsidize_birthrate rejects while already active")
+	m3.blue_economy.working_age = 10.0
+	var dozer: Array = obs.own.units.filter(func(u): return u.role == "builder")
+	if not dozer.is_empty():
+		r = m3.blue_orders.execute({"type":"build_structure","units":[dozer[0].id],"kind":"barracks"},obs,m3.forces,0.0,side)
+		check(r.status == "rejected","build_structure rejects when fewer than 20 working-age workers remain")
 	var factory: String = obs.own.economy.uav_factories[0].id
 	r = m3.blue_orders.execute({"type":"allocate_uav","role":"isr","allocation":{"small":4.0}},obs,m3.forces,0.0,side)
 	check(r.status == "accepted" and m3.production.uav_allocation(factory,"isr").small == 4,"allocate 4 small ISR/min (%s)" % r)

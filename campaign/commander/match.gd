@@ -337,6 +337,8 @@ func _red_turn() -> void:
 	_red_ids = _red_units().keys()
 	for id: String in red_production.buildings.keys():
 		if not forces._enemies.has(id):
+			var dead_workers := int(red_production.buildings[id].get("workers",red_production.staff_required()))
+			red_economy.population = maxf(float(red_economy.working_age_count()),red_economy.population-float(dead_workers))
 			red_production.buildings.erase(id)
 			orders.building_lost(id,time())
 			_pending_events.append({"kind":"building_lost","id":id,"time":time()})
@@ -348,12 +350,12 @@ func _red_turn() -> void:
 # Income, Miners and both sides' production queues.
 func _step_economy(delta: float) -> void:
 	if not human_mode:
-		blue_economy.step(delta)
+		blue_economy.step(delta,production)
 		mining.step(delta,forces,production,blue_economy,"blue")
 	if condition != "":
-		red_economy.step(delta) # Matched start: red earns the same base income as blue.
+		red_economy.step(delta,red_production) # Matched start: red earns the same base income as blue.
 	else:
-		red_economy.step_population(delta) # Red earns no base income, but its population grows like blue's.
+		red_economy.step_population(delta,red_production) # Red earns no base income, but its population grows like blue's.
 	mining.step(delta,forces,red_production,red_economy,"red")
 	for notice: String in red_diplomacy.step(delta,forces,red_economy,red_production):
 		_pending_events.append({"kind":"trade","notice":notice,"time":time()})
@@ -490,7 +492,7 @@ func _red_economy_view(side := "red") -> Dictionary:
 		var spec: Dictionary = Data.PRODUCTS[product]
 		var maker: Dictionary = makers.get(product,{})
 		var error := "No %s" % Data.BUILDINGS.get(spec.get("building",""),{}).get("name","building") if maker.is_empty() \
-			else producer.queue_error(maker.id,product,bank.gold,bank.stockpiles,bank.war_population())
+			else producer.queue_error(maker.id,product,bank.gold,bank.stockpiles,producer.available_population(bank))
 		catalogue.append({"product":product,"building":spec.get("building",""),"cost":float(spec.get("cost",0.0)),
 			"seconds":float(spec.get("seconds",0.0)),"error":error})
 	var deposits := []
@@ -518,6 +520,8 @@ func _red_economy_view(side := "red") -> Dictionary:
 				why = "No free site"
 			elif why == "" and kind == "antiair_battery" and int(bank.stockpiles.get("advanced_munitions",0)) < 1:
 				why = "Needs 1 Advanced Munitions"
+			elif why == "" and bank.working_age_count() < producer.staff_required():
+				why = "Needs %d workers" % producer.staff_required()
 			elif why == "" and bank.gold < Data.BUILDINGS[kind].cost:
 				why = "Needs %dg" % ceili(Data.BUILDINGS[kind].cost)
 			structures.append({"kind":kind,"cost":float(Data.BUILDINGS[kind].cost),"seconds":float(Data.BUILDINGS[kind].seconds),"error":why,
@@ -538,8 +542,10 @@ func _red_economy_view(side := "red") -> Dictionary:
 			"sizes":Data.UAV_SIZES.slice(0,level),"capacity":capacity,
 			"allocation":{"isr":producer.uav_allocation(building.id,"isr"),"attack":producer.uav_allocation(building.id,"attack")}})
 	return {"gold":bank.gold,"baseline_per_second":mining.baseline_rate(producer),"buildings":buildings,
-		"population":{"total":floori(bank.population+0.000001),"workers":bank.workers(),"war":bank.war_population(),"economy_share":bank.economy_share,
-			"output_factor":bank.output_factor(),"workers_per_percent":float(Data.SETTINGS.get("population_workers_per_percent",10.0))},
+		"population":{"total":floori(bank.population+0.000001),"working_age":bank.working_age_count(),
+			"staffed":producer.staffed_workers(),"available":producer.available_population(bank),
+			"subsidize_remaining":bank.subsidize_remaining,"subsidize_cost":bank.subsidize_cost(),
+			"subsidize_seconds":bank.subsidize_duration(),"subsidize_error":bank.subsidize_error(producer)},
 		"uav_factories":factories,
 		"catalogue":catalogue,"structures":structures,"deposits":deposits,"stockpiles":bank.stockpiles.duplicate(),
 		"trade":{"embassy":embassy,"suppliers":suppliers,"trucks":trucks.size(),
@@ -972,7 +978,9 @@ func full_state() -> Dictionary:
 	return {"time":time(),"red":red,"blue":blue,"buildings":buildings,"red_buildings":red_buildings,
 		"blue_oil":production.oil.export_state(),"red_oil":red_production.oil.export_state(),
 		"economy":{"red_gold":red_economy.gold,"blue_gold":blue_economy.gold,"blue_income":blue_economy.income_per_minute,"red_mined":mining.delivered,
-			"red_population":red_economy.population,"blue_population":blue_economy.population,"red_share":red_economy.economy_share,"blue_share":blue_economy.economy_share},
+			"red_population":red_economy.population,"blue_population":blue_economy.population,
+			"red_working_age":red_economy.working_age,"blue_working_age":blue_economy.working_age,
+			"red_subsidize":red_economy.subsidize_remaining,"blue_subsidize":blue_economy.subsidize_remaining},
 		"deposits":mining.deposits.map(func(d): return {"id":d.id,"owner":d.owner}),
 		"rounds_in_flight":forces.rounds.size(),"red_knowledge":knowledge.export_state(),"orders":orders.export_state(),
 		"red_stockpiles":red_economy.stockpiles.duplicate(),"red_trade":red_diplomacy.export_state(),

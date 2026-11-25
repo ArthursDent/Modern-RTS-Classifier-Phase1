@@ -50,7 +50,7 @@ HISTORY = 5  # previous decisions shown to the model
 ORDER_TYPES = ["scout_area", "attack_objective", "defend_position", "withdraw", "hold",
                "build_unit", "build_work", "trade", "launch_uav",
                "return_to_base", "land", "board", "unload", "build_structure",
-               "set_economy", "allocate_uav", "upgrade_uav_factory", "lay_guns", "recover_guns"]
+               "subsidize_birthrate", "allocate_uav", "upgrade_uav_factory", "lay_guns", "recover_guns"]
 NULLABLE_STRING = {"anyOf": [{"type": "string"}, {"type": "null"}]}
 SCHEMA = {
     "type": "object",
@@ -75,7 +75,6 @@ SCHEMA = {
                     "carrier": NULLABLE_STRING,
                     "kind": NULLABLE_STRING,
                     "rejoin": NULLABLE_STRING,
-                    "share": {"anyOf": [{"type": "number"}, {"type": "null"}]},
                     "route": {"anyOf": [{"type": "string", "enum": ["north", "centre", "south"]}, {"type": "null"}]},
                     "priority": {"anyOf": [{"type": "string", "enum": ["nearest", "weakest", "armor", "infantry", "buildings", "artillery"]},
                                            {"type": "null"}]},
@@ -87,7 +86,7 @@ SCHEMA = {
                                              {"type": "null"}]},
                 },
                 "required": ["type", "units", "target", "product", "work", "site", "action", "supplier", "quantity", "role", "size",
-                             "price", "carrier", "kind", "rejoin", "share", "allocation", "route", "priority", "stance", "withdraw_at"],
+                             "price", "carrier", "kind", "rejoin", "allocation", "route", "priority", "stance", "withdraw_at"],
                 "additionalProperties": False,
             },
         },
@@ -112,7 +111,7 @@ FIELDS_BY_TYPE = {
     "launch_uav": {"units", "role", "size", "target"},
     "return_to_base": {"units"}, "land": {"units"}, "unload": {"units"}, "board": {"units", "carrier"},
     "build_structure": {"units", "kind", "rejoin"},
-    "set_economy": {"share"}, "allocate_uav": {"role", "allocation"}, "upgrade_uav_factory": set(),
+    "subsidize_birthrate": set(), "allocate_uav": {"role", "allocation"}, "upgrade_uav_factory": set(),
     "lay_guns": {"units"}, "recover_guns": {"units"},
 }
 
@@ -389,9 +388,13 @@ def compact(observation, context):
         }
         population = economy.get("population")
         if population:
-            out["economy"]["population"] = {"total": population["total"], "workers": population["workers"], "recruitable": population["war"],
-                                            "economy_share_pct": round(100 * population["economy_share"]),
-                                            "output_bonus_pct": round(100 * (population["output_factor"] - 1), 1)}
+            out["economy"]["population"] = {
+                "total": population["total"],
+                "working_age": population["working_age"],
+                "staffed": population["staffed"],
+                "available": population["available"],
+                "subsidize_remaining_s": round(population.get("subsidize_remaining", 0.0)),
+            }
         factories = economy.get("uav_factories", [])
         if factories:
             out["economy"]["uav_factories"] = [dict({"id": f["id"], "level": f["level"], "allocation_per_min": f["allocation"]},
@@ -425,8 +428,8 @@ def legal_summary(actions):
             out[kind] = {"infantry": entry["units"], "carriers": entry["carriers"]}
         elif kind in ("return_to_base", "land", "unload", "lay_guns", "recover_guns"):
             out[kind] = {"units": entry["units"]}
-        elif kind == "set_economy":
-            out[kind] = {"current_pct": entry["current"], "range": entry["range"]}
+        elif kind == "subsidize_birthrate":
+            out[kind] = {"cost": entry["cost"]["gold"], "seconds": entry["seconds"], "effect": entry["constraints"]}
         elif kind == "allocate_uav":
             out[kind] = {"roles": entry["roles"], "sizes": entry["sizes"], "capacity_per_min": entry["capacity_per_minute"],
                          "current": entry["current"]}
@@ -474,7 +477,7 @@ def build_user(memory, observation, actions, context, results):
 def _describe(order):
     parts = [order.get("type", "?")]
     for key in ("units", "target", "product", "work", "site", "action", "supplier", "quantity", "role", "size",
-                "price", "carrier", "kind", "rejoin", "share", "allocation", "route", "priority", "stance", "withdraw_at"):
+                "price", "carrier", "kind", "rejoin", "allocation", "route", "priority", "stance", "withdraw_at"):
         if order.get(key) not in (None, [], ""):
             parts.append("%s=%s" % (key, order[key]))
     return " ".join(str(p) for p in parts)

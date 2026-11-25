@@ -38,6 +38,70 @@ func import_state(state: Dictionary) -> void:
 	id_prefix = state.get("id_prefix",id_prefix)
 	oil.import_state(state.oil)
 
+static func staff_required() -> int:
+	return maxi(1,int(Data.SETTINGS.get("building_staff",20.0)))
+
+static func staff_speed(building: Dictionary) -> float:
+	return clampf(float(building.get("workers",staff_required()))/float(staff_required()),0.0,1.0)
+
+func staffed_workers() -> int:
+	var total := 0
+	for building: Dictionary in buildings.values():
+		total += clampi(int(building.get("workers",staff_required())),0,staff_required())
+	return total
+
+func available_population(economy) -> int:
+	if economy == null:
+		return 0
+	var pool: int = economy.working_age_count() if economy.has_method("working_age_count") else 0
+	return pool+staffed_workers()
+
+# Recruitment shortfall draws evenly from the most-staffed buildings first.
+func drain_workers(amount: int) -> int:
+	var remaining := maxi(0,amount)
+	if remaining <= 0:
+		return 0
+	var list: Array = buildings.values()
+	list.sort_custom(func(a,b): return String(a.id) < String(b.id))
+	var taken := 0
+	while remaining > 0:
+		var best := {}
+		var best_workers := 0
+		for building: Dictionary in list:
+			var w := int(building.get("workers",staff_required()))
+			if w > best_workers:
+				best_workers = w
+				best = building
+		if best.is_empty():
+			break
+		best["workers"] = best_workers-1
+		remaining -= 1
+		taken += 1
+	return taken
+
+# Surplus Working-Age workers refill the most-understaffed buildings first before accumulating.
+func refill_workers(economy) -> int:
+	if economy == null or not economy.has_method("working_age_count"):
+		return 0
+	var req := staff_required()
+	var list: Array = buildings.values()
+	list.sort_custom(func(a,b): return String(a.id) < String(b.id))
+	var filled := 0
+	while economy.working_age_count() >= 1:
+		var best := {}
+		var lowest := req
+		for building: Dictionary in list:
+			var w := int(building.get("workers",req))
+			if w < lowest:
+				lowest = w
+				best = building
+		if best.is_empty():
+			break
+		best["workers"] = lowest+1
+		economy.working_age -= 1.0
+		filled += 1
+	return filled
+
 func add_building(kind: String, at: Vector2, built := false) -> String:
 	if not Data.BUILDINGS.has(kind):
 		return ""
@@ -46,7 +110,7 @@ func add_building(kind: String, at: Vector2, built := false) -> String:
 	_next_number += 1
 	buildings[id] = {"id":id,"kind":kind,"position":at,"hp":spec.health,"max_hp":spec.health,
 		"armor":0.0,"build_remaining":0.0 if built else spec.seconds,"queue":[], # Buildings have no armor (user, 2026-11-21).
-		"rally":default_rally(kind,at),"rally_set":false}
+		"rally":default_rally(kind,at),"rally_set":false,"workers":staff_required()}
 	if Map.enabled:
 		buildings[id]["home_site_id"] = home_site_id
 		buildings[id]["credited_site_id"] = home_site_id
@@ -77,12 +141,14 @@ func set_rally(id: String, at: Vector2) -> String:
 
 # Empty string when `kind` may be placed at `at`, otherwise the reason. A resource mine (a building with
 # a "deposit") goes on a free deposit of its resource anywhere a Bulldozer can reach, so it needs `mining`.
-func placement_error(kind: String, at: Vector2, mining = null) -> String:
+func placement_error(kind: String, at: Vector2, mining = null, working_age: float = INF) -> String:
 	if not Data.BUILDINGS.has(kind):
 		return "Unknown building"
 	var requirement: String = requirement_error(kind)
 	if requirement != "":
 		return requirement
+	if working_age < float(staff_required()):
+		return "Needs %d workers" % staff_required()
 	if not at.is_finite() or not World.BOUNDS.has_point(at):
 		return "Outside the theatre"
 	if kind == "oil_well":
@@ -110,12 +176,15 @@ func placement_error(kind: String, at: Vector2, mining = null) -> String:
 				return "Too close to another building"
 	return ""
 
-# Places a building and charges its cost. A resource mine snaps to its deposit and claims it for `side`.
+# Places a building and charges its cost and 20 Working-Age workers. A resource mine snaps to its deposit and claims it for `side`.
 func place(kind: String, at: Vector2, economy, mining = null, side := "blue") -> String:
 	if kind == "antiair_battery" and int(economy.stockpiles.get("advanced_munitions",0)) < 1:
 		return ""
-	if placement_error(kind,at,mining) != "" or not economy.spend(Data.BUILDINGS[kind].cost):
+	var wa: float = float(economy.working_age_count()) if economy != null and economy.has_method("working_age_count") else INF
+	if placement_error(kind,at,mining,wa) != "" or not economy.spend(Data.BUILDINGS[kind].cost):
 		return ""
+	if economy != null and economy.has_method("working_age_count"):
+		economy.working_age -= float(staff_required())
 	if Data.BUILDINGS[kind].get("deposit","") != "":
 		var deposit: Dictionary = mining.free_deposit(Data.BUILDINGS[kind].deposit,at)
 		deposit.owner = side
@@ -126,6 +195,39 @@ func place(kind: String, at: Vector2, economy, mining = null, side := "blue") ->
 	if kind == "oil_well": at = oil.site_at(at,true).position
 	if kind == "antiair_battery": economy.spend_stockpile({"advanced_munitions":1})
 	return add_building(kind,at)
+
+func cancel_site(id: String, economy) -> bool:
+	if not buildings.has(id) or operational(id):
+		return false
+	var building: Dictionary = buildings[id]
+	var kind: String = building.kind
+	if kind == "antiair_battery": economy.refund_stockpile({"advanced_munitions":1})
+	var workers := int(building.get("workers",staff_required()))
+	buildings.erase(id)
+	economy.gold += Data.BUILDINGS[kind].cost
+	if economy.has_method("refund_working_age"):
+		economy.refund_working_age(workers,self)
+	return true
+
+func decommission_error(id: String) -> String:
+	if not buildings.has(id):
+		return "Unknown building"
+	if not operational(id):
+		return "Under construction"
+	if buildings[id].kind == "construction_center":
+		return "Cannot decommission a Construction Center"
+	return ""
+
+func decommission(id: String, economy) -> bool:
+	if decommission_error(id) != "":
+		return false
+	while not buildings[id].queue.is_empty():
+		cancel(id,0,economy)
+	var workers := int(buildings[id].get("workers",staff_required()))
+	buildings.erase(id)
+	if economy != null and economy.has_method("refund_working_age"):
+		economy.refund_working_age(workers,self)
+	return true
 
 func operational(id: String) -> bool:
 	return buildings.has(id) and buildings[id].build_remaining <= EPSILON
@@ -271,18 +373,24 @@ func queue(id: String, product: String, economy) -> bool:
 	if not economy.spend_stockpile(inputs):
 		economy.gold += Data.PRODUCTS[product].cost
 		return false
-	var crew := _take_crew(product,economy)
+	var crew := _take_crew(product,economy,self)
 	var profile := training_profile(id,product)
 	buildings[id].queue.append({"product":product,"remaining":profile.duration,"duration":profile.duration,
 		"training":profile.bonus,"inputs":inputs,"personnel":crew})
 	return true
 
-# The recruit (war) share of an economy's population; INF for isolated rule callers without population.
-static func population_of(economy) -> float:
-	return float(economy.war_population()) if economy != null and economy.has_method("war_population") else INF
+# Total Working-Age + staffed building workers available for recruitment; INF for isolated callers without population.
+func population_of(economy) -> float:
+	if economy == null:
+		return INF
+	if economy.has_method("working_age_count"):
+		return float(available_population(economy))
+	return float(economy.war_population()) if economy.has_method("war_population") else INF
 
-static func _take_crew(product: String, economy) -> int:
+static func _take_crew(product: String, economy, production = null) -> int:
 	var crew := int(Data.PRODUCTS[product].get("personnel",0))
+	if economy.has_method("spend_working_age"):
+		return crew if economy.spend_working_age(crew,production) else 0
 	if economy.has_method("spend_population") and economy.spend_population(crew):
 		return crew
 	return 0
@@ -330,7 +438,7 @@ func queue_javelin_infantry(id: String, economy) -> bool:
 	var profile := training_profile(id,"infantry")
 	var duration := float(profile.duration)+float(upgrade.seconds)
 	buildings[id].queue.append({"product":"infantry","upgrade":"javelin","remaining":duration,
-		"duration":duration,"training":profile.bonus,"gold_cost":total_cost,"inputs":inputs,"personnel":_take_crew("infantry",economy)})
+		"duration":duration,"training":profile.bonus,"gold_cost":total_cost,"inputs":inputs,"personnel":_take_crew("infantry",economy,self)})
 	return true
 
 func sa7_queue_error(id: String, gold: float, stockpiles: Dictionary = {}, population: float = INF) -> String:
@@ -364,7 +472,7 @@ func queue_sa7_infantry(id: String, economy) -> bool:
 	var profile := training_profile(id,"infantry")
 	var duration := float(profile.duration)+float(upgrade.seconds)
 	buildings[id].queue.append({"product":"infantry","upgrade":"sa7","remaining":duration,
-		"duration":duration,"training":profile.bonus,"gold_cost":total_cost,"inputs":inputs,"personnel":_take_crew("infantry",economy)})
+		"duration":duration,"training":profile.bonus,"gold_cost":total_cost,"inputs":inputs,"personnel":_take_crew("infantry",economy,self)})
 	return true
 
 func cancel(id: String, index: int, economy) -> bool:
@@ -374,7 +482,9 @@ func cancel(id: String, index: int, economy) -> bool:
 	buildings[id].queue.remove_at(index)
 	economy.gold += float(item.get("gold_cost",Data.PRODUCTS[item.product].cost))
 	economy.refund_stockpile(item.get("inputs",{}))
-	if economy.has_method("refund_population"):
+	if economy.has_method("refund_working_age"):
+		economy.refund_working_age(int(item.get("personnel",0)),self)
+	elif economy.has_method("refund_population"):
 		economy.refund_population(int(item.get("personnel",0)))
 	return true
 
@@ -414,17 +524,18 @@ func step(delta: float, builders: Variant = null, economy = null) -> Array:
 	# remain supported for isolated rule callers; each is consumed once per tick.
 	var available: Array = [] if builders == null else builders.duplicate()
 	for building: Dictionary in buildings.values():
+		var work_delta := delta*staff_speed(building)
 		if building.kind == "training_complex" and building.build_remaining <= EPSILON and float(building.get("complex_upgrade_remaining",0.0)) > EPSILON:
-			building["complex_upgrade_remaining"] = maxf(0.0,float(building.complex_upgrade_remaining)-delta)
+			building["complex_upgrade_remaining"] = maxf(0.0,float(building.complex_upgrade_remaining)-work_delta)
 			if building.complex_upgrade_remaining <= EPSILON:
 				building["complex_upgrade_remaining"] = 0.0
 				building["complex_level"] = 2
 		if building.kind == "uav_factory" and building.build_remaining <= EPSILON:
 			if economy != null:
-				_produce_uavs(building,delta,economy)
+				_produce_uavs(building,work_delta,economy)
 			var upgrade_left := float(building.get("upgrade_remaining",0.0))
 			if upgrade_left > EPSILON:
-				upgrade_left = maxf(0.0,upgrade_left-delta)
+				upgrade_left = maxf(0.0,upgrade_left-work_delta)
 				building["upgrade_remaining"] = upgrade_left
 				if upgrade_left <= EPSILON:
 					building["upgrade_remaining"] = 0.0
@@ -432,7 +543,7 @@ func step(delta: float, builders: Variant = null, economy = null) -> Array:
 			elif upgrade_left > 0.0:
 				# An already-completed fractional timer must not lock the next upgrade.
 				building["upgrade_remaining"] = 0.0
-		var left := delta
+		var left := work_delta
 		building["attended"] = builders == null
 		var payer = economy # A visiting Bulldozer's home pays for its repair (user, 2026-11-25).
 		for worker in available:
@@ -494,7 +605,7 @@ func _step_munitions(delta: float, economy) -> void:
 		building["munitions_running"] = recipe.keys().all(func(key): return economy.stockpiles.get(key,0) >= recipe[key])
 		if not building.munitions_running:
 			continue
-		building["munitions_remaining"] = float(building.get("munitions_remaining",seconds))-delta
+		building["munitions_remaining"] = float(building.get("munitions_remaining",seconds))-delta*staff_speed(building)
 		while building.munitions_remaining <= EPSILON and economy.spend_stockpile(recipe):
 			economy.add_stock("advanced_munitions",1)
 			building.munitions_remaining += seconds
@@ -545,7 +656,7 @@ func step_javelin_training(delta: float, forces) -> void:
 			continue
 		if unit.get("destination") != null or unit.position.distance_to(barracks.position) > JAVELIN_RADIUS:
 			continue
-		remaining = maxf(0.0,remaining-delta)
+		remaining = maxf(0.0,remaining-delta*staff_speed(barracks))
 		unit["javelin_training_remaining"] = remaining
 		if remaining <= EPSILON:
 			unit["javelin_training_remaining"] = 0.0
@@ -599,7 +710,7 @@ func step_sa7_training(delta: float, forces) -> void:
 			continue
 		if unit.get("destination") != null or unit.position.distance_to(barracks.position) > JAVELIN_RADIUS:
 			continue
-		remaining = maxf(0.0,remaining-delta)
+		remaining = maxf(0.0,remaining-delta*staff_speed(barracks))
 		unit["sa7_training_remaining"] = remaining
 		if remaining <= EPSILON:
 			unit["sa7_training_remaining"] = 0.0

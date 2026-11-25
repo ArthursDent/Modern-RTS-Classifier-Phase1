@@ -54,11 +54,13 @@ static func upgrade(production, id: String, economy, kills: int) -> bool:
 static func step_buildings(delta: float, production) -> void:
 	if not is_finite(delta) or delta <= 0.0:
 		return
+	var req := maxf(1.0,float(Data.SETTINGS.get("building_staff",20.0)))
 	for building: Dictionary in production.buildings.values():
 		var remaining := float(building.get("training_upgrade_remaining",0.0))
 		if remaining <= EPSILON or not _operational(production,building.id):
 			continue
-		remaining = maxf(0.0,remaining-delta)
+		var speed := clampf(float(building.get("workers",20))/req,0.0,1.0)
+		remaining = maxf(0.0,remaining-delta*speed)
 		building["training_upgrade_remaining"] = remaining
 		if remaining <= EPSILON:
 			building["training_upgrade_remaining"] = 0.0
@@ -137,6 +139,7 @@ static func start_field(unit_id: String, forces, production, factor: float, econ
 static func step_field(delta: float, forces, production) -> void:
 	if not is_finite(delta) or delta <= 0.0:
 		return
+	var req := maxf(1.0,float(Data.SETTINGS.get("building_staff",20.0)))
 	for unit: Dictionary in forces.controlled_units().values():
 		var remaining := float(unit.get("training_remaining",0.0))
 		var id: String = unit.get("training_barracks_id","")
@@ -144,7 +147,8 @@ static func step_field(delta: float, forces, production) -> void:
 			continue
 		if unit.get("destination") != null or unit.position.distance_to(production.buildings[id].position) > setting("training_radius",100.0):
 			continue
-		remaining = maxf(0.0,remaining-delta)
+		var speed := clampf(float(production.buildings[id].get("workers",20))/req,0.0,1.0)
+		remaining = maxf(0.0,remaining-delta*speed)
 		unit["training_remaining"] = remaining
 		if remaining <= EPSILON:
 			apply(unit,float(unit.training_target_bonus))

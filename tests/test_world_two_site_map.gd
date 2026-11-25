@@ -67,7 +67,7 @@ func source_check(site: String, template: String) -> void:
 	check(buildings.size() == (1 if template == "normal" else 8),site+" building count")
 	check(mobile.size() == (2 if template == "normal" else (4 if site.begins_with("red") else 5)),site+" formation count")
 	check(game.economy.gold == source.gold and game.economy.stockpiles == source.stocks,site+" complete stocks preserved")
-	check(game.economy.population == source.population and game.economy.economy_share == source.share,site+" population preserved")
+	check(game.economy.population == source.population and game.economy.working_age == source.working_age,site+" population preserved")
 	var offset: Vector2 = Map.site_anchor(site)-source.anchor
 	for old: Dictionary in source.buildings.values():
 		var id: String = site+"_"+old.id
@@ -109,7 +109,7 @@ func source_check(site: String, template: String) -> void:
 	var key: String = "normal_blue" if template == "normal" else "prepared_"+game.player_side()
 	if native_templates.has(key):
 		var native: Dictionary = native_templates[key]
-		check(source.gold == native.gold and source.stocks == native.stocks and source.population == native.population and source.share == native.share,"Independent native start economy "+key)
+		check(source.gold == native.gold and source.stocks == native.stocks and source.population == native.population and source.working_age == native.working_age,"Independent native start economy "+key)
 		for old: Dictionary in native.buildings.values():
 			var matches: Array = buildings.values().filter(func(b): return b.kind == old.kind)
 			check(matches.size() == 1,"Native building present "+old.kind)
@@ -144,7 +144,7 @@ func capture_native_templates() -> void:
 
 func native_template(production, roster: Dictionary, economy, anchor: Vector2) -> Dictionary:
 	return {"buildings":production.buildings.duplicate(true),"units":roster.duplicate(true),"gold":economy.gold,
-		"stocks":economy.stockpiles.duplicate(true),"population":economy.population,"share":economy.economy_share,"anchor":anchor}
+		"stocks":economy.stockpiles.duplicate(true),"population":economy.population,"working_age":economy.working_age,"anchor":anchor}
 
 func drive(site: String) -> void:
 	var faction: String = game.player_side()

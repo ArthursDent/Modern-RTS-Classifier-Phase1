@@ -355,16 +355,15 @@ func _drones(observation: Dictionary, notes: Array) -> Array:
 		notes.append("Position drone operators; scout the objective and strike observed targets.")
 	return out
 
-# Set the personality's economy share when it differs from the current one.
+# Trigger Subsidize Birthrate when working-age population runs low and surplus Gold allows.
 func _policy(observation: Dictionary, notes: Array) -> Array:
 	var population: Dictionary = observation.own.economy.get("population",{})
-	if not personality.has("economy_share") or population.is_empty():
+	if population.is_empty() or population.get("subsidize_error","") != "":
 		return []
-	var share := int(personality.economy_share)
-	if roundi(float(population.economy_share)*100.0) == share:
-		return []
-	notes.append("Economy share %d%%." % share)
-	return [{"type":"set_economy","share":share}]
+	if int(population.get("working_age",0)) < 40 and float(observation.own.economy.get("gold",0.0)) >= 300.0:
+		notes.append("Subsidize Birthrate.")
+		return [{"type":"subsidize_birthrate"}]
+	return []
 
 # Keep one infantry company holding the chosen open expansion site.
 func _expand(observation: Dictionary, by_id: Dictionary, garrisoned: Dictionary, notes: Array) -> Array:

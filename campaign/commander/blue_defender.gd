@@ -38,12 +38,12 @@ func decide(forces, production = null, economy = null) -> Array:
 					have += 1
 			if have < int(target_mix[product]):
 				for building: Dictionary in production.buildings.values():
-					if building.queue.is_empty() and production.queue_error(building.id,product,economy.gold,economy.stockpiles,economy.war_population()) == "":
+					if building.queue.is_empty() and production.queue_error(building.id,product,economy.gold,economy.stockpiles,production.available_population(economy)) == "":
 						orders.append({"type":"build","product":product,"building":building.id})
 						break
 		if orders.is_empty() and economy.gold >= SPARE_GOLD:
 			for building: Dictionary in production.buildings.values():
-				if building.queue.is_empty() and production.queue_error(building.id,"infantry",economy.gold,economy.stockpiles,economy.war_population()) == "":
+				if building.queue.is_empty() and production.queue_error(building.id,"infantry",economy.gold,economy.stockpiles,production.available_population(economy)) == "":
 					orders.append({"type":"build","product":"infantry","building":building.id})
 					break
 	var threats := []

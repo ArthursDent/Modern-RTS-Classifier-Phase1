@@ -41,7 +41,7 @@ const Diplomacy = preload("res://campaign/diplomacy.gd")
 const World = preload("res://shared/world.gd")
 
 const TYPES := ["scout_area","attack_objective","defend_position","withdraw","hold","build_unit","build_work","trade","launch_uav","return_to_base","land","board","unload","build_structure",
-	"set_economy","allocate_uav","upgrade_uav_factory","lay_guns","recover_guns"]
+	"subsidize_birthrate","allocate_uav","upgrade_uav_factory","lay_guns","recover_guns"]
 const MOVES := ["scout_area","attack_objective","defend_position","withdraw","hold"]
 const UNAVAILABLE := {} # Order types the faction cannot use at all.
 const RED_WORKS := ["wall","bunker"]
@@ -166,11 +166,15 @@ static func available(observation: Dictionary) -> Dictionary:
 			else:
 				deals.append({"action":"negotiate_export","supplier":supplier.supplier,"cost":{"gold":float(supplier.get("export_fee",0.0))},"resource":supplier.resource})
 		legal.append({"type":"trade","actions":deals,"constraints":"Import needs an agreement and a delivery truck; paid cargo is lost if blue destroys the truck"})
-	# Economy policy: the population split and UAV manufacturing.
+	# Economy policy: Subsidize Birthrate and UAV manufacturing.
 	var population: Dictionary = economy.get("population",{})
 	if not population.is_empty():
-		legal.append({"type":"set_economy","current":roundi(float(population.economy_share)*100.0),"range":[0,100],
-			"constraints":"Percent of the population working in the economy: +1%% resource output per %d workers (capped); the rest can be recruited" % int(population.get("workers_per_percent",10))})
+		var sub_err: String = population.get("subsidize_error","")
+		if sub_err == "":
+			legal.append({"type":"subsidize_birthrate","cost":{"gold":float(population.get("subsidize_cost",200.0))},"seconds":float(population.get("subsidize_seconds",180.0)),
+				"constraints":"Doubles population growth (+40/min total, +20/min working-age) for 3 minutes"})
+		else:
+			unavailable.append({"type":"subsidize_birthrate","reason":sub_err})
 	for factory: Dictionary in economy.get("uav_factories",[]):
 		if not factory.operational:
 			unavailable.append({"type":"allocate_uav","reason":"UAV Factory under construction"})
@@ -200,7 +204,7 @@ static func option_count(actions: Dictionary) -> Dictionary:
 		match entry.type:
 			"scout_area","attack_objective","defend_position":
 				n = entry.targets.size()
-			"withdraw","hold","upgrade_uav_factory":
+			"withdraw","hold","upgrade_uav_factory","subsidize_birthrate":
 				n = 1
 			"build_unit":
 				n = entry.products.size()
@@ -217,8 +221,6 @@ static func option_count(actions: Dictionary) -> Dictionary:
 				n = entry.carriers.size()
 			"return_to_base","land","unload","lay_guns","recover_guns":
 				n = entry.units.size()
-			"set_economy":
-				n = 10
 			"allocate_uav":
 				for role: String in entry.roles:
 					n += allocations(entry.sizes,entry.capacity_per_minute)-1
@@ -309,13 +311,11 @@ static func validate(order: Dictionary, observation: Dictionary) -> String:
 			if item.kind == order.get("kind",""):
 				return item.error
 		return "Cannot build %s" % order.get("kind","")
-	if type == "set_economy":
-		if observation.own.economy.get("population",{}).is_empty():
+	if type == "subsidize_birthrate":
+		var pop: Dictionary = observation.own.economy.get("population",{})
+		if pop.is_empty():
 			return "No population"
-		var share: Variant = order.get("share")
-		if typeof(share) not in [TYPE_INT,TYPE_FLOAT] or not is_finite(float(share)) or float(share) < 0.0 or float(share) > 100.0:
-			return "share is a percent from 0 to 100"
-		return ""
+		return pop.get("subsidize_error","")
 	if type in ["allocate_uav","upgrade_uav_factory"]:
 		var factories: Array = observation.own.economy.get("uav_factories",[]).filter(func(f): return f.operational)
 		if factories.is_empty():
@@ -432,9 +432,9 @@ func execute(order: Dictionary, observation: Dictionary, forces, time: float, si
 				error = _trade(id,order,side,forces,time)
 			"build_structure":
 				error = _structure(id,order,observation,side,forces,time)
-			"set_economy":
-				if side.get("economy") == null or not side.economy.set_economy_share(float(order.share)/100.0):
-					error = "Cannot set the economy share"
+			"subsidize_birthrate":
+				if side.get("economy") == null or not side.economy.subsidize_birthrate(side.get("production")):
+					error = side.economy.subsidize_error(side.get("production")) if side.get("economy") != null else "No economy"
 			"allocate_uav", "upgrade_uav_factory":
 				error = _uav_factory(order,observation,side)
 			"build_work":
@@ -646,8 +646,11 @@ func _structure(id: String, order: Dictionary, observation: Dictionary, side: Di
 				item = candidate
 		if production.requirement_error(order.kind) != "":
 			return production.requirement_error(order.kind)
+		if side.economy.working_age_count() < production.staff_required():
+			return "Needs %d workers" % production.staff_required()
 		if not side.economy.spend(Data.BUILDINGS[order.kind].cost):
 			return "Needs %dg" % ceili(Data.BUILDINGS[order.kind].cost)
+		side.economy.working_age -= float(production.staff_required())
 		building = production.buildings[production.add_building(order.kind,item.position)]
 		building.rally = observation.home
 		building.rally_set = true

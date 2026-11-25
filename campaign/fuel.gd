@@ -50,11 +50,19 @@ func import_state(state: Dictionary) -> void:
 static func _operational(production, kind: String) -> Array:
 	return production.buildings.values().filter(func(b): return b.kind == kind and production.operational(b.id))
 
+static func _staff_speed(building: Dictionary) -> float:
+	var req := maxf(1.0,float(preload("res://campaign/production_data.gd").SETTINGS.get("building_staff",20.0)))
+	return clampf(float(building.get("workers",20))/req,0.0,1.0)
+
 # Fuel per minute the operational Wells and Refineries can make (the lower of supply and capacity).
 static func production_per_minute(production) -> float:
 	var rate := 0.0
 	for group: Dictionary in production.oil.components(production):
-		rate += minf(group.wells.size()*CRUDE_RATE/CRUDE_PER_FUEL,group.refineries.size()/FUEL_SECONDS)*60.0
+		var well_rate := 0.0
+		for well: Dictionary in group.wells: well_rate += CRUDE_RATE*_staff_speed(well)
+		var ref_rate := 0.0
+		for refinery: Dictionary in group.refineries: ref_rate += _staff_speed(refinery)/FUEL_SECONDS
+		rate += minf(well_rate/CRUDE_PER_FUEL,ref_rate)*60.0
 	return rate
 
 # Pump, refine, and burn weighted formation-seconds (time * each formation's Fuel/min rate).
@@ -66,7 +74,9 @@ func step(delta: float, production, economy, vehicle_seconds: float) -> bool:
 	for group: Dictionary in production.oil.components(production):
 		var room := 0.0
 		for refinery: Dictionary in group.refineries: room += maxf(0.0,TANK_PER_REFINERY-float(refinery.get("crude",0.0)))
-		var pumped := minf(room,group.wells.size()*CRUDE_RATE*delta)
+		var well_supply := 0.0
+		for well: Dictionary in group.wells: well_supply += CRUDE_RATE*_staff_speed(well)*delta
+		var pumped := minf(room,well_supply)
 		if room <= 0.0: continue
 		for refinery: Dictionary in group.refineries:
 			var share := maxf(0.0,TANK_PER_REFINERY-float(refinery.get("crude",0.0)))/room
@@ -79,7 +89,7 @@ func step(delta: float, production, economy, vehicle_seconds: float) -> bool:
 			refinery["refining"] = 0.0
 			crude += stored
 			continue
-		refinery["refining"] = refinery.get("refining",0.0)+delta*(economy.output_factor() if economy.has_method("output_factor") else 1.0)
+		refinery["refining"] = refinery.get("refining",0.0)+delta*_staff_speed(refinery)
 		if refinery.refining >= FUEL_SECONDS - 0.000001:
 			refinery.refining = 0.0
 			stored -= CRUDE_PER_FUEL

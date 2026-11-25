@@ -50,3 +50,12 @@ Agreed with the user in chat (supersedes the 2026-11-19 population spec; design 
   1. Finalize exact scaled-down integer `Personnel` values for each vehicle/aircraft/drone team in `balance/RTS Buildout.xlsx` (and whether any non-factory works like `antiair_battery` or future rail stations are exempt from the 20-worker rule; currently approved as **all buildings**).
   2. Decide whether building 20-worker deduction triggers on placement vs. construction completion (note: if deducted on placement, cancelling refunds it).
   3. Add a player building-demolish/decommission action if one does not yet exist, so commanders have the intended choice between destroying a building vs. recruiting out of active buildings.
+
+## Implementation Decisions & Status (Save 61)
+
+Agreed resolution of the three design choices:
+1. **Building worker deduction on placement:** Deduct `20` Working-Age workers immediately when placing a building (`Production.place`); cancelling an unfinished site refunds all `20` workers (`Production.cancel_site`).
+2. **Decommission:** Operational buildings other than Construction Centers can be decommissioned (`Production.decommission`), returning their currently staffed workers to Working-Age (refilling understaffed buildings first) with no Gold refund.
+3. **Scaled Personnel values:** Both `balance/RTS Buildout.xlsx` and `campaign/production_data.gd` `DEFAULT_PRODUCTS` use `12` (`infantry`, `engineer`), `8` (`drone_infantry`, `abrams`, `bradley`, `bmp2`, `apc`, `chinook`, `artillery_155`), `4` (`technical`, `anti_armor`, `engineer_technical`, `artillery_105`, `ew_vehicle`, `s300`, `apache`, `uas_team_medium`, `uas_team_large`), `2` (`miner`, `bulldozer`, `f18`), and `1` (`commander`).
+
+Status: implemented across workbook (`balance/RTS Buildout.xlsx`), campaign rules (`economy.gd`, `production.gd`, `forces.gd`, `mining.gd`, `fuel.gd`, `training.gd`), Commander (`orders.gd`, `match.gd`, `scripted_commander.gd`, `live_commander.gd`, `blue_defender.gd`), World UI/save (`world.gd`, `production_view.gd`, `site_registry.gd`, `two_site_start.gd`, `world_save.gd` v61), and focused tests (`tests/test_population.gd`).

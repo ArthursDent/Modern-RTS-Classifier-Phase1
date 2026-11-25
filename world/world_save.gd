@@ -7,7 +7,7 @@ extends RefCounted
 # Saves from older versions are rejected, never migrated (development build).
 const PATH := "user://world_save.dat"
 const Registry = preload("res://world/site_registry.gd")
-const VERSION := 59 # Two-site agreements and advisors are team-wide. No migration.
+const VERSION := 61 # Per-site Total/Working-Age population, building staffing and Subsidize Birthrate. No migration.
 
 static func snapshot(game) -> Dictionary:
 	var forces = game.forces
@@ -16,6 +16,7 @@ static func snapshot(game) -> Dictionary:
 		"version": VERSION,
 		"scenario":game.scenario_state(),
 		"sites":game.registry.export_state(forces.site_fuel) if "registry" in game and game.registry != null else {},
+		"capture_points":game.capture_points.export_state() if "capture_points" in game and game.capture_points != null else [],
 		"pending_fuel":{"blue":forces.vehicle_fuel_seconds,"red":forces.red_vehicle_fuel_seconds,"red_empty":forces.red_fuel_empty},
 		"spectator": {"paused":game.duel_paused,"speed":game.duel_speed} if "spectator_mode" in game and game.spectator_mode else {},
 		"commander":game.commander.export_live() if "commander" in game and game.commander != null else {},
@@ -59,9 +60,11 @@ static func restore(game, data: Variant) -> String:
 		return "Save version %s is not supported" % data.get("version","?")
 	var scenario_error: String = game.scenario_error(data.get("scenario"))
 	if scenario_error != "": return scenario_error
-	for key: String in ["units","enemies","neutrals","remembered","structures","structure_positions","wall_axes","shell_effects","rounds","combat_clock","combat_rng","work_sites","road_cells","hostile_buildings","next_number","economy","production","diplomacy","mining","fuel","camera","player_kills"]:
+	for key: String in ["units","enemies","neutrals","remembered","structures","structure_positions","wall_axes","shell_effects","rounds","combat_clock","combat_rng","work_sites","road_cells","hostile_buildings","next_number","economy","production","diplomacy","mining","fuel","camera","player_kills","capture_points"]:
 		if not data.has(key):
 			return "Save is missing %s" % key
+	if not data.capture_points is Array:
+		return "Save has invalid capture_points"
 	var paired: bool = data.scenario.get("template","") == "prepared_pair"
 	if paired:
 		var sites_error: String = Registry.error(data.get("sites"),str(data.scenario.site).get_slice("_",0))
@@ -108,6 +111,8 @@ static func restore(game, data: Variant) -> String:
 	game.diplomacy.import_state(data.diplomacy)
 	game.mining.import_state(data.mining)
 	game.fuel.import_state(data.fuel)
+	if "capture_points" in game and game.capture_points != null:
+		game.capture_points.import_state(data.capture_points)
 	forces.fuel_empty = data.fuel.empty
 	if paired:
 		game.registry.restore_others(data.sites)

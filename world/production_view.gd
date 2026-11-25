@@ -90,6 +90,10 @@ var queue_bars: Array[ProgressBar] = []
 var hint := Label.new()
 var repair_button := Button.new() # Shown while a damaged operational building is selected.
 var upgrade_button := Button.new()
+var subsidize_button := Button.new() # Construction Center: Subsidize Birthrate (200g, 2x growth for 3 min).
+var decommission_button := Button.new() # Operational non-Center buildings: return staffed workers to Working-Age.
+var demobilize_button := Button.new() # Surviving unit: disband anywhere to return HP-scaled Personnel to Working-Age.
+var equip_box := HBoxContainer.new() # Side-by-side Javelin + SA-7 buttons so info stays compact.
 var sa7_button := Button.new()
 var javelin_button := Button.new()
 var land_button := Button.new() # Helicopters: set down here (needed to load or unload troops).
@@ -141,21 +145,48 @@ func _ready() -> void:
 	upgrade_button.visible = false
 	upgrade_button.pressed.connect(upgrade_uav_factory)
 	info.add_child(upgrade_button)
+	subsidize_button.name = "SubsidizeBirthrate"
+	subsidize_button.focus_mode = Control.FOCUS_NONE
+	subsidize_button.add_theme_font_size_override("font_size",12)
+	subsidize_button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	subsidize_button.visible = false
+	subsidize_button.pressed.connect(subsidize_birthrate)
+	info.add_child(subsidize_button)
+	decommission_button.name = "DecommissionBuilding"
+	decommission_button.focus_mode = Control.FOCUS_NONE
+	decommission_button.add_theme_font_size_override("font_size",12)
+	decommission_button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	decommission_button.visible = false
+	decommission_button.pressed.connect(decommission_selected)
+	info.add_child(decommission_button)
+	demobilize_button.name = "DemobilizeUnit"
+	demobilize_button.focus_mode = Control.FOCUS_NONE
+	demobilize_button.add_theme_font_size_override("font_size",12)
+	demobilize_button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	demobilize_button.visible = false
+	demobilize_button.pressed.connect(func(): world.demobilize_selected(); refresh())
+	info.add_child(demobilize_button)
+	equip_box.name = "EquipBox"
+	equip_box.visible = false
+	equip_box.add_theme_constant_override("separation",4)
+	info.add_child(equip_box)
 	javelin_button.name = "TrainJavelin"
 	javelin_button.focus_mode = Control.FOCUS_NONE
-	javelin_button.add_theme_font_size_override("font_size",12)
+	javelin_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	javelin_button.add_theme_font_size_override("font_size",11)
 	javelin_button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	sa7_button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	sa7_button.visible = false
 	javelin_button.visible = false
 	javelin_button.pressed.connect(begin_javelin_training)
-	info.add_child(javelin_button)
+	equip_box.add_child(javelin_button)
 	sa7_button.name = "TrainSA7"
 	sa7_button.focus_mode = Control.FOCUS_NONE
-	sa7_button.add_theme_font_size_override("font_size",12)
+	sa7_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sa7_button.add_theme_font_size_override("font_size",11)
 	sa7_button.visible = false
 	sa7_button.pressed.connect(begin_sa7_training)
-	info.add_child(sa7_button)
+	equip_box.add_child(sa7_button)
 	unload_button.name = "UnloadAPC"
 	unload_button.focus_mode = Control.FOCUS_NONE
 	unload_button.add_theme_font_size_override("font_size",12)
@@ -220,6 +251,36 @@ func _ready() -> void:
 	world.add_child(ghost)
 	refresh()
 
+func subsidize_birthrate() -> void:
+	var error: String = world.economy.subsidize_error(production)
+	if error == "" and world.economy.subsidize_birthrate(production):
+		world.notify("Birthrate subsidized: 2x growth for %ds" % ceili(world.economy.subsidize_duration()))
+	else:
+		world.notify(error)
+	refresh()
+
+func decommission_selected() -> void:
+	if selected == "":
+		return
+	var error := production.decommission_error(selected)
+	if error != "":
+		world.notify(error)
+		return
+	var building: Dictionary = production.buildings[selected]
+	var kind: String = building.kind
+	var workers := int(building.get("workers",Production.staff_required()))
+	if not production.decommission(selected,world.economy):
+		return
+	if world.player_side() == "red":
+		world.forces._enemies.erase(selected)
+		world.forces.controlled_buildings.erase(selected)
+	if world.registry != null:
+		world.registry.refresh_buildings()
+	world.forces.set_world_buildings(world.all_buildings())
+	world.notify("%s decommissioned · +%d workers" % [Data.BUILDINGS[kind].name,workers])
+	selected = ""
+	sync(0.0)
+
 func upgrade_uav_factory() -> void:
 	if production.buildings.get(selected,{}).get("kind","") == "training_complex":
 		world.notify("Training Complex upgrade started" if production.upgrade_complex(selected,world.economy) else production.complex_upgrade_error(selected,world.economy.gold))
@@ -264,6 +325,9 @@ func choose_building(kind: String) -> void:
 	var requirement: String = production.requirement_error(kind)
 	if requirement != "":
 		world.notify(requirement)
+		return
+	if world.economy.working_age_count() < Production.staff_required():
+		world.notify("Needs %d working-age workers for a %s" % [Production.staff_required(),Data.BUILDINGS[kind].name])
 		return
 	if world.economy.gold < Data.BUILDINGS[kind].cost:
 		world.notify("Needs %dg for a %s" % [ceili(Data.BUILDINGS[kind].cost),Data.BUILDINGS[kind].name])
@@ -359,7 +423,7 @@ func begin_placing(kind: String) -> void:
 		(ghost_body.mesh as BoxMesh).size = spec.size
 		ghost_body.position.y = spec.size.y*0.5
 		(ghost_footprint.mesh as PlaneMesh).size = Vector2(spec.size.x+4.0,spec.size.z+4.0)
-		ghost_label.text = "%s · %dg" % [spec.name,spec.cost]
+		ghost_label.text = "%s · %dg · %d workers" % [spec.name,spec.cost,Production.staff_required()]
 		ghost_label.position.y = spec.size.y+5.0
 	ghost.visible = false
 	refresh()
@@ -444,7 +508,7 @@ func hover(screen: Vector2) -> void:
 		ok = _work_error(placing,target) == ""
 		if placing == "trench": ghost_work.rotation.y = PI*0.5 if work_facing == Vector2i.DOWN else 0.0
 	else:
-		ok = production.placement_error(placing,target,world.mining) == "" and _works_under(placing,target) == ""
+		ok = production.placement_error(placing,target,world.mining,world.economy.working_age_count()) == "" and _works_under(placing,target) == ""
 		var site: Dictionary = world.mining.free_deposit(Data.BUILDINGS[placing].get("deposit",""),target) if Data.BUILDINGS[placing].get("deposit","") != "" else {}
 		if not site.is_empty():
 			target = site.position # A resource mine snaps to its deposit.
@@ -504,7 +568,7 @@ func try_place(screen: Vector2, queued := false, remove_pipe := false) -> bool:
 		return true
 	if Data.WORKS.has(placing):
 		return _try_place_work(target,queued)
-	var error := production.placement_error(placing,target,world.mining)
+	var error := production.placement_error(placing,target,world.mining,world.economy.working_age_count())
 	if error == "":
 		error = _works_under(placing,target)
 	if error != "":
@@ -592,6 +656,7 @@ func _sync_order_cards() -> void:
 
 func _update_sa7(lead: Dictionary) -> void:
 	sa7_button.visible = lead.get("variant","") == "infantry"
+	equip_box.visible = sa7_button.visible or javelin_button.visible
 	if not sa7_button.visible: return
 	var remaining := float(lead.get("sa7_training_remaining",0.0))
 	var error := production.sa7_training_error(lead.id,world.forces,world.economy.gold,world.economy.stockpiles)
@@ -678,6 +743,7 @@ func _update_orders() -> void:
 	_update_transport(lead)
 	_update_aircraft(lead)
 	javelin_button.visible = lead.get("variant","") == "infantry"
+	equip_box.visible = javelin_button.visible or sa7_button.visible
 	if not javelin_button.visible:
 		return
 	if lead.get("javelin",false):
@@ -726,14 +792,13 @@ func send_repair() -> void:
 			return
 	world.notify("Bulldozer %s cannot reach the building" % best)
 
-# Cancel a construction site (selected building not yet operational): full refund (provisional).
+# Cancel a construction site (selected building not yet operational): full refund of Gold, munitions, and 20 workers.
 func cancel_site() -> void:
 	if selected == "" or production.operational(selected) or not production.buildings.has(selected):
 		return
 	var kind: String = production.buildings[selected].kind
-	if kind == "antiair_battery": world.economy.refund_stockpile({"advanced_munitions":1})
-	production.buildings.erase(selected)
-	world.economy.gold += Data.BUILDINGS[kind].cost
+	if not production.cancel_site(selected,world.economy):
+		return
 	world.notify("%s site cancelled and refunded" % Data.BUILDINGS[kind].name)
 	selected = ""
 	sync(0.0)
@@ -1126,7 +1191,7 @@ func queue_product(product: String) -> void:
 	if production.queue(selected,product,world.economy):
 		world.notify("%s queued" % Data.PRODUCTS[product].name)
 	else:
-		world.notify(production.queue_error(selected,product,world.economy.gold,world.economy.stockpiles,world.economy.war_population()))
+		world.notify(production.queue_error(selected,product,world.economy.gold,world.economy.stockpiles,production.available_population(world.economy)))
 	refresh()
 
 func queue_javelin_infantry() -> void:
@@ -1135,7 +1200,7 @@ func queue_javelin_infantry() -> void:
 	if production.queue_javelin_infantry(selected,world.economy):
 		world.notify("Infantry with Javelin queued")
 	else:
-		world.notify(production.javelin_queue_error(selected,world.economy.gold,world.economy.stockpiles,world.economy.war_population()))
+		world.notify(production.javelin_queue_error(selected,world.economy.gold,world.economy.stockpiles,production.available_population(world.economy)))
 	refresh()
 
 func begin_javelin_training() -> void:
@@ -1152,7 +1217,7 @@ func queue_sa7_infantry() -> void:
 	if production.queue_sa7_infantry(selected,world.economy):
 		world.notify("Infantry with SA-7 queued")
 	else:
-		world.notify(production.sa7_queue_error(selected,world.economy.gold,world.economy.stockpiles,world.economy.war_population()))
+		world.notify(production.sa7_queue_error(selected,world.economy.gold,world.economy.stockpiles,production.available_population(world.economy)))
 	refresh()
 
 func begin_sa7_training() -> void:
@@ -1375,7 +1440,12 @@ func refresh() -> void:
 	# Each active mode updates visibility directly; only hide controls owned by inactive modes.
 	if active_mode not in ["building","embassy"]:
 		repair_button.visible = false
+		subsidize_button.visible = false
+		decommission_button.visible = false
+	if active_mode in ["building","embassy"]:
+		demobilize_button.visible = false
 	if active_mode != "orders":
+		equip_box.visible = false
 		sa7_button.visible = false
 		javelin_button.visible = false
 		unload_button.visible = false
@@ -1400,6 +1470,8 @@ func refresh() -> void:
 		"miner":
 			_update_miner()
 	leave_button.visible = panel.visible and _group().any(func(u): return u.has("commander"))
+	if active_mode not in ["","building","embassy"]:
+		_update_demobilize()
 	_sync_order_cards()
 	if training_controls != null:
 		training_controls.refresh()
@@ -1445,6 +1517,7 @@ func _rebuild_bar() -> void:
 	queue_names.clear()
 	queue_bars.clear()
 	upgrade_button.visible = false
+	equip_box.visible = false
 	sa7_button.visible = false
 	javelin_button.visible = false
 	return_button.visible = false
@@ -1964,6 +2037,7 @@ func _update_embassy() -> void:
 	var building: Dictionary = production.buildings[selected]
 	title.text = "Embassy  (%s)" % selected
 	_update_repair(building)
+	_update_building_staff_actions(building)
 	if not production.operational(selected):
 		detail.text = "Under construction · %d%% · %ds left%s" % [roundi(production.progress(selected)*100),ceili(building.build_remaining),"" if building.get("attended",true) else " - waiting for Bulldozer"]
 		return
@@ -1971,7 +2045,7 @@ func _update_embassy() -> void:
 	for truck: Dictionary in trade.diplomacy.trucks(world.forces).values(): # This site's own trucks.
 		if truck.get("delivery_state","") == "idle":
 			available_trucks += 1
-	detail.text = "Separate import / export agreements.\n\nTrucks ready: %d/%d\nShipments: %d\n\nExports pay at the map edge. Cargo can be lost." % [available_trucks,Diplomacy.TRUCK_COUNT,trade.diplomacy.orders.size()]
+	detail.text = "%s\nSeparate import / export agreements.\n\nTrucks ready: %d/%d\nShipments: %d\n\nExports pay at the map edge. Cargo can be lost." % [_staff_text(building),available_trucks,Diplomacy.TRUCK_COUNT,trade.diplomacy.orders.size()]
 	if trade_site_button != null:
 		trade_site_button.visible = trade.id != ""
 		trade_site_button.text = "Orders for: %s" % trade.id.replace("_"," ").capitalize()
@@ -2082,10 +2156,13 @@ func _update_dozer() -> void:
 		work_card.disabled = short_work
 		work_card.modulate = SELECT if placing == kind else Color.WHITE
 		work_card.tooltip_text = "%s: %s\n%s%s" % [work.name,work.blurb,"Placeholder cost and time: not in the balance workbook yet." if work.get("placeholder",false) else "Cost and time from the balance workbook.",_work_tip(kind)]
+	var staff_need := Production.staff_required()
+	var workers_available: int = world.economy.working_age_count()
 	for kind: String in BUILD_ORDER:
 		var spec: Dictionary = Data.BUILDINGS[kind]
 		var button: Button = build_buttons[kind]
 		var short: bool = gold < spec.cost
+		var no_workers := workers_available < staff_need
 		var requirement: String = production.requirement_error(kind)
 		if kind == "antiair_battery" and world.economy.stockpiles.get("advanced_munitions",0) < 1:
 			requirement = "Needs 1 Advanced Munition"
@@ -2094,14 +2171,21 @@ func _update_dozer() -> void:
 		var missing := production.missing_requirements(kind)
 		if not missing.is_empty(): # Name the first missing building; the tooltip lists them all.
 			short_requirement = "Needs %s" % missing[0] if missing.size() == 1 else "Needs %s +%d" % [missing[0],missing.size()-1]
-		button.text = "%s\n%dg · %ds%s%s" % ["AA Battery" if kind == "antiair_battery" else ("Munitions Foundry" if kind == "munitions_foundry" else spec.name),spec.cost,spec.seconds,"\nNeeds %dg" % ceili(spec.cost) if short and not (kind in ["helo_factory","air_factory"] and requirement != "") else "",
-			"\n"+short_requirement if short_requirement != "" else ""]
-		button.disabled = short or requirement != ""
+		var status_line := ""
+		if short_requirement != "":
+			status_line = "\n"+short_requirement
+		elif no_workers:
+			status_line = "\nNeeds %d workers" % staff_need
+		elif short and not (kind in ["helo_factory","air_factory"] and requirement != ""):
+			status_line = "\nNeeds %dg" % ceili(spec.cost)
+		button.text = "%s\n%dg · %ds%s" % ["AA Battery" if kind == "antiair_battery" else ("Munitions Foundry" if kind == "munitions_foundry" else spec.name),spec.cost,spec.seconds,status_line]
+		button.disabled = short or no_workers or requirement != ""
 		button.modulate = SELECT if placing == kind else Color.WHITE
-		button.tooltip_text = "%s · %d HP%s\nMakes: %s" % [spec.name,spec.get("health",0),
+		button.tooltip_text = "%s · %d HP · %d workers%s\nMakes: %s" % [spec.name,spec.get("health",0),staff_need,
 			"\nRequires: "+", ".join(spec.get("requires",[]).map(func(id): return Data.BUILDINGS[id].name)) if not spec.get("requires",[]).is_empty() else "",
 			", ".join(spec.products.map(func(p): return Data.PRODUCTS[p].name)) if not spec.products.is_empty() else "Diplomacy and imports"]
 		if requirement != "": button.tooltip_text += "\n"+requirement
+		elif no_workers: button.tooltip_text += "\nNeeds %d working-age workers" % staff_need
 	for kind: String in build_buttons:
 		ConstructionCard.refresh(build_buttons[kind],placing == kind)
 	for kind: String in work_buttons:
@@ -2285,19 +2369,63 @@ func _update_repair(building: Dictionary) -> void:
 	repair_button.text = "Repairing…" if building.get("repairing",false) else "Repair · %dg · %ds" % [ceili(missing*rates.y-0.001),ceili(missing/rates.x-0.001)]
 	repair_button.tooltip_text = "Assigns the nearest Bulldozer to repair this building while stopped within reach. Replaces its construction queue."
 
+static func _staff_text(building: Dictionary) -> String:
+	var req := Production.staff_required()
+	var workers := int(building.get("workers",req))
+	return "%d/%d workers · %d%% speed" % [workers,req,roundi(Production.staff_speed(building)*100.0)]
+
+func _update_building_staff_actions(building: Dictionary) -> void:
+	var operational_now := production.operational(selected)
+	subsidize_button.visible = operational_now and building.kind == "construction_center"
+	if subsidize_button.visible:
+		var sub_err: String = world.economy.subsidize_error(production)
+		if world.economy.subsidize_remaining > world.economy.TIMER_EPSILON:
+			subsidize_button.text = "Birthrate 2x · %ds" % ceili(world.economy.subsidize_remaining)
+			subsidize_button.disabled = true
+			subsidize_button.tooltip_text = "Population growth doubled (+40/min total, +20/min working-age) for %ds." % ceili(world.economy.subsidize_remaining)
+		else:
+			subsidize_button.text = "Subsidize Birthrate\n%dg · %ds" % [ceili(world.economy.subsidize_cost()),roundi(world.economy.subsidize_duration())]
+			subsidize_button.disabled = sub_err != ""
+			subsidize_button.tooltip_text = sub_err if sub_err != "" else "Doubles this site's population growth for 3 minutes."
+	decommission_button.visible = operational_now and building.kind != "construction_center"
+	if decommission_button.visible:
+		var workers := int(building.get("workers",Production.staff_required()))
+		decommission_button.text = "Decommission\n+%d workers" % workers
+		decommission_button.disabled = false
+		decommission_button.tooltip_text = "Dismantle this building and return %d workers to Working-Age (no Gold refund)." % workers
+
+func _update_demobilize() -> void:
+	var refund := 0
+	var eligible := 0
+	var error := ""
+	for unit: Dictionary in _group():
+		var issue: String = world.forces.demobilize_error(unit.id)
+		if issue == "":
+			eligible += 1
+			refund += world.forces.demobilize_personnel(unit)
+		elif error == "":
+			error = issue
+	demobilize_button.visible = eligible > 0 or error != ""
+	demobilize_button.disabled = eligible == 0
+	demobilize_button.text = "Demobilize\n+%d workers" % refund if eligible > 0 else "Demobilize"
+	demobilize_button.tooltip_text = "Disband selected unit%s anywhere and return %d workers (HP-scaled) to Working-Age. No resource refund." % ["" if eligible == 1 else "s",refund] if eligible > 0 else error
+
 func _update_building() -> void:
 	var building: Dictionary = production.buildings[selected]
 	var spec: Dictionary = Data.BUILDINGS[building.kind]
 	upgrade_button.visible = building.kind in ["uav_factory","training_complex"] and production.operational(selected)
 	title.text = "%s  (%s)" % [spec.name,selected]
+	var staff := _staff_text(building)
+	detail.tooltip_text = "%s\n%s" % [spec.name,staff]
+	_update_building_staff_actions(building)
 	if not production.operational(selected):
-		detail.text = "Under construction · %d%% · %ds left%s\nHP %d/%d" % [roundi(production.progress(selected)*100),ceili(building.build_remaining),"" if building.get("attended",true) else " - waiting for Bulldozer",building.hp,building.max_hp]
+		detail.text = "Under construction · %d%% · %ds left%s\nHP %d/%d · %s" % [roundi(production.progress(selected)*100),ceili(building.build_remaining),"" if building.get("attended",true) else " - waiting for Bulldozer",building.hp,building.max_hp,staff]
 		upgrade_button.visible = false
 		_update_repair(building)
 		return
-	detail.text = "Operational · HP %d/%d%s\nClick a card to recruit; click a queued unit to cancel it." % [building.hp,building.max_hp," · repairing" if building.get("repairing",false) else ""]
+	detail.text = "Operational · HP %d/%d%s\n%s\nClick a card to recruit; click a queued unit to cancel it." % [building.hp,building.max_hp," · repairing" if building.get("repairing",false) else "",staff]
 	if building.kind == "antiair_battery":
-		detail.text = "HP %d/%d\nAll UAV sizes\nLargest first\nRange %d · %ds reload" % [building.hp,building.max_hp,Data.PRODUCTS.s300.sheet.range,1.0/float(Data.PRODUCTS.s300.sheet.shots_per_second)]
+		detail.text = "HP %d/%d · %s\nAll UAV sizes\nLargest first\nRange %d · %ds reload" % [building.hp,building.max_hp,staff,Data.PRODUCTS.s300.sheet.range,1.0/float(Data.PRODUCTS.s300.sheet.shots_per_second)]
 	_update_repair(building)
 	if building.kind == "antiair_battery": return
 	if building.kind == "training_complex":
@@ -2310,7 +2438,7 @@ func _update_building() -> void:
 		else: upgrade_button.text = "Upgrade complex\n%dg · %ds" % [production.complex_upgrade_cost(),production.complex_upgrade_seconds()]
 		upgrade_button.disabled = failure != ""
 		upgrade_button.tooltip_text = failure if failure != "" else "Upgrades the drill ground; unlocks Level 3 formations."
-		detail.text = "Level %d · HP %d/%d%s\nDrill ground: ranges, helipad, woods and hills.\nFormation training happens here." % [tier,building.hp,building.max_hp," · upgrading" if left > Production.EPSILON else ""]
+		detail.text = "Level %d · HP %d/%d · %s\nDrill ground: ranges, helipad, woods and hills.\nFormation training happens here." % [tier,building.hp,building.max_hp,staff]
 		return
 	if building.kind == "uav_factory":
 		var level := int(building.get("uav_level",1))
@@ -2329,8 +2457,8 @@ func _update_building() -> void:
 			upgrade_button.visible = true
 			upgrade_button.text = "UAV Factory · Level 3 (maximum)"
 			upgrade_button.disabled = true
-		detail.text = "Level %d · %d/%d HP%s\nEach pool / minute:\n%s Small / %s Medium\nor %s Long Range\nUnused capacity is idle" % [
-			level,building.hp,building.max_hp," · upgrading" if upgrade_left > Production.EPSILON else "",String.num(Production.uav_capacity("small"),2).trim_suffix(".0"),String.num(Production.uav_capacity("medium"),2).trim_suffix(".0"),String.num(Production.uav_capacity("large"),2).trim_suffix(".0")]
+		detail.text = "Level %d · %d/%d HP%s · %s\nEach pool / minute:\n%s Small / %s Medium\nor %s Long Range\nUnused capacity is idle" % [
+			level,building.hp,building.max_hp," · upgrading" if upgrade_left > Production.EPSILON else "",staff,String.num(Production.uav_capacity("small"),2).trim_suffix(".0"),String.num(Production.uav_capacity("medium"),2).trim_suffix(".0"),String.num(Production.uav_capacity("large"),2).trim_suffix(".0")]
 		for role: String in Data.UAV_ROLES:
 			var used := minf(1.0,Production.uav_capacity_used(production.uav_allocation(selected,role)))
 			uav_capacity_labels[role].text = "%s · %d%% used" % ["ISR" if role == "isr" else "Attack",roundi(used*100)]
@@ -2359,38 +2487,39 @@ func _update_building() -> void:
 		upgrade_button.visible = false
 	if building.kind == "munitions_foundry":
 		var seconds: float = Data.SETTINGS.get("munitions_seconds",30.0)
-		detail.text = "%d Steel + %d Chip + %d Fuel\n1 Advanced Munitions / %ds\n%s" % [
-			Data.SETTINGS.get("munitions_steel",1),Data.SETTINGS.get("munitions_chips",1),Data.SETTINGS.get("munitions_fuel",1),seconds,
+		detail.text = "%s\n%d Steel + %d Chip + %d Fuel\n1 Advanced Munitions / %ds\n%s" % [
+			staff,Data.SETTINGS.get("munitions_steel",1),Data.SETTINGS.get("munitions_chips",1),Data.SETTINGS.get("munitions_fuel",1),seconds,
 			"Producing · %ds" % ceili(building.get("munitions_remaining",seconds)) if building.get("munitions_running",false) else "Waiting for materials"]
 	if building.kind in ["oil_well","refinery"] and production.operational(selected):
-		detail.text = "%s\n%s" % ["Pipeline connected" if production.oil.connected(production,selected) else "No connected oil supply · lay pipeline",
+		detail.text = "%s\n%s\n%s" % [staff,"Pipeline connected" if production.oil.connected(production,selected) else "No connected oil supply · lay pipeline",
 			"Crude tank: %.1f / 100" % float(building.get("crude",0.0)) if building.kind == "refinery" else "Pumps only through pipe to an operational refinery"]
+	var avail_pop: int = production.available_population(world.economy)
 	for product: String in product_buttons:
 		var button: Button = product_buttons[product]
 		if product == "infantry_sa7":
-			var sa7_error := production.sa7_queue_error(selected,world.economy.gold,world.economy.stockpiles,world.economy.war_population())
+			var sa7_error := production.sa7_queue_error(selected,world.economy.gold,world.economy.stockpiles,avail_pop)
 			var profile := production.training_profile(selected,"infantry")
 			button.text = "Infantry + SA-7\n%dg · %ds%s" % [Data.PRODUCTS.infantry.cost+Data.SA7_UPGRADE.cost,profile.duration+Data.SA7_UPGRADE.seconds,"" if sa7_error == "" else "\n"+sa7_error]
 			button.disabled = sa7_error != ""
-			button.tooltip_text = "Standard Infantry plus a SA-7 launcher. Consumes 1 Advanced Munition. Exclusive equipment; all UAV sizes, largest first."
+			button.tooltip_text = "Standard Infantry (%d personnel) plus a SA-7 launcher. Consumes 1 Advanced Munition. Exclusive equipment; all UAV sizes, largest first." % int(Data.PRODUCTS.infantry.personnel)
 			continue
 		if product == "infantry_javelin":
-			var javelin_error := production.javelin_queue_error(selected,world.economy.gold,world.economy.stockpiles,world.economy.war_population())
+			var javelin_error := production.javelin_queue_error(selected,world.economy.gold,world.economy.stockpiles,avail_pop)
 			var profile := production.training_profile(selected,"infantry")
 			button.text = "Infantry + Javelin\n%dg · %ds%s" % [Data.PRODUCTS.infantry.cost+Data.JAVELIN_UPGRADE.cost,profile.duration+Data.JAVELIN_UPGRADE.seconds,"" if javelin_error == "" else "\n"+javelin_error]
 			button.disabled = javelin_error != ""
-			button.tooltip_text = "Standard Infantry plus a Javelin launcher. Upgrade surcharge: 50g and 30s."
+			button.tooltip_text = "Standard Infantry (%d personnel) plus a Javelin launcher. Upgrade surcharge: 50g and 30s." % int(Data.PRODUCTS.infantry.personnel)
 			continue
 		var item: Dictionary = Data.PRODUCTS[product]
 		if item.get("pending",false):
 			button.text = "%s\nstats pending" % item.name
 			button.disabled = true
 			continue
-		var error := production.queue_error(selected,product,world.economy.gold,world.economy.stockpiles,world.economy.war_population())
+		var error := production.queue_error(selected,product,world.economy.gold,world.economy.stockpiles,avail_pop)
 		button.text = "%s\n%dg · %ds%s" % [item.name,item.cost,production.training_profile(selected,product).duration,"" if error == "" else "\n"+error]
 		button.disabled = error != ""
-		button.tooltip_text = "%s\n%d members · %d HP · range %d · observation %d · armor-pen %d%%\nTargets: %s\nInputs: %s (one imported unit per production order)" % [
-			item.name,item.members,item.health,item.sheet.range,item.sheet.observation,item.sheet.armor_pen,item.sheet.targets,", ".join(spec.inputs)]
+		button.tooltip_text = "%s\n%d members · %d personnel · %d HP · range %d · observation %d · armor-pen %d%%\nTargets: %s\nInputs: %s (one imported unit per production order)" % [
+			item.name,item.members,int(item.get("personnel",0)),item.health,item.sheet.range,item.sheet.observation,item.sheet.armor_pen,item.sheet.targets,", ".join(spec.inputs)]
 		if item.sim.get("aircraft",false) or item.sim.kind in world.forces.FUEL_KINDS:
 			var fuel_scale := float(item.get("fuel_scale",1.0))
 			button.tooltip_text += "\nFuel: %.2f/min moving · %.2f/min stationary" % [world.forces.Fuel.FUEL_PER_MIN*fuel_scale,world.forces.Fuel.FUEL_IDLE_PER_MIN*fuel_scale]

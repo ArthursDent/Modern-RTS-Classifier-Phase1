@@ -26,7 +26,7 @@ func _initialize() -> void:
 func _data() -> void:
 	var medium: Dictionary = Data.PRODUCTS.uas_team_medium
 	var large: Dictionary = Data.PRODUCTS.uas_team_large
-	check(medium.cost == 150.0 and medium.seconds == 40.0 and medium.members == 4 and medium.health == 160.0 and medium.personnel == 6,"Medium team: 150g (100 + 50), 40 s, 4 members, 160 HP")
+	check(medium.cost == 150.0 and medium.seconds == 40.0 and medium.members == 4 and medium.health == 160.0 and medium.personnel == 4,"Medium team: 150g (100 + 50), 40 s, 4 members, 160 HP")
 	check(large.cost == 275.0 and large.seconds == 50.0 and large.members == 4 and large.health == 240.0,"Long Range team: 275g (200 + 75), 50 s, 4 members, 240 HP")
 	check(medium.sheet.range == 3600 and medium.sheet.observation == 1000 and medium.sheet.attack == 125 and medium.sheet.armor_pen == 50,"Medium sheet: range 3600, sight 1000, attack 125, 50% pen")
 	check(large.sheet.range == 3240 and large.sheet.observation == 2000 and large.sheet.attack == 200 and large.sheet.aoe == 50,"Long Range sheet: range 3240, sight 2000, attack 200, blast 50")

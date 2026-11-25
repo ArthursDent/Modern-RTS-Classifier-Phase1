@@ -202,6 +202,12 @@ func _draw() -> void:
 	for report: Dictionary in world.forces.ew_reports.values():
 		var radius: float = float(report.radius)/World.BOUNDS.size.x*rect.size.x
 		draw_arc(theatre_to_local(report.position),maxf(3,radius),0,TAU,32,Color("#dfabed"),1.5)
+	if Map.enabled and "capture_points" in world and world.capture_points != null:
+		for point: Dictionary in world.capture_points.points:
+			var color := Color("#f2e6a7")
+			if point.owner == "blue": color = FRIEND_COLOR
+			elif point.owner == "red": color = ENEMY_COLOR
+			_draw_marker(point.position,color,4.0)
 	for position: Vector2 in building_positions():
 		if World.BOUNDS.has_point(position):
 			var at := theatre_to_local(position)

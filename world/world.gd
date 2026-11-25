@@ -18,6 +18,7 @@ const Registry = preload("res://world/site_registry.gd")
 const Atlas = preload("res://shared/campaign_atlas.gd")
 const Economy = preload("res://campaign/economy.gd")
 const Mining = preload("res://campaign/mining.gd")
+const CapturePoints = preload("res://campaign/capture_points.gd")
 const Diplomacy = preload("res://campaign/diplomacy.gd")
 const Forces = preload("res://campaign/forces.gd")
 const WorldSave = preload("res://world/world_save.gd")
@@ -101,6 +102,7 @@ var geography_scenario := {}
 
 var economy := Economy.new()
 var mining := Mining.new()
+var capture_points := CapturePoints.new()
 var fuel := Fuel.new()
 var diplomacy := Diplomacy.new()
 var forces := Forces.new()
@@ -166,11 +168,9 @@ var notice_time := 0.0
 
 var hud := CanvasLayer.new()
 var treasury := RichTextLabel.new()
-# Population (planning/population.md): pool readout and the War/Economy split slider under the top bar.
+# Population (planning/population.md): Total and Working-Age pool readout under the top bar.
 var population_label := Label.new()
 var title_label := Label.new() # Top-left: the theatre and the game date (one minute is one month).
-var economy_slider := HSlider.new()
-var economy_share_label := Label.new()
 var dozer_button := Button.new()
 var hover_panel := PanelContainer.new()
 var hover_label := Label.new()
@@ -314,7 +314,7 @@ func _ready() -> void:
 		forces.add_product("bulldozer",Vector2(235,330))
 		economy.gold = ProductionView.Data.SETTINGS.starting_gold
 		economy.population = float(ProductionView.Data.SETTINGS.population_start)
-		economy.economy_share = float(ProductionView.Data.SETTINGS.population_economy_share)/100.0
+		economy.working_age = float(ProductionView.Data.SETTINGS.population_working_start)
 		economy.stockpiles.fuel = Fuel.STARTING_FUEL
 		for post: Dictionary in GARRISONS:
 			var at := World.to_theatre(post.district,post.pos)
@@ -322,6 +322,7 @@ func _ready() -> void:
 				forces.field.place("bunker",at)
 			forces.add_garrison(post.id,at,post.hp)
 		diplomacy.initialize_trucks(forces)
+	capture_points.reset(Map.enabled)
 	_build_environment()
 	_build_geography()
 	_build_hud()
@@ -752,24 +753,11 @@ func _build_hud() -> void:
 	population_back.add_theme_stylebox_override("panel",population_style)
 	hud.add_child(population_back)
 	population_label.position = Vector2(320,51)
-	population_label.size = Vector2(462,20)
+	population_label.size = Vector2(668,20)
 	population_label.clip_text = true
 	population_label.add_theme_font_size_override("font_size",12)
 	population_label.add_theme_color_override("font_color",Color("#e5e8df"))
 	hud.add_child(population_label)
-	economy_slider.min_value = 0.0
-	economy_slider.max_value = 100.0
-	economy_slider.step = 5.0
-	economy_slider.position = Vector2(790,52)
-	economy_slider.size = Vector2(150,16)
-	economy_slider.focus_mode = Control.FOCUS_NONE
-	economy_slider.tooltip_text = "Share of the uncommitted population working in the economy. Workers raise every resource output (+1% per 10, up to +50%); recruiting uses only the War share. Re-assignable at any time."
-	economy_slider.value_changed.connect(func(value: float): economy.set_economy_share(value/100.0))
-	hud.add_child(economy_slider)
-	economy_share_label.position = Vector2(948,49)
-	economy_share_label.add_theme_font_size_override("font_size",14)
-	economy_share_label.add_theme_color_override("font_color",Color("#f2d16b"))
-	hud.add_child(economy_share_label)
 	fit_button.text = "Whole theatre"
 	fit_button.position = Vector2(760,3)
 	fit_button.size = Vector2(130,34)
@@ -1681,6 +1669,8 @@ func _sync_units(delta: float) -> void:
 		projectiles.update(forces.shots,func(shot): return (delta <= 0.0 or _shot_on_screen(shot)) and (spectator_mode or (shot.get("observed",false) if (shot.has("impact") or shot.has("anti_air")) else shot.side == "blue" or forces._visible.has(shot.id))),
 			func(point: Vector2, lift: float): return ground(point,lift),camera,delta)
 	_apply_detail()
+	if map_view != null and map_view.has_method("sync_capture_points"):
+		map_view.sync_capture_points(capture_points.points)
 	if battlefield_feedback != null: battlefield_feedback.sync()
 	if is_node_ready() and hud_due:
 		hud_wait = 0.0
@@ -1889,7 +1879,7 @@ func _step_site(delta: float, first: bool) -> void:
 	for vehicle in economy.advance_imports(delta,forces.raiding):
 		forces.add_unit("armored_car",_free_spawn(Forces.ASSEMBLY_POINTS[1]))
 		_notify("Armored car ready at the workshop")
-	economy.step(delta)
+	economy.step(delta,production_view.production)
 	mining.step(delta,forces,production_view.production,economy,player_side(),forces.home_site_id if registry != null else "",first)
 	for deposit_id: String in (mining.captured if first else []):
 		_notify("Gold deposit %s captured: Miners can work it" % deposit_id)
@@ -1974,9 +1964,14 @@ func _physics_process(delta: float) -> void:
 		# Discovery is authoritative state and advances even when no cosmetic frame
 		# is drawn between physics ticks (headless runs or a rendering backlog).
 		production_view.production.oil.discover(revealers())
+		_step_capture_points(delta)
 	_each_site(func(_first: bool): _settle_site(delta))
 	for kind: String in forces.destroyed_buildings:
 		_notify("%s destroyed" % ProductionView.Data.BUILDINGS.get(kind,{}).get("name","Building"))
+	for lost: Dictionary in forces.destroyed_building_events:
+		if lost.side == player_side():
+			var lost_econ = registry.records[lost.home_site_id].economy if registry != null and registry.records.has(lost.home_site_id) else economy
+			lost_econ.population = maxf(float(lost_econ.working_age_count()),lost_econ.population-float(lost.workers))
 	# In the real loop the views update once per rendered frame (see _process): when physics falls behind it
 	# runs several ticks per frame, and a full view update per tick made a slow battle slower.
 	# A direct call (tests, scripted drivers) updates at once.
@@ -2207,6 +2202,7 @@ func restore_scenario(value: Dictionary) -> void:
 	forces.red_drone_economy = economy if player_side() == "red" else null
 	if map_template == "prepared_pair":
 		registry = Registry.blank(self,player_side())
+	capture_points.reset(value.id == "two_site_map_dev")
 
 func _build_geography() -> void:
 	var before := get_children()
@@ -2294,7 +2290,7 @@ func _refresh() -> void:
 				bp.last_error if bp.last_error != "" else ("thinking" if not commander.blue_request.is_empty() else "ready"),
 				commander.provider.helper.get("backend","connecting"),commander.provider.helper.get("model",""),commander.decision,commander.provider.spent,
 				commander.provider.last_error if commander.provider.last_error != "" else ("thinking" if not commander._request.is_empty() else "ready")]
-	var income: float = economy.income_per_minute+mining.baseline_rate(production_view.production)*60.0
+	var income: float = economy.income_per_minute+mining.baseline_rate(production_view.production)*60.0+_capture_rates().gold_per_min
 	treasury.text = "[color=#f2d16b]Gold %d[/color]    Steel %d    [color=%s]Fuel %d%s[/color]\n[font_size=11][color=#aeb8b0]Gold +%.1f/min    ·    Fuel +%.0f / −%.1f per min[/color][/font_size]" % [
 		floori(economy.gold),economy.stockpiles.get("steel",0),"#ff8270" if site_out_of_fuel() else "#e5e8df",
 		economy.stockpiles.get("fuel",0)," EMPTY" if site_out_of_fuel() else "",income,Fuel.production_per_minute(production_view.production),fuel.burn_rate*60.0]
@@ -2404,18 +2400,35 @@ func _notification(what: int) -> void:
 func site_out_of_fuel() -> bool:
 	return forces.site_fuel[registry.active].empty if registry != null else forces.fuel_empty
 
+func _step_capture_points(delta: float) -> void:
+	var economies := {}
+	var productions := {}
+	if registry != null:
+		for site: String in registry.records:
+			economies[site] = registry.records[site].economy
+			productions[site] = registry.records[site].production
+	elif map_site_id != "":
+		economies[map_site_id] = economy
+		productions[map_site_id] = production_view.production
+	capture_points.step(delta,forces,economies,productions,map_site_id)
+	for event: Dictionary in capture_points.captured_events:
+		var taker: String = event.site.replace("_"," ").capitalize() if event.site != "" else event.owner.capitalize()
+		_notify("%s captured %s" % [taker,event.id.replace("_"," ")])
+
+func _capture_rates() -> Dictionary:
+	return capture_points.site_rates(registry.active if registry != null else map_site_id,production_view.production)
+
 func _update_population() -> void:
 	title_label.text = "MAP DEVELOPMENT" if Map.enabled else "THEATRE  ·  %s" % diplomacy.date_text()
 	title_label.tooltip_text = "Game clock: one minute is one month. Standing imports and exports place one shipment a month."
 	title_label.mouse_filter = Control.MOUSE_FILTER_STOP
 	hud.get_node("PopulationReadout").visible = not spectator_mode
 	population_label.visible = not spectator_mode
-	economy_slider.visible = not spectator_mode
-	economy_slider.set_value_no_signal(roundf(economy.economy_share*100.0))
-	economy_share_label.visible = not spectator_mode
-	population_label.text = "Population %d (+%.0f/min)  ·  War %d  ·  Economy %d (+%.1f%% output)" % [floori(economy.population+0.000001),
-		float(ProductionView.Data.SETTINGS.get("population_growth",20.0)),economy.war_population(),economy.workers(),(economy.output_factor()-1.0)*100.0]
-	economy_share_label.text = "%d%%" % roundi(economy.economy_share*100.0)
+	var base_rate := float(ProductionView.Data.SETTINGS.get("population_growth",20.0))
+	var growth: float = base_rate*(2.0 if economy.subsidize_remaining > economy.TIMER_EPSILON else 1.0)+_capture_rates().population_per_min
+	var sub_note := "  ·  Birthrate 2x (%ds)" % ceili(economy.subsidize_remaining) if economy.subsidize_remaining > economy.TIMER_EPSILON else ""
+	population_label.text = "Population %d (+%.0f/min)  ·  Working-Age %d (+%.0f/min)%s" % [
+		floori(economy.population+0.000001),growth,economy.working_age_count(),growth*0.5,sub_note]
 	population_label.tooltip_text = population_label.text
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -2694,6 +2707,33 @@ func leave_commander_selected() -> void:
 		if player_units().get(id,{}).has("commander") and forces.leave_commander(id) == "":
 			out += 1
 	_notify("Commander stepped out" if out > 0 else "No Commander aboard")
+	_sync_units(0.0)
+
+func demobilize_selected() -> void:
+	var returned := 0
+	var count := 0
+	var error := ""
+	for id: String in selected_units().duplicate():
+		var unit: Dictionary = player_units().get(id,{})
+		if unit.is_empty(): continue
+		var issue: String = forces.demobilize_error(id)
+		if issue != "":
+			if error == "": error = issue
+			continue
+		var site: String = unit.get("home_site_id","")
+		var target_econ = registry.records[site].economy if registry != null and registry.records.has(site) else economy
+		var target_prod = registry.records[site].production if registry != null and registry.records.has(site) else production_view.production
+		var refunded: int = forces.demobilize(id,target_econ,target_prod)
+		if refunded >= 0:
+			returned += refunded
+			count += 1
+			selected_group.erase(id)
+			for number: int in control_groups: control_groups[number].erase(id)
+			if selected_id == id: selected_id = ""
+	if selected_id == "" and not selected_group.is_empty():
+		selected_id = selected_group[0]
+		follow_selection()
+	_notify("Demobilized %d unit%s · +%d workers" % [count,"" if count == 1 else "s",returned] if count > 0 else (error if error != "" else "Select a unit to demobilize"))
 	_sync_units(0.0)
 
 func return_selected_to_base() -> void:

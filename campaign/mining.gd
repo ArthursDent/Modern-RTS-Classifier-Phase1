@@ -340,22 +340,27 @@ static func mine_of(resource: String) -> String:
 func operational_mines(production) -> int:
 	return production.buildings.values().filter(func(b): return b.kind == GOLD_MINE and production.operational(b.id)).size()
 
+static func _staff_speed(building: Dictionary) -> float:
+	var req := maxf(1.0,float(preload("res://campaign/production_data.gd").SETTINGS.get("building_staff",20.0)))
+	return clampf(float(building.get("workers",20))/req,0.0,1.0)
+
 # Gold per second from baselines alone (the miners' deliveries come in bursts).
 func baseline_rate(production) -> float:
-	return BASELINE*operational_mines(production)
+	var total := 0.0
+	for building: Dictionary in production.buildings.values():
+		if building.kind == GOLD_MINE and production.operational(building.id):
+			total += BASELINE*_staff_speed(building)
+	return total
 
-# `side` "red" runs the enemy commander's economy (slice 2): red Miners in
-# `forces._enemies`, red's Gold Mines in `production`, red-owned deposits, red gold.
-# Economy workers raise every resource output (planning/population.md); 1.0 for economies without population.
-static func output_factor(economy) -> float:
-	return economy.output_factor() if economy != null and economy.has_method("output_factor") else 1.0
+static func output_factor(_economy) -> float:
+	return 1.0
 
 # With `home`, only that site's Miners work for `economy`; `first` marks the tick's first site, which also
 # advances the map-wide captures and crowding counts.
 func step(delta: float, forces, production, economy, side := "blue", home := "", first := true) -> void:
 	if delta <= 0.0 or not is_finite(delta):
 		return
-	var earned := baseline_rate(production)*delta*output_factor(economy)
+	var earned := baseline_rate(production)*delta
 	economy.gold += earned
 	if side == "blue":
 		baseline_earned += earned
@@ -380,7 +385,7 @@ func _step_mills(delta: float, production, economy) -> void:
 		if building.get("ore",0.0) < per - 0.000001:
 			building["refining"] = 0.0
 			continue
-		building["refining"] = building.get("refining",0.0)+delta*output_factor(economy)
+		building["refining"] = building.get("refining",0.0)+delta*_staff_speed(building)
 		if building.refining >= seconds - 0.000001:
 			building.refining = 0.0
 			building.ore -= per

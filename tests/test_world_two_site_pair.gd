@@ -118,7 +118,145 @@ func pair_case(faction: String) -> void:
 	await step(90)
 	check(records()[south].production.operational(placed.id),"South construction finishes while north is viewed")
 
-	# Fuel is charged to, and runs out at, the driver's home site.
+	# Per-site trade: north orders an import through its Embassy UI while south views and stays untouched.
+	var north_embassy := building(north,"embassy")
+	records()[north].economy.gold = 1000.0
+	records()[south].economy.gold = 1000.0
+	records()[north].economy.stockpiles.semiconductor_chips = 0
+	records()[south].economy.stockpiles.semiconductor_chips = 0
+	game.select_unit("")
+	game.production_view.select(north_embassy.id)
+	game.production_view.sync(0.0)
+	var chips_control: Dictionary = game.production_view.diplomacy_controls.semiconductor_chips
+	chips_control.button.emit_signal("pressed")
+	chips_control.button.emit_signal("pressed")
+	var chip_price: float = records()[north].diplomacy.SUPPLIERS.semiconductor_chips.unit_price
+	check(is_equal_approx(records()[north].economy.gold,1000.0-100.0-10.0*chip_price),faction+" north paid supplier and chip import")
+	check(records()[south].economy.gold == 1000.0 and records()[south].diplomacy.orders.is_empty(),faction+" south gold and orders untouched by north trade")
+	press_tab()
+	check(game.registry.active == south,faction+" viewing south during north import delivery")
+	var trade_wait := 0
+	while not records()[north].diplomacy.orders.is_empty() and trade_wait < 240:
+		await step(1.0)
+		trade_wait += 1
+	check(records()[north].diplomacy.orders.is_empty() and records()[north].economy.stockpiles.semiconductor_chips == 10,faction+" north import delivered")
+	check(records()[south].economy.stockpiles.semiconductor_chips == 0 and records()[south].diplomacy.orders.is_empty(),faction+" south stocks untouched by north import")
+	for truck: Dictionary in records()[south].diplomacy.trucks(game.forces).values():
+		check(truck.delivery_state == "idle" and truck.position.distance_to(truck.home_position) < 1.0,faction+" south trucks stayed home")
+
+	# Per-site drone stock: UAV Factory output, launch spend and landing refund stay per home site.
+	var north_uav := building(north,"uav_factory")
+	var south_uav := building(south,"uav_factory")
+	check(records()[south].production.set_uav_allocation(south_uav.id,"isr",{}) == "",faction+" south ISR UAV production paused")
+	check(records()[south].production.set_uav_allocation(south_uav.id,"attack",{}) == "",faction+" south Attack UAV production paused")
+	records()[north].economy.stockpiles.uas_small_isr = 0
+	records()[north].economy.stockpiles.uas_small_attack = 0
+	records()[south].economy.stockpiles.uas_small_isr = 0
+	records()[south].economy.stockpiles.uas_small_attack = 0
+	north_uav["uas_small_isr_progress"] = 0.0
+	north_uav["uas_small_attack_progress"] = 0.0
+	await step(8.0)
+	check(records()[north].economy.stockpiles.uas_small_isr >= 1 and records()[north].economy.stockpiles.uas_small_attack >= 1,faction+" north UAV factory adds to north stock while south is viewed")
+	check(records()[south].economy.stockpiles.uas_small_isr == 0 and records()[south].economy.stockpiles.uas_small_attack == 0,faction+" north UAV factory leaves south stock at zero")
+	check(records()[north].production.set_uav_allocation(north_uav.id,"isr",{}) == "",faction+" north ISR UAV production paused")
+	check(records()[north].production.set_uav_allocation(north_uav.id,"attack",{}) == "",faction+" north Attack UAV production paused")
+	records()[north].economy.stockpiles.uas_small_isr = 1
+	records()[south].economy.stockpiles.uas_small_isr = 0
+	var north_squads: Array = game.player_units().values().filter(func(u): return u.get("has_drone",false) and u.home_site_id == north)
+	var south_squads: Array = game.player_units().values().filter(func(u): return u.get("has_drone",false) and u.home_site_id == south)
+	check(not north_squads.is_empty() and not south_squads.is_empty(),faction+" both sites have a drone squad")
+	var north_squad: Dictionary = north_squads[0]
+	var south_squad: Dictionary = south_squads[0]
+	north_squad.destination = null
+	north_squad.route = PackedVector2Array()
+	south_squad.destination = null
+	south_squad.route = PackedVector2Array()
+	game.select_unit(south_squad.id)
+	game.production_view.launch_drone("isr","small")
+	check(south_squad.drones.is_empty() and records()[south].economy.stockpiles.uas_small_isr == 0,faction+" south cannot launch with zero stock even when north has stock")
+	game.select_unit(north_squad.id)
+	game.production_view.launch_drone("isr","small")
+	check(north_squad.drones.has("isr") and records()[north].economy.stockpiles.uas_small_isr == 0 and records()[south].economy.stockpiles.uas_small_isr == 0,faction+" north launch spends only north drone stock")
+	press_tab()
+	check(game.registry.active == south,faction+" viewing south when north drone lands")
+	check(game.forces.recall_drone(north_squad.drones.isr),faction+" recall north drone")
+	await step(2.0)
+	check(north_squad.drones.is_empty() and records()[north].economy.stockpiles.uas_small_isr == 1 and records()[south].economy.stockpiles.uas_small_isr == 0,faction+" intact return refunds north drone stock")
+
+	# Take the pristine pair snapshot before isolating Fuel and Miner checks below.
+	var pair := Save.snapshot(game)
+
+	# Per-site Miner delivery: north's Miner assigns through world input and delivers only to north while south is viewed.
+	var south_miners: Array = game.player_units().values().filter(func(u): return u.get("miner",false) and u.home_site_id == south)
+	for sm: Dictionary in south_miners: game.forces.controlled_units().erase(sm.id)
+	var north_miners: Array = game.player_units().values().filter(func(u): return u.get("miner",false) and u.home_site_id == north)
+	var north_deposits: Array = game.mining.deposits.filter(func(d): return d.get("resource","gold") == "gold" and d.owner == faction and d.get("home_site_id","") == north)
+	check(not north_miners.is_empty() and not north_deposits.is_empty(),faction+" north Miner and owned gold deposit exist")
+	var north_miner: Dictionary = north_miners[0]
+	var north_deposit: Dictionary = north_deposits[0]
+	north_miner.position = north_deposit.position+Vector2(2,0)
+	north_miner.destination = null
+	north_miner.route = PackedVector2Array()
+	game.select_unit(north_miner.id)
+	game.focus = World.to_metres(north_deposit.position)
+	game.altitude = 400
+	game._update_camera()
+	check(game.mine_at_screen(game.screen_position(north_deposit.position)),faction+" world input assigns north Miner to north deposit")
+	check(north_miner.get("mining",{}).get("deposit","") == north_deposit.id,faction+" north Miner recorded assignment")
+	press_tab()
+	records()[north].economy.gold = 500.0
+	records()[south].economy.gold = 500.0
+	var south_factor_0: float = game.Mining.output_factor(records()[south].economy)
+	var delivered_before: float = game.mining.delivered
+	var mine_elapsed := 0.0
+	while game.mining.delivered <= delivered_before and mine_elapsed < 120.0:
+		await step(1.0)
+		mine_elapsed += 1.0
+	var min_baseline: float = mine_elapsed*game.Mining.BASELINE*south_factor_0
+	var max_baseline: float = mine_elapsed*game.Mining.BASELINE*game.Mining.output_factor(records()[south].economy)
+	var south_gained: float = records()[south].economy.gold-500.0
+	check(game.mining.delivered-delivered_before >= game.Mining.CAPACITY-0.01,faction+" north Miner completed full delivery")
+	check(records()[north].economy.gold-500.0 >= game.Mining.CAPACITY+min_baseline-1.0,faction+" north received Miner delivery")
+	check(south_gained >= min_baseline-0.01 and south_gained <= max_baseline+0.01 and south_gained < game.Mining.CAPACITY*0.5,faction+" south received only its own baseline, not north Miner gold")
+
+	# Per-site Fuel quantity: refining increments and burn decrements only the owning site's Fuel stockpile.
+	records()[south].production.buildings.erase(building(south,"refinery").id)
+	game.registry.refresh_buildings()
+	records()[north].economy.stockpiles.fuel = 50
+	records()[south].economy.stockpiles.fuel = 50
+	var made_0: int = records()[north].fuel.fuel_made
+	var s_made_0: int = records()[south].fuel.fuel_made
+	var n_burned_0: int = records()[north].fuel.fuel_burned
+	var s_burned_0: int = records()[south].fuel.fuel_burned
+	await step(15.0)
+	var made_delta: int = records()[north].fuel.fuel_made-made_0
+	var n_burn_delta: int = records()[north].fuel.fuel_burned-n_burned_0
+	var s_burn_delta: int = records()[south].fuel.fuel_burned-s_burned_0
+	check(made_delta >= 1 and records()[north].economy.stockpiles.fuel == 50+made_delta-n_burn_delta,faction+" north refining increments north Fuel quantity")
+	check(records()[south].fuel.fuel_made == s_made_0 and records()[south].economy.stockpiles.fuel == 50-s_burn_delta,faction+" north refining adds zero Fuel to south")
+
+	records()[north].production.buildings.erase(building(north,"refinery").id)
+	game.registry.refresh_buildings()
+	records()[north].economy.stockpiles.fuel = 50
+	records()[south].economy.stockpiles.fuel = 50
+	n_burned_0 = records()[north].fuel.fuel_burned
+	s_burned_0 = records()[south].fuel.fuel_burned
+	var north_techs: Array = game.player_units().values().filter(func(u): return u.kind == "technical" and u.home_site_id == north)
+	check(not north_techs.is_empty(),faction+" north Technical exists for Fuel burn check")
+	var north_tech: Dictionary = north_techs[0]
+	var leg_a: Vector2 = north_center.position+Vector2(20,0)
+	var leg_b: Vector2 = north_center.position+Vector2(100,0)
+	north_tech.position = leg_a
+	for tick in 14:
+		var dest: Vector2 = leg_b if tick % 2 == 0 else leg_a
+		game.forces.submit_move(north_tech.id,dest)
+		await step(5.0)
+	n_burn_delta = records()[north].fuel.fuel_burned-n_burned_0
+	s_burn_delta = records()[south].fuel.fuel_burned-s_burned_0
+	check(n_burn_delta >= 1 and records()[north].economy.stockpiles.fuel == 50-n_burn_delta,faction+" north vehicle burn decrements north Fuel quantity")
+	check(s_burn_delta == 0 and records()[south].economy.stockpiles.fuel == 50,faction+" north vehicle burn leaves south Fuel quantity untouched")
+
+	# Fuel exhaustion: driving on zero Fuel slows only that site's vehicles.
 	for site: String in [north,south]: records()[site].economy.stockpiles.fuel = 50
 	records()[south].economy.stockpiles.fuel = 0
 	await step(1)
@@ -129,7 +267,6 @@ func pair_case(faction: String) -> void:
 	if drivers.size() == 2:
 		check(game.forces.out_of_fuel(drivers[south]) and not game.forces.out_of_fuel(drivers[north]),"Only the dry site's vehicles run out")
 
-	var pair := Save.snapshot(game)
 	game.free()
 	current_scene = null
 	await process_frame

@@ -85,7 +85,7 @@ func export_live() -> Dictionary:
 	return {"settings":settings,"external":external,"provider_state":provider_state,
 		"tick":tick,"time_limit_ticks":time_limit_ticks,"decision":decision,"result":result,"knowledge":knowledge.export_state(),"orders":orders.export_state(),
 		"order_events":orders.events.duplicate(true),"red_vehicle_seconds":forces.red_vehicle_fuel_seconds,
-		"red_production":red_production.export_state(),"red_economy":{"gold":red_economy.gold,"stockpiles":red_economy.stockpiles.duplicate(),"population":red_economy.population,"economy_share":red_economy.economy_share},
+		"red_production":red_production.export_state(),"red_economy":{"gold":red_economy.gold,"stockpiles":red_economy.stockpiles.duplicate(),"population":red_economy.population,"working_age":red_economy.working_age,"subsidize_remaining":red_economy.subsidize_remaining},
 		"red_diplomacy":red_diplomacy.export_state(),"red_fuel":red_fuel.export_state(),"red_fuel_empty":forces.red_fuel_empty,
 		"last_decision":_last_decision_tick,"pending_events":_pending_events.duplicate(true),"red_ids":_red_ids.duplicate(),
 		"start_counts":_start_counts.duplicate(),"built":_built.duplicate()}
@@ -125,7 +125,8 @@ func restore_live(data: Dictionary) -> void:
 	red_economy.gold = data.red_economy.gold
 	red_economy.stockpiles = data.red_economy.stockpiles.duplicate()
 	red_economy.population = float(data.red_economy.population)
-	red_economy.economy_share = float(data.red_economy.economy_share)
+	red_economy.working_age = float(data.red_economy.get("working_age",150.0))
+	red_economy.subsidize_remaining = float(data.red_economy.get("subsidize_remaining",0.0))
 	red_diplomacy.import_state(data.red_diplomacy)
 	red_fuel.import_state(data.red_fuel)
 	forces.red_fuel_empty = data.red_fuel_empty

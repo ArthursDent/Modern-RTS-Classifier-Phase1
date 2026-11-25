@@ -97,8 +97,9 @@ const SETTING_LABELS := {
 	"f18cannonshotspersecond":"f18_cannon_rate", "f18cannonrangeunits":"f18_cannon_range",
 	"aircraftrepairtimes":"aircraft_repair_seconds", "aircraftrearmtimes":"aircraft_rearm_seconds",
 	"chinookinfantrycapacity":"chinook_capacity", "apcinfantrycapacity":"apc_capacity",
-	"startingpopulation":"population_start", "populationgrowthpermin":"population_growth", "defaulteconomyshare":"population_economy_share",
-	"workersper1output":"population_workers_per_percent", "maxworkeroutputbonus":"population_bonus_cap",
+	"startingpopulation":"population_start", "startingworkingagepopulation":"population_working_start",
+	"populationgrowthpermin":"population_growth", "buildingstaffrequired":"building_staff",
+	"subsidizebirthratecostg":"birthrate_subsidy_cost", "subsidizebirthratedurations":"birthrate_subsidy_seconds",
 	"ewpairbaselinedistance":"ew_pair_baseline", "eworiginreportradius":"ew_origin_radius",
 	"eworiginreportlifetimes":"ew_report_seconds",
 }
