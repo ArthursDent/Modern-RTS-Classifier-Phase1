@@ -128,6 +128,7 @@ static func _setup_site(game, site: String, template: String, oil = null) -> voi
 			building.rally = Production.default_rally("refinery",building.position)
 		rekeyed[building.id] = building
 	production.buildings = rekeyed
+	var trucks := 0
 	for roster: Dictionary in [game.forces._units,game.forces._enemies,game.forces._neutrals]:
 		var translated := {}
 		for old_id: String in roster:
@@ -136,6 +137,11 @@ static func _setup_site(game, site: String, template: String, oil = null) -> voi
 			unit.position += offset
 			if unit.has("home_position"): unit.home_position += offset
 			unit["home_site_id"] = site
+			if unit.kind == "delivery_truck":
+				# Wait on the team's rear edge, level with the Center. Just inside: nothing drives off this map.
+				unit.position = Vector2(Map.BOUNDS.end.x-1.0 if red else Map.BOUNDS.position.x+1.0,anchor.y+16.0*trucks)
+				unit.home_position = unit.position
+				trucks += 1
 			translated[unit.id] = unit
 		roster.clear()
 		roster.merge(translated)

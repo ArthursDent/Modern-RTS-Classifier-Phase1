@@ -25,7 +25,9 @@ func attach(forces) -> void:
 	forces.site_economies = {}
 	forces.site_fuel = {}
 	forces.linked_buildings = []
+	var team: Dictionary = records.values()[0].diplomacy.team # Agreements and advisors are team-wide.
 	for id: String in records:
+		records[id].diplomacy.team = team
 		var production = records[id].production
 		production.neighbours = records.keys().filter(func(other): return other != id).map(func(other): return records[other].production)
 		forces.site_economies[id] = records[id].economy

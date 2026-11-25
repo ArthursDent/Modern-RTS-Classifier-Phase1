@@ -42,8 +42,15 @@ const UAS_IMPORT_GROUP := 10 # UAV imports are ordered in whole groups of ten.
 const FUEL_PERIOD := 60.0
 var fuel_subscription := 0
 var _fuel_timer := FUEL_PERIOD
-var agreements := {}
-var export_agreements := {}
+# Supplier and export agreements and advisor training are team-wide (user, 2026-11-25): a pair's sites share one
+# `team` record, so meeting or training once serves both. Orders, trucks, stock, prices and payment stay per site.
+var team := {"agreements":{},"export_agreements":{},"advisor_level":0}
+var agreements: Dictionary:
+	get: return team.agreements
+	set(value): team.agreements = value
+var export_agreements: Dictionary:
+	get: return team.export_agreements
+	set(value): team.export_agreements = value
 var export_prices := {} # Player choice; every shipment snapshots its own price.
 var orders: Array[Dictionary] = []
 var _next_order := 1
@@ -68,7 +75,9 @@ func date_text() -> String:
 # Military advisors (user, 2026-11-22): foreign advisor training, bought at the Embassy. Level 1 costs 100g and
 # needs one supplier met; Level 2 costs 250g and needs two. One-time; the Formations unlocks read advisor_level.
 const ADVISOR_COSTS := [100.0,250.0]
-var advisor_level := 0
+var advisor_level: int:
+	get: return team.advisor_level
+	set(value): team.advisor_level = value
 var standing := {}
 var _standing_timer := STANDING_PERIOD
 
@@ -392,7 +401,8 @@ func step(delta: float, forces, economy, production) -> Array[String]:
 				notices.append("%s picked up %d %s for export" % [order.id,order.quantity,order.product_name])
 			"export_departure":
 				forces._advance(truck,delta)
-				if World.BOUNDS.has_point(truck.position): continue
+				# The two-site map has no off-map ground: arriving back at the rear-edge home point is leaving.
+				if World.BOUNDS.has_point(truck.position) and not (World.Map.enabled and truck.position.distance_to(truck.home_position) < 1.0): continue
 				var index := orders.find_custom(func(order): return order.truck == truck.id)
 				if index >= 0:
 					var order: Dictionary = orders[index]

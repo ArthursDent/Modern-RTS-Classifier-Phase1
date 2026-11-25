@@ -7,7 +7,7 @@ extends RefCounted
 # Saves from older versions are rejected, never migrated (development build).
 const PATH := "user://world_save.dat"
 const Registry = preload("res://world/site_registry.gd")
-const VERSION := 57 # Site registry for simultaneous prepared starts. No migration.
+const VERSION := 59 # Two-site agreements and advisors are team-wide. No migration.
 
 static func snapshot(game) -> Dictionary:
 	var forces = game.forces
