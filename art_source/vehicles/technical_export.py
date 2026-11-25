@@ -1,4 +1,4 @@
-"""Export a baked vehicle with four wheel pivots; slide its NLA clip to zero for looping.
+"""Export a baked vehicle with its wheel pivots (four, or six on the cargo truck); slide its NLA clip to zero.
 
 Run in Blender with __file__ set to this script, after saving the baked source.
 Set variant to the catalogue ID; the default is the machine-gun Technical.
@@ -12,7 +12,7 @@ unit,prefix = {'technical':('Technical','TP'),'anti_armor':('AntiArmorTechnical'
                'engineer_technical':('EngineerTechnical','ET'),
                'uas_team_medium':('MediumUASTeam','MU'),
                'uas_team_large':('LongRangeUASTeam','LU'),
-               'delivery_truck':('DeliveryTruck','DT')}[variant]
+               'delivery_truck':('DeliveryTruck','DT'),'cargo_truck':('CargoTruck','CT')}[variant]
 source = project / ('art_source/vehicles/'+variant+'.blend')
 if Path(bpy.data.filepath) != source:
     bpy.ops.wm.open_mainfile(filepath=str(source))
@@ -23,7 +23,11 @@ bpy.context.scene.render.fps = 24
 bpy.context.scene.frame_set(1)
 bpy.ops.wm.save_mainfile()
 pivots = ['gun'] if bpy.data.objects.get('gun') is not None else []
-groups = auto_groups(prefix+'_Chassis',pivots+[prefix+'_Wheel'+s+str(i) for s in ('L','R') for i in (0,1)])
+# A static load pivot (cargo truck) stays a separate mesh so the world can hide it when empty.
+if bpy.data.objects.get(prefix+'_Cargo') is not None: pivots.append(prefix+'_Cargo')
+# Every wheel pivot present (two axles on the pickups/delivery truck, three on the cargo truck).
+wheels = [prefix+'_Wheel'+s+str(i) for s in ('L','R') for i in range(4) if bpy.data.objects.get(prefix+'_Wheel'+s+str(i))]
+groups = auto_groups(prefix+'_Chassis',pivots+wheels)
 window = bpy.context.window_manager.windows[0]
 area = next(a for a in window.screen.areas if a.type == 'VIEW_3D')
 region = next(r for r in area.regions if r.type == 'WINDOW')
