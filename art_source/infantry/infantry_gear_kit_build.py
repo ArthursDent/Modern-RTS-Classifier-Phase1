@@ -1,4 +1,5 @@
-"""Infantry role gear: four socket-mounted props for the existing rifleman rig.
+"""Infantry role gear: socket-mounted props for the existing rifleman rig (four role
+props plus Javelin and SA-7 shoulder launchers for the *_heavy clips).
 
 Run in Blender after opening art_source/infantry/rifleman.blend and exec'ing
 art_source/pipeline/model_kit.py; then save as infantry_gear_kit.blend (the rifleman
@@ -17,7 +18,8 @@ kit_begin('InfantryGear', 'IG')
 for key, color in {'Gear': (.16, .15, .09, 1), 'Dark': (.025, .025, .022, 1),
                    'Steel': (.22, .22, .21, 1), 'Wood': (.12, .08, .045, 1),
                    'Orange': (.75, .23, .03, 1), 'Tan': (.42, .35, .22, 1),
-                   'Screen': (.03, .09, .13, 1)}.items():
+                   'Screen': (.03, .09, .13, 1),
+                   'Olive': (.13, .14, .07, 1), 'Green': (.07, .10, .05, 1)}.items():
     mat(key, color)
 
 rig = bpy.data.objects['Rig']
@@ -32,6 +34,8 @@ PROPS = {  # root name: (exported file, socket, authored in rest world space?)
     'IG_OperatorPack_Root': ('operator_pack', 'Socket_Back', True),
     'IG_Controller_Root': ('drone_controller', 'Socket_Hand_R', False),
     'IG_Command_Root': ('command_radio', 'Socket_Back', True),
+    'IG_Javelin_Root': ('javelin_launcher', 'Socket_Hand_R', False),
+    'IG_SA7_Root': ('sa7_launcher', 'Socket_Hand_R', False),
 }
 roots = {name: empty(name, (0, 0, 0)) for name in PROPS}
 for r in roots.values():
@@ -95,6 +99,41 @@ tube('IG_K_WhipTip', (-.09, .42, 2.25), (-.09, .56, 2.42), [(0, .004), (1, .003)
 box('IG_K_MapCase', (.035, .17, .24), (.150, .215, 1.23), 'Tan', K)
 box('IG_K_MapFlap', (.038, .172, .06), (.151, .215, 1.33), 'Gear', K)
 
+# --- Shoulder launchers in Socket_Hand_R's frame, fitted to the *_heavy clips ---------------
+# Measured in aim_heavy: left hand at local (+.29, 0, 0); right shoulder top y +.14 at x -.28..-.42;
+# face at z <= -.08. Tube rests on the shoulder (axis +X forward, +Y up), right of the face.
+J = roots['IG_Javelin_Root']
+JY = .235  # Tube axis height above the grip: clears the carry-pose shoulder (top +.165).
+cyl('IG_J_Tube', .068, 1.12, (.04, JY, .02), 'X', 'Olive', J, segs=14)
+cyl('IG_J_RearCap', .135, .12, (-.56, JY, .02), 'X', 'Dark', J, segs=14)
+cyl('IG_J_FrontCap', .125, .10, (.64, JY, .02), 'X', 'Dark', J, segs=14)
+for x in (-.25, .45):
+    cyl(f'IG_J_Band{x}', .074, .03, (x, JY, .02), 'X', 'Tan', J, segs=14)
+# Sight unit starts ahead of the face (head reaches x +.025 in idle_heavy).
+box('IG_J_CLU', (.30, .17, .13), (.21, JY-.03, -.10), 'Olive', J)
+cyl('IG_J_CLULens', .045, .05, (.38, JY-.01, -.10), 'X', 'Screen', J, segs=10)
+cyl('IG_J_Eyepiece', .03, .06, (.035, JY, -.10), 'X', 'Dark', J, segs=8)
+for x in (0, .305):  # Front handle sits just ahead of the left wrist in the carry clips.
+    box(f'IG_J_Handle{x}', (.03, .15, .03), (x, .04, -.01), 'Dark', J)
+box('IG_J_HandleBar', (.345, .03, .04), (.1525, .115, -.03), 'Dark', J)
+box('IG_J_Sling', (.70, .012, .03), (.04, JY-.078, .095), 'Dark', J)
+
+S = roots['IG_SA7_Root']
+SY = .20  # Tube axis height: bottom at +.164, above the carry-pose shoulder.
+cyl('IG_S_Tube', .036, 1.40, (-.02, SY, -.02), 'X', 'Green', S, segs=12)
+cyl('IG_S_FrontCap', .046, .07, (.70, SY, -.02), 'X', 'Dark', S, segs=12)
+cyl('IG_S_RearBell', .052, .06, (-.73, SY, -.02), 'X', 'Dark', S, segs=12)
+box('IG_S_Grip', (.03, .15, .03), (.012, .045, -.01), 'Dark', S)
+box('IG_S_Gripstock', (.34, .05, .04), (.15, .14, -.02), 'Green', S)  # Meets the tube underside (+.164).
+box('IG_S_Foregrip', (.03, .10, .03), (.30, .07, -.01), 'Green', S)
+# Thermal battery forward of the left hand, under the tube.
+cyl('IG_S_Battery', .028, .13, (.43, .136, -.02), 'X', 'Tan', S, segs=10)
+box('IG_S_SightPost', (.012, .07, .012), (.42, SY+.06, -.055), 'Dark', S)
+box('IG_S_SightFrame', (.012, .05, .05), (.42, SY+.09, -.06), 'Dark', S)
+box('IG_S_RearSight', (.02, .05, .02), (.05, SY+.05, -.055), 'Dark', S)
+for x in (-.40, .30):
+    cyl(f'IG_S_Band{x}', .039, .025, (x, SY, -.02), 'X', 'Dark', S, segs=12)
+
 # Move back props into their socket's rest frame; join parts by material per prop.
 window = bpy.context.window_manager.windows[0]
 area = next(a for a in window.screen.areas if a.type == 'VIEW_3D')
@@ -126,4 +165,4 @@ for name, (_, socket, rest_space) in PROPS.items():
     root.location, root.rotation_euler = (0, 0, 0), (0, 0, 0)
 bpy.context.view_layer.update()
 result = stats()
-assert result['tris'] < 3000, result
+assert result['tris'] < 4000, result

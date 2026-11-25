@@ -3,7 +3,8 @@ Set SHOTS = [(root_name, action, frame, elev, azim, path), ...] before exec."""
 import bpy, math
 from mathutils import Vector
 
-roots = ['IG_Engineer_Root', 'IG_OperatorPack_Root', 'IG_Controller_Root', 'IG_Command_Root']
+roots = ['IG_Engineer_Root', 'IG_OperatorPack_Root', 'IG_Controller_Root', 'IG_Command_Root',
+         'IG_Javelin_Root', 'IG_SA7_Root']
 rifle = [o for o in bpy.data.objects if o.name.startswith('RF_') or o.name == 'Rifle_Root']
 rig = bpy.data.objects['Rig']
 sc = bpy.context.scene

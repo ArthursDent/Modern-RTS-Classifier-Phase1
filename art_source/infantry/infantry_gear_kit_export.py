@@ -1,4 +1,4 @@
-"""Export four gear props in their socket frames (attach as identity children), then restore source."""
+"""Export the gear props in their socket frames (attach as identity children), then restore source."""
 from pathlib import Path
 import bpy
 from mathutils import Matrix
@@ -10,7 +10,8 @@ area = next(a for a in window.screen.areas if a.type == 'VIEW_3D')
 region = next(r for r in area.regions if r.type == 'WINDOW')
 outputs = []
 for root_name, filename in (('IG_Engineer_Root', 'engineer_pack'), ('IG_OperatorPack_Root', 'operator_pack'),
-                            ('IG_Controller_Root', 'drone_controller'), ('IG_Command_Root', 'command_radio')):
+                            ('IG_Controller_Root', 'drone_controller'), ('IG_Command_Root', 'command_radio'),
+                            ('IG_Javelin_Root', 'javelin_launcher'), ('IG_SA7_Root', 'sa7_launcher')):
     root = bpy.data.objects[root_name]
     parts = [o for o in root.children if o.type == 'MESH']
     with bpy.context.temp_override(window=window, area=area, region=region):
