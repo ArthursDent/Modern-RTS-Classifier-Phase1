@@ -186,6 +186,12 @@ func complex_level() -> int:
 			level = maxi(level,int(building.get("complex_level",1)))
 	return level
 
+# Formation unlocks are team-wide (user, 2026-11-25): the best Training Complex of either paired site.
+func team_complex_level() -> int:
+	var level := complex_level()
+	for site in neighbours: level = maxi(level,site.complex_level())
+	return level
+
 func complex_upgrade_error(id: String, gold: float) -> String:
 	if not buildings.has(id) or buildings[id].kind != "training_complex": return "Not a Military Training Complex"
 	var building: Dictionary = buildings[id]

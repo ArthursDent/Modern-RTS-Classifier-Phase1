@@ -2821,7 +2821,7 @@ func _update_drag_preview(screen: Vector2) -> void:
 
 # Unlocked formation level from Embassy advisors, the Training Complex and the best Commander (campaign/formations.gd).
 func formation_level() -> int:
-	return Formations.unlocked_level(diplomacy.advisor_level,production_view.production.complex_level(),forces.commander_best_kills)
+	return Formations.unlocked_level(diplomacy.advisor_level,production_view.production.team_complex_level(),forces.commander_best_kills)
 
 func available_formations() -> Array:
 	var shapes := Formations.available(formation_level())
@@ -2847,8 +2847,8 @@ func save_trained_formation(label: String) -> String:
 	for id in units: centre += player_units()[id].position
 	centre /= units.size()
 	var near := false
-	for building: Dictionary in production_view.production.buildings.values():
-		if building.kind == "training_complex" and int(building.get("complex_level",1)) >= 2 and production_view.production.operational(building.id) and building.position.distance_to(centre) <= TRAIN_RANGE: near = true
+	for building: Dictionary in all_buildings().values(): # Either site's upgraded Complex (user, 2026-11-25).
+		if building.kind == "training_complex" and int(building.get("complex_level",1)) >= 2 and building.build_remaining <= ProductionView.Production.EPSILON and building.position.distance_to(centre) <= TRAIN_RANGE: near = true
 	if not near: return "Stand the group at an upgraded Military Training Complex to train a formation"
 	label = label.strip_edges().left(18)
 	var slot := -1
@@ -2875,7 +2875,7 @@ func delete_trained_formation(index: int) -> void:
 
 func formation_requirement(shape: String) -> String:
 	if Formations.is_trained(shape) and Formations.TRAINED.find(shape) >= trained_formations.size() and formation_level() >= 3: return "No trained formation in that slot"
-	return Formations.requirement(shape,diplomacy.advisor_level,production_view.production.complex_level(),forces.commander_best_kills)
+	return Formations.requirement(shape,diplomacy.advisor_level,production_view.production.team_complex_level(),forces.commander_best_kills)
 
 func set_formation_speed(on: bool) -> void:
 	formation_speed = on
