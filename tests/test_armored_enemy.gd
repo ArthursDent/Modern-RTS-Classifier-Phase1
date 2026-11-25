@@ -18,7 +18,7 @@ func volley_damage(product: String) -> float:
 	var f := Forces.new()
 	f.theatre = true
 	var tank := _tank(f)
-	var id := f.add_product(product,tank.position+Vector2(-40,0))
+	var id := f.add_product(product,tank.position+Vector2(-20,0))
 	f._units[id].reload = 0.0
 	var before: float = tank.hp
 	f.step(0.8)
@@ -49,7 +49,7 @@ func _run() -> void:
 	var g := Forces.new()
 	g.theatre = true
 	var gt := _tank(g)
-	var victim := g.add_product("technical",gt.position+Vector2(-30,0))
+	var victim := g.add_product("technical",gt.position+Vector2(-20,0))
 	var before: float = g._units[victim].hp
 	g.step(0.85)
 	var lost: float = before-g._units[victim].hp if g._units.has(victim) else before

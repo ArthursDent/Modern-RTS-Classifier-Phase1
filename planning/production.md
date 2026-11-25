@@ -1,6 +1,8 @@
 # Production and economy
 
-Current implementation as of 2026-11-18, save version 29. The balance workbook (`balance/RTS Buildout.xlsx`) supplies live values at normal startup and F6 reload; code defaults are the fallback. Historical decisions and original sheets are preserved in [production history](archive/production-history.md). Start at [the handoff](M1.md) for verification and pending work.
+The balance workbook (`balance/RTS Buildout.xlsx`) supplies live values at normal startup and F6 reload; code defaults are the fallback. Historical decisions and original sheets are preserved in [production history](archive/production-history.md). Start at [the handoff](M1.md) for current save version, verification and pending work.
+
+**Commander and Military Training Complex workbook entries (2026-11-22):** `Infantry!A26:V28` holds the Commander block: 150g, 10s, 100 HP, one officer and one Personnel, recruited at the Barracks and unarmed. `Buildings!H7` lists Commander among Barracks products. `Buildings!A61:N61` holds the Military Training Complex: 350g, 45s, 400 HP, Gold input. Its Level 2 upgrade cost and duration are editable at `Buildings!A62:C63` (350g/30s defaults); normal upgrade affordability, payment, countdown and card text use these settings. A zero-second upgrade completes immediately. Existing workbook values are preserved; no save-version change.
 
 ## Starting package
 
@@ -15,7 +17,8 @@ Select an operational building to recruit. Five orders fit in its queue; cancell
 | Building | Role |
 | --- | --- |
 | Construction Center | Bulldozers |
-| Barracks | Infantry, Engineer Infantry, Drone Infantry, Infantry + Javelin or SA-7 |
+| Barracks | Infantry, Engineer Infantry, Drone Infantry, Commander, Infantry + Javelin or SA-7 |
+| Military Training Complex | Formation training; one upgrade unlocks Level 3 formations |
 | Vehicle Factory | Technical variants, BMP-2, Bradley, Abrams, EW vehicle, S300 |
 | Anti-Air Battery | Fixed UAV defense; consumes one Advanced Munition when placed |
 | Artillery Facility | 105mm and 155mm artillery; same building stats/inputs as Vehicle Factory |
@@ -96,6 +99,8 @@ Global player enemy-formation kills unlock Barracks Level 2 at 5 kills (250g/60s
 Infantry, Engineer Infantry and Drone Infantry can retrain while stopped within 100 map units of a suitable operational Barracks. Select the squad, choose the desired duration factor and press Retrain. Only the additional training time is needed; cost is 25g through 2x, 50g above 2x. Progress pauses while moving, outside the radius or while the assigned Barracks is unavailable. Quality training and Javelin field rearm cannot overlap. Ten training settings are workbook-backed; upgrade, queue, unit and paused-training state are saved. Global kills include EW interception, mine kills and projectiles arriving after the shooter dies; individual XP still requires a surviving eligible attacker.
 
 Armor, penetration, target types, terrain movement, direct-fire accuracy, suppression, cover and experience are implemented. Hill shooters gain 15% accuracy against lower ground; Hills provides 20% natural cover, replaced by stronger cover. Unarmored vehicles receive half-weight suppression events; armored vehicles remain immune. Theatre artillery HE/smoke reloads at half the sheet fire rate; UAV flight pacing is unchanged. Fifteen Game Placeholders settings expose combat tuning, applied at startup/F6 with fallback defaults. Direct fire and artillery kills award the surviving attacker the existing kill XP; attack-UAV kills credit the controlling squad/team, including each blast kill. Only enemy kills count, once per victim. Existing hover/status displays show the earned level. Engineer Infantry and Engineer Technicals build walls, trenches, bunkers and minefields in Stonecross; Bulldozers build mountain roads. Dug-in infantry show trenches. Walls, minefields and trenches use thin mesh models; compact work dimensions and wall-line controls are described below.
+
+**5 m pieces (2026-11-22, save v48):** walls, trenches and minefields are built in 5 m pieces on a fine grid (`Battlefield.FINE`, keys offset by `FINE_BASE`), not one 83 m cell each. A line is a chain of adjacent pieces (straight, any length, any 5 m position); one click places one piece. Gold and build time are the old per-cell values times `PIECE_FRACTION` (5 m / 83 m = 0.06; placeholders, so a wall is 1.5g / 0.6s per piece, a trench 1.5g / 0.6s, a minefield 3g / 0.9s). Breaching still takes the old 10 s (wall) / 6 s (minefield) per piece. Pieces cannot sit on a bunker pad. Routing keeps the coarse grid and detours around pieces on a fine 5 m grid (`Battlefield._detour_walls`); trench cover and mines act on the piece underfoot (mines test the whole stride). Roads and bunkers stay on the coarse cell; roads move to 5 m in a later slice. The red commander still orders a single piece per named site.
 
 Wall placement uses two clicks (start/end), snapping to a straight east–west or north–south line. The whole line must be valid and affordable before any sites are created; pending walls count toward the existing rule against sealing the outpost. Each new section costs the existing 25g/10s placeholder, while rejoining unfinished sections is free. The engineer builds the reserved sections in order; a move interrupts the queue but preserves the paid sites. Version 29 saves section directions, active sites and engineer queues. Collision, sight/fire blocking and construction reservations still use existing field cells. No new workbook balance numbers were introduced.
 

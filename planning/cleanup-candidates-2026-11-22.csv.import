@@ -1,0 +1,19 @@
+[remap]
+
+importer="csv_translation"
+type="Translation"
+uid="uid://cs1thyouwr317"
+
+[deps]
+
+files=["res://planning/cleanup-candidates-2026-11-22.bytes.translation", "res://planning/cleanup-candidates-2026-11-22.tracked.translation", "res://planning/cleanup-candidates-2026-11-22.category.translation", "res://planning/cleanup-candidates-2026-11-22.confidence.translation", "res://planning/cleanup-candidates-2026-11-22.evidence.translation", "res://planning/cleanup-candidates-2026-11-22.prerequisite.translation"]
+
+source_file="res://planning/cleanup-candidates-2026-11-22.csv"
+dest_files=["res://planning/cleanup-candidates-2026-11-22.bytes.translation", "res://planning/cleanup-candidates-2026-11-22.tracked.translation", "res://planning/cleanup-candidates-2026-11-22.category.translation", "res://planning/cleanup-candidates-2026-11-22.confidence.translation", "res://planning/cleanup-candidates-2026-11-22.evidence.translation", "res://planning/cleanup-candidates-2026-11-22.prerequisite.translation"]
+
+[params]
+
+compress=1
+delimiter=0
+unescape_keys=false
+unescape_translations=true

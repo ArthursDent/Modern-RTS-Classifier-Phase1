@@ -24,7 +24,7 @@ const UAS_IMPORT_NAMES := {
 }
 static var SUPPLIERS: Dictionary = DEFAULT_SUPPLIERS.duplicate(true)
 static var TRUCK_COUNT := 4
-static var TRUCK_HEALTH := 25.0
+static var TRUCK_HEALTH := 50.0
 # The enemy commander trades under the same rules (planning/enemy-commander.md, slice 2):
 # its trucks are red formations that wait off the east edge and drive to the red
 # Construction Center, where blue can see and shoot them.
@@ -32,6 +32,7 @@ const RED_ROAD_ENTRY := Vector2(959,290)
 const RED_TRUCK_STAGING := [Vector2(975,290),Vector2(991,290),Vector2(1007,290),Vector2(1023,290)]
 
 var side := "blue"
+var home_site_id := "" # Set when several sites trade at once: each uses only its own trucks.
 # Continuous Fuel imports (user, 2026-11-15): a standing order of `fuel_subscription` Fuel per minute,
 # set in steps of FUEL_STEP (10 Fuel = 100g at the default 10g price). Each minute it places an ordinary
 # import order, paid then and delivered by the trucks; a minute it cannot be paid is skipped.
@@ -74,11 +75,11 @@ var _standing_timer := STANDING_PERIOD
 static func reset_balance() -> void:
 	SUPPLIERS = DEFAULT_SUPPLIERS.duplicate(true)
 	TRUCK_COUNT = 4
-	TRUCK_HEALTH = 25.0
+	TRUCK_HEALTH = 50.0
 
 static func apply_settings(settings: Dictionary) -> void:
 	TRUCK_COUNT = clampi(int(settings.get("diplomacy_truck_count",4)),0,TRUCK_STAGING.size())
-	TRUCK_HEALTH = maxf(1.0,float(settings.get("diplomacy_truck_health",25.0)))
+	TRUCK_HEALTH = maxf(1.0,float(settings.get("diplomacy_truck_health",50.0)))
 	MONTH_SECONDS = maxf(1.0,float(settings.get("month_seconds",60.0)))
 
 static func resource_id(value: String) -> String:
@@ -267,12 +268,13 @@ func initialize_trucks(forces) -> void:
 
 # This side's delivery trucks (blue: the neutral trucks; red: red formations).
 func trucks(forces) -> Dictionary:
-	if side != "red":
+	if side != "red" and home_site_id == "":
 		return forces._neutrals
+	var roster: Dictionary = forces._enemies if side == "red" else forces._neutrals
 	var out := {}
-	for id: String in forces._enemies:
-		if forces._enemies[id].kind == "delivery_truck":
-			out[id] = forces._enemies[id]
+	for id: String in roster:
+		if roster[id].kind == "delivery_truck" and (home_site_id == "" or roster[id].get("home_site_id","") == home_site_id):
+			out[id] = roster[id]
 	return out
 
 func entry() -> Vector2:

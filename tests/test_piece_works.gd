@@ -122,7 +122,7 @@ func _run() -> void:
 	g.field.structures.erase(piece)
 	g.wall_axes.erase(piece)
 	check(Save.restore(game,saved) == "" and g.field.structures.get(piece) == "wall" and g.wall_axes.get(piece) == Vector2i.DOWN,"Wall pieces round-trip through the save")
-	check(Save.VERSION == 50,"Save version is 50")
+	check(Save.VERSION >= 53,"Save version includes the health rebalance")
 	game.free()
 	if failures == 0: print("PASS: 5 m wall, trench and minefield pieces: keys, line cost/build, blocking and detours, trench cover, mine strides, bunker pad, saves")
 	quit(1 if failures else 0)

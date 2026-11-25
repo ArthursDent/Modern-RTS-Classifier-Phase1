@@ -125,7 +125,7 @@ func _suppression() -> void:
 	var squad: Dictionary = f._units[f.add_product("infantry",open)]
 	squad.hp = 1.0e6 # Survives to show the cap.
 	squad.max_hp = 1.0e6
-	f.add_garrison("G",open+Vector2(40,0),1.0e6) # Inside the halved 47.5-unit garrison reach.
+	f.add_garrison("G",open+Vector2(24,0),1.0e6) # Inside the reduced 28.5-unit garrison reach.
 	var guard: Dictionary = f._enemies.G
 	ticks(f,60*10)
 	var meter: float = squad.suppression
@@ -197,7 +197,9 @@ func _visuals() -> void:
 	view.update([shot],func(_s): return true,ground,null,0.49)
 	check(view.count("tracer") == 7 and view.count("dirt") == 0,"Still in flight before the flight time")
 	view.update([shot],func(_s): return true,ground,null,0.02)
-	check(view.count("tracer") == 0 and view.count("dirt") == 7,"All land at the simulated flight time")
+	check(view.count("tracer") == 7 and view.count("dirt") == 0,"Half-speed visuals remain after the simulated flight time")
+	view.update([],func(_s): return true,ground,null,0.5)
+	check(view.count("tracer") == 0 and view.count("dirt") == 7,"All visual rounds land after their extended travel time")
 	view.free()
 
 func _world() -> void:
@@ -208,7 +210,7 @@ func _world() -> void:
 	await process_frame
 	var f: Forces = game.forces
 	var stone := Vector2(588,195)
-	var rifle: String = f.add_product("infantry",stone+Vector2(-40,0))
+	var rifle: String = f.add_product("infantry",stone+Vector2(-24,0))
 	f._units[rifle].hp = 1.0e6
 	f._units[rifle].max_hp = 1.0e6
 	f._enemies["Stonecross garrison"].hp = 1.0e6 # Both sides keep firing through the save.

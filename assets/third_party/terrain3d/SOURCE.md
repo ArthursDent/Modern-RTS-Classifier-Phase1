@@ -1,5 +1,7 @@
 # Terrain3D and bundled terrain textures
 
+Cleanup 2026-11-22: the four unused Ground037/Rock023 texture images and their import sidecars were removed. Current terrain surfaces use `assets/third_party/ambientcg/`. Terrain3D and retained licensing records are unchanged; the texture notes below describe their historical use.
+
 - Official release: https://github.com/TokisanGames/Terrain3D/releases/tag/v1.1.0-stable
 - Download: https://github.com/TokisanGames/Terrain3D/releases/download/v1.1.0-stable/Terrain3D_v1.1.0-stable.zip
 - Retrieved: 2026-11-13. Cost: $0.

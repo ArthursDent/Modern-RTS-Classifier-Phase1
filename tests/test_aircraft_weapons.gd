@@ -79,7 +79,7 @@ func _run() -> void:
 	check(Balance.load_workbook(),"Workbook loads")
 	var Data = Forces.ProductionData
 	check(Data.BUILDINGS.helo_factory.cost == 600.0 and Data.BUILDINGS.air_factory.seconds == 75.0 and Data.PRODUCTS.apache.sheet.attack == 10.0 and Data.PRODUCTS.f18.sheet.attack == 150.0 and Data.PRODUCTS.chinook.cost == 300.0,"Workbook rows supply the factories and aircraft")
-	check(Data.PRODUCTS.apache.ammo.hellfire == 8 and Data.PRODUCTS.f18.ammo.bombs == 6 and Data.PRODUCTS.chinook.capacity == 24 and Data.PRODUCTS.apc.capacity == 12 and Data.PRODUCTS.apache.fuel_scale == 4.0,"Game Placeholders rows supply ammo, capacity and Fuel multipliers")
+	check(Data.PRODUCTS.apache.ammo.hellfire == 8 and Data.PRODUCTS.f18.ammo.bombs == 6 and Data.PRODUCTS.chinook.capacity == 24 and Data.PRODUCTS.apc.capacity == 12 and Data.PRODUCTS.apache.fuel_scale == 8.0,"Workbook rows supply ammo, capacity and Fuel multipliers")
 	Data.SETTINGS.f18_bomb_ammo = 4.0 # Live tuning: new aircraft pick up changed settings.
 	Data.SETTINGS.apache_hellfire_damage = 80.0
 	Data.SETTINGS.chinook_capacity = 36.0
@@ -184,7 +184,7 @@ func _run() -> void:
 	f._units.erase(hostile_helo.id)
 	f._enemies[hostile_helo.id] = hostile_helo
 	f._update_observations()
-	step(f,20.0)
+	step(f,40.0) # Twice the former kill window for doubled aircraft HP; cannon damage is unchanged.
 	check(not f._enemies.has(hostile_helo.id) and jet.ammo.bombs == 6,"The F-18 cannon can destroy an enemy helicopter, bombs untouched")
 
 	# Anti-air: S300 and Anti-Air Battery hit every aircraft; the SA-7 only helicopters.
@@ -209,6 +209,9 @@ func _run() -> void:
 		f._enemies[sa7_target.id] = sa7_target
 		f._update_observations()
 		AntiAir.step(0.1,f)
+		if variant != "f18":
+			check(sa7_target.hp == sa7_target.max_hp-150.0,"One SA-7 hit still does 150 damage; doubled-health helicopter survives")
+		AntiAir.step(5.0,f) # Second shot after the unchanged reload kills a full-health helicopter.
 		air_results["sa7_"+variant] = not f._enemies.has(sa7_target.id)
 	check(air_results.s300_chinook and air_results.s300_apache and air_results.s300_f18,"S300 shoots down all three aircraft: %s" % air_results)
 	check(air_results.sa7_chinook and air_results.sa7_apache and not air_results.sa7_f18,"SA-7 shoots down helicopters but not the F-18: %s" % air_results)

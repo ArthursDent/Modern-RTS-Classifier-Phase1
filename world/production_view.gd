@@ -266,14 +266,14 @@ func choose_building(kind: String) -> void:
 	begin_placing(kind)
 
 func _lead() -> Dictionary:
-	return world.forces._units.get(world.selected_id,{})
+	return world.player_units().get(world.selected_id,{})
 
 # Every selected unit (lead first). Group commands act on all of them, not just the lead.
 func _group() -> Array[Dictionary]:
 	var units: Array[Dictionary] = []
 	for id: String in world.selected_units():
-		if world.forces._units.has(id):
-			units.append(world.forces._units[id])
+		if world.player_units().has(id):
+			units.append(world.player_units()[id])
 	return units
 
 # The lead when `test` accepts it, else the first selected unit that passes; the lead if none does.
@@ -506,7 +506,7 @@ func try_place(screen: Vector2, queued := false, remove_pipe := false) -> bool:
 		world.notify(error)
 		return false
 	var kind := placing
-	var id := production.place(kind,target,world.economy,world.mining)
+	var id := production.place(kind,target,world.economy,world.mining,world.player_side())
 	if id != "" and (kind == "oil_well" or Data.BUILDINGS[kind].get("deposit","") != ""):
 		target = production.buildings[id].position # Builders drive to the deposit the mine claimed.
 	if id == "":
@@ -515,12 +515,12 @@ func try_place(screen: Vector2, queued := false, remove_pipe := false) -> bool:
 	# The selected Bulldozer drives to the site, else the nearest one; construction
 	# advances only while one is there.
 	var builder := ""
-	var lead: Dictionary = world.forces._units.get(world.selected_id,{})
+	var lead: Dictionary = world.player_units().get(world.selected_id,{})
 	if lead.get("builder",false):
 		builder = lead.id
 	else:
 		var nearest_distance := INF
-		for unit: Dictionary in world.forces.snapshot_for("blue"):
+		for unit: Dictionary in world.site_units().values():
 			if unit.get("builder",false) and unit.position.distance_to(target) < nearest_distance:
 				builder = unit.id
 				nearest_distance = unit.position.distance_to(target)
@@ -531,7 +531,7 @@ func try_place(screen: Vector2, queued := false, remove_pipe := false) -> bool:
 		hover(screen)
 		return true
 	if builder != "":
-		world.forces._units[builder]["build_queue"] = []
+		world.player_units()[builder]["build_queue"] = []
 		world.queue_build(builder,id)
 	world.notify("%s construction started: Bulldozer %s on its way" % [Data.BUILDINGS[kind].name,builder])
 	placing = ""
@@ -701,7 +701,7 @@ func send_repair() -> void:
 		return
 	var best := ""
 	var best_distance := INF
-	for unit: Dictionary in world.forces.snapshot_for("blue"):
+	for unit: Dictionary in world.site_units().values():
 		if unit.get("builder",false) and unit.position.distance_to(building.position) < best_distance:
 			best = unit.id
 			best_distance = unit.position.distance_to(building.position)
@@ -710,8 +710,8 @@ func send_repair() -> void:
 		return
 	for side: Vector2 in [Vector2.DOWN,Vector2.LEFT,Vector2.RIGHT,Vector2.UP]:
 		if world.forces.submit_move(best,building.position+side*Production.BUILD_REACH*0.5):
-			world.forces._units[best]["build_queue"] = []
-			world.forces._units[best]["repair_project"] = building.id
+			world.player_units()[best]["build_queue"] = []
+			world.player_units()[best]["repair_project"] = building.id
 			world.notify("Bulldozer %s on its way to repair" % best)
 			return
 	world.notify("Bulldozer %s cannot reach the building" % best)
@@ -812,7 +812,7 @@ func _work_error(kind: String, point: Vector2) -> String:
 	var error: String = world.forces.work_error(kind,point)
 	if error != "":
 		return error
-	for building: Dictionary in production.buildings.values():
+	for building: Dictionary in world.all_buildings().values():
 		if _building_rect(building.kind,building.position).intersects(_cell_rect(point,kind)):
 			return "Too close to the %s" % Data.BUILDINGS[building.kind].name
 	return ""
@@ -1005,6 +1005,7 @@ func _exit_tree() -> void:
 # Finished road pieces are cut into the slope; pieces that no longer exist give their ground back. Returns true when
 # the terrain changed, so the road surfaces can be rebuilt on it.
 func _cut_roads() -> bool:
+	if world.Map.enabled: return false # Development terrain uses the shared analytic surface.
 	if world.terrain == null: return false
 	if road_cut == null: road_cut = RoadCut.new(world.terrain)
 	var roads: Dictionary = world.forces.field.road_cells
@@ -1075,8 +1076,9 @@ func _sync_works() -> void:
 func pick(screen: Vector2) -> String:
 	var best := ""
 	var best_distance := INF
-	for id: String in production.buildings:
-		var building: Dictionary = production.buildings[id]
+	var buildings: Dictionary = world.all_buildings()
+	for id: String in buildings:
+		var building: Dictionary = buildings[id]
 		var at: Vector3 = world.ground(building.position)
 		if world.camera.is_position_behind(at):
 			continue
@@ -1097,6 +1099,7 @@ func select(id: String) -> void:
 	selected = id
 	if id != "":
 		world.select_unit("")
+		world.follow_selection()
 	sync(0.0)
 
 # ---------------------------------------------------------------- queue controls
@@ -1158,8 +1161,9 @@ func cancel_item(index: int) -> void:
 # ---------------------------------------------------------------- views
 
 func sync(_delta: float) -> void:
+	var buildings: Dictionary = world.all_buildings()
 	for id: String in nodes.keys():
-		if production.buildings.has(id):
+		if buildings.has(id):
 			continue
 		var removed: Dictionary = nodes[id]
 		removed.root.queue_free()
@@ -1168,15 +1172,16 @@ func sync(_delta: float) -> void:
 		nodes.erase(id)
 		if selected == id:
 			selected = ""
-	for id: String in production.buildings:
+	for id: String in buildings:
 		if not nodes.has(id):
-			_create(production.buildings[id])
-		var building: Dictionary = production.buildings[id]
+			_create(buildings[id])
+		var building: Dictionary = buildings[id]
+		var owner_production = world.production_for(id)
 		var view: Dictionary = nodes[id]
 		var spec: Dictionary = Data.BUILDINGS[building.kind]
-		var done := 1.0 if production.operational(id) else maxf(0.12,production.progress(id))
+		var done := 1.0 if owner_production.operational(id) else maxf(0.12,owner_production.progress(id))
 		# A site not yet started is a future building: a full-height translucent ghost.
-		var future: bool = not production.operational(id) and production.progress(id) <= 0.0
+		var future: bool = not owner_production.operational(id) and owner_production.progress(id) <= 0.0
 		view.body.visible = view.model == null or future
 		if view.model != null:
 			view.model.visible = not future
@@ -1193,19 +1198,19 @@ func sync(_delta: float) -> void:
 					detail_node.visible = not future
 		view["future"] = future
 		view.ring.visible = id == selected
-		view.rally.visible = id == selected and not spec.products.is_empty() and production.operational(id)
+		view.rally.visible = id == selected and not spec.products.is_empty() and owner_production.operational(id)
 		if view.rally.visible:
 			var rally_m := World.to_metres(building.rally)
 			view.rally.position = Vector3(rally_m.x,world.height_at(rally_m),rally_m.y)
 		if view.model != null:
 			view.model.scale = Vector3(view.model.scale.x,view.model.scale.x*maxf(done,0.05),view.model.scale.z) # Rises with construction.
 		var state := ""
-		if not production.operational(id):
+		if not owner_production.operational(id):
 			var order: int = world.build_order_of(id)
-			if order > 1 and production.progress(id) <= 0.0:
+			if order > 1 and owner_production.progress(id) <= 0.0:
 				state = " · queued #%d" % order
 			else:
-				state = " · %d%%" % roundi(production.progress(id)*100) if building.get("attended",true) else " · waiting for Bulldozer"
+				state = " · %d%%" % roundi(owner_production.progress(id)*100) if building.get("attended",true) else " · waiting for Bulldozer"
 		elif not building.queue.is_empty():
 			state = " · %d queued" % building.queue.size()
 		view.label.text = spec.name+state
@@ -1331,6 +1336,7 @@ func _structure() -> String:
 	return ""
 
 func refresh() -> void:
+	world.follow_selection()
 	hint.position.y = 124.0 if world.commander_label.text == "" else 132.0+world.commander_label.get_minimum_size().y
 	var info_width := 184.0 if mode() == "orders" else 132.0
 	info.custom_minimum_size.x = info_width
@@ -1994,7 +2000,7 @@ func _update_embassy() -> void:
 			export_repeat.tooltip_text = "Exports %d every month (one minute) when free stock allows." % quantity if export_running == 0 else "Stops the standing export."
 
 func _update_dozer() -> void:
-	var lead: Dictionary = world.forces._units[world.selected_id]
+	var lead: Dictionary = world.player_units()[world.selected_id]
 	title.text = "Bulldozer  (%s)" % lead.id
 	if placing == "road":
 		detail.text = "Placing Road (5 m pieces): click a mountain piece beside open ground or another road, or Ctrl+drag a line · Esc cancels"
@@ -2108,7 +2114,7 @@ func _update_drone_squad() -> void:
 		if key.begins_with("goto"):
 			var role := key.trim_prefix("goto")
 			drone_buttons[key].text = "Go to %s UAV" % ("ISR" if role == "isr" else "Attack")
-			drone_buttons[key].disabled = not world.forces._units.has(lead.drones.get(role,""))
+			drone_buttons[key].disabled = not world.player_units().has(lead.drones.get(role,""))
 			continue
 		var parts := key.split("_")
 		if parts.size() != 2:
@@ -2120,7 +2126,7 @@ func _update_drone_squad() -> void:
 		var button: Button = drone_buttons[key]
 		var required_level: int = spec.get("level",4)
 		if lead.drones.has(slot):
-			var drone: Dictionary = world.forces._units.get(lead.drones[slot],{})
+			var drone: Dictionary = world.player_units().get(lead.drones[slot],{})
 			var returning: bool = drone.get("mode","") == "returning"
 			var current_size: String = drone.get("drone_size","small")
 			button.text = "%s %s\n%ds left" % [spec.name,"returning" if returning else "up · Recall",ceili(drone.get("time_left",0.0))] if current_size == size else "%s up\n%s UAV" % [role.capitalize(),current_size.capitalize()]
@@ -2136,9 +2142,9 @@ func _update_drone_squad() -> void:
 
 func go_to_drone(role: String) -> void:
 	var drone: String = _drone_lead().get("drones",{}).get(role,"")
-	if not world.forces._units.has(drone):
+	if not world.player_units().has(drone):
 		return
-	world.focus = World.to_metres(world.forces._units[drone].position)
+	world.focus = World.to_metres(world.player_units()[drone].position)
 	world._update_camera()
 	world.select_unit(drone)
 	selected = ""
@@ -2167,7 +2173,7 @@ func _update_miner() -> void:
 	var mine: Dictionary = world.mining.nearest_sink(production,resource,lead.position)
 	detail.text = "%s %d / %d · %s%s" % [material,floori(job.load),int(world.mining.CAPACITY),states.get(job.state,"Idle"),"" if not mine.is_empty() else "\nBuild a %s to start mining." % sink]
 	detail.text += "\nDeposit: %s\nRight-click a deposit to assign it." % job.get("deposit","automatic")
-	var crowd: Dictionary = world.mining.crowd_info(lead,world.forces._units)
+	var crowd: Dictionary = world.mining.crowd_info(lead,world.player_units())
 	if crowd.count > 1:
 		detail.text += "\nCrowded: %d Miners here" % crowd.count
 		if crowd.factor < 1.0:
@@ -2323,6 +2329,10 @@ func _update_building() -> void:
 		button.disabled = error != ""
 		button.tooltip_text = "%s\n%d members · %d HP · range %d · observation %d · armor-pen %d%%\nTargets: %s\nInputs: %s (one imported unit per production order)" % [
 			item.name,item.members,item.health,item.sheet.range,item.sheet.observation,item.sheet.armor_pen,item.sheet.targets,", ".join(spec.inputs)]
+		if item.sim.get("aircraft",false) or item.sim.kind in world.forces.FUEL_KINDS:
+			var fuel_scale := float(item.get("fuel_scale",1.0))
+			button.tooltip_text += "\nFuel: %.2f/min moving · %.2f/min stationary" % [world.forces.Fuel.FUEL_PER_MIN*fuel_scale,world.forces.Fuel.FUEL_IDLE_PER_MIN*fuel_scale]
+			if item.sim.get("aircraft",false): button.tooltip_text += "\nLanded: no Fuel"
 	for product: String in product_buttons:
 		var button: Button = product_buttons[product]
 		ConstructionCard.refresh(button,false)

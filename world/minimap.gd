@@ -1,5 +1,6 @@
 extends Control
 
+const Map = preload("res://shared/two_site_map.gd")
 const World := preload("res://shared/world.gd")
 const MAP_PIXELS := Vector2i(144,243)
 const SURFACE_COLORS := [
@@ -55,6 +56,15 @@ func _process(delta: float) -> void:
 	queue_redraw()
 
 func _bake_terrain_texture() -> void:
+	if Map.enabled:
+		var image := Image.create(192,192,false,Image.FORMAT_RGBA8)
+		var colors := {"Open":SURFACE_COLORS[0],"Hills":Color("#68744f"),"Woods":SURFACE_COLORS[3],"Mountain":SURFACE_COLORS[2],"Road":SURFACE_COLORS[1]}
+		for y in 192:
+			for x in 192:
+				image.set_pixel(x,y,colors.get(World.terrain_at(Vector2(x+0.5,y+0.5)/192.0*World.BOUNDS.size),SURFACE_COLORS[0]))
+		terrain_texture = ImageTexture.create_from_image(image)
+		queue_redraw()
+		return
 	var terrain := world.get("terrain") as Terrain3D
 	if terrain == null or terrain.data == null:
 		push_error("World minimap requires the baked Terrain3D data.")
@@ -101,11 +111,12 @@ func local_to_theatre(point: Vector2) -> Vector2:
 func friendly_positions() -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	var forces: Variant = world.get("forces")
-	for unit: Dictionary in forces.snapshot_for("blue"):
+	for unit: Dictionary in world.player_snapshot():
 		result.append({"id":unit.id,"position":unit.position})
 	return result
 
 func visible_enemy_positions() -> Array[Dictionary]:
+	if Map.enabled and world.player_side() == "red": return []
 	var result: Array[Dictionary] = []
 	var forces: Variant = world.get("forces")
 	var visible: Dictionary = forces.get("_visible")
@@ -123,7 +134,7 @@ func visible_enemy_positions() -> Array[Dictionary]:
 func building_positions() -> Array[Vector2]:
 	var result: Array[Vector2] = []
 	var forces: Variant = world.get("forces")
-	var buildings: Dictionary = forces.get("_world_buildings")
+	var buildings: Dictionary = world.all_buildings()
 	for id: String in buildings:
 		var building: Dictionary = buildings[id]
 		if building.hp > 0.0:
@@ -155,7 +166,7 @@ func _draw() -> void:
 	if terrain_texture != null:
 		draw_texture_rect(terrain_texture,rect,false)
 	# District seams are geographic guides, independent of fog and ownership.
-	for fraction in [1.0/3.0,2.0/3.0]:
+	for fraction in ([] if Map.enabled else [1.0/3.0,2.0/3.0]):
 		var y: float = rect.position.y+rect.size.y*fraction
 		draw_line(Vector2(rect.position.x,y),Vector2(rect.end.x,y),Color(0.8,0.85,0.8,0.16),1)
 	var converted := PackedVector2Array()

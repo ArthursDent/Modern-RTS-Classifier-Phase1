@@ -32,16 +32,16 @@ func open_spot(production: Production, skip := 0) -> Vector2:
 
 func _rules() -> void:
 	# Sheet values for buildings and units.
-	var rows := {"barracks":[200.0,30.0,300.0],"vehicle_factory":[500.0,60.0,500.0],"uav_factory":[250.0,30.0,250.0],"gold_mine":[250.0,60.0,300.0],"embassy":[250.0,30.0,300.0],"construction_center":[500.0,60.0,1000.0]}
+	var rows := {"barracks":[200.0,30.0,600.0],"vehicle_factory":[500.0,60.0,1000.0],"uav_factory":[250.0,30.0,500.0],"gold_mine":[250.0,60.0,600.0],"embassy":[250.0,30.0,600.0],"construction_center":[500.0,60.0,2000.0]}
 	for kind in rows:
 		var spec: Dictionary = Data.BUILDINGS[kind]
 		check(spec.cost == rows[kind][0] and spec.seconds == rows[kind][1] and spec.health == rows[kind][2],"%s matches the design sheet" % kind)
-	var units := {"technical":[100.0,30.0,4,100.0],"anti_armor":[150.0,40.0,4,100.0],"infantry":[50.0,20.0,12,150.0],"drone_infantry":[75.0,40.0,4,80.0],"engineer":[50.0,20.0,6,100.0]}
+	var units := {"technical":[100.0,30.0,4,200.0],"anti_armor":[150.0,40.0,4,200.0],"infantry":[50.0,20.0,12,300.0],"drone_infantry":[75.0,40.0,4,160.0],"engineer":[50.0,20.0,6,200.0]}
 	for product in units:
 		var spec: Dictionary = Data.PRODUCTS[product]
 		check(spec.cost == units[product][0] and spec.seconds == units[product][1] and spec.members == units[product][2] and spec.health == units[product][3],"%s matches the design sheet" % product)
 	check(Data.BUILDINGS.barracks.products == ["infantry","engineer","drone_infantry","commander"] and Data.BUILDINGS.vehicle_factory.products == ["technical","anti_armor","engineer_technical","bmp2","apc","bradley","abrams","ew_vehicle","s300"] and Data.BUILDINGS.artillery_factory.products == ["artillery_105","artillery_155"],"Each building lists its sheet products")
-	check(not Data.BUILDINGS.has("mining_facility") and Data.BUILDINGS.gold_mine.inputs == ["Gold"] and Data.BUILDINGS.gold_mine.products == ["miner"] and Data.PRODUCTS.miner.building == "gold_mine" and Data.PRODUCTS.miner.cost == 100.0 and Data.PRODUCTS.miner.health == 150.0 and Data.PRODUCTS.bulldozer.cost == 150.0 and Data.PRODUCTS.bulldozer.health == 250.0 and Data.PRODUCTS.bulldozer.requires.is_empty(),"Bulldozer and Miner Vehicle match the sheet")
+	check(not Data.BUILDINGS.has("mining_facility") and Data.BUILDINGS.gold_mine.inputs == ["Gold"] and Data.BUILDINGS.gold_mine.products == ["miner"] and Data.PRODUCTS.miner.building == "gold_mine" and Data.PRODUCTS.miner.cost == 100.0 and Data.PRODUCTS.miner.health == 300.0 and Data.PRODUCTS.bulldozer.cost == 150.0 and Data.PRODUCTS.bulldozer.health == 500.0 and Data.PRODUCTS.bulldozer.requires.is_empty(),"Bulldozer and Miner Vehicle match the sheet")
 	# Placement rules.
 	var economy := Economy.new()
 	economy.population = 1000.0 # Population limits are covered by test_population.
@@ -96,7 +96,7 @@ func _rules() -> void:
 	f.theatre = true
 	var at := Vector2(200,250)
 	var rifle: Dictionary = {}
-	var checks := {"infantry":[150.0,12,false,false],"engineer":[100.0,6,true,false],"drone_infantry":[80.0,4,false,true],"technical":[100.0,4,false,false],"anti_armor":[100.0,4,false,false]}
+	var checks := {"infantry":[300.0,12,false,false],"engineer":[200.0,6,true,false],"drone_infantry":[160.0,4,false,true],"technical":[200.0,4,false,false],"anti_armor":[200.0,4,false,false]}
 	var offset := 0
 	for product in checks:
 		var uid := f.add_product(product,at+Vector2(offset*40,0))
@@ -108,7 +108,7 @@ func _rules() -> void:
 			# The squad is unarmed and sees like rifle infantry; its range and reach belong to its drones.
 			check(unit.unarmed and is_equal_approx(unit.sight,Data.PRODUCTS.infantry.sheet.observation/4.0*f.range_scale()),"Drone Infantry sees like infantry and carries no weapon")
 			continue
-		var scale: float = 1.0 if product.begins_with("artillery") else f.range_scale() # Ranges and sight halved (user, 2026-11-14); artillery range kept.
+		var scale: float = 1.0 if product.begins_with("artillery") else f.range_scale()*0.6 # Approved ground-weapon reduction; sight remains unchanged.
 		check(is_equal_approx(unit.fire_range,sheet.range/4.0*scale) and is_equal_approx(unit.sight,sheet.observation/4.0*f.range_scale()),"%s uses sheet range %d and observation %d, scaled by %.2f" % [product,sheet.range,sheet.observation,f.range_scale()])
 	check(f.add_product("fpv_drone",at) == "" and f.add_product("nonsense",at) == "","Pending and unknown products do not spawn")
 	check(f._units.values().filter(func(u): return u.get("anti_armor",false)).size() == 1,"Anti-Armor Technical is flagged")
@@ -308,7 +308,7 @@ func _world() -> void:
 		production.buildings.erase(built)
 	view.sync(0.0)
 	# Repair: a damaged building near a Bulldozer regains HP and costs gold in proportion.
-	var damaged: Dictionary = production.buildings[new_id] # The Barracks built above (200g, 30 s, 300 HP).
+	var damaged: Dictionary = production.buildings[new_id] # The Barracks built above (200g, 30 s, 600 HP).
 	game.forces.submit_move(early_dozer,game.forces._units[early_dozer].position) # Stop, then park it away from the Barracks.
 	var park := Vector2.INF
 	for k in 16:
@@ -318,12 +318,12 @@ func _world() -> void:
 			break
 	check(park.is_finite(),"A parking spot with a route back to the Barracks exists")
 	game.forces._units[early_dozer].position = park
-	damaged.hp = damaged.max_hp-150.0
+	damaged.hp = damaged.max_hp-300.0
 	view.select(new_id)
 	view.refresh()
-	check(view.repair_button.visible and not view.repair_button.disabled and view.repair_button.text == "Repair · 50g · 8s","The Repair button shows the cost and time for 150 missing HP: %s" % view.repair_button.text)
+	check(view.repair_button.visible and not view.repair_button.disabled and view.repair_button.text == "Repair · 50g · 8s","The Repair button shows the cost and time for half the doubled HP missing: %s" % view.repair_button.text)
 	step(3.0)
-	check(damaged.hp == damaged.max_hp-150.0,"No repair without a Bulldozer nearby")
+	check(damaged.hp == damaged.max_hp-300.0,"No repair without a Bulldozer nearby")
 	view.repair_button.pressed.emit()
 	for i in 60:
 		step(1.0)
@@ -336,18 +336,18 @@ func _world() -> void:
 	# Repair rules on their own (no income): cost in proportion, pauses without gold.
 	var rules := Production.new()
 	var shed: Dictionary = rules.buildings[rules.add_building("barracks",Production.OUTPOST,true)]
-	shed.hp = shed.max_hp-150.0
+	shed.hp = shed.max_hp-300.0
 	var purse := {"gold":1000.0}
 	rules.step(4.0,[shed.position],purse)
-	check(is_equal_approx(shed.hp,shed.max_hp-150.0+4.0*shed.max_hp/15.0) and is_equal_approx(purse.gold,1000.0-4.0*shed.max_hp/15.0*100.0/shed.max_hp),"Repair runs at max HP per half the build time and costs half the build cost per full repair: %.1f HP, %.2f g" % [shed.hp,purse.gold])
+	check(is_equal_approx(shed.hp,shed.max_hp-300.0+4.0*shed.max_hp/15.0) and is_equal_approx(purse.gold,1000.0-4.0*shed.max_hp/15.0*100.0/shed.max_hp),"Repair runs at max HP per half the build time and costs half the build cost per full repair: %.1f HP, %.2f g" % [shed.hp,purse.gold])
 	rules.step(10.0,[shed.position],purse)
-	check(shed.hp == shed.max_hp and is_equal_approx(purse.gold,950.0),"150 missing HP cost 50g in total: %.2f g" % purse.gold)
-	shed.hp = shed.max_hp-100.0
+	check(shed.hp == shed.max_hp and is_equal_approx(purse.gold,950.0),"Half the doubled HP costs 50g to repair: %.2f g" % purse.gold)
+	shed.hp = shed.max_hp-200.0
 	purse.gold = 10.0
 	rules.step(10.0,[shed.position],purse)
-	check(is_equal_approx(shed.hp,shed.max_hp-70.0) and purse.gold <= 0.0001,"Repair stops when the gold runs out: %.1f HP left" % (shed.max_hp-shed.hp))
+	check(is_equal_approx(shed.hp,shed.max_hp-140.0) and purse.gold <= 0.0001,"Repair stops when the gold runs out: %.1f HP left" % (shed.max_hp-shed.hp))
 	rules.step(10.0,[shed.position+Vector2(Production.BUILD_REACH+1,0)],{"gold":1000.0})
-	check(is_equal_approx(shed.hp,shed.max_hp-70.0),"No repair without a Bulldozer within reach")
+	check(is_equal_approx(shed.hp,shed.max_hp-140.0),"No repair without a Bulldozer within reach")
 	# Queue controls on the starting Barracks.
 	var barracks: Dictionary = production.buildings.values().filter(func(b): return b.kind == "barracks")[0]
 	look_at_outpost(180.0)
@@ -399,7 +399,7 @@ func _world() -> void:
 	var roster: Array = game.forces.snapshot_for("blue")
 	check(roster.size() == before+1,"First infantry deployed after 20 s")
 	var fresh: Dictionary = roster.filter(func(u): return u.get("variant","") == "infantry" and u.id != "R-01")[-1]
-	check(fresh.members == 12 and fresh.hp == 150.0 and fresh.position.distance_to(barracks.position) < 90.0,"Deployed beside the Barracks with sheet health: %s" % fresh.position)
+	check(fresh.members == 12 and fresh.hp == 300.0 and fresh.position.distance_to(barracks.position) < 90.0,"Deployed beside the Barracks with sheet health: %s" % fresh.position)
 	check(game.unit_nodes.has(fresh.id) and game.unit_nodes[fresh.id].members.size() == 12,"New squad has a 12-soldier view")
 	step(20.0)
 	check(barracks.queue.is_empty() and game.forces.snapshot_for("blue").size() == before+2,"Second infantry follows the first")
@@ -415,9 +415,9 @@ func _world() -> void:
 		"Field rearm charges 50g and starts a 30-second Javelin timer")
 	step(30.0)
 	check(game.forces._units[fresh.id].get("javelin",false)
-		and is_equal_approx(game.forces._units[fresh.id].secondary.dps,30.0)
+		and is_equal_approx(game.forces._units[fresh.id].secondary.dps,24.0)
 		and is_equal_approx(game.forces._units[fresh.id].secondary.armor_pen,1.0),
-		"Rearmed Infantry keeps its rifle and gains one 30-DPS Javelin with full armor penetration")
+		"Rearmed Infantry keeps its rifle and gains one 24-DPS Javelin with full armor penetration")
 	# Engineer Infantry: six members, engineer ability.
 	view.select(barracks.id)
 	await press(view.product_buttons.engineer)
@@ -432,7 +432,7 @@ func _world() -> void:
 	await press(view.product_buttons.bulldozer)
 	step(30.5)
 	var dozers: Array = game.forces.snapshot_for("blue").filter(func(u): return u.get("builder",false))
-	check(dozers.size() == 2 and dozers[0].members == 1 and dozers[0].hp == 250.0 and not game.forces._units[dozers[0].id].has("volleys"),"Construction Center produces a Bulldozer")
+	check(dozers.size() == 2 and dozers[0].members == 1 and dozers[0].hp == 500.0 and not game.forces._units[dozers[0].id].has("volleys"),"Construction Center produces a Bulldozer")
 	game.economy.gold = 600.0
 	view.begin_placing("uav_factory")
 	check(view.placing == "uav_factory","With a Bulldozer, placing is allowed")
@@ -470,7 +470,7 @@ func _world() -> void:
 	await press(view.product_buttons.drone_infantry)
 	step(40.5)
 	var drones: Array = game.forces.snapshot_for("blue").filter(func(u): return u.get("variant","") == "drone_infantry")
-	check(drones.size() == 1 and drones[0].members == 4 and drones[0].hp == 80.0 and drones[0].has_drone,"Drone Infantry deploys after 40 s with an attached drone")
+	check(drones.size() == 1 and drones[0].members == 4 and drones[0].hp == 160.0 and drones[0].has_drone,"Drone Infantry deploys after 40 s with an attached drone")
 	# A selected Miner Vehicle shows its load out of capacity and a Deliver card.
 	var miner_id: String = game.forces.add_product("miner",Production.OUTPOST+Vector2(0,40))
 	game.forces._units[miner_id]["mining"] = {"state":"loading","load":42.0,"goal":Vector2.ZERO}

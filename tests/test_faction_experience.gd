@@ -25,7 +25,7 @@ func battle(f: Forces, product: String, red: bool, step: Callable) -> Dictionary
 	check(unit.get("xp",-1.0) == 0.0 and Combat.profile(unit) == Combat.PROFILES[0],"Either faction recruits at Level 1: %s / %s" % [product,red])
 	unit.xp = 90.0
 	var artillery := product == "artillery_105"
-	var at := BASE+Vector2(150 if artillery else 35,0)
+	var at := BASE+Vector2(150 if artillery else 21,0)
 	var victim := recruit(f,"infantry",at,not red)
 	opposing[victim].hp = 1.0
 	opposing[victim].unarmed = true

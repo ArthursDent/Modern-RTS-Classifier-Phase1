@@ -9,6 +9,7 @@ const World = preload("res://shared/world.gd")
 const Diplomacy = preload("res://campaign/diplomacy.gd")
 const Battlefield = preload("res://campaign/battlefield.gd")
 const OilNetwork = preload("res://campaign/oil_network.gd")
+const Map = preload("res://shared/two_site_map.gd")
 const EPSILON := 0.00000001
 const SPACING := 14.0 # Minimum distance between buildings, in map units.
 const OUTPOST := Vector2(240,285) # Centre of the build area.
@@ -21,14 +22,20 @@ const JAVELIN_RADIUS := 100.0 # Infantry can rearm within this distance of an op
 var buildings: Dictionary = {} # id -> {"id","kind","position","hp","max_hp","build_remaining","queue"}
 var _next_number := 1
 var id_prefix := "" # "R" for the enemy commander's base, so its ids never clash with the player's.
+var home_site_id := ""
+var side := "blue"
 var oil := OilNetwork.new()
+var neighbours: Array = [] # Other site registries sharing the map; their buildings also block placement.
 
 func export_state() -> Dictionary:
-	return {"buildings":buildings.duplicate(true),"next":_next_number,"oil":oil.export_state()}
+	return {"buildings":buildings.duplicate(true),"next":_next_number,"oil":oil.export_state(),"home_site_id":home_site_id,"side":side,"id_prefix":id_prefix}
 
 func import_state(state: Dictionary) -> void:
 	buildings = state.buildings.duplicate(true)
 	_next_number = state.next
+	home_site_id = state.get("home_site_id","")
+	side = state.get("side","blue")
+	id_prefix = state.get("id_prefix",id_prefix)
 	oil.import_state(state.oil)
 
 func add_building(kind: String, at: Vector2, built := false) -> String:
@@ -40,6 +47,10 @@ func add_building(kind: String, at: Vector2, built := false) -> String:
 	buildings[id] = {"id":id,"kind":kind,"position":at,"hp":spec.health,"max_hp":spec.health,
 		"armor":0.0,"build_remaining":0.0 if built else spec.seconds,"queue":[], # Buildings have no armor (user, 2026-11-21).
 		"rally":default_rally(kind,at),"rally_set":false}
+	if Map.enabled:
+		buildings[id]["home_site_id"] = home_site_id
+		buildings[id]["credited_site_id"] = home_site_id
+		buildings[id]["side"] = side
 	if kind == "uav_factory":
 		buildings[id]["uav_allocation"] = {}
 		for role: String in Data.UAV_ROLES:
@@ -83,14 +94,20 @@ func placement_error(kind: String, at: Vector2, mining = null) -> String:
 		if mining == null or mining.free_deposit(resource,at).is_empty():
 			return "Needs a free %s deposit" % resource
 		at = mining.free_deposit(resource,at).position
-	elif not Data.BUILDINGS[kind].get("anywhere",false) and at.distance_to(OUTPOST) > BUILD_RADIUS:
+	elif not Map.enabled and not Data.BUILDINGS[kind].get("anywhere",false) and at.distance_to(OUTPOST) > BUILD_RADIUS:
 		return "Too far from the outpost"
+	if Map.enabled:
+		var size: Vector3 = Data.BUILDINGS[kind].size
+		var half := Vector2(size.x,size.z)*0.5/World.METRES_PER_UNIT
+		if Map.excluded_rect(Rect2(at-half,half*2.0)):
+			return "Buildings must remain outside the 50 m capture area"
 	# A mountain mine (Rare Earth) stands on its mountain deposit; everything else needs open ground.
 	if not Data.BUILDINGS[kind].get("mountain",false) and (World.terrain_at(at) not in ["Open","Hills"] or not World.passable(at,"technical")):
 		return "Needs open ground"
-	for other: Dictionary in buildings.values():
-		if other.position.distance_to(at) < SPACING:
-			return "Too close to another building"
+	for production in [self]+neighbours:
+		for other: Dictionary in production.buildings.values():
+			if other.position.distance_to(at) < SPACING:
+				return "Too close to another building"
 	return ""
 
 # Places a building and charges its cost. A resource mine snaps to its deposit and claims it for `side`.
@@ -102,6 +119,7 @@ func place(kind: String, at: Vector2, economy, mining = null, side := "blue") ->
 	if Data.BUILDINGS[kind].get("deposit","") != "":
 		var deposit: Dictionary = mining.free_deposit(Data.BUILDINGS[kind].deposit,at)
 		deposit.owner = side
+		if Map.enabled: deposit["credited_site_id"] = home_site_id
 		at = deposit.position
 		if Data.BUILDINGS[kind].get("mountain",false):
 			Battlefield.pave_pad(at) # The mine's own pad: vehicles may drive onto it.

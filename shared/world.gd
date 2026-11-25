@@ -7,9 +7,11 @@ extends RefCounted
 const Atlas := preload("res://shared/campaign_atlas.gd")
 const Field := preload("res://campaign/battlefield.gd")
 const Landforms := preload("res://shared/landforms.gd")
+const Map := preload("res://shared/two_site_map.gd")
 const DISTRICT := Vector2(960,540)
 const METRES_PER_UNIT := 4000.0/960.0
-const BOUNDS := Rect2(Vector2(0,-540),Vector2(960,1620))
+static var BOUNDS: Rect2:
+	get: return Map.BOUNDS if Map.enabled else Rect2(Vector2(0,-540),Vector2(960,1620))
 # Districts connect through the shared western corridor at x = 120.
 const TOP_EDGE := Vector2(120,0)
 const BOTTOM_EDGE := Vector2(120,539.999)
@@ -18,6 +20,7 @@ static func district_index(district: String) -> int:
 	return Atlas.DISTRICTS.find(district)
 
 static func origin(district: String) -> Vector2:
+	if Map.enabled: return Vector2.ZERO
 	return Vector2(0,(district_index(district)-1)*DISTRICT.y)
 
 static func to_theatre(district: String, local: Vector2) -> Vector2:
@@ -27,6 +30,7 @@ static func to_theatre(district: String, local: Vector2) -> Vector2:
 static func locate(point: Vector2) -> Dictionary:
 	if not point.is_finite() or not BOUNDS.has_point(point):
 		return {}
+	if Map.enabled: return {"district":"central","local":point}
 	var index := clampi(floori(point.y/DISTRICT.y)+1,0,Atlas.DISTRICTS.size()-1)
 	var district: String = Atlas.DISTRICTS[index]
 	return {"district":district,"local":point-origin(district)}
@@ -42,19 +46,23 @@ static func to_world3(point: Vector2, height := 0.0) -> Vector3:
 	return Vector3(m.x,height,m.y)
 
 static func terrain_at(point: Vector2) -> String:
+	if Map.enabled: return Field.terrain_at(point)
 	var at := locate(point)
 	return "" if at.is_empty() else Atlas.terrain_at(at.district,at.local)
 
 # High ground in the central district (hill polygons are in central coordinates, whose origin is 0).
 static func on_hill(point: Vector2) -> bool:
+	if Map.enabled: return Map.on_hill(point)
 	var at := locate(point)
 	return not at.is_empty() and at.district == "central" and Landforms.on_hill(at.local)
 
 static func speed_factor(point: Vector2, kind: String) -> float:
+	if Map.enabled: return Field.speed_factor(point,kind) if Map.BOUNDS.has_point(point) else 0.0
 	var at := locate(point)
 	return 0.0 if at.is_empty() else Atlas.speed_factor(at.district,at.local,kind)
 
 static func passable(point: Vector2, kind: String) -> bool:
+	if Map.enabled: return Field.passable(point,kind)
 	var at := locate(point)
 	return not at.is_empty() and Atlas.passable(at.district,at.local,kind)
 
@@ -62,6 +70,8 @@ static func passable(point: Vector2, kind: String) -> bool:
 # walls still block; other districts use the atlas router. Cross-district orders
 # run through the corridor edges, matching the old battalion transfers.
 static func route(start: Vector2, target: Vector2, kind: String, field: Field = null) -> PackedVector2Array:
+	if Map.enabled:
+		return (field if field != null else Field.new()).route(start,target,kind)
 	var a := locate(start)
 	var b := locate(target)
 	var result := PackedVector2Array()

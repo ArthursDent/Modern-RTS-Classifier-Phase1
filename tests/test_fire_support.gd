@@ -16,7 +16,7 @@ func _initialize() -> void:
 		var armor := sim.add_unit("armored_car",Vector2(245,200))
 		check(not sim.fire_shell(gun,Vector2(120+Forces.BATTERIES[kind]+1,200),"HE"),"maximum range")
 		check(sim.fire_shell(gun,Vector2(245,200),"HE"),"high explosive salvo")
-		check(sim._units[squad].hp < 60 and sim._units[armor].hp > 90,"area damage and armor protection")
+		check(is_equal_approx(sim._units[squad].hp,146.0) and is_equal_approx(sim._units[armor].hp,193.52),"Unchanged 54 HE damage and 88% armor protection with doubled 200 HP")
 		check(not sim.fire_shell(gun,Vector2(180,200),"smoke"),"shared reload")
 		sim.step(6)
 		check(sim.fire_shell(gun,Vector2(180,200),"smoke"),"smoke salvo")

@@ -1,4 +1,5 @@
 extends RefCounted
+const Map := preload("res://shared/two_site_map.gd")
 
 # World polygons are shared by rendering, terrain queries and vehicle routing.
 const RIVERS := [
@@ -75,6 +76,7 @@ static func set_hills(shapes: Array) -> void:
 
 # 0 off the hills, rising smoothly like a dome to 1 at a hill's centre.
 static func hill_strength(point: Vector2) -> float:
+	if Map.enabled: return Map.hill_strength(point)
 	if _hill_boxes.is_empty():
 		for shape: Array in HILLS:
 			_hill_boxes.append(_box(shape))
@@ -112,6 +114,7 @@ static func hill_blocks(a: Vector2, b: Vector2) -> bool:
 	return false
 
 static func kind_at(point: Vector2) -> String:
+	if Map.enabled: return Map.kind_at(point)
 	for i in RIVERS.size():
 		if _inside(point,RIVERS[i],i):
 			return "River"

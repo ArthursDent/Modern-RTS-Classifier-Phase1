@@ -2,8 +2,9 @@ extends Node3D
 const EffectOpacity = preload("res://prototype3d/effect_opacity.gd")
 
 # Render-only gunfire. A shot event with "rounds" (theatre direct fire) draws one
-# tracer per simulated projectile, landing where that projectile lands after the
-# simulated flight time; the simulation applies its damage on arrival. Older shot
+# tracer per simulated projectile, landing where that projectile lands. The trial
+# halves visual flight speed: damage resolves on the original simulation clock,
+# before the tracer arrives. Older shot
 # events without rounds draw TRACERS_PER_VOLLEY tracers with a random spread. Nothing here is read
 # back by the model, so hits, timers and AI are unchanged.
 const DIR := "res://assets/third_party/kenney_particle_pack/"
@@ -27,6 +28,8 @@ var spawned_volleys := 0
 # Shot coordinates per metre: 1 for the metre-based trial, 0.24 for theatre map units.
 var spread := 1.0
 var tracer_speed := TRACER_SPEED
+# Presentation trial only. 1.0 restores the previous travel time; combat never reads this.
+var flight_speed_scale := 0.5
 # Visual size multiplier; the world raises it with camera altitude for readability.
 var size_scale := 1.0
 # Tracers drawn per volley. A battle at RTS height cannot show every round of every company; the world
@@ -85,6 +88,17 @@ func _material(texture: Texture2D, tint: Color, additive: bool) -> StandardMater
 func count(kind: String) -> int:
 	return effects.filter(func(effect): return effect.kind == kind).size()
 
+# Cosmetic rounds are transient: loading or restarting must discard the old timeline.
+func reset() -> void:
+	for effect: Dictionary in effects: effect.node.free()
+	effects.clear()
+	_seen.clear()
+	spawned_volleys = 0
+	_rng.seed = 1996
+
+func _flight_life(seconds: float) -> float:
+	return maxf(seconds,0.05)/maxf(flight_speed_scale,0.001)
+
 # `shots` is the model's live event list; `observed` filters what the player may see.
 func update(shots: Array, observed: Callable, ground: Callable, camera: Camera3D, delta: float) -> void:
 	for shot: Dictionary in shots:
@@ -98,11 +112,12 @@ func _spawn_volley(shot: Dictionary, ground: Callable) -> void:
 		spawned_volleys += 1
 		var start: Vector3 = ground.call(shot.from,4.0)
 		var finish: Vector3 = ground.call(shot.to,40.0)
-		_add("aa_missile",_quad(_materials.tracer_blue if shot.side == "blue" else _materials.tracer_red,false),{"from":start,"to":finish,"life":0.3,"size":1.5})
+		var flight := _flight_life(0.3)
+		_add("aa_missile",_quad(_materials.tracer_blue if shot.side == "blue" else _materials.tracer_red,false),{"from":start,"to":finish,"life":flight,"size":1.5})
 		_add("muzzle_smoke",_quad(_materials.smoke,true),{"at":start,"life":0.65,"size":1.2})
 		for puff in 5:
 			var fraction := (puff+1)/6.0
-			_add("trail",_quad(_materials.smoke,true),{"at":start.lerp(finish,fraction),"life":0.5,"age":-0.3*fraction,"size":0.65})
+			_add("trail",_quad(_materials.smoke,true),{"at":start.lerp(finish,fraction),"life":0.5,"age":-flight*fraction,"size":0.65})
 		return
 	if shot.get("impact","") == "drone":
 		_spawn_explosion(ground.call(shot.to,1.0),float(shot.get("visual_radius",10.0)))
@@ -129,19 +144,20 @@ func _spawn_volley(shot: Dictionary, ground: Callable) -> void:
 		var finish: Vector3 = ground.call(land,0.4)
 		var flight := maxf(float(shot.get("flight",0.0)),0.05)
 		var lag := ROUND_STAGGER*i
-		# Each tracer starts late by its stagger and flies shorter, so it still lands on time.
-		_add("tracer",_quad(material,false),{"from":start,"to":finish,"land":land,"life":maxf(flight-lag,0.05),"age":-lag,"hit":rounds[i].hit,"size":size,"heavy":heavy})
+		# Preserve muzzle stagger, but halve each round's previous visual travel speed.
+		var visual_flight := _flight_life(flight-lag)
+		_add("tracer",_quad(material,false),{"from":start,"to":finish,"land":land,"life":visual_flight,"age":-lag,"hit":rounds[i].hit,"size":size,"heavy":heavy})
 		if heavy:
 			for puff in 4:
 				var fraction := (puff+1)/5.0
-				_add("trail",_quad(_materials.smoke,true),{"at":start.lerp(finish,fraction),"life":0.45,"age":-flight*fraction,"size":0.7})
+				_add("trail",_quad(_materials.smoke,true),{"at":start.lerp(finish,fraction),"life":0.45,"age":-lag-visual_flight*fraction,"size":0.7})
 	if not rounds.is_empty():
 		return
 	for i in TRACERS_PER_VOLLEY:
 		var start: Vector3 = ground.call(from+across*_rng.randf_range(-1.6,1.6)*spread,MUZZLE_LIFT)
 		var land := to+Vector2(_rng.randf_range(-2.5,2.5),_rng.randf_range(-2.5,2.5))*spread
 		var finish: Vector3 = ground.call(land,0.4)
-		var flight := maxf(start.distance_to(finish)/tracer_speed,0.05)
+		var flight := _flight_life(start.distance_to(finish)/tracer_speed)
 		_add("tracer",_quad(material,false),{"from":start,"to":finish,"land":land,"life":flight,"age":-STAGGER*i})
 
 func _spawn_explosion(at: Vector3, radius: float) -> void:

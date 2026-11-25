@@ -34,13 +34,13 @@ func _unit(result: Dictionary, unit: Dictionary) -> void:
 	if unit.is_empty() or float(unit.get("hp",0.0)) <= 0.0: return
 	var f = world.forces
 	if unit.get("drone_role","") != "":
-		var operator: Dictionary = f._units.get(unit.get("operator",""),{})
+		var operator: Dictionary = world.player_units().get(unit.get("operator",""),{})
 		if not operator.is_empty(): _control(result,operator,float(unit.get("mission_range",operator.get("fire_range",300.0))))
 		return
 	if unit.get("has_drone",false):
 		var airborne := false
 		for id: String in unit.get("drones",{}).values():
-			var drone: Dictionary = f._units.get(id,{})
+			var drone: Dictionary = world.player_units().get(id,{})
 			if drone.is_empty(): continue
 			airborne = true
 			_control(result,unit,float(drone.get("mission_range",unit.get("fire_range",300.0))))
@@ -65,7 +65,7 @@ func _unit(result: Dictionary, unit: Dictionary) -> void:
 
 func collect() -> Dictionary:
 	var result := {}
-	for id: String in world.selected_units(): _unit(result,world.forces._units.get(id,{}))
+	for id: String in world.selected_units(): _unit(result,world.player_units().get(id,{}))
 	if not world.selected_units().is_empty(): return result
 	var p = world.production_view.production
 	var building: Dictionary = p.buildings.get(world.production_view.selected,{})

@@ -1,6 +1,7 @@
 extends RefCounted
 
 const World = preload("res://shared/world.gd")
+const Map = preload("res://shared/two_site_map.gd")
 const Data = preload("res://campaign/production_data.gd")
 const SECTION := 20.0 # Existing field grid, about 83 metres.
 const SNAP := 8.0
@@ -13,8 +14,7 @@ var map_seed := 0
 var reservoirs: Array[Dictionary] = []
 var pipes := {} # Paid grid sections. Buildings do not substitute for pipe.
 var revision := 0
-var _signature := ""
-var _groups: Array = []
+var _cache := {} # site id -> [signature, groups]; sites sharing one network keep separate groups.
 
 func _init(seed_value := 0) -> void:
 	reseed(seed_value)
@@ -24,6 +24,10 @@ func reseed(seed_value: int) -> void:
 	reservoirs.clear()
 	pipes.clear()
 	revision += 1
+	if Map.enabled:
+		_seed_scenario()
+		_cache.clear()
+		return
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value
 	var basin_candidates: Array = []
@@ -45,7 +49,21 @@ func reseed(seed_value: int) -> void:
 				if reservoirs.all(func(r): return r.position.distance_to(at) >= MIN_SPACING): open.append(at)
 			if open.is_empty(): break
 			reservoirs.append({"id":"OIL-%d" % (reservoirs.size()+1),"position":open[rng.randi_range(0,open.size()-1)],"known":false})
-	_signature = ""
+	_cache.clear()
+
+func _seed_scenario() -> void:
+	var definition: Dictionary = Map.definition()
+	for node: Dictionary in definition.placement.neutral_nodes:
+		if node.kind == "oil":
+			reservoirs.append({"id":node.id,"bundle_id":node.area,"home_site_id":"","credited_site_id":"","position":Map.point(node.position_m),"known":false})
+	for site: String in ["blue_north","blue_south","red_north","red_south"]:
+		var side := site.get_slice("_",0)
+		var ids: Array = ["OIL-1","OIL-6","OIL-7"] if side == "blue" else ["OIL-2","OIL-8","OIL-9"]
+		for source: Dictionary in definition.source_audit.oil:
+			if not ids.has(source.id): continue
+			var relative: Array = source["relative_"+side+"_m"]
+			reservoirs.append({"id":site+":"+source.id,"source_id":source.id,"home_site_id":site,"credited_site_id":site,
+				"position":Map.site_anchor(site)+Vector2(relative[0],relative[1])/World.METRES_PER_UNIT,"known":false})
 
 static func cell(at: Vector2) -> Vector2i:
 	return Vector2i((at/SECTION).floor())
@@ -64,7 +82,7 @@ func import_state(state: Dictionary) -> void:
 	reservoirs.assign(state.reservoirs.duplicate(true))
 	pipes = state.pipes.duplicate()
 	revision += 1
-	_signature = ""
+	_cache.clear()
 
 func discover(revealers: Dictionary) -> void:
 	# Read the revealers once; most syncs have no unknown reservoir left, or test ~100 revealers against each.
@@ -144,9 +162,10 @@ func components(production) -> Array:
 	var active: Array = production.buildings.values().filter(func(b): return b.kind in ["oil_well","refinery"] and production.operational(b.id))
 	var signature := str(revision)
 	for building: Dictionary in active: signature += str([building.id,building.kind,building.position])
-	if signature == _signature: return _groups
-	_signature = signature
-	_groups = []
+	var cached: Array = _cache.get(production.home_site_id,[])
+	if not cached.is_empty() and cached[0] == signature: return cached[1]
+	var groups: Array = []
+	_cache[production.home_site_id] = [signature,groups]
 	var seen := {}
 	for start: Vector2i in pipes:
 		if seen.has(start): continue
@@ -168,8 +187,8 @@ func components(production) -> Array:
 			if not members.has(cell(building.position)): continue
 			if building.kind == "refinery": group.refineries.append(building)
 			elif not site_at(building.position).is_empty(): group.wells.append(building)
-		_groups.append(group)
-	return _groups
+		groups.append(group)
+	return groups
 
 func connected(production, id: String) -> bool:
 	for group: Dictionary in components(production):
@@ -182,7 +201,12 @@ func prepare_base(production, home: Vector2) -> void:
 	for well: Dictionary in production.buildings.values():
 		if well.kind != "oil_well": continue
 		var sites := reservoirs.duplicate()
-		sites.sort_custom(func(a,b): return a.position.distance_squared_to(home) < b.position.distance_squared_to(home))
+		if Map.enabled:
+			sites = sites.filter(func(s): return s.get("home_site_id","") == production.home_site_id)
+		# A translated prepared well already names its audited source position. Preserve
+		# that source rather than choosing another reservoir nearest the new Center.
+		var origin: Vector2 = well.position if Map.enabled else home
+		sites.sort_custom(func(a,b): return a.position.distance_squared_to(origin) < b.position.distance_squared_to(origin))
 		for site: Dictionary in sites:
 			if production.buildings.values().any(func(b): return b.id != well.id and b.position.distance_to(site.position) < 14.0): continue
 			well.position = site.position

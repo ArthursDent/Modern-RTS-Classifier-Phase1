@@ -1,0 +1,116 @@
+extends RefCounted
+
+# Site-local economies for the gated two-site development start. The world's economy, production,
+# diplomacy and fuel references point at one record at a time: `activate` swaps them, so the existing
+# rules and panels run unchanged for whichever site is paying. The simulation visits every record each
+# tick; viewing a site never advances or suspends another. Deposits and the oil/pipe network are shared.
+const Economy = preload("res://campaign/economy.gd")
+const Fuel = preload("res://campaign/fuel.gd")
+const Diplomacy = preload("res://campaign/diplomacy.gd")
+const Production = preload("res://campaign/production.gd")
+
+var records := {} # site id -> {"economy","production","diplomacy","fuel"}, in fixed step order.
+var active := ""
+var buildings := {} # Every site's building records, for the simulation's sensors, targets and views.
+
+static func site_ids(faction: String) -> Array:
+	return [faction+"_north",faction+"_south"]
+
+func add(id: String, economy, production, diplomacy, fuel) -> void:
+	diplomacy.home_site_id = id
+	records[id] = {"economy":economy,"production":production,"diplomacy":diplomacy,"fuel":fuel}
+
+# Link the records to each other and to the movement/combat simulation.
+func attach(forces) -> void:
+	forces.site_economies = {}
+	forces.site_fuel = {}
+	forces.linked_buildings = []
+	for id: String in records:
+		var production = records[id].production
+		production.neighbours = records.keys().filter(func(other): return other != id).map(func(other): return records[other].production)
+		forces.site_economies[id] = records[id].economy
+		forces.site_fuel[id] = {"seconds":0.0,"empty":false}
+		forces.linked_buildings.append(production.buildings)
+
+static func detach(game) -> void:
+	game.forces.site_economies = {}
+	game.forces.site_fuel = {}
+	game.forces.linked_buildings = []
+	game.production_view.production.neighbours = []
+	game.diplomacy.home_site_id = ""
+
+func activate(game, id: String) -> void:
+	var record: Dictionary = records[id]
+	active = id
+	game.economy = record.economy
+	game.production_view.production = record.production
+	game.diplomacy = record.diplomacy
+	game.fuel = record.fuel
+	game.forces.home_site_id = id
+	if game.player_side() == "red": game.forces.red_drone_economy = record.economy
+	else: game.forces.drone_economy = record.economy
+
+# Rebuilt in place: the simulation holds a reference to this dictionary.
+func refresh_buildings() -> void:
+	buildings.clear()
+	for id: String in records:
+		buildings.merge(records[id].production.buildings)
+
+func owner_of(building_id: String) -> String:
+	for id: String in records:
+		if records[id].production.buildings.has(building_id): return id
+	return ""
+
+static func economy_state(economy) -> Dictionary:
+	return {"gold":economy.gold,"income":economy.income_per_minute,"epoch":economy._epoch_remaining,
+		"stockpiles":economy.stockpiles.duplicate(true),"population":economy.population,"economy_share":economy.economy_share}
+
+static func restore_economy(economy, saved: Dictionary) -> void:
+	economy.gold = saved.gold
+	economy.income_per_minute = saved.income
+	economy._epoch_remaining = saved.epoch
+	economy.stockpiles = saved.stockpiles.duplicate(true)
+	economy.population = float(saved.population)
+	economy.economy_share = float(saved.economy_share)
+
+# The active site is stored in the save's ordinary top-level fields; this holds the others.
+func export_state(fuel_state: Dictionary) -> Dictionary:
+	var others := {}
+	for id: String in records:
+		if id == active: continue
+		var record: Dictionary = records[id]
+		others[id] = {"economy":economy_state(record.economy),"production":record.production.export_state(),
+			"diplomacy":record.diplomacy.export_state(),"fuel":record.fuel.export_state()}
+	return {"active":active,"others":others,"fuel":fuel_state.duplicate(true)}
+
+static func error(value: Variant, faction: String) -> String:
+	if not value is Dictionary or value.get("active","") not in site_ids(faction): return "Save is missing its site registry"
+	for id: String in site_ids(faction):
+		if id == value.active: continue
+		var record: Variant = value.get("others",{}).get(id)
+		if not record is Dictionary or ["economy","production","diplomacy","fuel"].any(func(key): return not record.has(key)):
+			return "Save is missing site %s" % id
+	return ""
+
+# Fresh records for a load; `restore_others` fills the inactive ones and the ordinary load fills the active one.
+static func blank(game, faction: String):
+	var registry = load("res://world/site_registry.gd").new()
+	var oil := Production.OilNetwork.new()
+	for id: String in site_ids(faction):
+		var production := Production.new()
+		production.oil = oil
+		var diplomacy := Diplomacy.new()
+		diplomacy.side = faction
+		registry.add(id,Economy.new(),production,diplomacy,Fuel.new())
+	registry.attach(game.forces)
+	return registry
+
+func restore_others(state: Dictionary) -> void:
+	for id: String in state.others:
+		var saved: Dictionary = state.others[id]
+		var record: Dictionary = records[id]
+		restore_economy(record.economy,saved.economy)
+		record.production.import_state(saved.production)
+		record.diplomacy.import_state(saved.diplomacy)
+		record.fuel.import_state(saved.fuel)
+	refresh_buildings()

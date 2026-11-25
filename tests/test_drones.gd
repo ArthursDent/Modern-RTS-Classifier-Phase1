@@ -120,7 +120,7 @@ func _run() -> void:
 	check(building_forces.submit_attack(building_fpv,building_id) == "",
 		"An explosive drone can target a building")
 	run(building_forces,2.0)
-	check(not building_forces._units.has(building_fpv) and structures.buildings[building_id].hp < 300.0,
+	check(not building_forces._units.has(building_fpv) and structures.buildings[building_id].hp < structures.buildings[building_id].max_hp,
 		"The explosive drone deals medium-armor-adjusted damage to a building")
 
 	if failures == 0:

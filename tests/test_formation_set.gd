@@ -43,9 +43,10 @@ func _run() -> void:
 	check(along_spread < 3.0,"Choosing Line spreads it cross_axis the facing instead (%.1f)" % along_spread)
 	# Full Speed / Formation Speed toggle: the group moves at the slowest unit's pace, or each at its own.
 	check(roster.speed_button != null and roster.speed_button.text == "Full speed" and not game.formation_speed,"The group HUD starts on Full speed")
-	var slowest: float = ids.map(func(id): return float(f._units[id].speed)).min()
-	var fastest: float = ids.map(func(id): return float(f._units[id].speed)).max()
-	check(fastest > slowest,"The fixture mixes slow infantry and a faster vehicle")
+	var foot_speed: float = f._units[ids[0]].speed
+	var tank_speed: float = f._units[tank].speed*0.8 # Approved vehicle slowdown, before the shared theatre pace.
+	var slowest := minf(foot_speed,tank_speed)
+	check(not is_equal_approx(foot_speed,tank_speed),"The fixture mixes infantry and a vehicle with different effective speeds")
 	roster.speed_button.button_pressed = true
 	roster.speed_button.pressed.emit()
 	check(game.formation_speed and roster.speed_button.text == "Formation speed","The toggle switches to Formation speed")

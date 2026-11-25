@@ -36,7 +36,9 @@ func _pave(from: Vector2, to: Vector2) -> void:
 	var steps := ceili(from.distance_to(to)/(Field.FINE*0.5))
 	for i in steps+1:
 		var at := from.lerp(to,float(i)/steps)
-		if Landforms.kind_at(at) == "Mountain": Field.road_cells[Field.fine_key(at)] = true
+		var key := Field.fine_key(at)
+		# The builder plans a piece from its centre, including mountain-edge pieces.
+		if Landforms.kind_at(Field.key_center(key)) == "Mountain": Field.road_cells[key] = true
 
 func _spot(production: Production, kind: String, around: Vector2) -> Vector2:
 	for radius in range(0,160,10):
@@ -57,9 +59,9 @@ func _initialize() -> void:
 func _rules() -> void:
 	check(Mining.REE_PER_CHIP == 5.0 and Mining.CHIP_SECONDS == 10.0 and Mining.ORE_RATE == 1.25,"Chips: 5 Rare Earth each, one per 10 s; Rare Earth loads at 1.25/s")
 	var spec: Dictionary = Data.BUILDINGS.rare_earth_mine
-	check(spec.cost == 250.0 and spec.seconds == 45.0 and spec.health == 300.0 and spec.includes == "miner" and spec.deposit == "rare_earth" and spec.mountain,"Rare Earth Mine: 250g, 45s, 300 HP, one Miner, on a mountain deposit")
+	check(spec.cost == 250.0 and spec.seconds == 45.0 and spec.health == 600.0 and spec.includes == "miner" and spec.deposit == "rare_earth" and spec.mountain,"Rare Earth Mine: 250g, 45s, 600 HP, one Miner, on a mountain deposit")
 	var factory: Dictionary = Data.BUILDINGS.chip_factory
-	check(factory.cost == 250.0 and factory.seconds == 45.0 and factory.health == 400.0 and factory.requires == ["rare_earth_mine"],"Chip Factory: 250g, 45s, 400 HP, needs a Rare Earth Mine")
+	check(factory.cost == 250.0 and factory.seconds == 45.0 and factory.health == 800.0 and factory.requires == ["rare_earth_mine"],"Chip Factory: 250g, 45s, 800 HP, needs a Rare Earth Mine")
 	check(Data.PRODUCTS.miner.buildings.has("rare_earth_mine"),"Rare Earth Mines make Miners too")
 
 	var mining := Mining.new(0)

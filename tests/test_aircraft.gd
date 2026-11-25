@@ -1,7 +1,7 @@
 extends SceneTree
 
 # Manned aircraft slice 1 (user, 2026-11-18; planning/air-units.md): Helo Factory and Air Factory, Chinook / Apache / F-18
-# products, flight over any terrain, Fuel burn 3x/4x/6x, grounded at zero Fuel, landing to repair and rearm, HUD and saves.
+# products, flight over any terrain, Fuel burn 6x/8x/15x, grounded at zero Fuel, landing to repair and rearm, HUD and saves.
 const World = preload("res://shared/world.gd")
 const Data = preload("res://campaign/production_data.gd")
 const Save = preload("res://world/world_save.gd")
@@ -51,12 +51,12 @@ func _run() -> void:
 	# Data: buildings, products, requirements.
 	check(Data.BUILDINGS.helo_factory.cost == 600.0 and Data.BUILDINGS.air_factory.cost == 800.0,"Factory prices")
 	check(Data.BUILDINGS.helo_factory.products == ["chinook","apache"] and Data.BUILDINGS.air_factory.products == ["f18"],"Factory products")
-	var expected := {"chinook":[300.0,45.0,150.0],"apache":[450.0,60.0,150.0],"f18":[600.0,75.0,100.0]}
+	var expected := {"chinook":[300.0,45.0,300.0],"apache":[450.0,60.0,300.0],"f18":[600.0,75.0,200.0]}
 	for id: String in expected:
 		var spec: Dictionary = Data.PRODUCTS[id]
 		check(spec.cost == expected[id][0] and spec.seconds == expected[id][1] and spec.health == expected[id][2],"%s cost, time and health" % id)
 	check(Data.PRODUCTS.chinook.sheet.armor == "light armor" and Data.PRODUCTS.apache.sheet.armor == "medium armor" and Data.PRODUCTS.f18.sheet.armor == "unarmored","Aircraft armor")
-	check(Data.PRODUCTS.chinook.fuel_scale == 3.0 and Data.PRODUCTS.apache.fuel_scale == 4.0 and Data.PRODUCTS.f18.fuel_scale == 6.0,"Fuel multipliers")
+	check(Data.PRODUCTS.chinook.fuel_scale == 6.0 and Data.PRODUCTS.apache.fuel_scale == 8.0 and Data.PRODUCTS.f18.fuel_scale == 15.0,"Fuel multipliers")
 	var tech: float = Data.PRODUCTS.technical.sheet.movement[1]
 	check(is_equal_approx(Data.PRODUCTS.chinook.sheet.movement[1],tech) and is_equal_approx(Data.PRODUCTS.apache.sheet.movement[1],tech*1.5) and is_equal_approx(Data.PRODUCTS.f18.sheet.movement[1],tech*3.0),"Speeds are 1x / 1.5x / 3x a Technical")
 	check(Data.PRODUCTS.apache.ammo.hellfire == 8 and Data.PRODUCTS.f18.ammo.bombs == 6,"Ammo loads")
@@ -105,7 +105,7 @@ func _run() -> void:
 
 	for id: String in forces._units.keys(): # Isolate aircraft Fuel: no other vehicles burning.
 		if not forces._units[id].get("aircraft",false): forces._units.erase(id)
-	# Landed aircraft burn nothing; airborne burn is 3x/4x/6x a vehicle; speeds 1 : 1.5 : 3.
+	# Landed aircraft burn nothing; airborne burn is 6x/8x/15x a vehicle; speeds 1 : 1.5 : 3.
 	forces.vehicle_fuel_seconds = 0.0
 	fstep(forces,5.0)
 	check(is_equal_approx(forces.vehicle_fuel_seconds,0.0),"Landed aircraft burn no Fuel")
@@ -128,7 +128,7 @@ func _run() -> void:
 		distances[a.variant] = a.position.distance_to(start)
 		fly(forces,id,a.position)
 	var vehicle_rate: float = forces.Fuel.FUEL_PER_MIN*seconds
-	check(absf(rates.chinook/vehicle_rate-3.0) < 0.05 and absf(rates.apache/vehicle_rate-4.0) < 0.05 and absf(rates.f18/vehicle_rate-6.0) < 0.05,"Airborne Fuel burn is 3x / 4x / 6x a vehicle: %s" % rates)
+	check(absf(rates.chinook/vehicle_rate-6.0) < 0.05 and absf(rates.apache/vehicle_rate-8.0) < 0.05 and absf(rates.f18/vehicle_rate-15.0) < 0.05,"Airborne Fuel burn is 6x / 8x / 15x a vehicle: %s" % rates)
 	check(absf(distances.apache/distances.chinook-1.5) < 0.01 and absf(distances.f18/distances.chinook-3.0) < 0.01,"Flown distance ratios 1 : 1.5 : 3: %s" % distances)
 	var crossing: Dictionary = forces._units[chinook]
 	crossing.position = Vector2(100,300)
@@ -181,7 +181,7 @@ func _run() -> void:
 	check(Save.restore(game,saved) == "","World save restores")
 	forces = game.forces
 	var restored: Dictionary = forces._units[apache]
-	check(restored.has("returning") and restored.ammo.hellfire == 1 and not restored.landed and is_equal_approx(restored.hp,40.0) and restored.fuel_scale == 4.0,"Save restores the mid-flight return, ammo and damage")
+	check(restored.has("returning") and restored.ammo.hellfire == 1 and not restored.landed and is_equal_approx(restored.hp,40.0) and restored.fuel_scale == 8.0,"Save restores the mid-flight return, ammo and damage")
 	check(Save.VERSION >= 34,"Save version bumped")
 
 	# Bulldozer build tabs: Military / Economy / Defense show their own buildings; clicking a tab switches.
@@ -240,5 +240,5 @@ func _run() -> void:
 	look_at(forces.pad_position(production.buildings[helo]),55.0)
 	await snap("world-aircraft-landed.png")
 	game.free()
-	if failures == 0: print("PASS: Helo/Air Factory, Chinook/Apache/F-18 products, terrain-free flight, speeds, Fuel 3x/4x/6x, zero-Fuel grounding, landing repair/rearm, HUD and save/load")
+	if failures == 0: print("PASS: Helo/Air Factory, Chinook/Apache/F-18 products, terrain-free flight, speeds, Fuel 6x/8x/15x, zero-Fuel grounding, landing repair/rearm, HUD and save/load")
 	quit(1 if failures else 0)

@@ -2,6 +2,7 @@ extends RefCounted
 
 const Sector := preload("res://shared/sector.gd")
 const Landforms := preload("res://shared/landforms.gd")
+const Map := preload("res://shared/two_site_map.gd")
 const CELL_SIZE := 20
 const WOODS_RADIUS := 38.0
 const ROAD_HALF_WIDTH := 5.0
@@ -22,7 +23,8 @@ const DEFAULT_GROVES := [Vector2(35, 82), Vector2(335, 110), Vector2(480, 147),
 	Vector2(790, 225), Vector2(830, 255), Vector2(750, 200)]
 # The woods in use: the drawn map, or a seeded layout for one headless match (shared/terrain_seed.gd).
 static var GROVES: Array = DEFAULT_GROVES.duplicate()
-const BOUNDS := Rect2(Vector2.ZERO, Sector.WORLD_SIZE)
+static var BOUNDS: Rect2:
+	get: return Map.BOUNDS if Map.enabled else Rect2(Vector2.ZERO,Sector.WORLD_SIZE)
 # Walls, trenches and minefields are built in 5 m pieces on a fine grid (user, 2026-11-22). Their keys live in
 # the same `structures` / work-site dictionaries as the coarse bunker/road cells but are offset by FINE_BASE so
 # the two key spaces never collide.
@@ -35,6 +37,8 @@ const PIECE_FRACTION := FINE/CELL_SIZE # A piece's share of the old whole-cell c
 var structures: Dictionary = {}
 var structure_positions: Dictionary = {} # Bunker cell -> chosen position inside its reserved cell.
 var _vehicle_solids: Array[Vector2i] = []
+var _map_generation := -1
+static var _road_generation := 0 # Legacy startup must not discard a fixture's explicitly seeded roads.
 # Mountain road pieces built by Bulldozers (economy design, 2026-11-14; 5 m pieces since 2026-11-22). Each finished
 # piece (a fine key) is a vehicle-passable Road; a road is a chain of orthogonally touching pieces that starts at
 # open ground. Global like the terrain it edits; Forces clears it for a new game.
@@ -44,6 +48,10 @@ var _coarse_roads_size := -1
 
 
 static func terrain_at(point: Vector2) -> String:
+	_sync_definition()
+	if Map.enabled:
+		var terrain := Map.terrain_at(point)
+		return "Road" if terrain == "Mountain" and road_cells.has(fine_key(point)) else terrain
 	var landform := Landforms.kind_at(point)
 	if not landform.is_empty():
 		return "Road" if landform == "Mountain" and road_cells.has(fine_key(point)) else landform
@@ -60,6 +68,7 @@ static func terrain_at(point: Vector2) -> String:
 
 
 static func speed_factor(point: Vector2, kind: String) -> float:
+	if Map.enabled and (not point.is_finite() or not BOUNDS.has_point(point)): return 0.0
 	match terrain_at(point):
 		"River":
 			return 0.42 if kind == "rifle" else 0.0
@@ -79,6 +88,7 @@ static func in_woods(point: Vector2) -> bool:
 
 
 static func passable(point: Vector2, kind: String) -> bool:
+	_sync_definition()
 	if not point.is_finite() or not BOUNDS.has_point(point) or kind == "rifle":
 		return point.is_finite() and BOUNDS.has_point(point)
 	var landform := Landforms.kind_at(point)
@@ -88,7 +98,7 @@ static func passable(point: Vector2, kind: String) -> bool:
 # True when the cell holds mountain (its edge or centre touches a mountain polygon). Rivers do not count.
 static func is_mountain_cell(cell: Vector2i) -> bool:
 	var rect := Rect2(Vector2(cell*CELL_SIZE),Vector2.ONE*CELL_SIZE)
-	return Landforms.MOUNTAINS.any(func(polygon): return _cell_touches_polygon(rect,polygon))
+	return _mountains().any(func(polygon): return _cell_touches_polygon(rect,polygon))
 
 
 # True when a vehicle can drive across the whole cell: no river or mountain edge touches it.
@@ -96,12 +106,13 @@ static func is_open_cell(cell: Vector2i) -> bool:
 	if not BOUNDS.has_point(center_of(cell)):
 		return false
 	var rect := Rect2(Vector2(cell*CELL_SIZE),Vector2.ONE*CELL_SIZE)
-	return not (Landforms.RIVERS+Landforms.MOUNTAINS).any(func(polygon): return _cell_touches_polygon(rect,polygon))
+	return not _obstacles().any(func(polygon): return _cell_touches_polygon(rect,polygon))
 
 
 # Empty string when a Bulldozer may build a road piece at fine key `key`: a mountain piece that touches open ground, a
 # built road piece, or (`pending`) another piece of the same order, so roads grow outward from the network.
 static func road_error(key: Vector2i, pending: Dictionary = {}) -> String:
+	_sync_definition()
 	var centre := key_center(key)
 	if not BOUNDS.has_point(centre):
 		return "Outside the Stonecross district"
@@ -125,6 +136,7 @@ static func road_error(key: Vector2i, pending: Dictionary = {}) -> String:
 # A mine's own pad: a 4 x 4 block of mountain pieces (20 m) around its deposit becomes road, so the Bulldozer only
 # has to join it to open ground.
 static func pave_pad(point: Vector2) -> void:
+	_sync_definition()
 	var origin := fine_key(point)
 	for dx in range(-2,2):
 		for dy in range(-2,2):
@@ -136,6 +148,7 @@ static func pave_pad(point: Vector2) -> void:
 # True when a vehicle can drive the whole straight leg: every sample (twice per piece) is open ground or a road piece.
 # Mountains without a road under them are the only thing this adds to the older terrain tests.
 static func road_drivable(start: Vector2, end: Vector2) -> bool:
+	_sync_definition()
 	var steps := maxi(1,ceili(start.distance_to(end)/(FINE*0.5)))
 	for i in steps+1:
 		var point := start.lerp(end,float(i)/steps)
@@ -230,6 +243,10 @@ func place(kind: String, point: Vector2) -> bool:
 
 
 func route(start: Vector2, target: Vector2, kind: String = "rifle") -> PackedVector2Array:
+	if _map_generation != Map.generation:
+		_vehicle_solids.clear()
+		_coarse_roads_size = -1
+		_map_generation = Map.generation
 	if not passable(start, kind) or not passable(target, kind):
 		return PackedVector2Array()
 	var start_cell := cell_at(start)
@@ -247,7 +264,7 @@ func route(start: Vector2, target: Vector2, kind: String = "rifle") -> PackedVec
 			return near
 
 	var grid := AStarGrid2D.new()
-	grid.region = Rect2i(Vector2i.ZERO, Vector2i(Sector.WORLD_SIZE / CELL_SIZE))
+	grid.region = Rect2i(Vector2i.ZERO, Vector2i((BOUNDS.size / CELL_SIZE).ceil()))
 	grid.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
 	grid.update()
 	if vehicle:
@@ -381,18 +398,21 @@ func _anchor(grid: AStarGrid2D, point: Vector2) -> Vector2i:
 
 
 func _cache_landform_cells() -> void:
-	for y in range(int(Sector.WORLD_SIZE.y / CELL_SIZE)):
-		for x in range(int(Sector.WORLD_SIZE.x / CELL_SIZE)):
+	for y in range(ceili(BOUNDS.size.y / CELL_SIZE)):
+		for x in range(ceili(BOUNDS.size.x / CELL_SIZE)):
 			var cell := Vector2i(x,y)
 			var corner := Vector2(cell * CELL_SIZE)
 			var rect := Rect2(corner, Vector2.ONE * CELL_SIZE)
-			for polygon: Array in Landforms.RIVERS + Landforms.MOUNTAINS:
+			for polygon: Array in _obstacles():
 				if _cell_touches_polygon(rect, polygon):
 					_vehicle_solids.append(cell)
 					break
 
 
 static func _cell_touches_polygon(rect: Rect2, polygon: Array) -> bool:
+	var box := Rect2(polygon[0],Vector2.ZERO)
+	for vertex: Vector2 in polygon: box = box.expand(vertex)
+	if not rect.intersects(box,true): return false
 	if Geometry2D.is_point_in_polygon(rect.get_center(), polygon):
 		return true
 	for i in polygon.size():
@@ -407,10 +427,11 @@ func _travel_clear(start: Vector2, end: Vector2, vehicle: bool) -> bool:
 
 # Hills and, for vehicles, rivers and mountains only (no engineer works).
 func _terrain_clear(start: Vector2, end: Vector2, vehicle: bool) -> bool:
-	if Landforms.hill_blocks(start, end):
+	if Map.enabled: return not vehicle or road_drivable(start,end)
+	if not Map.enabled and Landforms.hill_blocks(start, end):
 		return false
 	if vehicle:
-		for polygon: Array in Landforms.RIVERS + Landforms.MOUNTAINS:
+		for polygon: Array in _obstacles():
 			for i in polygon.size():
 				if Geometry2D.segment_intersects_segment(start, end, polygon[i], polygon[(i+1)%polygon.size()]) != null:
 					return false
@@ -429,7 +450,7 @@ func mine_on_segment(start: Vector2, end: Vector2) -> Vector2i:
 
 
 func clear_segment(start: Vector2, target: Vector2) -> bool:
-	if Landforms.hill_blocks(start,target):
+	if not Map.enabled and Landforms.hill_blocks(start,target):
 		return false
 	if structures.size() > start.distance_to(target)*1.5:
 		# Many pieces and a short segment: look the pieces up along the segment instead.
@@ -445,6 +466,17 @@ func clear_segment(start: Vector2, target: Vector2) -> bool:
 		if _segment_touches_cell(start,target,key_center(cell),half):
 			return false
 	return true
+
+static func _mountains() -> Array:
+	return Map.mountains() if Map.enabled else Landforms.MOUNTAINS
+
+static func _obstacles() -> Array:
+	return Map.mountains() if Map.enabled else Landforms.RIVERS+Landforms.MOUNTAINS
+
+static func _sync_definition() -> void:
+	if _road_generation != Map.generation:
+		road_cells.clear()
+		_road_generation = Map.generation
 
 
 static func _segment_touches_cell(start: Vector2, end: Vector2, center: Vector2, half_cell := CELL_SIZE*0.5) -> bool:

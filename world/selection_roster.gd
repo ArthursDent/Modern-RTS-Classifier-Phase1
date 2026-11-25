@@ -130,14 +130,14 @@ static func icon_key(unit: Dictionary) -> String:
 func sync() -> void:
 	var ids: Array[String] = []
 	for id: String in world.selected_units():
-		if world.forces._units.has(id):
+		if world.player_units().has(id):
 			ids.append(id)
 	visible = ids.size() > 1 and not world.spectator_mode
 	if not visible:
 		# Clear the signature so a recalled group starts at its first icon.
 		_signature.clear()
 		return
-	var signature: Array = ids.map(func(id): return [id,icon_key(world.forces._units[id])])
+	var signature: Array = ids.map(func(id): return [id,icon_key(world.player_units()[id])])
 	if signature != _signature:
 		_signature = signature
 		for child in row.get_children():
@@ -147,7 +147,7 @@ func sync() -> void:
 		for id in ids: _add_card(id)
 		scroll.scroll_horizontal = 0
 	# Level 2-3 shapes only form by role with a Commander riding in the group; say so while they would fall back to a Line.
-	var has_commander: bool = ids.any(func(id): return world.forces._units[id].has("commander"))
+	var has_commander: bool = ids.any(func(id): return world.player_units()[id].has("commander"))
 	var warn := Color("#ff9b57")
 	var chosen_needs: bool = (world.Formations.needs_commander(world.formation) or world.Formations.is_trained(world.formation)) and not has_commander
 	formation_label.text = "No Commander · Line" if chosen_needs else "Formation"
@@ -172,7 +172,7 @@ func sync() -> void:
 		trained_buttons[i].tooltip_text = "Right-drag forms the group in this layout (needs a Commander in the group) · right-click to delete" if has_layout else "Save a layout to fill this slot"
 	heading.text = "SELECTED UNITS · %d" % ids.size()
 	for id in ids:
-		var unit: Dictionary = world.forces._units[id]
+		var unit: Dictionary = world.player_units()[id]
 		var entry: Dictionary = entries[id]
 		var ratio := clampf(float(unit.hp)/maxf(0.001,float(unit.max_hp)),0.0,1.0)
 		entry.health.value = ratio*100.0
@@ -186,7 +186,7 @@ Commander %s embedded · %d kills" % [unit.commander.id,int(unit.commander.kills
 	_layout()
 
 func _add_card(id: String) -> void:
-	var unit: Dictionary = world.forces._units[id]
+	var unit: Dictionary = world.player_units()[id]
 	var key := icon_key(unit)
 	var button := Button.new()
 	button.name = "Unit_"+id

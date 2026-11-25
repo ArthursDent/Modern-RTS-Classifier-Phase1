@@ -28,7 +28,7 @@ func command(f: Forces, id: String, red: bool, type: String, goal: Vector2) -> v
 
 func fight(f: Forces, product: String, red: bool) -> Dictionary:
 	var id := recruit(f,product,BASE,red)
-	var opponent := recruit(f,"infantry",BASE+Vector2(35,0),not red)
+	var opponent := recruit(f,"infantry",BASE+Vector2(21,0),not red)
 	var own: Dictionary = f._enemies if red else f._units
 	var opposing: Dictionary = f._units if red else f._enemies
 	opposing[opponent].unarmed = true

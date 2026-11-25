@@ -13,7 +13,7 @@ func key(code: int, ctrl: bool) -> void:
 
 func _run() -> void:
 	var spec: Dictionary = Prod.PRODUCTS.commander
-	check(spec.cost == 150.0 and spec.health == 100.0 and spec.members == 1 and spec.building == "barracks" and spec.sheet.attack == 0,"Commander spec: 150g, 100 hp, one person, no attack, from the Barracks")
+	check(spec.cost == 150.0 and spec.health == 200.0 and spec.members == 1 and spec.building == "barracks" and spec.sheet.attack == 0,"Commander spec: 150g, doubled 200 hp, one person, no attack, from the Barracks")
 	check("commander" in Prod.BUILDINGS.barracks.products,"Barracks offers the Commander")
 
 	game = load(ProjectSettings.get_setting("application/run/main_scene")).instantiate()
@@ -28,7 +28,7 @@ func _run() -> void:
 	var cdr := f.add_product("commander",open_point(base+Vector2(-20,0)))
 	var a := f.add_product("infantry",open_point(base+Vector2(-60,0)))
 	var b := f.add_product("infantry",open_point(base+Vector2(60,0)))
-	check(f.is_commander(cdr) and f._units[cdr].unarmed and f._units[cdr].hp == 100.0,"A recruited Commander is an unarmed 100 hp unit")
+	check(f.is_commander(cdr) and f._units[cdr].unarmed and f._units[cdr].hp == 200.0,"A recruited Commander is an unarmed 200 hp unit")
 	check(f.can_attack_error(cdr,"X") != "" if f.has_method("can_attack_error") else true,"Commander cannot attack")
 
 	# Ctrl+G with only a Commander is refused; with a group he embeds in the nearest unit (a, not b).
@@ -71,7 +71,7 @@ func _run() -> void:
 	var spot: Vector2 = f._units[a].position
 	f._strike_damage(f._units[a],1.0e9,"")
 	var stepped := f._units.values().filter(func(u): return u.get("commander_officer",false) and u.get("cdr_kills",0) == 2)
-	check(stepped.size() == 1 and stepped[0].position.distance_to(spot) < 40.0 and stepped[0].hp == 100.0,"The Commander survives his host, keeping 2 kills")
+	check(stepped.size() == 1 and stepped[0].position.distance_to(spot) < 40.0 and stepped[0].hp == 200.0,"The Commander survives his host, keeping 2 kills")
 	game.free()
 	if failures == 0: print("PASS: Commander recruited, embedded by Ctrl+G / Ctrl+number, earns group kills, survives host and saves")
 	quit(1 if failures else 0)

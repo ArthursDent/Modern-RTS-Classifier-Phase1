@@ -38,6 +38,13 @@ func _tube(parent: Node3D, from: Vector3, to: Vector3) -> void:
 
 func sync() -> void:
 	var network = world.production_view.production.oil
+	var present := {}
+	for reservoir: Dictionary in network.reservoirs: present[reservoir.id] = true
+	for id: String in markers.keys():
+		if not present.has(id):
+			remove_child(markers[id])
+			markers[id].queue_free()
+			markers.erase(id)
 	network.discover(world.revealers())
 	for reservoir: Dictionary in network.reservoirs:
 		if not markers.has(reservoir.id):
@@ -96,7 +103,7 @@ func sync() -> void:
 			markers[reservoir.id] = root
 		markers[reservoir.id].position = world.ground(reservoir.position,0.6)
 		markers[reservoir.id].visible = reservoir.known or world.spectator_mode
-	var buildings: Array = world.production_view.production.buildings.values().filter(func(b): return b.kind in ["oil_well","refinery"])
+	var buildings: Array = world.all_buildings().values().filter(func(b): return b.kind in ["oil_well","refinery"])
 	var building_key := str(buildings.map(func(b): return [b.id,b.position]))
 	if _network != network or _revision != network.revision or _buildings != building_key:
 		_network = network

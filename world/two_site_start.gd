@@ -1,0 +1,151 @@
+extends RefCounted
+
+# A development fixture built from the same catalogue constructors and scenario
+# constants as the existing starts. It never installs simultaneous economies.
+const Map = preload("res://shared/two_site_map.gd")
+const World = preload("res://shared/world.gd")
+const Forces = preload("res://campaign/forces.gd")
+const Economy = preload("res://campaign/economy.gd")
+const Mining = preload("res://campaign/mining.gd")
+const Fuel = preload("res://campaign/fuel.gd")
+const Diplomacy = preload("res://campaign/diplomacy.gd")
+const Production = preload("res://campaign/production.gd")
+const Data = preload("res://campaign/production_data.gd")
+const Registry = preload("res://world/site_registry.gd")
+const REVISION := 1
+
+static func error(site: String, template: String) -> String:
+	if site not in ["blue_north","blue_south","red_north","red_south"]:
+		return "Unknown development site: "+site
+	if template not in ["normal","prepared","prepared_pair"] or (site.begins_with("red") and template == "normal"):
+		return "Supported starts: normal Blue, prepared Blue or Red, or a prepared same-team pair"
+	return ""
+
+static func setup(game, site: String, template: String) -> void:
+	if template == "prepared_pair":
+		_setup_pair(game,site)
+	else:
+		_setup_site(game,site,template)
+
+# Both same-team prepared starts at once, each built by the single-site constructor, then merged into
+# one movement simulation with separate site records. `viewed` is the site shown first.
+static func _setup_pair(game, viewed: String) -> void:
+	var registry := Registry.new()
+	var forces = null
+	var oil = null
+	for site: String in Registry.site_ids(viewed.get_slice("_",0)):
+		_setup_site(game,site,"prepared",oil)
+		oil = game.production_view.production.oil
+		registry.add(site,game.economy,game.production_view.production,game.diplomacy,game.fuel)
+		if forces == null:
+			forces = game.forces
+			continue
+		forces._units.merge(game.forces._units)
+		forces._enemies.merge(game.forces._enemies)
+		forces._neutrals.merge(game.forces._neutrals)
+		forces._next_number = maxi(forces._next_number,game.forces._next_number)
+	game.forces = forces
+	game.map_site_id = viewed
+	game.map_template = "prepared_pair"
+	registry.attach(forces)
+	registry.activate(game,viewed)
+	registry.refresh_buildings()
+	game.registry = registry
+	game.focus = World.to_metres(Map.site_anchor(viewed))
+	forces.set_world_buildings(registry.buildings)
+
+static func _setup_site(game, site: String, template: String, oil = null) -> void:
+	# First take a pristine source-constructor snapshot in its native frame.
+	# No terrain, fog or visual nodes have been initialized at this point.
+	Map.configure(false)
+	game.map_site_id = site
+	game.map_template = template
+	game.forces = Forces.new()
+	game.forces.theatre = true
+	game.economy = Economy.new()
+	if template == "prepared": game.economy.income_per_minute = 0.0
+	game.economy.stockpiles.fuel = Fuel.STARTING_FUEL
+	game.diplomacy = Diplomacy.new()
+	var red := site.begins_with("red")
+	game.diplomacy.side = "red" if red else "blue"
+	var production := Production.new()
+	production.id_prefix = "R" if red else ""
+	game.production_view.production = production
+	var source_anchor := Vector2(940,290) if red else Vector2(212,333)
+	var buildings: Array = []
+	var products: Array = []
+	if template == "normal":
+		game.economy.gold = float(Data.SETTINGS.starting_gold)
+		game.economy.population = float(Data.SETTINGS.population_start)
+		game.economy.economy_share = float(Data.SETTINGS.population_economy_share)/100.0
+		buildings = game.STARTING_BUILDINGS.duplicate(true)
+		products = [["infantry",Vector2(196,257)],["bulldozer",Vector2(235,330)]]
+	elif red:
+		game.economy.gold = game.LiveCommander.RED_START_GOLD
+		buildings = game.LiveCommander.RED_BUILDINGS.duplicate(true)
+		buildings.append_array([["oil_well",Vector2(940,365)],["refinery",Vector2(940,395)]])
+		products = game.LiveCommander.RED_FORCE.duplicate(true)
+		products.append(["drone_infantry",Vector2(865,290)])
+	else:
+		game.economy.gold = game.LiveCommander.BLUE_START_GOLD
+		buildings = game.LiveCommander.BLUE_BUILDINGS.duplicate(true)
+		buildings.append_array(game.LiveCommander.BLUE_ECONOMY_BUILDINGS.duplicate(true))
+		buildings.append_array([["uav_factory",Vector2(250,285)],["embassy",Vector2(275,315)],
+			["oil_well",Vector2(170,330)],["refinery",Vector2(170,355)]])
+		products = [["bulldozer",Vector2(235,330)]]
+		products.append_array(game.LiveCommander.BLUE_FORCE.duplicate(true))
+		products.append_array(game.LiveCommander.BLUE_ECONOMY_FORCE.duplicate(true))
+		products.append(["drone_infantry",Vector2(285,285)])
+	for spec: Array in buildings:
+		var id := production.add_building(spec[0],spec[1],true)
+		if red and spec[0] not in ["oil_well","refinery"]:
+			production.buildings[id].rally = game.LiveCommander.RED_HOME
+			production.buildings[id].rally_set = true
+	for spec: Array in products:
+		if red: game.forces.add_enemy_product(spec[0],spec[1])
+		else: game.forces.add_product(spec[0],spec[1])
+	game.diplomacy.initialize_trucks(game.forces)
+	game.map_source_snapshot = {"buildings":production.buildings.duplicate(true),
+		"units":(game.forces._enemies if red else game.forces._units).duplicate(true),
+		"gold":game.economy.gold,"stocks":game.economy.stockpiles.duplicate(true),
+		"population":game.economy.population,"share":game.economy.economy_share,"anchor":source_anchor}
+	Map.configure(true)
+	var anchor: Vector2 = Map.site_anchor(site)
+	var offset := anchor-source_anchor
+	production.home_site_id = site
+	production.side = "red" if red else "blue"
+	production.id_prefix = site+"_"
+	var rekeyed := {}
+	for old_id: String in production.buildings:
+		var building: Dictionary = production.buildings[old_id]
+		building.id = site+"_"+old_id
+		building.position += offset
+		building.rally += offset
+		building["credited_site_id"] = site
+		building["home_site_id"] = site
+		if red and building.kind == "refinery":
+			building.position = anchor+Vector2(-208.3333333333,125.0)/World.METRES_PER_UNIT
+			building.rally = Production.default_rally("refinery",building.position)
+		rekeyed[building.id] = building
+	production.buildings = rekeyed
+	for roster: Dictionary in [game.forces._units,game.forces._enemies,game.forces._neutrals]:
+		var translated := {}
+		for old_id: String in roster:
+			var unit: Dictionary = roster[old_id]
+			unit.id = site+"_"+old_id
+			unit.position += offset
+			if unit.has("home_position"): unit.home_position += offset
+			unit["home_site_id"] = site
+			translated[unit.id] = unit
+		roster.clear()
+		roster.merge(translated)
+	game.forces.controlled_side = "red" if red else "blue"
+	game.forces.home_site_id = site
+	game.forces.set_drone_economy(game.economy)
+	if red: game.forces.red_drone_economy = game.economy
+	game.mining = Mining.new()
+	production.oil = oil if oil != null else Production.OilNetwork.new()
+	if template == "prepared": production.oil.prepare_base(production,anchor)
+	game.fuel = Fuel.new()
+	game.focus = World.to_metres(anchor)
+	game.forces.set_world_buildings(production.buildings)

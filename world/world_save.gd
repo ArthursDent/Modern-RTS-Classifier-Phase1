@@ -6,13 +6,17 @@ extends RefCounted
 # float round-trip exactly (the text format loses the last digit of some doubles).
 # Saves from older versions are rejected, never migrated (development build).
 const PATH := "user://world_save.dat"
-const VERSION := 50 # Game clock and monthly standing orders (on top of 5 m mountain road pieces). No migration.
+const Registry = preload("res://world/site_registry.gd")
+const VERSION := 57 # Site registry for simultaneous prepared starts. No migration.
 
 static func snapshot(game) -> Dictionary:
 	var forces = game.forces
 	var economy = game.economy
 	return {
 		"version": VERSION,
+		"scenario":game.scenario_state(),
+		"sites":game.registry.export_state(forces.site_fuel) if "registry" in game and game.registry != null else {},
+		"pending_fuel":{"blue":forces.vehicle_fuel_seconds,"red":forces.red_vehicle_fuel_seconds,"red_empty":forces.red_fuel_empty},
 		"spectator": {"paused":game.duel_paused,"speed":game.duel_speed} if "spectator_mode" in game and game.spectator_mode else {},
 		"commander":game.commander.export_live() if "commander" in game and game.commander != null else {},
 		"units": forces._units.duplicate(true),
@@ -36,8 +40,7 @@ static func snapshot(game) -> Dictionary:
 		"next_number": forces._next_number,
 		"raiding": forces.raiding,
 		"raid_status": forces.raid_status,
-		"economy": {"gold":economy.gold,"income":economy.income_per_minute,"epoch":economy._epoch_remaining,
-			"stockpiles":economy.stockpiles.duplicate(true),"population":economy.population,"economy_share":economy.economy_share},
+		"economy": Registry.economy_state(economy),
 		"production": game.production_view.production.export_state(),
 		"diplomacy": game.diplomacy.export_state(),
 		"mining": game.mining.export_state(),
@@ -54,9 +57,17 @@ static func restore(game, data: Variant) -> String:
 		return "Not a world save"
 	if data.get("version",-1) != VERSION:
 		return "Save version %s is not supported" % data.get("version","?")
+	var scenario_error: String = game.scenario_error(data.get("scenario"))
+	if scenario_error != "": return scenario_error
 	for key: String in ["units","enemies","neutrals","remembered","structures","structure_positions","wall_axes","shell_effects","rounds","combat_clock","combat_rng","work_sites","road_cells","hostile_buildings","next_number","economy","production","diplomacy","mining","fuel","camera","player_kills"]:
 		if not data.has(key):
 			return "Save is missing %s" % key
+	var paired: bool = data.scenario.get("template","") == "prepared_pair"
+	if paired:
+		var sites_error: String = Registry.error(data.get("sites"),str(data.scenario.site).get_slice("_",0))
+		if sites_error != "": return sites_error
+	game.restore_scenario(data.scenario)
+	if paired: game.registry.activate(game,data.sites.active)
 	if "commander" in game:
 		if game.commander != null:
 			game.commander.close()
@@ -91,19 +102,16 @@ static func restore(game, data: Variant) -> String:
 	forces.raid_status = data.get("raid_status","Ready")
 	forces.shots.clear()
 	var economy = game.economy
-	var saved: Dictionary = data.economy
-	economy.gold = saved.gold
-	economy.income_per_minute = saved.income
-	economy._epoch_remaining = saved.epoch
-	economy.stockpiles = saved.stockpiles.duplicate(true)
-	economy.population = float(saved.population)
-	economy.economy_share = float(saved.economy_share)
+	Registry.restore_economy(economy,data.economy)
 	game.production_view.reset()
 	game.production_view.production.import_state(data.production)
 	game.diplomacy.import_state(data.diplomacy)
 	game.mining.import_state(data.mining)
 	game.fuel.import_state(data.fuel)
 	forces.fuel_empty = data.fuel.empty
+	if paired:
+		game.registry.restore_others(data.sites)
+		forces.site_fuel = data.sites.fuel.duplicate(true)
 	game.focus = data.camera.focus
 	game.altitude = data.camera.altitude
 	game.tilt = data.camera.get("tilt",0.0)
@@ -127,9 +135,17 @@ static func restore(game, data: Variant) -> String:
 			if game.spectator_mode:
 				game.duel_settings = data.commander.settings.merged({"port":data.commander.provider_state.port,"blue_port":data.commander.duel.provider.port})
 			game.set_fog(not game.spectator_mode)
-		game.raid_button.disabled = game.commander != null
+		game.raid_button.disabled = game.commander != null or game.map_site_id != ""
+		game.commander_button.disabled = game.map_site_id != ""
+		game.duel_button.disabled = game.map_site_id != ""
 		game.commander_button.text = "Restart test" if game.commander != null else "Commander test"
 	forces._update_cover()
+	var pending: Dictionary = data.get("pending_fuel",{})
+	forces.vehicle_fuel_seconds = float(pending.get("blue",0.0))
+	forces.red_vehicle_fuel_seconds = float(pending.get("red",0.0))
+	forces.red_fuel_empty = bool(pending.get("red_empty",false))
+	if game.player_side() == "red": forces.red_drone_economy = game.economy
+	if paired: forces.set_world_buildings(game.registry.buildings)
 	forces._update_observations()
 	game.refresh_after_load()
 	return ""

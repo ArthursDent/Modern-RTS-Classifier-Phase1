@@ -39,7 +39,7 @@ func run() -> void:
 	var tank: String = f.add_product("abrams",BASE+Vector2(0,24))
 	var observer: String = f.add_unit("scout",BASE+Vector2(10,10))
 	f._units[observer].sight = 1000.0
-	var enemy: String = f.add_enemy_product("infantry",BASE+Vector2(40,12))
+	var enemy: String = f.add_enemy_product("infantry",BASE+Vector2(20,12))
 	f._enemies[enemy]["unarmed"] = true
 	f._enemies[enemy].hp = 100000.0
 	f._enemies[enemy].max_hp = 100000.0

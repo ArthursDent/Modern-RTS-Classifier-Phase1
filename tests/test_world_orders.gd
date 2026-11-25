@@ -100,8 +100,8 @@ func _run() -> void:
 	at = forces._units[rifle].position
 	var post := Vector2.INF
 	for k in 16: # A post in range with a clear line of fire, so aimed and area fire compare fairly.
-		var candidate := open_point(at+Vector2.from_angle(TAU*k/16.0)*40.0)
-		if candidate.distance_to(at) <= 45.0 and forces._can_engage(forces._units[rifle],{"id":"probe","kind":"rifle","position":candidate},50.0):
+		var candidate := open_point(at+Vector2.from_angle(TAU*k/16.0)*20.0)
+		if candidate.distance_to(at) <= 24.0 and forces._can_engage(forces._units[rifle],{"id":"probe","kind":"rifle","position":candidate},30.0):
 			post = candidate
 			break
 	check(post.is_finite() and forces.add_garrison("S",post,400.0),"An enemy post within rifle range with a clear line of fire")

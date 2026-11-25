@@ -147,7 +147,7 @@ func _run() -> void:
 	forces._strike_damage(forces._units[carrier],99999.0)
 	check(not forces._units.has(carrier),"APC destroyed")
 	forces._eject_from_destroyed(snapshot) # ...and applies after it.
-	check(forces._units.has(company_a) and forces._units[company_a].hp < 150.0 and forces._units[company_a].hp >= 70.0 and forces._units[company_a].position.distance_to(wreck_at) < 40.0,"Passengers spill out wounded beside the wreck")
+	check(forces._units.has(company_a) and forces._units[company_a].hp < 300.0 and forces._units[company_a].hp >= 140.0 and forces._units[company_a].position.distance_to(wreck_at) < 40.0,"Passengers spill out wounded beside the wreck at the same health fraction")
 
 	# Rendered views: loaded APC with cargo cards, unloaded companies beside it, and a TARGET tag.
 	forces = game.forces

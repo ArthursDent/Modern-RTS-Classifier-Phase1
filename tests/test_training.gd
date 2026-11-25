@@ -47,7 +47,7 @@ func rules() -> void:
 	Training.apply(unit,0.2)
 	check(is_equal_approx(unit.fire_range,base_range*1.2),"Replacing training never stacks range")
 	f.equip_javelin(unit.id)
-	check(is_equal_approx(unit.secondary.range,60),"Later Javelin receives trained range")
+	check(is_equal_approx(unit.secondary.range,36),"Later Javelin receives the trained, reduced range")
 	Training.apply(unit,0.1)
 	check(Training.start_field(unit.id,f,p,3,e) == "" and unit.training_remaining == 20,"Field retraining uses only extra time")
 	check(p.javelin_training_error(unit.id,f,e.gold) == "Squad training in progress","Quality training blocks rearm")

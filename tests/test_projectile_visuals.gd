@@ -4,6 +4,7 @@ extends SceneTree
 # events. Damage, reloads and volley counts must match a run with effects off.
 const STONE := Vector2(588,195)
 const SMOKE_DRAIN := 2.0
+const COMBAT_SECONDS := 24.0 # Accepted doubled HP and reduced ground damage extend the duel.
 const World = preload("res://shared/world.gd")
 var failures := 0
 
@@ -25,7 +26,7 @@ func _open(show: bool) -> Node:
 	game.altitude = 100.0 # Close view: every round of a volley gets its tracer (the world thins them out with height).
 	game.focus = World.to_metres(STONE) # Volleys outside the view are not drawn.
 	game._update_camera()
-	game.forces.add_product("infantry",STONE+Vector2(-40,0))
+	game.forces.add_product("infantry",STONE+Vector2(-20,0))
 	return game
 
 var ticks := 0
@@ -55,7 +56,7 @@ func outcome(game) -> Dictionary:
 func _run() -> void:
 	# Reference: identical world and clock with the effects switched off.
 	var reference = await _open(false)
-	advance(reference,6.0)
+	advance(reference,COMBAT_SECONDS)
 	var expected := outcome(reference)
 	check(reference.projectiles.effects.is_empty(),"Disabled effects spawn nothing")
 	reference.free()
@@ -95,7 +96,7 @@ func _run() -> void:
 	if "render" in OS.get_cmdline_user_args():
 		game.fog_enabled = false
 		game.fog.set_enabled(false)
-		game.focus = World.to_metres(STONE+Vector2(-40,0))
+		game.focus = World.to_metres(STONE+Vector2(-20,0))
 		game.altitude = 90.0
 		game._update_camera()
 		var shown: int = fx.spawned_volleys
@@ -109,12 +110,12 @@ func _run() -> void:
 			await process_frame
 		await RenderingServer.frame_post_draw
 		check(root.get_texture().get_image().save_png("res://planning/media/projectiles-combat.png") == OK,"Rendered projectile evidence saved")
-	# Finish the same 360 ticks as the reference (render stepping adds time, so only compare when it did not run).
+	# Finish the same combat clock as the reference (render stepping adds time).
 	if not "render" in OS.get_cmdline_user_args():
-		advance(game,(360-ticks)/60.0)
+		advance(game,(roundi(COMBAT_SECONDS*60)-ticks)/60.0)
 		var actual := outcome(game)
 		check(actual == expected,"Effects leave combat unchanged: %s vs %s" % [actual,expected])
-		check(not game.forces._units.values().any(func(u): return u.get("variant","") == "infantry" and u.position.distance_to(STONE) < 200.0),"Six-second exchange ends with the squad destroyed")
+		check(not game.forces._units.values().any(func(u): return u.get("variant","") == "infantry" and u.position.distance_to(STONE) < 200.0),"Exchange ends with the squad destroyed")
 		check(fx.spawned_volleys >= volleys(game)-1 and fx.spawned_volleys <= volleys(game),"Each observed volley shown exactly once: %d vs %d" % [fx.spawned_volleys,volleys(game)])
 	check(fx.effects.size() <= fx.MAX_EFFECTS,"Effect count stays bounded")
 	# A hostile volley from an unobserved shooter stays hidden.

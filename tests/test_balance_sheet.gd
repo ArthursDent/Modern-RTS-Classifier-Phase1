@@ -151,7 +151,7 @@ func _fixture() -> void:
 	var f := Forces.new()
 	f.theatre = true
 	var id := f.add_product("infantry",Vector2(300,600))
-	check(f._units[id].hp == 160.0 and f._units[id].members == 10 and is_equal_approx(f._units[id].dps,10*5*1.5),"New units spawn with workbook values")
+	check(f._units[id].hp == 160.0 and f._units[id].members == 10 and is_equal_approx(f._units[id].dps,10*5*1.5*0.8),"New units spawn with workbook values and the ground damage scale")
 	Data.reset()
 	check(Data.PRODUCTS.infantry.cost == 50.0 and Data.WORKS.bunker.cost == 75.0,"Reset restores the built-in values")
 	check(not Balance.load_workbook("user://missing.xlsx") and not Balance.loaded and Data.PRODUCTS.infantry.cost == 50.0,"A missing workbook leaves built-in values in place")
@@ -160,6 +160,8 @@ func _fixture() -> void:
 
 # Where each item setting lives after the 2026-11-19 cleanup; every other setting is on Global Settings.
 const SETTING_HOME := {
+	"ground_bmp2_fuel":"Vehicle Information Sheet", "ground_apc_fuel":"Vehicle Information Sheet",
+	"ground_bradley_fuel":"Vehicle Information Sheet", "ground_abrams_fuel":"Vehicle Information Sheet",
 	"complex_upgrade_cost":"Buildings", "complex_upgrade_seconds":"Buildings",
 	"gold_mine_income":"Buildings","ore_per_steel":"Buildings","steel_seconds":"Buildings","ree_per_chip":"Buildings","chip_seconds":"Buildings",
 	"crude_rate":"Buildings","pipeline_section_cost":"Buildings","crude_per_fuel":"Buildings","fuel_seconds":"Buildings",
@@ -187,7 +189,7 @@ func _real_workbook() -> void:
 	check_combat_settings(Data.SETTINGS,"Real workbook")
 	for id: String in COMBAT_KEYS:
 		check(Balance.setting_rows.has(id),"Real workbook contains numeric combat setting %s" % id)
-	check(Data.BUILDINGS.embassy.cost == 250.0 and Data.BUILDINGS.embassy.seconds == 30.0 and Data.BUILDINGS.embassy.health == 300.0,
+	check(Data.BUILDINGS.embassy.cost == 250.0 and Data.BUILDINGS.embassy.seconds == 30.0 and Data.BUILDINGS.embassy.health == 600.0,
 		"Embassy balance is loaded from the Buildings tab")
 	# Current commodity agreements are 100g; imports 10g except Munitions at 30g.
 	check(Diplomacy.SUPPLIERS.steel.meeting_fee == 100.0 and Diplomacy.SUPPLIERS.advanced_munitions.meeting_fee == 100.0
@@ -195,7 +197,7 @@ func _real_workbook() -> void:
 		and Diplomacy.SUPPLIERS.fuel.meeting_fee == 100.0 and Diplomacy.SUPPLIERS.fuel.unit_price == 10.0 and Diplomacy.SUPPLIERS.advanced_munitions.unit_price == 30.0,
 		"Supplier fees and import prices are loaded from the Diplomacy tab")
 	var ew: Dictionary = Data.PRODUCTS.ew_vehicle
-	check(ew.health == 100.0 and ew.members == 4 and ew.cost == 100.0 and ew.seconds == 30.0
+	check(ew.health == 200.0 and ew.members == 4 and ew.cost == 100.0 and ew.seconds == 30.0
 		and ew.sheet.range == 600.0 and ew.sheet.observation == 800.0 and ew.sheet.targets == "UAVs"
 		and ew.sheet.movement == [200.0,180.0,10.0],
 		"EW vehicle values are loaded from its workbook block: %s" % ew)

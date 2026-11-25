@@ -12,6 +12,9 @@ const BattlefieldFeedback = preload("res://world/battlefield_feedback.gd")
 const ProductIcons = preload("res://world/product_icons.gd")
 const Fuel = preload("res://campaign/fuel.gd")
 const World = preload("res://shared/world.gd")
+const Map = preload("res://shared/two_site_map.gd")
+const MapStart = preload("res://world/two_site_start.gd")
+const Registry = preload("res://world/site_registry.gd")
 const Atlas = preload("res://shared/campaign_atlas.gd")
 const Economy = preload("res://campaign/economy.gd")
 const Mining = preload("res://campaign/mining.gd")
@@ -77,15 +80,24 @@ const TARGET_MARK_HEIGHT := 14.0
 const HOSTILE_COAT := Color("#6f4a3b")
 # Garrisons hold towns and posts. Values follow the Stonecross encounter's guards.
 const GARRISONS := [
-	{"id":"Stonecross garrison","district":"central","pos":Vector2(588,195),"hp":150.0,"bunker":true},
-	{"id":"Woodland picket","district":"central","pos":Vector2(660,302),"hp":150.0,"bunker":false},
-	{"id":"Cairn Pass garrison","district":"north","pos":Vector2(498,211),"hp":150.0,"bunker":false},
+	{"id":"Stonecross garrison","district":"central","pos":Vector2(588,195),"hp":300.0,"bunker":true},
+	{"id":"Woodland picket","district":"central","pos":Vector2(660,302),"hp":300.0,"bunker":false},
+	{"id":"Cairn Pass garrison","district":"north","pos":Vector2(498,211),"hp":300.0,"bunker":false},
 ]
 const FOG_PIXELS_PER_METRE := 0.25
 const CENTRAL_TOWNS := [
 	{"name":"Westhaven","pos":Vector2(128,278)}, {"name":"Birch Ferry","pos":Vector2(487,420)},
 	{"name":"Stonecross","pos":Vector2(588,195)}, {"name":"Eastgate","pos":Vector2(849,141)},
 ]
+
+var map_site_id := ""
+var map_template := ""
+var registry = null # world/site_registry.gd while several sites run at once.
+var map_source_snapshot := {}
+var map_options := {} # Tests may supply explicit launch options before adding the main scene.
+var map_view: Node3D
+var geography_nodes: Array[Node] = []
+var geography_scenario := {}
 
 var economy := Economy.new()
 var mining := Mining.new()
@@ -197,6 +209,79 @@ var commander_style := OptionButton.new()
 var commander_button := Button.new()
 var commander_label := Label.new()
 
+func player_side() -> String:
+	return "red" if map_site_id.begins_with("red") else "blue"
+
+func player_units() -> Dictionary:
+	if player_side() == "blue": return forces._units
+	var units := {}
+	for id: String in forces._enemies:
+		if not forces._enemies[id].get("structure",false) and forces._enemies[id].kind != "delivery_truck": units[id] = forces._enemies[id]
+	return units
+
+func player_snapshot() -> Array:
+	return player_units().values().duplicate(true)
+
+# The active site's units: its builders and Miners work only for its own economy.
+func site_units() -> Dictionary:
+	var units := player_units()
+	if registry == null: return units
+	var own := {}
+	for id: String in units:
+		if units[id].get("home_site_id","") == registry.active: own[id] = units[id]
+	return own
+
+func all_buildings() -> Dictionary:
+	if registry == null: return production_view.production.buildings
+	registry.refresh_buildings()
+	return registry.buildings
+
+func production_for(building_id: String):
+	if registry != null:
+		var site: String = registry.owner_of(building_id)
+		if site != "": return registry.records[site].production
+	return production_view.production
+
+# Orders are paid and credited by the selection's permanent home: the lead unit's home site, or the
+# selected building's site. Where the camera is does not matter.
+func follow_selection() -> void:
+	if registry == null: return
+	var site: String = player_units().get(selected_id,{}).get("home_site_id","")
+	if selected_id == "": site = registry.owner_of(production_view.selected)
+	if registry.records.has(site) and site != registry.active:
+		registry.activate(self,site) # First: cancelling a placement refreshes, which comes back here.
+		production_view.cancel_placing()
+
+# Tab: view the other site, at its Construction Center (its anchor if the Center is gone).
+func switch_site() -> void:
+	if registry == null: return
+	var ids: Array = registry.records.keys()
+	var next: String = ids[(ids.find(registry.active)+1)%ids.size()]
+	production_view.cancel_placing()
+	cancel_order()
+	targeting_smoke = false
+	selected_id = ""
+	selected_group.clear()
+	production_view.selected = ""
+	registry.activate(self,next)
+	var at: Vector2 = Map.site_anchor(next)
+	for building: Dictionary in production_view.production.buildings.values():
+		if building.kind == "construction_center": at = building.position
+	focus = World.to_metres(at)
+	_update_camera()
+	_notify("Viewing %s" % next.replace("_"," ").capitalize())
+	_sync_units(0.0)
+
+func _map_launch() -> Dictionary:
+	if not map_options.is_empty(): return map_options.duplicate()
+	var args := OS.get_cmdline_user_args()
+	if "--two-site-map-dev" not in args: return {}
+	var options := {"site":"","template":""}
+	for arg: String in args:
+		if arg.begins_with("--site="): options.site = arg.get_slice("=",1)
+		if arg.begins_with("--template="): options.template = arg.get_slice("=",1)
+	return options
+
 func _ready() -> void:
 	name = "World"
 	terrain = $Terrain3D
@@ -207,35 +292,49 @@ func _ready() -> void:
 		Balance.load_workbook()
 		_print_balance()
 		_notify(Balance.summary())
-	forces.theatre = true
-	forces.set_drone_economy(economy)
-	# Starting force: one rifle squad, one bulldozer and the starting gold (500).
-	forces.add_product("infantry",Vector2(196,257))
-	forces.add_product("bulldozer",Vector2(235,330))
-	economy.gold = ProductionView.Data.SETTINGS.starting_gold
-	economy.population = float(ProductionView.Data.SETTINGS.population_start)
-	economy.economy_share = float(ProductionView.Data.SETTINGS.population_economy_share)/100.0
-	economy.stockpiles.fuel = Fuel.STARTING_FUEL
-	for post: Dictionary in GARRISONS:
-		var at := World.to_theatre(post.district,post.pos)
-		if post.bunker:
-			forces.field.place("bunker",at)
-		forces.add_garrison(post.id,at,post.hp)
-	diplomacy.initialize_trucks(forces)
+	var options := _map_launch()
+	var previous_map := Map.enabled
+	Map.configure(false)
+	if not options.is_empty():
+		var error := MapStart.error(str(options.get("site","")),str(options.get("template","")))
+		if error != "":
+			push_error(error)
+			get_tree().quit(2)
+			return
+		MapStart.setup(self,options.site,options.template)
+	else:
+		if previous_map:
+			forces = Forces.new()
+			mining = Mining.new()
+			production_view.production = ProductionView.Production.new()
+		forces.theatre = true
+		forces.set_drone_economy(economy)
+		# Starting force: one rifle squad, one bulldozer and the starting gold (500).
+		forces.add_product("infantry",Vector2(196,257))
+		forces.add_product("bulldozer",Vector2(235,330))
+		economy.gold = ProductionView.Data.SETTINGS.starting_gold
+		economy.population = float(ProductionView.Data.SETTINGS.population_start)
+		economy.economy_share = float(ProductionView.Data.SETTINGS.population_economy_share)/100.0
+		economy.stockpiles.fuel = Fuel.STARTING_FUEL
+		for post: Dictionary in GARRISONS:
+			var at := World.to_theatre(post.district,post.pos)
+			if post.bunker:
+				forces.field.place("bunker",at)
+			forces.add_garrison(post.id,at,post.hp)
+		diplomacy.initialize_trucks(forces)
 	_build_environment()
-	_build_map_symbols()
-	_build_deposits()
-	_build_scenery()
+	_build_geography()
 	_build_hud()
 	production_view.world = self
 	add_child(production_view)
-	if get_tree().get_script() == null:
+	if map_site_id == "" and get_tree().get_script() == null:
 		production_view.production.oil.reseed(randi())
 	oil_view.world = self
 	add_child(oil_view)
-	for spec: Array in STARTING_BUILDINGS:
-		production_view.production.add_building(spec[0],spec[1],true)
-	forces.set_world_buildings(production_view.production.buildings)
+	if map_site_id == "":
+		for spec: Array in STARTING_BUILDINGS:
+			production_view.production.add_building(spec[0],spec[1],true)
+	forces.set_world_buildings(all_buildings())
 	add_child(camera)
 	range_rings = RangeRings.new(self)
 	camera.near = 0.5
@@ -253,11 +352,16 @@ func _ready() -> void:
 	fog.max_alpha = 0.6
 	fog.fog_outside = false
 	add_child(fog)
-	focus = World.to_metres(Vector2(240,280))
+	if map_site_id == "": focus = World.to_metres(Vector2(240,280))
 	_sync_units(0.0)
 	_update_camera()
 	_refresh()
-	if "--model-duel" in OS.get_cmdline_user_args():
+	if map_site_id != "":
+		DisplayServer.window_set_title("Modern Drone RTS - Map development")
+		raid_button.disabled = true
+		commander_button.disabled = true
+		duel_button.disabled = true
+	elif "--model-duel" in OS.get_cmdline_user_args():
 		var settings := {}
 		for arg: String in OS.get_cmdline_user_args():
 			if arg.begins_with("--blue-port="): settings["blue_port"] = int(arg.get_slice("=",1))
@@ -267,6 +371,10 @@ func _ready() -> void:
 		start_commander_test({"provider":"external"} if "--external-commander" in OS.get_cmdline_user_args() else {})
 
 func start_commander_test(settings: Dictionary = {}, record := true) -> void:
+	if map_site_id != "":
+		_notify("Restart the normal scene to use Commander test")
+		return
+	projectiles.reset()
 	if commander != null:
 		commander.close()
 	spectator_mode = false
@@ -329,8 +437,8 @@ func start_commander_test(settings: Dictionary = {}, record := true) -> void:
 	commander.red_economy.stockpiles.fuel = Fuel.STARTING_FUEL
 	forces.set_world_buildings(p.buildings)
 	commander._red_ids = commander._red_units().keys()
-	commander._start_counts = {"red":commander._red_ids.size(),"blue":forces._units.size(),
-		"red_hp":commander._hp(commander._red_units()),"blue_hp":commander._hp(forces._units)}
+	commander._start_counts = {"red":commander._red_ids.size(),"blue":player_units().size(),
+		"red_hp":commander._hp(commander._red_units()),"blue_hp":commander._hp(player_units())}
 	commander_button.text = "Restart test"
 	raid_button.disabled = true
 	focus = World.to_metres(Vector2(250,300))
@@ -424,6 +532,7 @@ func _update_atmosphere() -> void:
 
 # Terrain height in metres at a ground position (x, z metres); 0 outside the baked regions.
 func height_at(metres: Vector2) -> float:
+	if Map.enabled: return Map.height_at(metres)
 	var h := terrain.data.get_height(Vector3(metres.x,0,metres.y))
 	return h if is_finite(h) else 0.0
 
@@ -448,6 +557,7 @@ func drape(points: Array, lift: float) -> PackedVector3Array:
 
 # Town houses and authored natural scenery, with atlas-seeded placement.
 func _build_scenery() -> void:
+	if Map.enabled: return
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1996
 	var towns: Array = []
@@ -531,6 +641,12 @@ func _label(text: String, at: Vector3, font_size: int, color: Color) -> Label3D:
 
 # Paper-map layer: district seams, borders, district and town names.
 func _build_map_symbols() -> void:
+	if Map.enabled:
+		terrain.visible = false
+		map_view = preload("res://world/two_site_view.gd").new()
+		add_child(map_view)
+		map_view.setup(self)
+		return
 	var lines := ImmediateMesh.new()
 	var strips: Array = []
 	for district: String in Atlas.DISTRICTS:
@@ -577,17 +693,22 @@ func _sync_deposits() -> void:
 		if label == null:
 			continue
 		var resource: String = deposit.get("resource","gold")
-		if resource != "gold":
-			# Iron and Rare Earth deposits are claimed by building their mine on them; a Rare Earth Mine's
-			# Miner also needs a road from open ground to the mine's pad.
-			var mine_name: String = ProductionView.Data.BUILDINGS[Mining.mine_of(resource)].name
-			var free := "free: build a %s%s" % [mine_name," + a road in" if resource == "rare_earth" else ""]
-			label.text = "◆ %s deposit · %s" % [Mining.RESOURCE_NAMES[resource].replace(" Ore",""),{"blue":"your mine","red":"enemy mine","":free}.get(deposit.owner,"claimed")]
-			label.modulate = DEPOSIT_LABEL_COLORS[resource] if deposit.owner != "red" else Color("#c9c4b4")
+		if Map.enabled and altitude >= 3000.0:
+			label.text = "◆ "+{"gold":"G","iron":"I","rare_earth":"RE"}[resource]
+			label.font_size = 20
 			continue
-		var state := "yours" if deposit.owner == "blue" else ("enemy" if deposit.owner == "red" else ("capturing %d%%" % roundi(deposit.capture/Mining.CAPTURE_SECONDS*100.0) if deposit.capture > 0.0 else "neutral"))
+		label.font_size = 26
+		if resource != "gold":
+			# Legacy deep mines need an approach road; development-map edge pads meet Open ground.
+			var mine_name: String = ProductionView.Data.BUILDINGS[Mining.mine_of(resource)].name
+			var free := "free: build a %s%s" % [mine_name," + a road in" if resource == "rare_earth" and not Map.enabled else ""]
+			var ownership := "your mine" if deposit.owner == player_side() else ("enemy mine" if deposit.owner != "" else free)
+			label.text = "◆ %s deposit · %s" % [Mining.RESOURCE_NAMES[resource].replace(" Ore",""),ownership]
+			label.modulate = DEPOSIT_LABEL_COLORS[resource] if deposit.owner in ["",player_side()] else Color("#c9c4b4")
+			continue
+		var state := "yours" if deposit.owner == player_side() else ("enemy" if deposit.owner != "" else ("capturing %d%%" % roundi(deposit.capture/Mining.CAPTURE_SECONDS*100.0) if deposit.capture > 0.0 else "neutral"))
 		label.text = "◆ Gold deposit · %s" % state
-		label.modulate = Color("#f2d16b") if deposit.owner == "blue" else Color("#c9c4b4")
+		label.modulate = Color("#f2d16b") if deposit.owner == player_side() else Color("#c9c4b4")
 
 func _build_hud() -> void:
 	add_child(hud)
@@ -661,6 +782,7 @@ func _build_hud() -> void:
 		_notify("Raid inbound from the east" if forces.raid() else "A raid is already under way"))
 	hud.add_child(raid_button)
 	var armored_button := Button.new()
+	armored_button.name = "ArmoredRaid"
 	armored_button.text = "Armored raid"
 	armored_button.position = Vector2(1020,44)
 	armored_button.size = Vector2(110,34)
@@ -858,7 +980,7 @@ func _build_stock_panel(Minimap) -> void:
 
 func player_bulldozers() -> Array[String]:
 	var ids: Array[String] = []
-	for unit: Dictionary in forces._units.values():
+	for unit: Dictionary in player_units().values():
 		if unit.get("builder",false):
 			ids.append(unit.id)
 	ids.sort()
@@ -874,7 +996,7 @@ func cycle_bulldozer() -> String:
 	var next: String = ids[(ids.find(selected_id)+1)%ids.size()]
 	select_unit(next)
 	production_view.selected = ""
-	focus = World.to_metres(forces._units[next].position)
+	focus = World.to_metres(player_units()[next].position)
 	_update_camera()
 	_sync_units(0.0)
 	return next
@@ -914,7 +1036,7 @@ func _update_hover() -> void:
 	if get_viewport().gui_get_hovered_control() == null and box_from == null:
 		id = pick_unit(mouse)
 		if id != "":
-			unit = forces._units.get(id,{})
+			unit = player_units().get(id,{})
 		else:
 			id = pick_enemy(mouse)
 			unit = forces._enemies.get(id,{})
@@ -1025,7 +1147,7 @@ func _apply_detail() -> void:
 	for id: String in unit_nodes:
 		var view: Dictionary = unit_nodes[id]
 		if show_models and view.get("detail_dirty",false):
-			var unit: Dictionary = forces._units.get(id,{})
+			var unit: Dictionary = player_units().get(id,{})
 			if not unit.is_empty(): _pose(view,unit,0.0)
 		if view.group.visible != show_models: view.group.visible = show_models
 		_set_label_alpha(view.symbol,lerpf(0.0,1.0,symbol_alpha) if not is_selected(id) else maxf(0.8,symbol_alpha))
@@ -1155,7 +1277,7 @@ func _create_view(unit: Dictionary, hostile := false, neutral := false) -> Dicti
 	add_child(group)
 	var members: Array[Node3D] = []
 	for i in (0 if unit.get("structure",false) else unit.get("members",MEMBERS.get(unit.kind,1))):
-		var member := _make_member(unit.kind,i,hostile,unit.get("variant",""))
+		var member := _make_member(unit.kind,i,hostile or (not neutral and player_side() == "red"),unit.get("variant",""))
 		if member.get_child_count() > 0 and member.get_child(0) is DroneVisual:
 			var drone = member.get_child(0)
 			drone.size_class = unit.get("drone_size","small")
@@ -1407,6 +1529,7 @@ func _resume_member(visual: Node3D, at: Vector2, volleys: int, aim: Variant) -> 
 # Enemies are drawn only from observed contacts; unobserved ones leave a
 # last-seen marker at the frozen report position.
 func _sync_enemies(delta: float) -> void:
+	if player_side() == "red": return # The gated fixture has no opposing active economy.
 	for id: String in forces._enemies:
 		var enemy: Dictionary = forces._enemies[id]
 		if not enemy_nodes.has(id):
@@ -1434,7 +1557,7 @@ func _sync_target_marks() -> void:
 	var wanted := {}
 	if not spectator_mode:
 		for id in selected_units():
-			var focus_id: String = forces._units.get(id,{}).get("focus","")
+			var focus_id: String = player_units().get(id,{}).get("focus","")
 			if focus_id != "" and not forces._combatant(focus_id).is_empty() and (forces._visible.has(focus_id) or forces._visible_buildings.has(focus_id)):
 				wanted[focus_id] = true
 	for id: String in wanted:
@@ -1472,7 +1595,7 @@ func revealers() -> Dictionary:
 	if _sync_revealers != null:
 		return _sync_revealers
 	var result := {}
-	for unit: Dictionary in forces._units.values():
+	for unit: Dictionary in player_units().values():
 		var sight: float = unit.get("sight",forces.base_sight(unit.kind))
 		if unit.get("drone_active",false):
 			sight = maxf(sight,forces.attached_sight())
@@ -1509,7 +1632,7 @@ func _sync_units(delta: float) -> void:
 	if ew_view == null:
 		ew_view = EWReports.new(self)
 	ew_view.sync()
-	var roster := forces.snapshot_for("blue")
+	var roster := player_snapshot()
 	var present := {}
 	for unit: Dictionary in roster:
 		present[unit.id] = true
@@ -1522,7 +1645,7 @@ func _sync_units(delta: float) -> void:
 		var led: bool = unit.has("commander") # A Commander rides inside: gold-shifted symbol and a CDR tag.
 		var tag := "▮ %s%s" % [unit.id," ◆CDR %d%s" % [int(unit.commander.kills)," ▸"+Formations.TAGS[unit.commander.script] if Formations.TAGS.has(unit.commander.get("script","")) else ""] if led else ""]
 		if view.symbol.text != tag: view.symbol.text = tag
-		var tint := Color(SELECTED if chosen else (BLUE.lerp(Color("#f2d16b"),0.4) if led else BLUE),view.symbol.modulate.a)
+		var tint := Color(SELECTED if chosen else ((RED if player_side() == "red" else BLUE).lerp(Color("#f2d16b"),0.4) if led else (RED if player_side() == "red" else BLUE)),view.symbol.modulate.a)
 		if view.symbol.modulate != tint: view.symbol.modulate = tint # A Label3D rebuilds on every write.
 	for id: String in unit_nodes.keys():
 		if not present.has(id):
@@ -1536,7 +1659,7 @@ func _sync_units(delta: float) -> void:
 	_sync_enemies(delta)
 	_sync_neutrals(delta)
 	_sync_shells()
-	var battery: Dictionary = forces._units.get(selected_id,{})
+	var battery: Dictionary = player_units().get(selected_id,{})
 	smoke_button.visible = battery.has("artillery")
 	if not smoke_button.visible:
 		targeting_smoke = false
@@ -1581,7 +1704,7 @@ func selected_units() -> Array[String]:
 		return [selected_id]
 	var alive: Array[String] = []
 	for id in selected_group:
-		if forces._units.has(id):
+		if player_units().has(id):
 			alive.append(id)
 	alive.erase(selected_id)
 	alive.push_front(selected_id)
@@ -1596,6 +1719,7 @@ func select_unit(id: String) -> void:
 	selected_group.clear()
 	if id != "":
 		selected_group.append(id)
+		follow_selection()
 	if range_rings != null: range_rings.sync(ranges_held)
 
 # Global category selection uses deployed friendly units, independent of camera
@@ -1614,7 +1738,7 @@ static func unit_in_category(unit: Dictionary, category: String) -> bool:
 func select_category(category: String) -> void:
 	if spectator_mode: return
 	var chosen: Array[String] = []
-	for unit: Dictionary in forces.snapshot_for("blue"):
+	for unit: Dictionary in player_snapshot():
 		if float(unit.get("hp",0.0)) > 0.0 and unit_in_category(unit,category): chosen.append(unit.id)
 	production_view.cancel_placing()
 	cancel_order()
@@ -1652,11 +1776,11 @@ func set_control_group(number: int) -> void:
 	if units.is_empty():
 		return
 	var message := ""
-	if units.any(func(id): return forces.is_commander(id) or forces._units.get(id,{}).has("commander")):
+	if units.any(func(id): return forces.is_commander(id) or player_units().get(id,{}).has("commander")):
 		message = _bind_commander(units) # A Commander in the group embeds and counts its kills.
 	var stored: Array[String] = []
 	for id in units:
-		if forces._units.has(id): stored.append(id) # The embedded Commander is no longer a roster unit.
+		if player_units().has(id): stored.append(id) # The embedded Commander is no longer a roster unit.
 	control_groups[number] = stored
 	_notify("Group %d: %d unit%s%s" % [number,stored.size(),"" if stored.size() == 1 else "s",message])
 
@@ -1676,7 +1800,7 @@ func _bind_commander(units: Array) -> String:
 func recall_control_group(number: int) -> bool:
 	var alive: Array[String] = []
 	for id: String in control_groups.get(number,[]):
-		if forces._units.has(id):
+		if player_units().has(id):
 			alive.append(id)
 	control_groups[number] = alive
 	if alive.is_empty():
@@ -1689,7 +1813,7 @@ func recall_control_group(number: int) -> bool:
 	if again:
 		var centre := Vector2.ZERO
 		for id in alive:
-			centre += forces._units[id].position
+			centre += player_units()[id].position
 		focus = World.to_metres(centre/alive.size())
 		_update_camera()
 	_sync_units(0.0)
@@ -1698,7 +1822,7 @@ func recall_control_group(number: int) -> bool:
 # Every friendly unit whose map position projects inside a screen rectangle.
 func box_select(rect: Rect2, additive := false) -> Array[String]:
 	var chosen: Array[String] = []
-	for unit: Dictionary in forces.snapshot_for("blue"):
+	for unit: Dictionary in player_snapshot():
 		var world3 := ground(unit.position,DRONE_HEIGHT if unit.kind == "large_drone" else 0.0)
 		if not camera.is_position_behind(world3) and rect.has_point(camera.unproject_position(world3)):
 			chosen.append(unit.id)
@@ -1717,7 +1841,7 @@ func box_select(rect: Rect2, additive := false) -> Array[String]:
 
 # Nearest unit to a screen point, measured on screen so it works at any zoom.
 func pick_unit(screen: Vector2) -> String:
-	return _pick(screen,forces._units.values()) # _pick only reads, so no deep snapshot copy.
+	return _pick(screen,player_units().values()) # _pick only reads, so no deep snapshot copy.
 
 # Observed enemy under a screen point, or "".
 func pick_enemy(screen: Vector2) -> String:
@@ -1746,6 +1870,85 @@ func screen_position(theatre_point: Vector2) -> Vector2:
 
 # ---------------------------------------------------------------- simulation
 
+# Run `step` for the current economy, or once per site in a fixed order, then return to the active one.
+func _each_site(step: Callable) -> void:
+	if registry == null:
+		step.call(true)
+		return
+	var shown: String = registry.active
+	var first := true
+	for site: String in registry.records:
+		registry.activate(self,site)
+		step.call(first)
+		first = false
+	registry.activate(self,shown)
+	registry.refresh_buildings()
+
+# One economy's work before units move: income, mining, trade, production and builders.
+func _step_site(delta: float, first: bool) -> void:
+	for vehicle in economy.advance_imports(delta,forces.raiding):
+		forces.add_unit("armored_car",_free_spawn(Forces.ASSEMBLY_POINTS[1]))
+		_notify("Armored car ready at the workshop")
+	economy.step(delta)
+	mining.step(delta,forces,production_view.production,economy,player_side(),forces.home_site_id if registry != null else "",first)
+	for deposit_id: String in (mining.captured if first else []):
+		_notify("Gold deposit %s captured: Miners can work it" % deposit_id)
+	_sync_deposits()
+	for message: String in diplomacy.step(delta,forces,economy,production_view.production):
+		_notify(message)
+	for done: Dictionary in production_view.production.step(delta,builder_workers(),economy):
+		var bay: Vector2 = done.at if World.passable(done.at,"technical") else _free_spawn(done.at)
+		var id := forces.add_controlled_product(done.product,bay)
+		if id != "" and done.product == "miner":
+			player_units()[id]["resource"] = Mining.resource_of_mine(done.get("kind","gold_mine")) # Mined by its Mine's resource.
+		if id != "" and done.get("upgrade","") == "sa7" and not forces.equip_sa7(id):
+			push_error("Failed to equip SA-7 on newly trained Infantry %s" % id)
+		if id != "" and done.get("upgrade","") == "javelin" and not forces.equip_javelin(id):
+			push_error("Failed to equip Javelin on newly trained Infantry %s" % id)
+		if id != "":
+			ProductionView.Production.Training.apply(player_units()[id],float(done.get("training",0.0)))
+			if spectator_mode: commander.blue_unit_built(done.building,id)
+		# New units leave the bay for the building's rally point. Miners go straight to work
+		# unless the player has set a rally point for their Gold Mine.
+		if id != "" and (done.rally_set or not (player_units()[id].get("miner",false) or player_units()[id].get("aircraft",false))): # Aircraft stay on the pad until sent.
+			if not forces.submit_move(id,_rally_slot(done.rally,id)):
+				forces.submit_move(id,done.rally)
+		if id == "":
+			if not done.get("free",false): # A mine's included Miner was never paid for.
+				economy.gold += ProductionView.Data.PRODUCTS[done.product].cost
+				economy.refund_stockpile(done.get("inputs",{}))
+			_notify("No room to deploy %s; refunded" % ProductionView.Data.PRODUCTS[done.product].name)
+		else:
+			_notify("%s ready: %s" % [ProductionView.Data.PRODUCTS[done.product].name,id])
+	_advance_build_queues()
+	if player_side() == "red":
+		for building: Dictionary in production_view.production.buildings.values():
+			if not forces._enemies.has(building.id): forces.add_enemy_structure(building)
+
+# The same economy's work after units have moved: training and Fuel.
+func _settle_site(delta: float) -> void:
+	production_view.production.step_javelin_training(delta,forces)
+	production_view.production.step_sa7_training(delta,forces)
+	ProductionView.Production.Training.step_field(delta,forces,production_view.production)
+	# Pump/refine Fuel, then charge each formation for moving or idle time.
+	var tank: Dictionary = forces.site_fuel[registry.active] if registry != null else {}
+	var red := player_side() == "red"
+	var had_fuel: bool = not (tank.empty if registry != null else (forces.red_fuel_empty if red else forces.fuel_empty))
+	var consumption: float = tank.seconds if registry != null else (forces.red_vehicle_fuel_seconds if red else forces.vehicle_fuel_seconds)
+	var empty := not fuel.step(delta,production_view.production,economy,consumption)
+	if registry != null:
+		tank.empty = empty
+		tank.seconds = 0.0
+	elif red:
+		forces.red_fuel_empty = empty
+		forces.red_vehicle_fuel_seconds = 0.0
+	else:
+		forces.fuel_empty = empty
+		forces.vehicle_fuel_seconds = 0.0
+	forces.empty_fuel_speed = Fuel.EMPTY_SPEED
+	if had_fuel and empty:
+		_notify("Out of Fuel: vehicles move at half speed")
+
 func _physics_process(delta: float) -> void:
 	# Camera remains responsive while paused and never scales with battle speed.
 	var pan_right := Input.is_physical_key_pressed(KEY_D) and not Input.is_key_pressed(KEY_CTRL)
@@ -1765,52 +1968,13 @@ func _physics_process(delta: float) -> void:
 			_sync_units(0.0)
 			return
 		commander.advance(delta,self)
-	for vehicle in economy.advance_imports(delta,forces.raiding):
-		forces.add_unit("armored_car",_free_spawn(Forces.ASSEMBLY_POINTS[1]))
-		_notify("Armored car ready at the workshop")
-	economy.step(delta)
-	mining.step(delta,forces,production_view.production,economy)
-	for deposit_id: String in mining.captured:
-		_notify("Gold deposit %s captured: Miners can work it" % deposit_id)
-	_sync_deposits()
-	for message: String in diplomacy.step(delta,forces,economy,production_view.production):
-		_notify(message)
-	for done: Dictionary in production_view.production.step(delta,builder_workers(),economy):
-		var bay: Vector2 = done.at if World.passable(done.at,"technical") else _free_spawn(done.at)
-		var id := forces.add_product(done.product,bay)
-		if id != "" and done.product == "miner":
-			forces._units[id]["resource"] = Mining.resource_of_mine(done.get("kind","gold_mine")) # Mined by its Mine's resource.
-		if id != "" and done.get("upgrade","") == "sa7" and not forces.equip_sa7(id):
-			push_error("Failed to equip SA-7 on newly trained Infantry %s" % id)
-		if id != "" and done.get("upgrade","") == "javelin" and not forces.equip_javelin(id):
-			push_error("Failed to equip Javelin on newly trained Infantry %s" % id)
-		if id != "":
-			ProductionView.Production.Training.apply(forces._units[id],float(done.get("training",0.0)))
-			if spectator_mode: commander.blue_unit_built(done.building,id)
-		# New units leave the bay for the building's rally point. Miners go straight to work
-		# unless the player has set a rally point for their Gold Mine.
-		if id != "" and (done.rally_set or not (forces._units[id].get("miner",false) or forces._units[id].get("aircraft",false))): # Aircraft stay on the pad until sent.
-			if not forces.submit_move(id,_rally_slot(done.rally,id)):
-				forces.submit_move(id,done.rally)
-		if id == "":
-			if not done.get("free",false): # A mine's included Miner was never paid for.
-				economy.gold += ProductionView.Data.PRODUCTS[done.product].cost
-				economy.refund_stockpile(done.get("inputs",{}))
-			_notify("No room to deploy %s; refunded" % ProductionView.Data.PRODUCTS[done.product].name)
-		else:
-			_notify("%s ready: %s" % [ProductionView.Data.PRODUCTS[done.product].name,id])
-	_advance_build_queues()
+	_each_site(func(first: bool): _step_site(delta,first))
 	forces.step(delta)
-	production_view.production.step_javelin_training(delta,forces)
-	production_view.production.step_sa7_training(delta,forces)
-	ProductionView.Production.Training.step_field(delta,forces,production_view.production)
-	# Pump/refine Fuel, then charge each formation for moving or idle time.
-	var had_fuel: bool = not forces.fuel_empty
-	forces.fuel_empty = not fuel.step(delta,production_view.production,economy,forces.vehicle_fuel_seconds)
-	forces.vehicle_fuel_seconds = 0.0
-	forces.empty_fuel_speed = Fuel.EMPTY_SPEED
-	if had_fuel and forces.fuel_empty:
-		_notify("Out of Fuel: vehicles move at half speed")
+	if Map.enabled:
+		# Discovery is authoritative state and advances even when no cosmetic frame
+		# is drawn between physics ticks (headless runs or a rendering backlog).
+		production_view.production.oil.discover(revealers())
+	_each_site(func(_first: bool): _settle_site(delta))
 	for kind: String in forces.destroyed_buildings:
 		_notify("%s destroyed" % ProductionView.Data.BUILDINGS.get(kind,{}).get("name","Building"))
 	# In the real loop the views update once per rendered frame (see _process): when physics falls behind it
@@ -1843,7 +2007,7 @@ func _process(delta: float) -> void:
 const RALLY_SPACING := 10.0
 func _rally_slot(rally: Vector2, mover: String) -> Vector2:
 	var taken: Array = []
-	for unit: Dictionary in forces._units.values():
+	for unit: Dictionary in player_units().values():
 		if unit.id == mover:
 			continue
 		taken.append(unit.position)
@@ -1858,7 +2022,7 @@ func _rally_slot(rally: Vector2, mover: String) -> Vector2:
 	return rally
 
 func _free_spawn(origin: Vector2) -> Vector2:
-	var units := forces.snapshot_for("blue")
+	var units := player_snapshot()
 	for row in 7:
 		for column in 14:
 			var point := origin+Vector2(column*34,row*31)
@@ -1881,7 +2045,7 @@ func _notify(message: String) -> void:
 # keeps the queue (user, 2026-11-14): once the Bulldozer stops, it heads back to the next
 # site. Explicit repair assignments replace the construction queue.
 func queue_build(builder: String, site: String) -> int:
-	var unit: Dictionary = forces._units.get(builder,{})
+	var unit: Dictionary = player_units().get(builder,{})
 	if unit.is_empty():
 		return 0
 	unit["repair_project"] = ""
@@ -1889,7 +2053,7 @@ func queue_build(builder: String, site: String) -> int:
 		unit["build_queue"] = []
 	unit.build_queue.append(site)
 	if unit.build_queue.size() == 1:
-		send_builder(builder,production_view.production.buildings[site].position)
+		send_builder(builder,all_buildings()[site].position)
 	return unit.build_queue.size()
 
 # Drives a Bulldozer to a site, or, when the site itself cannot be reached (a Rare Earth Mine inside a
@@ -1897,7 +2061,7 @@ func queue_build(builder: String, site: String) -> int:
 func send_builder(builder: String, site: Vector2) -> bool:
 	if forces.submit_move(builder,site):
 		return true
-	var from: Vector2 = forces._units[builder].position
+	var from: Vector2 = player_units()[builder].position
 	var reach: float = ProductionView.Production.BUILD_REACH
 	var points: Array[Vector2] = []
 	for radius: float in [reach*0.5,reach*0.8]:
@@ -1913,7 +2077,7 @@ func send_builder(builder: String, site: Vector2) -> bool:
 
 # 1-based place of `site` in its Bulldozer's queue, 0 if no Bulldozer has it queued.
 func build_order_of(site: String) -> int:
-	for unit: Dictionary in forces._units.values():
+	for unit: Dictionary in player_units().values():
 		var place: int = unit.get("build_queue",[]).find(site)
 		if place >= 0:
 			return place+1
@@ -1921,7 +2085,7 @@ func build_order_of(site: String) -> int:
 
 func _advance_build_queues() -> void:
 	var production = production_view.production
-	for unit: Dictionary in forces._units.values():
+	for unit: Dictionary in site_units().values():
 		var queue: Array = unit.get("build_queue",[])
 		if queue.is_empty():
 			continue
@@ -1940,11 +2104,11 @@ func _advance_build_queues() -> void:
 			send_builder(unit.id,site)
 
 func builder_positions() -> Array:
-	return forces.snapshot_for("blue").filter(func(u): return u.get("builder",false)).map(func(u): return u.position)
+	return site_units().values().filter(func(u): return u.get("builder",false)).map(func(u): return u.position)
 
 func builder_workers() -> Array:
 	var workers := []
-	for unit: Dictionary in forces._units.values():
+	for unit: Dictionary in site_units().values():
 		if not unit.get("builder",false) or unit.destination != null:
 			continue
 		if forces.work_sites.has(unit.get("work_cell",Vector2i(-999,-999))):
@@ -1969,10 +2133,10 @@ func _sync_shells() -> void:
 			ShellVisual.sync(node,effects[i],func(at: Vector2, lift: float): return ground(at,lift),World.METRES_PER_UNIT,Forces.SHELL_LIFE)
 
 func begin_smoke() -> void:
-	if not forces._units.get(selected_id,{}).has("artillery"):
+	if not player_units().get(selected_id,{}).has("artillery"):
 		return
 	targeting_smoke = true
-	notify("Right-click a point within %d m for smoke · Esc cancels" % roundi(forces._units[selected_id].fire_range*World.METRES_PER_UNIT))
+	notify("Right-click a point within %d m for smoke · Esc cancels" % roundi(player_units()[selected_id].fire_range*World.METRES_PER_UNIT))
 
 func smoke_at_screen(screen: Vector2) -> bool:
 	targeting_smoke = false
@@ -1999,13 +2163,86 @@ func load_game(path := WorldSave.PATH) -> bool:
 
 # Rebuild every unit view from the restored simulation state.
 func refresh_after_load() -> void:
-	forces.set_world_buildings(production_view.production.buildings)
+	projectiles.reset()
+	_rebuild_geography()
+	_rebuild_fog()
+	forces.set_world_buildings(all_buildings())
 	for views: Dictionary in [unit_nodes,enemy_nodes,neutral_nodes]:
 		for id: String in views:
 			_free_view(views[id])
 		views.clear()
 	_update_camera()
 	_sync_units(0.0)
+
+func scenario_state() -> Dictionary:
+	return {"id":"two_site_map_dev","revision":MapStart.REVISION,"map_revision":Map.REVISION,"site":map_site_id,"template":map_template} if map_site_id != "" else {"id":"legacy"}
+
+func scenario_error(value: Variant) -> String:
+	if not value is Dictionary: return "Save has no scenario definition"
+	if value.get("id","") == "legacy":
+		return "" if value.get("site","") == "" and value.get("template","") == "" else "Invalid legacy scenario"
+	if value.get("id","") != "two_site_map_dev" or value.get("revision",-1) != MapStart.REVISION:
+		return "Unsupported map scenario or revision"
+	if value.get("map_revision","") != Map.REVISION: return "Unsupported map definition revision"
+	return MapStart.error(str(value.get("site","")),str(value.get("template","")))
+
+func restore_scenario(value: Dictionary) -> void:
+	map_site_id = str(value.get("site",""))
+	map_template = str(value.get("template",""))
+	if registry != null or map_template == "prepared_pair": production_view.reset()
+	if registry != null:
+		# Leaving a pair: keep one site's objects as the single economy the load then overwrites.
+		Registry.detach(self)
+		registry = null
+	Map.configure(value.id == "two_site_map_dev")
+	Field.terrain_at(Vector2.ZERO) # Reset definition-dependent road caches before restoring saved roads.
+	forces.controlled_side = player_side()
+	forces.home_site_id = map_site_id
+	diplomacy.side = player_side()
+	forces.set_drone_economy(economy)
+	forces.red_drone_economy = economy if player_side() == "red" else null
+	if map_template == "prepared_pair":
+		registry = Registry.blank(self,player_side())
+
+func _build_geography() -> void:
+	var before := get_children()
+	_build_map_symbols()
+	_build_deposits()
+	_build_scenery()
+	for node: Node in get_children():
+		if node not in before: geography_nodes.append(node)
+	geography_scenario = scenario_state()
+
+func _rebuild_geography() -> void:
+	if geography_scenario == scenario_state() and deposit_labels.keys() == mining.deposits.map(func(d): return d.id): return
+	for node: Node in geography_nodes:
+		if is_instance_valid(node):
+			remove_child(node)
+			node.queue_free()
+	geography_nodes.clear()
+	map_symbols.clear()
+	deposit_labels.clear()
+	tree_layers.clear()
+	tree_spots.clear()
+	buildings.clear()
+	map_view = null
+	terrain.visible = not Map.enabled
+	_build_geography()
+	var minimap := hud.get_node_or_null("WorldMinimap")
+	if minimap != null: minimap._bake_terrain_texture()
+
+func _rebuild_fog() -> void:
+	var enabled := fog_enabled
+	remove_child(fog)
+	fog.queue_free()
+	fog = Fog.new()
+	fog.pixels_per_meter = FOG_PIXELS_PER_METRE
+	fog.origin_m = World.to_metres(World.BOUNDS.position)
+	fog.size_px = Vector2i((World.to_metres(World.BOUNDS.size)*FOG_PIXELS_PER_METRE).ceil())
+	fog.max_alpha = 0.6
+	fog.fog_outside = false
+	add_child(fog)
+	set_fog(enabled)
 
 func notify(message: String) -> void:
 	_notify(message)
@@ -2029,7 +2266,11 @@ func _print_balance() -> void:
 		print("  not in the game yet: ",line)
 
 func _refresh() -> void:
-	commander_label.text = ""
+	follow_selection()
+	commander_label.text = "Map development scenario: one active site · %s / %s" % [map_site_id.replace("_"," ").capitalize(),map_template] if Map.enabled else ""
+	if registry != null:
+		commander_label.text = "Map development scenario: two prepared sites · Stock and orders: %s · Tab switches site" % registry.active.replace("_"," ").capitalize()
+	if hud.has_node("ArmoredRaid"): hud.get_node("ArmoredRaid").disabled = Map.enabled
 	if commander != null:
 		var description: Dictionary = commander.provider.describe()
 		var profile: Dictionary = description.personality
@@ -2051,8 +2292,8 @@ func _refresh() -> void:
 				commander.provider.last_error if commander.provider.last_error != "" else ("thinking" if not commander._request.is_empty() else "ready")]
 	var income: float = economy.income_per_minute+mining.baseline_rate(production_view.production)*60.0
 	treasury.text = "[color=#f2d16b]Gold %d[/color]    Steel %d    [color=%s]Fuel %d%s[/color]\n[font_size=11][color=#aeb8b0]Gold +%.1f/min    ·    Fuel +%.0f / −%.1f per min[/color][/font_size]" % [
-		floori(economy.gold),economy.stockpiles.get("steel",0),"#ff8270" if forces.fuel_empty else "#e5e8df",
-		economy.stockpiles.get("fuel",0)," EMPTY" if forces.fuel_empty else "",income,Fuel.production_per_minute(production_view.production),fuel.burn_rate*60.0]
+		floori(economy.gold),economy.stockpiles.get("steel",0),"#ff8270" if site_out_of_fuel() else "#e5e8df",
+		economy.stockpiles.get("fuel",0)," EMPTY" if site_out_of_fuel() else "",income,Fuel.production_per_minute(production_view.production),fuel.burn_rate*60.0]
 	_update_population()
 	var stock: Dictionary = economy.stockpiles
 	var drones := 0
@@ -2077,7 +2318,7 @@ func _refresh() -> void:
 				count.add_theme_font_size_override("font_size",number_size)
 	var scale_text := "%d m" % roundi(altitude) if altitude < 1000 else "%.1f km" % (altitude/1000.0)
 	var selection := "Nothing selected"
-	var unit: Dictionary = forces._units.get(selected_id,{})
+	var unit: Dictionary = player_units().get(selected_id,{})
 	if not unit.is_empty():
 		var where := World.locate(unit.position)
 		selection = "%s · %s · %d/%d · %s district%s" % [unit.id,ProductionView.Data.PRODUCTS.get(unit.get("variant",""),{}).get("name",unit.kind.replace("_"," ")),alive_members(unit),unit.get("members",MEMBERS.get(unit.kind,1)),
@@ -2102,8 +2343,8 @@ func _refresh() -> void:
 	elif production_view.selected != "":
 		selection = "%s selected" % production_view.selected
 	var carried := 0
-	for carrier: Dictionary in forces._units.values(): carried += carrier.get("cargo",[]).size()
-	status.text = "%s  |  Camera %s  |  %d units%s%s" % [selection,scale_text,forces._units.size(),"" if carried == 0 else " (+%d carried)" % carried,
+	for carrier: Dictionary in player_units().values(): carried += carrier.get("cargo",[]).size()
+	status.text = "%s  |  Camera %s  |  %d units%s%s" % [selection,scale_text,player_units().size(),"" if carried == 0 else " (+%d carried)" % carried,
 		"  |  "+notice if notice_time > 0 else ""]
 	if spectator_mode:
 		status.text = "Watching | Camera %s | Blue %d formations / Red %d formations | Commanders control armies" % [scale_text,commander._red_units("blue").size(),commander._red_units().size()]
@@ -2119,6 +2360,10 @@ func _input(event: InputEvent) -> void:
 		ranges_held = event.pressed
 		if range_rings != null: range_rings.sync(ranges_held)
 	if spectator_mode: return
+	if registry != null and event is InputEventKey and event.keycode == KEY_TAB and not event.ctrl_pressed and not event.alt_pressed:
+		if event.pressed and not event.echo: switch_site()
+		get_viewport().set_input_as_handled()
+		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed and production_view.drag_line:
 		production_view.finish_drag(event.position)
 		return
@@ -2138,6 +2383,7 @@ func _input(event: InputEvent) -> void:
 		else:
 			select_unit(pick_unit(event.position))
 			production_view.selected = production_view.pick(event.position) if selected_id == "" else ""
+			follow_selection()
 			_sync_units(0.0)
 		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseMotion:
@@ -2151,8 +2397,11 @@ func _notification(what: int) -> void:
 		ranges_held = false
 		if range_rings != null: range_rings.sync(false)
 
+func site_out_of_fuel() -> bool:
+	return forces.site_fuel[registry.active].empty if registry != null else forces.fuel_empty
+
 func _update_population() -> void:
-	title_label.text = "THEATRE  ·  %s" % diplomacy.date_text()
+	title_label.text = "MAP DEVELOPMENT" if Map.enabled else "THEATRE  ·  %s" % diplomacy.date_text()
 	title_label.tooltip_text = "Game clock: one minute is one month. Standing imports and exports place one shipment a month."
 	title_label.mouse_filter = Control.MOUSE_FILTER_STOP
 	hud.get_node("PopulationReadout").visible = not spectator_mode
@@ -2309,10 +2558,10 @@ func begin_order(kind: String) -> bool:
 		return count > 0
 	if units.is_empty() or not ORDER_HINTS.has(kind):
 		return false
-	if kind == "call_fire" and not units.any(func(id): return forces.can_call_fire(forces._units.get(id,{}))):
+	if kind == "call_fire" and not units.any(func(id): return forces.can_call_fire(player_units().get(id,{}))):
 		_notify("Only infantry can call for fire")
 		return false
-	if kind == "capture" and not units.any(func(id): return forces._units.get(id,{}).get("kind","") == "rifle" and forces._units[id].drone_role == ""):
+	if kind == "capture" and not units.any(func(id): return player_units().get(id,{}).get("kind","") == "rifle" and player_units()[id].drone_role == ""):
 		_notify("Only infantry can capture")
 		return false
 	production_view.cancel_placing()
@@ -2338,7 +2587,7 @@ func carry_out_order(screen: Vector2) -> bool:
 			else:
 				var error := "Only infantry can call for fire"
 				for id in selected_units():
-					if not forces.can_call_fire(forces._units.get(id,{})): continue
+					if not forces.can_call_fire(player_units().get(id,{})): continue
 					error = forces.submit_call_fire(id,enemy)
 					if error == "":
 						done = true
@@ -2369,7 +2618,7 @@ func suppress_at_screen(screen: Vector2) -> bool:
 	for id in selected_units():
 		var result: String = forces.submit_suppress(id,point)
 		if result == "":
-			forces._units[id].erase("capture")
+			player_units()[id].erase("capture")
 			firing += 1
 		elif error == "":
 			error = result
@@ -2387,7 +2636,7 @@ func capture_at_screen(screen: Vector2) -> bool:
 	var sent := 0
 	var error := ""
 	for id in selected_units():
-		var result: String = mining.order_capture(forces._units[id],deposit,forces)
+		var result: String = mining.order_capture(player_units()[id],deposit,forces)
 		if result == "":
 			sent += 1
 		elif error == "":
@@ -2399,7 +2648,7 @@ func capture_at_screen(screen: Vector2) -> bool:
 # Right-click on a friendly APC: every selected infantry company boards it while capacity lasts.
 func board_at_screen(screen: Vector2) -> bool:
 	var apc_id := pick_unit(screen)
-	if apc_id == "" or not forces._units.has(apc_id) or forces.transport_capacity(forces._units[apc_id]) <= 0:
+	if apc_id == "" or not player_units().has(apc_id) or forces.transport_capacity(player_units()[apc_id]) <= 0:
 		return false
 	var boarding := 0
 	var error := ""
@@ -2427,7 +2676,7 @@ func board_commander_at_screen(screen: Vector2) -> bool:
 	if officers.is_empty():
 		return false
 	var host_id := pick_unit(screen)
-	if host_id == "" or not forces._units.has(host_id) or forces.is_commander(host_id) or forces.transport_capacity(forces._units[host_id]) > 0:
+	if host_id == "" or not player_units().has(host_id) or forces.is_commander(host_id) or forces.transport_capacity(player_units()[host_id]) > 0:
 		return false
 	var error: String = forces.submit_board_commander(officers[0],host_id,units)
 	_notify("Commander boarding %s" % host_id if error == "" else error)
@@ -2438,7 +2687,7 @@ func board_commander_at_screen(screen: Vector2) -> bool:
 func leave_commander_selected() -> void:
 	var out := 0
 	for id in selected_units():
-		if forces._units.get(id,{}).has("commander") and forces.leave_commander(id) == "":
+		if player_units().get(id,{}).has("commander") and forces.leave_commander(id) == "":
 			out += 1
 	_notify("Commander stepped out" if out > 0 else "No Commander aboard")
 	_sync_units(0.0)
@@ -2503,7 +2752,7 @@ func attack_at_screen(screen: Vector2) -> bool:
 # Right-click on a deposit assigns selected compatible Miners, consuming rejected site orders too.
 # A miss falls through to ordinary ground movement. Other selected units keep their current orders.
 func mine_at_screen(screen: Vector2) -> bool:
-	var miners := selected_units().filter(func(id): return forces._units.get(id,{}).get("miner",false))
+	var miners := selected_units().filter(func(id): return player_units().get(id,{}).get("miner",false))
 	if miners.is_empty(): return false
 	var point: Variant = screen_to_theatre(screen)
 	if point == null: return false
@@ -2517,7 +2766,7 @@ func mine_at_screen(screen: Vector2) -> bool:
 	var assigned := 0
 	var error := ""
 	for id: String in miners:
-		var result: String = mining.assign_deposit(forces._units[id],deposit,forces,production_view.production)
+		var result: String = mining.assign_deposit(player_units()[id],deposit,forces,production_view.production)
 		if result == "": assigned += 1
 		elif error == "": error = result
 	_notify("%d Miner%s assigned to deposit %s" % [assigned,"" if assigned == 1 else "s",deposit.id] if assigned > 0 else error)
@@ -2587,11 +2836,11 @@ const MAX_TRAINED := 3
 
 # Save the selected group's current arrangement (relative to the lead's facing) as a named Player Trained layout.
 func save_trained_formation(label: String) -> String:
-	var units := selected_units().filter(func(id): return forces._units.has(id))
+	var units := selected_units().filter(func(id): return player_units().has(id))
 	if units.size() < 2: return "Select at least two units to train a formation"
 	if formation_level() < 3: return formation_requirement("trained_1")
 	var centre := Vector2.ZERO
-	for id in units: centre += forces._units[id].position
+	for id in units: centre += player_units()[id].position
 	centre /= units.size()
 	var near := false
 	for building: Dictionary in production_view.production.buildings.values():
@@ -2604,9 +2853,9 @@ func save_trained_formation(label: String) -> String:
 	if slot < 0:
 		if trained_formations.size() >= MAX_TRAINED: return "Three trained formations already: right-click one to delete it, or reuse its name"
 		if label == "": label = "Trained %d" % (trained_formations.size()+1)
-	var lead: Dictionary = forces._units.get(selected_id,forces._units[units[0]])
+	var lead: Dictionary = player_units().get(selected_id,player_units()[units[0]])
 	var facing: Vector2 = lead.get("watch_direction",Vector2.LEFT)
-	var slots := Formations.snapshot_slots(units.map(func(id): return forces._units[id].position),units.map(func(id): return Formations.role_of(forces._units[id])),facing,GROUP_SPACING)
+	var slots := Formations.snapshot_slots(units.map(func(id): return player_units()[id].position),units.map(func(id): return Formations.role_of(player_units()[id])),facing,GROUP_SPACING)
 	if slot < 0:
 		trained_formations.append({"name":label,"slots":slots})
 	else:
@@ -2644,12 +2893,12 @@ func form_up(units: Array) -> void:
 	var centre := Vector2.ZERO
 	var count := 0
 	for id in units:
-		if forces._units.has(id):
-			centre += forces._units[id].position
+		if player_units().has(id):
+			centre += player_units()[id].position
 			count += 1
 	if count == 0:
 		return
-	var lead: Dictionary = forces._units.get(selected_id,forces._units[units[0]])
+	var lead: Dictionary = player_units().get(selected_id,player_units()[units[0]])
 	var facing: Vector2 = lead.get("watch_direction",Vector2.LEFT)
 	if facing.length() < 0.001: facing = Vector2.LEFT
 	var shape := active_formation(units)
@@ -2660,7 +2909,7 @@ func form_up(units: Array) -> void:
 # The formation a right-drag really forms: Level 2-3 shapes need a Commander riding in the group, else a Line.
 func active_formation(units: Array, announce := true) -> String:
 	if Formations.is_trained(formation) and Formations.TRAINED.find(formation) >= trained_formations.size(): return "line"
-	if Formations.needs_commander(formation) and not units.any(func(id): return forces._units.get(id,{}).has("commander")):
+	if Formations.needs_commander(formation) and not units.any(func(id): return player_units().get(id,{}).has("commander")):
 		if announce: _notify("%s needs a Commander in the group: forming a Line" % formation_name(formation))
 		return "line"
 	return formation
@@ -2668,17 +2917,17 @@ func active_formation(units: Array, announce := true) -> String:
 # Offsets for the group: role-slot layouts give one per unit in selection order; the rest are in slot order.
 func formation_slots(units: Array, facing: Vector2, shape: String) -> Array[Vector2]:
 	if Formations.is_flank(shape):
-		return Formations.flank_offsets(shape,units.map(func(id): return Formations.role_of(forces._units.get(id,{}))),facing,GROUP_SPACING)
+		return Formations.flank_offsets(shape,units.map(func(id): return Formations.role_of(player_units().get(id,{}))),facing,GROUP_SPACING)
 	if Formations.is_trained(shape):
 		var i := Formations.TRAINED.find(shape)
-		if i < trained_formations.size(): return Formations.layout_offsets(trained_formations[i].slots,units.map(func(id): return Formations.role_of(forces._units.get(id,{}))),facing,GROUP_SPACING)
+		if i < trained_formations.size(): return Formations.layout_offsets(trained_formations[i].slots,units.map(func(id): return Formations.role_of(player_units().get(id,{}))),facing,GROUP_SPACING)
 	if Formations.is_template(shape):
-		return Formations.template_offsets(shape,units.map(func(id): return Formations.role_of(forces._units.get(id,{}))),facing,GROUP_SPACING)
+		return Formations.template_offsets(shape,units.map(func(id): return Formations.role_of(player_units().get(id,{}))),facing,GROUP_SPACING)
 	return Forces.formation_offsets(units.size(),facing,GROUP_SPACING,8,shape,formation_weights(units))
 
 # Slot-order weights (heavy 0 first, infantry 1) for the group about to form up.
 func formation_weights(units: Array) -> Array:
-	var weights := units.map(func(id): return Forces.formation_weight(forces._units.get(id,{})))
+	var weights := units.map(func(id): return Forces.formation_weight(player_units().get(id,{})))
 	weights.sort()
 	return weights
 
@@ -2686,8 +2935,8 @@ func formation_weights(units: Array) -> Array:
 # position so paths do not cross. Returns `order` where order[slot] = unit index.
 func formation_order(units: Array, facing: Vector2) -> Array:
 	var right := Vector2(-facing.y,facing.x)
-	var lateral := func(i: int) -> float: return forces._units.get(units[i],{}).get("position",Vector2.ZERO).dot(right)
-	var weight := func(i: int) -> int: return Forces.formation_weight(forces._units.get(units[i],{}))
+	var lateral := func(i: int) -> float: return player_units().get(units[i],{}).get("position",Vector2.ZERO).dot(right)
+	var weight := func(i: int) -> int: return Forces.formation_weight(player_units().get(units[i],{}))
 	var ranked: Array = range(units.size())
 	ranked.sort_custom(func(a,b): return weight.call(a) < weight.call(b) or (weight.call(a) == weight.call(b) and a < b))
 	var sizes := Forces.formation_ranks(units.size(),formation,formation_weights(units))
@@ -2721,7 +2970,7 @@ func order_to_point(target: Vector2, facing := Vector2.ZERO) -> bool:
 	var occupant := ""
 	if forces.field.structures.get(cell,"") == "bunker":
 		for id in units:
-			if forces._units.has(id) and forces._units[id].kind == "rifle":
+			if player_units().has(id) and player_units()[id].kind == "rifle":
 				occupant = id
 				break
 	forces.set_group_script(units,"") # A plain click-move ends any formation script.
@@ -2730,7 +2979,7 @@ func order_to_point(target: Vector2, facing := Vector2.ZERO) -> bool:
 		shape = active_formation(units)
 		var plan := {}
 		if Formations.is_flank(shape):
-			var halves := Formations.flank_halves(units.map(func(id): return Formations.role_of(forces._units.get(id,{}))))
+			var halves := Formations.flank_halves(units.map(func(id): return Formations.role_of(player_units().get(id,{}))))
 			plan = {"side":Formations.flank_side(shape),"flankers":units.filter(func(id): return halves[units.find(id)]),"point":target,"waypoints":{},"go":false}
 		forces.set_group_script(units,Formations.SCRIPTS.get(shape,""),plan)
 		if Formations.SCRIPTS.has(shape): _notify("%s script active" % Formations.NAMES[shape])
@@ -2756,8 +3005,8 @@ func _place_group(units: Array, target: Vector2, facing: Vector2, shape: String,
 	for i in units.size():
 		var slot := Vector2(i%columns-(columns-1)*0.5,floori(i/float(columns))-(ceili(units.size()/float(columns))-1)*0.5)*GROUP_SPACING
 		if facing != Vector2.ZERO: slot = offsets[order.find(i)] # order[slot] = unit index
-		if forces._units.has(units[i]):
-			forces._units[units[i]].erase("capture") # A move order ends a capture order (a Bulldozer keeps its build queue).
+		if player_units().has(units[i]):
+			player_units()[units[i]].erase("capture") # A move order ends a capture order (a Bulldozer keeps its build queue).
 		if units[i] == occupant:
 			slot = forces.field.structure_position(cell)-target
 		if forces.submit_move_facing(units[i],target+slot,facing) or forces.submit_move_facing(units[i],target,facing):

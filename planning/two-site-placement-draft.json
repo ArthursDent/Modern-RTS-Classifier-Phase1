@@ -1,0 +1,1032 @@
+{
+  "status": "approved_resource_positions_planning_only_not_game_data",
+  "frame": "same metre frame as two-site-layout.json",
+  "source_audit": "outputs/layout-fit/source-audit.json",
+  "source_workbook_sha256": "2929a9f6a9f2582a2868ca8c80c0302c920ecbece5b2ead3406aa36b99e80680",
+  "prepared_red_compact_option": [
+    {
+      "bay_m": [
+        -104.166664123535,
+        -191.333312988281
+      ],
+      "center_m": [
+        -104.166664123535,
+        -208.33332824707
+      ],
+      "id": "RBAR-01",
+      "kind": "barracks",
+      "operational": true,
+      "rally_m": [
+        -208.33332824707,
+        0.0
+      ],
+      "size_m": [
+        26.0,
+        16.0
+      ]
+    },
+    {
+      "bay_m": [
+        -104.166664123535,
+        -85.1666717529297
+      ],
+      "center_m": [
+        -104.166664123535,
+        -104.166664123535
+      ],
+      "id": "RVEH-02",
+      "kind": "vehicle_factory",
+      "operational": true,
+      "rally_m": [
+        -208.33332824707,
+        0.0
+      ],
+      "size_m": [
+        32.0,
+        20.0
+      ]
+    },
+    {
+      "bay_m": [
+        -104.166664123535,
+        204.499938964844
+      ],
+      "center_m": [
+        -104.166664123535,
+        187.5
+      ],
+      "id": "RGOL-03",
+      "kind": "gold_mine",
+      "operational": true,
+      "rally_m": [
+        -208.33332824707,
+        0.0
+      ],
+      "size_m": [
+        20.0,
+        16.0
+      ]
+    },
+    {
+      "bay_m": [
+        0.0,
+        24.0000400543213
+      ],
+      "center_m": [
+        0.0,
+        0.0
+      ],
+      "id": "RCON-04",
+      "kind": "construction_center",
+      "operational": true,
+      "rally_m": [
+        -208.33332824707,
+        0.0
+      ],
+      "size_m": [
+        30.0,
+        30.0
+      ]
+    },
+    {
+      "bay_m": [
+        0.0,
+        140.999984741211
+      ],
+      "center_m": [
+        0.0,
+        124.999992370605
+      ],
+      "id": "RUAV-05",
+      "kind": "uav_factory",
+      "operational": true,
+      "rally_m": [
+        -208.33332824707,
+        0.0
+      ],
+      "size_m": [
+        20.0,
+        14.0
+      ]
+    },
+    {
+      "bay_m": [
+        0.0,
+        -128.833389282227
+      ],
+      "center_m": [
+        0.0,
+        -145.83332824707
+      ],
+      "id": "REMB-06",
+      "kind": "embassy",
+      "operational": true,
+      "rally_m": [
+        -208.33332824707,
+        0.0
+      ],
+      "size_m": [
+        20.0,
+        16.0
+      ]
+    },
+    {
+      "bay_m": [
+        -208.33332824707,
+        265.999969482422
+      ],
+      "center_m": [
+        -208.33332824707,
+        249.999984741211
+      ],
+      "id": "ROIL-07",
+      "kind": "oil_well",
+      "operational": true,
+      "rally_m": [
+        0.0,
+        395.166625976563
+      ],
+      "size_m": [
+        14.0,
+        14.0
+      ]
+    },
+    {
+      "bay_m": [
+        -208.3333333333,
+        144
+      ],
+      "center_m": [
+        -208.3333333333,
+        125
+      ],
+      "id": "RREF-08",
+      "kind": "refinery",
+      "operational": true,
+      "rally_m": [
+        -208.3333333333,
+        210.6666666667
+      ],
+      "size_m": [
+        26.0,
+        20.0
+      ]
+    }
+  ],
+  "full_growth_capacity_example": [
+    {
+      "kind": "construction_center",
+      "center_m": [
+        0,
+        0
+      ],
+      "size_m": [
+        30.0,
+        30.0
+      ],
+      "produces_units": true,
+      "bay_m": [
+        0,
+        24.0
+      ],
+      "rally_m": [
+        0,
+        90.66666666666667
+      ]
+    },
+    {
+      "kind": "barracks",
+      "center_m": [
+        -225,
+        -225
+      ],
+      "size_m": [
+        26.0,
+        16.0
+      ],
+      "produces_units": true,
+      "bay_m": [
+        -225,
+        -208.0
+      ],
+      "rally_m": [
+        -225,
+        -141.33333333333331
+      ]
+    },
+    {
+      "kind": "vehicle_factory",
+      "center_m": [
+        -75,
+        -225
+      ],
+      "size_m": [
+        32.0,
+        20.0
+      ],
+      "produces_units": true,
+      "bay_m": [
+        -75,
+        -206.0
+      ],
+      "rally_m": [
+        -75,
+        -139.33333333333331
+      ]
+    },
+    {
+      "kind": "helo_factory",
+      "center_m": [
+        75,
+        -225
+      ],
+      "size_m": [
+        34.0,
+        26.0
+      ],
+      "produces_units": true,
+      "bay_m": [
+        75,
+        -203.0
+      ],
+      "rally_m": [
+        75,
+        -136.33333333333331
+      ]
+    },
+    {
+      "kind": "air_factory",
+      "center_m": [
+        225,
+        -225
+      ],
+      "size_m": [
+        38.0,
+        26.0
+      ],
+      "produces_units": true,
+      "bay_m": [
+        225,
+        -203.0
+      ],
+      "rally_m": [
+        225,
+        -136.33333333333331
+      ]
+    },
+    {
+      "kind": "uav_factory",
+      "center_m": [
+        -225,
+        -75
+      ],
+      "size_m": [
+        20.0,
+        14.0
+      ],
+      "produces_units": true,
+      "bay_m": [
+        -225,
+        -59.0
+      ],
+      "rally_m": [
+        -225,
+        7.666666666666671
+      ]
+    },
+    {
+      "kind": "artillery_factory",
+      "center_m": [
+        -75,
+        -75
+      ],
+      "size_m": [
+        32.0,
+        20.0
+      ],
+      "produces_units": true,
+      "bay_m": [
+        -75,
+        -56.0
+      ],
+      "rally_m": [
+        -75,
+        10.666666666666671
+      ]
+    },
+    {
+      "kind": "training_complex",
+      "center_m": [
+        75,
+        -75
+      ],
+      "size_m": [
+        70.0,
+        60.0
+      ],
+      "produces_units": false,
+      "bay_m": [
+        75,
+        -36.0
+      ],
+      "rally_m": [
+        75,
+        30.66666666666667
+      ]
+    },
+    {
+      "kind": "gold_mine",
+      "center_m": [
+        225,
+        -75
+      ],
+      "size_m": [
+        20.0,
+        16.0
+      ],
+      "produces_units": true,
+      "bay_m": [
+        225,
+        -58.0
+      ],
+      "rally_m": [
+        225,
+        8.666666666666671
+      ]
+    },
+    {
+      "kind": "embassy",
+      "center_m": [
+        -225,
+        75
+      ],
+      "size_m": [
+        20.0,
+        16.0
+      ],
+      "produces_units": false,
+      "bay_m": [
+        -225,
+        92.0
+      ],
+      "rally_m": [
+        -225,
+        158.66666666666669
+      ]
+    },
+    {
+      "kind": "antiair_battery",
+      "center_m": [
+        -75,
+        75
+      ],
+      "size_m": [
+        22.0,
+        22.0
+      ],
+      "produces_units": false,
+      "bay_m": [
+        -75,
+        95.0
+      ],
+      "rally_m": [
+        -75,
+        161.66666666666669
+      ]
+    },
+    {
+      "kind": "refinery",
+      "center_m": [
+        75,
+        75
+      ],
+      "size_m": [
+        26.0,
+        20.0
+      ],
+      "produces_units": false,
+      "bay_m": [
+        75,
+        94.0
+      ],
+      "rally_m": [
+        75,
+        160.66666666666669
+      ]
+    },
+    {
+      "kind": "steel_mill",
+      "center_m": [
+        225,
+        75
+      ],
+      "size_m": [
+        26.0,
+        20.0
+      ],
+      "produces_units": false,
+      "bay_m": [
+        225,
+        94.0
+      ],
+      "rally_m": [
+        225,
+        160.66666666666669
+      ]
+    },
+    {
+      "kind": "chip_factory",
+      "center_m": [
+        75,
+        225
+      ],
+      "size_m": [
+        26.0,
+        20.0
+      ],
+      "produces_units": false,
+      "bay_m": [
+        75,
+        244.0
+      ],
+      "rally_m": [
+        75,
+        310.6666666666667
+      ]
+    },
+    {
+      "kind": "munitions_foundry",
+      "center_m": [
+        225,
+        225
+      ],
+      "size_m": [
+        26.0,
+        20.0
+      ],
+      "produces_units": false,
+      "bay_m": [
+        225,
+        244.0
+      ],
+      "rally_m": [
+        225,
+        310.6666666666667
+      ]
+    }
+  ],
+  "future_station_reserved_lot_m": [
+    -300,
+    150,
+    -150,
+    300
+  ],
+  "neutral_nodes": [
+    {
+      "id": "neutral_west_north_gold",
+      "area": "west_north",
+      "kind": "gold",
+      "position_m": [
+        -600,
+        950
+      ],
+      "owner": "neutral",
+      "status": "approved_position_not_implemented",
+      "geometry_checked": true
+    },
+    {
+      "id": "neutral_west_north_iron",
+      "area": "west_north",
+      "kind": "iron",
+      "position_m": [
+        -600,
+        1150
+      ],
+      "owner": "neutral",
+      "status": "approved_position_not_implemented",
+      "geometry_checked": true
+    },
+    {
+      "id": "neutral_west_north_oil",
+      "area": "west_north",
+      "kind": "oil",
+      "position_m": [
+        -626.6666666666671,
+        1374.999999999999
+      ],
+      "owner": "neutral",
+      "status": "approved_position_not_implemented",
+      "geometry_checked": true
+    },
+    {
+      "id": "neutral_west_north_rare_earth",
+      "area": "west_north",
+      "kind": "rare_earth",
+      "position_m": [
+        -376.6666666666672,
+        1541.6666666666656
+      ],
+      "owner": "neutral",
+      "status": "approved_position_not_implemented",
+      "proposed_mountain_extent_m": [
+        -624.99,
+        1415.0100000000002,
+        -375.01,
+        1664.9900000000002
+      ],
+      "open_approach_m": [
+        -361.6666666666672,
+        1541.6666666666656
+      ],
+      "access_rule": "approved_mountain_edge_direct_open_ground_access_no_constructed_road",
+      "constructed_road_required": false,
+      "geometry_checked": true
+    },
+    {
+      "id": "neutral_west_south_gold",
+      "area": "west_south",
+      "kind": "gold",
+      "position_m": [
+        -600,
+        2550
+      ],
+      "owner": "neutral",
+      "status": "approved_position_not_implemented",
+      "geometry_checked": true
+    },
+    {
+      "id": "neutral_west_south_iron",
+      "area": "west_south",
+      "kind": "iron",
+      "position_m": [
+        -600,
+        2350
+      ],
+      "owner": "neutral",
+      "status": "approved_position_not_implemented",
+      "geometry_checked": true
+    },
+    {
+      "id": "neutral_west_south_oil",
+      "area": "west_south",
+      "kind": "oil",
+      "position_m": [
+        -626.6666666666671,
+        2125.000000000001
+      ],
+      "owner": "neutral",
+      "status": "approved_position_not_implemented",
+      "geometry_checked": true
+    },
+    {
+      "id": "neutral_west_south_rare_earth",
+      "area": "west_south",
+      "kind": "rare_earth",
+      "position_m": [
+        -376.6666666666672,
+        1958.3333333333344
+      ],
+      "owner": "neutral",
+      "status": "approved_position_not_implemented",
+      "proposed_mountain_extent_m": [
+        -624.99,
+        1835.0100000000002,
+        -375.01,
+        2084.9900000000002
+      ],
+      "open_approach_m": [
+        -361.6666666666672,
+        1958.3333333333344
+      ],
+      "access_rule": "approved_mountain_edge_direct_open_ground_access_no_constructed_road",
+      "constructed_road_required": false,
+      "geometry_checked": true
+    },
+    {
+      "id": "neutral_east_north_gold",
+      "area": "east_north",
+      "kind": "gold",
+      "position_m": [
+        3430,
+        950
+      ],
+      "owner": "neutral",
+      "status": "approved_position_not_implemented",
+      "geometry_checked": true
+    },
+    {
+      "id": "neutral_east_north_iron",
+      "area": "east_north",
+      "kind": "iron",
+      "position_m": [
+        3430,
+        1150
+      ],
+      "owner": "neutral",
+      "status": "approved_position_not_implemented",
+      "geometry_checked": true
+    },
+    {
+      "id": "neutral_east_north_oil",
+      "area": "east_north",
+      "kind": "oil",
+      "position_m": [
+        3456.666666666667,
+        1374.999999999999
+      ],
+      "owner": "neutral",
+      "status": "approved_position_not_implemented",
+      "geometry_checked": true
+    },
+    {
+      "id": "neutral_east_north_rare_earth",
+      "area": "east_north",
+      "kind": "rare_earth",
+      "position_m": [
+        3206.666666666667,
+        1541.6666666666656
+      ],
+      "owner": "neutral",
+      "status": "approved_position_not_implemented",
+      "proposed_mountain_extent_m": [
+        3205.01,
+        1415.0100000000002,
+        3454.99,
+        1664.9900000000002
+      ],
+      "open_approach_m": [
+        3191.666666666667,
+        1541.6666666666656
+      ],
+      "access_rule": "approved_mountain_edge_direct_open_ground_access_no_constructed_road",
+      "constructed_road_required": false,
+      "geometry_checked": true
+    },
+    {
+      "id": "neutral_east_south_gold",
+      "area": "east_south",
+      "kind": "gold",
+      "position_m": [
+        3430,
+        2550
+      ],
+      "owner": "neutral",
+      "status": "approved_position_not_implemented",
+      "geometry_checked": true
+    },
+    {
+      "id": "neutral_east_south_iron",
+      "area": "east_south",
+      "kind": "iron",
+      "position_m": [
+        3430,
+        2350
+      ],
+      "owner": "neutral",
+      "status": "approved_position_not_implemented",
+      "geometry_checked": true
+    },
+    {
+      "id": "neutral_east_south_oil",
+      "area": "east_south",
+      "kind": "oil",
+      "position_m": [
+        3456.666666666667,
+        2125.000000000001
+      ],
+      "owner": "neutral",
+      "status": "approved_position_not_implemented",
+      "geometry_checked": true
+    },
+    {
+      "id": "neutral_east_south_rare_earth",
+      "area": "east_south",
+      "kind": "rare_earth",
+      "position_m": [
+        3206.666666666667,
+        1958.3333333333344
+      ],
+      "owner": "neutral",
+      "status": "approved_position_not_implemented",
+      "proposed_mountain_extent_m": [
+        3205.01,
+        1835.0100000000002,
+        3454.99,
+        2084.9900000000002
+      ],
+      "open_approach_m": [
+        3191.666666666667,
+        1958.3333333333344
+      ],
+      "access_rule": "approved_mountain_edge_direct_open_ground_access_no_constructed_road",
+      "constructed_road_required": false,
+      "geometry_checked": true
+    },
+    {
+      "id": "neutral_center_north_gold",
+      "area": "center_north",
+      "kind": "gold",
+      "position_m": [
+        1415,
+        1000
+      ],
+      "owner": "neutral",
+      "status": "approved_position_not_implemented",
+      "geometry_checked": true
+    },
+    {
+      "id": "neutral_center_north_iron",
+      "area": "center_north",
+      "kind": "iron",
+      "position_m": [
+        1415,
+        1167
+      ],
+      "owner": "neutral",
+      "status": "approved_position_not_implemented",
+      "geometry_checked": true
+    },
+    {
+      "id": "neutral_center_north_oil",
+      "area": "center_north",
+      "kind": "oil",
+      "position_m": [
+        1456.6666666666656,
+        1458.3333333333321
+      ],
+      "owner": "neutral",
+      "status": "approved_position_not_implemented",
+      "geometry_checked": true
+    },
+    {
+      "id": "neutral_center_north_rare_earth",
+      "area": "center_north",
+      "kind": "rare_earth",
+      "position_m": [
+        1456.6666666666656,
+        708.3333333333326
+      ],
+      "owner": "neutral",
+      "status": "approved_position_not_implemented",
+      "proposed_mountain_extent_m": [
+        1455.0100000000002,
+        585.01,
+        1704.9899999999998,
+        834.9899999999998
+      ],
+      "open_approach_m": [
+        1441.6666666666656,
+        708.3333333333326
+      ],
+      "access_rule": "approved_mountain_edge_direct_open_ground_access_no_constructed_road",
+      "constructed_road_required": false,
+      "geometry_checked": true
+    },
+    {
+      "id": "neutral_center_south_gold",
+      "area": "center_south",
+      "kind": "gold",
+      "position_m": [
+        1415,
+        2500
+      ],
+      "owner": "neutral",
+      "status": "approved_position_not_implemented",
+      "geometry_checked": true
+    },
+    {
+      "id": "neutral_center_south_iron",
+      "area": "center_south",
+      "kind": "iron",
+      "position_m": [
+        1415,
+        2333
+      ],
+      "owner": "neutral",
+      "status": "approved_position_not_implemented",
+      "geometry_checked": true
+    },
+    {
+      "id": "neutral_center_south_oil",
+      "area": "center_south",
+      "kind": "oil",
+      "position_m": [
+        1373.3333333333344,
+        2041.6666666666679
+      ],
+      "owner": "neutral",
+      "status": "approved_position_not_implemented",
+      "geometry_checked": true
+    },
+    {
+      "id": "neutral_center_south_rare_earth",
+      "area": "center_south",
+      "kind": "rare_earth",
+      "position_m": [
+        1373.3333333333344,
+        2791.6666666666674
+      ],
+      "owner": "neutral",
+      "status": "approved_position_not_implemented",
+      "proposed_mountain_extent_m": [
+        1125.0100000000002,
+        2665.01,
+        1374.9899999999998,
+        2914.99
+      ],
+      "open_approach_m": [
+        1388.3333333333344,
+        2791.6666666666674
+      ],
+      "access_rule": "approved_mountain_edge_direct_open_ground_access_no_constructed_road",
+      "constructed_road_required": false,
+      "geometry_checked": true
+    }
+  ],
+  "starting_rare_earth_relocation_option": {
+    "status": "approved_rear_relocation_with_edge_access_no_road",
+    "blue_relative_m": [
+      [
+        -710.0000000000003,
+        -375.00000000000034
+      ],
+      [
+        -1126.666666666667,
+        374.9999999999993
+      ]
+    ],
+    "red_relative_m": [
+      [
+        710.0000000000003,
+        -375.00000000000034
+      ],
+      [
+        1126.666666666667,
+        374.9999999999993
+      ]
+    ],
+    "counts_yields_ownership_retained": true,
+    "requires_grid_snap_and_per_mode_source_inventory": false,
+    "per_mode_source_inventory_must_be_retained": true,
+    "edge_outcrops_by_site": {
+      "blue_north": [
+        {
+          "position_m": [
+            -710.0000000000003,
+            -375.00000000000034
+          ],
+          "proposed_mountain_extent_m": [
+            -954.99,
+            -499.99,
+            -705.01,
+            -250.01
+          ],
+          "open_approach_m": [
+            -695.0000000000003,
+            -375.00000000000034
+          ],
+          "constructed_road_required": false
+        },
+        {
+          "position_m": [
+            -1126.666666666667,
+            374.9999999999993
+          ],
+          "proposed_mountain_extent_m": [
+            -1374.99,
+            250.01,
+            -1125.01,
+            499.99
+          ],
+          "open_approach_m": [
+            -1111.666666666667,
+            374.9999999999993
+          ],
+          "constructed_road_required": false
+        }
+      ],
+      "blue_south": [
+        {
+          "position_m": [
+            -710.0000000000003,
+            3124.9999999999995
+          ],
+          "proposed_mountain_extent_m": [
+            -954.99,
+            3000.01,
+            -705.01,
+            3249.99
+          ],
+          "open_approach_m": [
+            -695.0000000000003,
+            3124.9999999999995
+          ],
+          "constructed_road_required": false
+        },
+        {
+          "position_m": [
+            -1126.666666666667,
+            3874.999999999999
+          ],
+          "proposed_mountain_extent_m": [
+            -1374.99,
+            3750.01,
+            -1125.01,
+            3999.99
+          ],
+          "open_approach_m": [
+            -1111.666666666667,
+            3874.999999999999
+          ],
+          "constructed_road_required": false
+        }
+      ],
+      "red_north": [
+        {
+          "position_m": [
+            3540.0000000000005,
+            -375.00000000000034
+          ],
+          "proposed_mountain_extent_m": [
+            3535.01,
+            -499.99,
+            3784.99,
+            -250.01
+          ],
+          "open_approach_m": [
+            3525.0000000000005,
+            -375.00000000000034
+          ],
+          "constructed_road_required": false
+        },
+        {
+          "position_m": [
+            3956.666666666667,
+            374.9999999999993
+          ],
+          "proposed_mountain_extent_m": [
+            3955.01,
+            250.01,
+            4204.99,
+            499.99
+          ],
+          "open_approach_m": [
+            3941.666666666667,
+            374.9999999999993
+          ],
+          "constructed_road_required": false
+        }
+      ],
+      "red_south": [
+        {
+          "position_m": [
+            3540.0000000000005,
+            3124.9999999999995
+          ],
+          "proposed_mountain_extent_m": [
+            3535.01,
+            3000.01,
+            3784.99,
+            3249.99
+          ],
+          "open_approach_m": [
+            3525.0000000000005,
+            3124.9999999999995
+          ],
+          "constructed_road_required": false
+        },
+        {
+          "position_m": [
+            3956.666666666667,
+            3874.999999999999
+          ],
+          "proposed_mountain_extent_m": [
+            3955.01,
+            3750.01,
+            4204.99,
+            3999.99
+          ],
+          "open_approach_m": [
+            3941.666666666667,
+            3874.999999999999
+          ],
+          "constructed_road_required": false
+        }
+      ]
+    }
+  },
+  "limits": [
+    "Capacity example is not a new starting loadout or forced building layout.",
+    "Individual resource positions and mountain-edge placements approved 2026-11-25; final terrain and live access remain unimplemented.",
+    "No claim of normal-world placement/routing on the future map; those checks follow terrain implementation.",
+    "Three extraction buildings (iron/rare-earth mines and oil well) follow deposits and are excluded from the flat-clearing capacity proof."
+  ],
+  "proposed_engine_translation_m": [
+    1585,
+    1250
+  ],
+  "grid_cell_m": 83.3333333333333,
+  "prepared_red_compact_status": "approved_keep_counts_and_resources",
+  "resource_positions_approved_on": "2026-11-25",
+  "capacity_example_status": "illustrative_only_not_starting_loadout_or_approved_terminal_size"
+}

@@ -49,8 +49,8 @@ func open_point(f: Forces, near: Vector2) -> Vector2:
 	return Vector2.INF
 
 func _rules() -> void:
-	var sheet := {"bmp2":[200.0,40.0,125.0,"light armor",800,50],"bradley":[225.0,40.0,150.0,"medium armor",800,50],
-		"abrams":[350.0,40.0,250.0,"heavy armor",1000,50],"artillery_105":[100.0,30.0,100.0,"unarmored",800,0],"artillery_155":[150.0,45.0,150.0,"unarmored",1000,20]}
+	var sheet := {"bmp2":[200.0,40.0,250.0,"light armor",800,50],"bradley":[225.0,40.0,300.0,"medium armor",800,50],
+		"abrams":[350.0,40.0,500.0,"heavy armor",1000,50],"artillery_105":[100.0,30.0,200.0,"unarmored",800,0],"artillery_155":[150.0,45.0,300.0,"unarmored",1000,20]}
 	for product: String in sheet:
 		var spec: Dictionary = Data.PRODUCTS[product]
 		var row: Array = sheet[product]
@@ -72,15 +72,15 @@ func _rules() -> void:
 	building_forces.add_product("drone_infantry",at+Vector2(120,20)) # A real observer sees the enemy building.
 	check(building_forces.submit_attack(building_gun,building_id) == "","Artillery accepts a building target")
 	ticks(building_forces,1)
-	check(is_equal_approx(structures.buildings[building_id].hp,100.0),
+	check(is_equal_approx(structures.buildings[building_id].hp,400.0),
 		"Artillery splash damages an unarmored building at full effect")
 
 	for case: Array in [["abrams",250.0,0.5*0.25],["bradley",150.0,0.5*0.5],["bmp2",125.0,0.5*0.75],["technical",100.0,1.0]]:
 		var f := theatre()
-		f.add_garrison("G",at+Vector2(40,0),10000.0)
+		f.add_garrison("G",at+Vector2(21,0),10000.0)
 		var id := f.add_product(case[0],at)
 		ticks(f,1)
-		check(is_equal_approx(volley_at(f,id),Forces.ENEMY_DAMAGE*0.8*case[2]),"%s takes %.1f%% of a rifle volley: %.2f" % [case[0],case[2]*100,volley_at(f,id)])
+		check(is_equal_approx(volley_at(f,id),Forces.ENEMY_DAMAGE*0.8*0.8*case[2]),"%s takes %.1f%% of a rebalanced rifle volley: %.2f" % [case[0],case[2]*100,volley_at(f,id)])
 
 	# Friendly fire on an armored target (a friendly Abrams standing in for armored enemies):
 	# an infantry squad does 50% x 25% = 12.5%; an Anti-Armor Technical (armored targets, 50% AP)
@@ -92,19 +92,19 @@ func _rules() -> void:
 	check(Forces.type_factor(["all"],abrams) == 1.0 and Forces.type_factor([],abrams) == 1.0,"All types, and units without sheet data, are never off-target")
 	var af := theatre()
 	var aa := af.add_product("anti_armor",at)
-	af.add_garrison("G",at+Vector2(75,0),10000.0)
+	af.add_garrison("G",at+Vector2(40,0),10000.0)
 	af._units[aa].sight = 400.0
 	ticks(af,1)
-	check(is_equal_approx(volley_at(af,"G"),100.0*0.8*0.5),"Anti-Armor Technical does half damage to an infantry garrison: %.1f" % volley_at(af,"G"))
+	check(is_equal_approx(volley_at(af,"G"),100.0*0.8*0.8*0.5),"Anti-Armor Technical does half damage to an infantry garrison: %.1f" % volley_at(af,"G"))
 
-	# Abrams (ranges halved): main gun to 125 map units, machine gun to 75; both fire inside 75.
-	for case: Array in [[100.0,200.0],[60.0,300.0]]:
+	# Rebalanced Abrams: main gun to 75 map units, machine gun to 45; both fire inside 45.
+	for case: Array in [[60.0,200.0],[35.0,300.0]]:
 		var f := theatre()
 		var id := f.add_product("abrams",at)
 		f.add_garrison("G",at+Vector2(case[0],0),10000.0)
 		f._units[id].sight = 400.0
 		ticks(f,1)
-		check(is_equal_approx(volley_at(f,"G"),case[1]*0.8),"Abrams at %d units deals %d dps: %.1f" % [case[0],case[1],volley_at(f,"G")])
+		check(is_equal_approx(volley_at(f,"G"),case[1]*0.8*0.8),"Abrams at %d units: base %d DPS, 20%% less damage, 0.8-second volley: %.1f" % [case[0],case[1],volley_at(f,"G")])
 
 	# Artillery: auto HE only at observed enemies, only when stationary, never danger close.
 	var f := theatre()

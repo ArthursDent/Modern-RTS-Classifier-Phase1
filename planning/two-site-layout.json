@@ -1,0 +1,666 @@
+{
+  "status": "approved_core_plan_not_implemented",
+  "revision_date": "2026-11-25",
+  "units": "metres",
+  "north_is_negative_y": true,
+  "bounds": {
+    "x_min": -1585,
+    "x_max": 4415,
+    "y_min": -1250,
+    "y_max": 4750
+  },
+  "measured_technical_speed_mps": 29.1666666667,
+  "friendly_drive_seconds": 120,
+  "build_area_side": 600,
+  "sites": [
+    {
+      "id": "blue_north",
+      "faction": "blue",
+      "center": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "blue_south",
+      "faction": "blue",
+      "center": [
+        0,
+        3500
+      ]
+    },
+    {
+      "id": "red_north",
+      "faction": "red",
+      "center": [
+        2830,
+        0
+      ]
+    },
+    {
+      "id": "red_south",
+      "faction": "red",
+      "center": [
+        2830,
+        3500
+      ]
+    }
+  ],
+  "rear_reserves": [
+    {
+      "faction": "blue",
+      "x_min": -1585,
+      "x_max": -700
+    },
+    {
+      "faction": "red",
+      "x_min": 3530,
+      "x_max": 4415
+    }
+  ],
+  "neutral_resource_areas": [
+    {
+      "id": "west_north",
+      "center": [
+        -600,
+        1167
+      ],
+      "bundle": "equal_neutral_bundle"
+    },
+    {
+      "id": "west_south",
+      "center": [
+        -600,
+        2333
+      ],
+      "bundle": "equal_neutral_bundle"
+    },
+    {
+      "id": "center_north",
+      "center": [
+        1415,
+        1167
+      ],
+      "bundle": "equal_neutral_bundle"
+    },
+    {
+      "id": "center_south",
+      "center": [
+        1415,
+        2333
+      ],
+      "bundle": "equal_neutral_bundle"
+    },
+    {
+      "id": "east_north",
+      "center": [
+        3430,
+        1167
+      ],
+      "bundle": "equal_neutral_bundle"
+    },
+    {
+      "id": "east_south",
+      "center": [
+        3430,
+        2333
+      ],
+      "bundle": "equal_neutral_bundle"
+    }
+  ],
+  "capture_points": [
+    [
+      1415,
+      0
+    ],
+    [
+      1415,
+      1750
+    ],
+    [
+      1415,
+      3500
+    ]
+  ],
+  "resource_bundle_quantities": {
+    "gold_deposits": 1,
+    "iron_deposits": 1,
+    "rare_earth_deposits": 1,
+    "oil_reservoirs": 1,
+    "sizes_and_yields": "existing_defaults"
+  },
+  "starting_rail": false,
+  "notes": [
+    "Approved: 6 km square, four quadrants, 600 m build clearings, 120-second friendly drive, approximately 2.8 km opposing separation.",
+    "Approved: one central capture point and all capture/income/population rules recorded here.",
+    "Approved: hilltops 200 m left/right of flag, 15 m rise, 240 m east-west by 360 m north-south footprints, gentle vehicle-passable slopes.",
+    "Approved: six equal neutral resource areas as sketched, each with one gold/iron/rare-earth deposit and one oil reservoir at existing sizes/yields.",
+    "Approved: 1000 m square fixed territories centered on Centers and 300 m mostly open north-south friendly corridors with additional routes.",
+    "Approved: eight woodland patches as drawn, retaining open north/south approaches. Hill crest/slope profile, tree placement inside patches remain implementation details to validate; individual deposit positions are approved.",
+    "Fixed territory outlines are economic display boundaries, not construction limits or home-site reassignment triggers.",
+    "No starting rail. Capture income is an approved objective reward distinct from even natural resource deposits.",
+    "Planning data only; game code, workbook and save version 55 remain unchanged.",
+    "2026-11-25: all three points use identical capture/contest/reward/no-build rules; bonuses stack per credited home site. Repeat the approved two hills and eight woods at each point: six hills and twenty-four woodland patches total.",
+    "2026-11-25: compact prepared-Red Refinery and rear starting Rare-Earth relocation approved; ALL Rare-Earth deposits use mountain-edge access from open ground with no constructed road required."
+  ],
+  "capture_rules": {
+    "starts_neutral": true,
+    "radius_m": 50,
+    "capture_seconds": 30,
+    "requires_uninterrupted_capture": true,
+    "captures": "infantry_only",
+    "enemy_combat_vehicles_contest": true,
+    "income_continues_while_contested": true,
+    "ownership_changes_on_completed_enemy_capture": true,
+    "economic_credit": "capturing_unit_permanent_home_site",
+    "building_count": "completed_operational_buildings_of_credited_home_site",
+    "gold_per_building_per_minute": 10,
+    "total_population_per_building_per_minute": 1,
+    "working_age_fraction": 0.5,
+    "buildings_allowed_in_capture_area": false,
+    "defensive_works_allowed_in_capture_area": false,
+    "fortifications_allowed_outside_capture_area": true,
+    "scope": "all_three_capture_points",
+    "bonuses_stack_by_credited_home_site": true
+  },
+  "central_terrain": {
+    "approved_concept": "high_ground_left_and_right_open_hilltops_wooded_sides_and_rear_broken_woods_with_multiple_gaps_open_flag_area",
+    "geometry_status": "hill_geometry_and_eight_woodland_patches_approved_slope_profile_pending",
+    "hill_height_m": 15,
+    "hilltops": [
+      {
+        "center": [
+          1215,
+          1750
+        ],
+        "radii": [
+          120,
+          180
+        ]
+      },
+      {
+        "center": [
+          1615,
+          1750
+        ],
+        "radii": [
+          120,
+          180
+        ]
+      }
+    ],
+    "woodland_patches": [
+      {
+        "center": [
+          1015,
+          1540
+        ],
+        "radii": [
+          110,
+          90
+        ]
+      },
+      {
+        "center": [
+          1015,
+          1960
+        ],
+        "radii": [
+          110,
+          90
+        ]
+      },
+      {
+        "center": [
+          1815,
+          1540
+        ],
+        "radii": [
+          110,
+          90
+        ]
+      },
+      {
+        "center": [
+          1815,
+          1960
+        ],
+        "radii": [
+          110,
+          90
+        ]
+      },
+      {
+        "center": [
+          1255,
+          1320
+        ],
+        "radii": [
+          90,
+          80
+        ]
+      },
+      {
+        "center": [
+          1575,
+          1320
+        ],
+        "radii": [
+          90,
+          80
+        ]
+      },
+      {
+        "center": [
+          1255,
+          2180
+        ],
+        "radii": [
+          90,
+          80
+        ]
+      },
+      {
+        "center": [
+          1575,
+          2180
+        ],
+        "radii": [
+          90,
+          80
+        ]
+      }
+    ],
+    "hill_slopes": "gentle_vehicle_passable",
+    "woodland_layout_status": "eight_patches_as_drawn_approved_north_south_approaches_open"
+  },
+  "fixed_territory_side": 1000,
+  "open_corridor_width": 300,
+  "resource_area_status": "six_equal_areas_and_individual_resource_positions_approved_not_implemented",
+  "capture_sites": [
+    {
+      "id": "north_pair",
+      "center": [
+        1415,
+        0
+      ],
+      "rules": "capture_rules",
+      "terrain": "translated_central_terrain"
+    },
+    {
+      "id": "central",
+      "center": [
+        1415,
+        1750
+      ],
+      "rules": "capture_rules",
+      "terrain": "translated_central_terrain"
+    },
+    {
+      "id": "south_pair",
+      "center": [
+        1415,
+        3500
+      ],
+      "rules": "capture_rules",
+      "terrain": "translated_central_terrain"
+    }
+  ],
+  "capture_area_terrain": [
+    {
+      "id": "north_pair",
+      "center": [
+        1415,
+        0
+      ],
+      "hill_height_m": 15,
+      "hilltops": [
+        {
+          "center": [
+            1215,
+            0
+          ],
+          "radii": [
+            120,
+            180
+          ]
+        },
+        {
+          "center": [
+            1615,
+            0
+          ],
+          "radii": [
+            120,
+            180
+          ]
+        }
+      ],
+      "woodland_patches": [
+        {
+          "center": [
+            1015,
+            -210
+          ],
+          "radii": [
+            110,
+            90
+          ]
+        },
+        {
+          "center": [
+            1015,
+            210
+          ],
+          "radii": [
+            110,
+            90
+          ]
+        },
+        {
+          "center": [
+            1815,
+            -210
+          ],
+          "radii": [
+            110,
+            90
+          ]
+        },
+        {
+          "center": [
+            1815,
+            210
+          ],
+          "radii": [
+            110,
+            90
+          ]
+        },
+        {
+          "center": [
+            1255,
+            -430
+          ],
+          "radii": [
+            90,
+            80
+          ]
+        },
+        {
+          "center": [
+            1575,
+            -430
+          ],
+          "radii": [
+            90,
+            80
+          ]
+        },
+        {
+          "center": [
+            1255,
+            430
+          ],
+          "radii": [
+            90,
+            80
+          ]
+        },
+        {
+          "center": [
+            1575,
+            430
+          ],
+          "radii": [
+            90,
+            80
+          ]
+        }
+      ]
+    },
+    {
+      "id": "central",
+      "center": [
+        1415,
+        1750
+      ],
+      "hill_height_m": 15,
+      "hilltops": [
+        {
+          "center": [
+            1215,
+            1750
+          ],
+          "radii": [
+            120,
+            180
+          ]
+        },
+        {
+          "center": [
+            1615,
+            1750
+          ],
+          "radii": [
+            120,
+            180
+          ]
+        }
+      ],
+      "woodland_patches": [
+        {
+          "center": [
+            1015,
+            1540
+          ],
+          "radii": [
+            110,
+            90
+          ]
+        },
+        {
+          "center": [
+            1015,
+            1960
+          ],
+          "radii": [
+            110,
+            90
+          ]
+        },
+        {
+          "center": [
+            1815,
+            1540
+          ],
+          "radii": [
+            110,
+            90
+          ]
+        },
+        {
+          "center": [
+            1815,
+            1960
+          ],
+          "radii": [
+            110,
+            90
+          ]
+        },
+        {
+          "center": [
+            1255,
+            1320
+          ],
+          "radii": [
+            90,
+            80
+          ]
+        },
+        {
+          "center": [
+            1575,
+            1320
+          ],
+          "radii": [
+            90,
+            80
+          ]
+        },
+        {
+          "center": [
+            1255,
+            2180
+          ],
+          "radii": [
+            90,
+            80
+          ]
+        },
+        {
+          "center": [
+            1575,
+            2180
+          ],
+          "radii": [
+            90,
+            80
+          ]
+        }
+      ]
+    },
+    {
+      "id": "south_pair",
+      "center": [
+        1415,
+        3500
+      ],
+      "hill_height_m": 15,
+      "hilltops": [
+        {
+          "center": [
+            1215,
+            3500
+          ],
+          "radii": [
+            120,
+            180
+          ]
+        },
+        {
+          "center": [
+            1615,
+            3500
+          ],
+          "radii": [
+            120,
+            180
+          ]
+        }
+      ],
+      "woodland_patches": [
+        {
+          "center": [
+            1015,
+            3290
+          ],
+          "radii": [
+            110,
+            90
+          ]
+        },
+        {
+          "center": [
+            1015,
+            3710
+          ],
+          "radii": [
+            110,
+            90
+          ]
+        },
+        {
+          "center": [
+            1815,
+            3290
+          ],
+          "radii": [
+            110,
+            90
+          ]
+        },
+        {
+          "center": [
+            1815,
+            3710
+          ],
+          "radii": [
+            110,
+            90
+          ]
+        },
+        {
+          "center": [
+            1255,
+            3070
+          ],
+          "radii": [
+            90,
+            80
+          ]
+        },
+        {
+          "center": [
+            1575,
+            3070
+          ],
+          "radii": [
+            90,
+            80
+          ]
+        },
+        {
+          "center": [
+            1255,
+            3930
+          ],
+          "radii": [
+            90,
+            80
+          ]
+        },
+        {
+          "center": [
+            1575,
+            3930
+          ],
+          "radii": [
+            90,
+            80
+          ]
+        }
+      ]
+    }
+  ],
+  "resource_access_rules": {
+    "rare_earth": {
+      "scope": "all_starting_and_neutral_deposits",
+      "placement": "mountain_edge",
+      "direct_open_ground_miner_access": true,
+      "constructed_road_required": false,
+      "retain_counts_yields_and_initial_ownership": true,
+      "note": "Existing mine foundation may connect the pad; never require or charge for a player-built approach road. Supersedes old two-deep/road-spur planning."
+    }
+  },
+  "prepared_red_refinery_reposition": {
+    "status": "approved",
+    "relative_center_m": [
+      -208.3333333333,
+      125
+    ],
+    "retain_starting_buildings_and_resources": true
+  },
+  "resource_positions_approved_on": "2026-11-25"
+}

@@ -1,5 +1,7 @@
 # Open RTS fog subset
 
+Cleanup 2026-11-22: removed the unused upstream `simple_fog_of_war.gdshader` snapshot and UID. The adapted `prototype3d/fog_overlay.gdshader`, DynamicCircle2D, upstream license and provenance remain.
+
 - Author: Lampe Games and contributors.
 - Repository: https://github.com/lampe-games/godot-open-rts
 - Pinned revision: `a628ad3bb6a9a903587a181a7ee3300dbf735e81`.

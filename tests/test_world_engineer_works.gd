@@ -64,7 +64,7 @@ func until_idle(f: Forces, id: String) -> void:
 
 func _rules() -> void:
 	var spec: Dictionary = Data.PRODUCTS.engineer_technical
-	check(spec.cost == 100.0 and spec.seconds == 30.0 and spec.health == 100.0 and spec.members == 4 and spec.sheet.attack == 4 and spec.sheet.shots_per_second == 1.0 and spec.sheet.range == 600 and spec.sheet.observation == 500 and spec.sheet.armor == "unarmored" and spec.sheet.armor_pen == 0 and spec.building == "vehicle_factory","Engineer Technical matches its sheet")
+	check(spec.cost == 100.0 and spec.seconds == 30.0 and spec.health == 200.0 and spec.members == 4 and spec.sheet.attack == 4 and spec.sheet.shots_per_second == 1.0 and spec.sheet.range == 600 and spec.sheet.observation == 500 and spec.sheet.armor == "unarmored" and spec.sheet.armor_pen == 0 and spec.building == "vehicle_factory","Engineer Technical matches its sheet")
 	check(Data.BUILDINGS.vehicle_factory.products.has("engineer_technical"),"The Vehicle Factory makes the Engineer Technical")
 	check(Data.WORK_ORDER.all(func(k): return Data.WORKS[k].placeholder),"Work costs are marked as placeholders")
 
@@ -72,12 +72,12 @@ func _rules() -> void:
 	var at := open_point(Vector2(330,400))
 	var et := f.add_product("engineer_technical",at)
 	var unit: Dictionary = f._units[et]
-	check(unit.engineer and is_equal_approx(unit.dps,16.0) and is_equal_approx(unit.fire_range,75.0) and unit.armor == 0.0,"Engineer Technical: engineer, 4 x 4 dps, 600 range (75 map units after halving), unarmored")
+	check(unit.engineer and is_equal_approx(unit.dps,12.8) and is_equal_approx(unit.fire_range,45.0) and unit.armor == 0.0,"Engineer Technical: 12.8 DPS, 45 map-unit weapon range, unarmored")
 	var rifle_hit := theatre()
 	var target := rifle_hit.add_product("engineer_technical",at)
-	rifle_hit.add_garrison("G",at+Vector2(40,0),10000.0)
+	rifle_hit.add_garrison("G",at+Vector2(21,0),10000.0)
 	ticks(rifle_hit,1.0/60)
-	check(is_equal_approx(volley_at(rifle_hit,target),Forces.ENEMY_DAMAGE*0.8),"Unarmored on its sheet: takes a full rifle volley (%.1f)" % volley_at(rifle_hit,target))
+	check(is_equal_approx(volley_at(rifle_hit,target),Forces.ENEMY_DAMAGE*0.8*0.8),"Unarmored on its sheet: takes a full rebalanced rifle volley (%.1f)" % volley_at(rifle_hit,target))
 
 	check(f.work_error("wall",Vector2(300,-200)).contains("Stonecross"),"Works are limited to the Stonecross district")
 	var plain := f.add_product("technical",open_point(at+Vector2(0,40)))
@@ -228,7 +228,7 @@ func _world() -> void:
 	var inside: Dictionary = forces._units[occupant]
 	check(Field.cell_at(inside.position) == cell and forces.in_bunker(inside),"Right-clicking the bunker moves the company into it (%s)" % inside.cover)
 	check(forces.armor_of(inside) == Forces.BUNKER_ARMOR and inside.get("armor",0.0) == 0.0,"Inside, the company takes the bunker's medium armor")
-	check(is_equal_approx(forces.bunker_range_bonus(inside),100.0/Data.SHEET_UNITS_PER_MAP_UNIT*forces.range_scale()) and is_equal_approx(forces.bunker_range_bonus(inside),12.5),"Inside, its range grows by 100 sheet units, halved by the theatre scale (+12.5 map units over %.1f)" % plain_range)
+	check(is_equal_approx(forces.bunker_range_bonus(inside),100.0/Data.SHEET_UNITS_PER_MAP_UNIT*forces.range_scale()*0.6) and is_equal_approx(forces.bunker_range_bonus(inside),7.5),"Inside, its rebalanced bunker range bonus is +7.5 map units over %.1f" % plain_range)
 	check(Forces.Combat.COVER.Bunker == 0.75,"Bunker cover cuts the hit chance and the suppression it receives by 75%")
 	var out_at := Vector2.INF
 	for k in 12: # A spot whose screen point is not under the command bar or minimap.

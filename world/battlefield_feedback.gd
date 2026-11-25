@@ -31,7 +31,7 @@ func sync() -> void:
 	var keep := {}
 	if visible:
 		for id: String in world.selected_units():
-			var unit: Dictionary = world.forces._units.get(id,{})
+			var unit: Dictionary = world.player_units().get(id,{})
 			if unit.is_empty() or float(unit.hp) <= 0: continue
 			var flying: bool = unit.kind == "large_drone" and not unit.get("landed",false)
 			var at: Vector3 = world.ground(unit.position,world.DRONE_HEIGHT if flying else 1.5)

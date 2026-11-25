@@ -7,6 +7,7 @@ extends RefCounted
 const World = preload("res://shared/world.gd")
 const Battlefield = preload("res://campaign/battlefield.gd")
 const Landforms = preload("res://shared/landforms.gd")
+const Map = preload("res://shared/two_site_map.gd")
 static var BASELINE := 0.25 # Gold per second from each operational Gold Mine, with or without miners.
 static var LOAD_RATE := 1.25 # Gold per second while a Miner is at a deposit.
 static var CAPACITY := 50.0 # Gold per trip.
@@ -85,6 +86,9 @@ var baseline_earned := 0.0
 var captured: Array[String] = [] # Deposit ids captured during the last step (for notices).
 
 func _init(map_seed := 0) -> void:
+	if Map.enabled:
+		_seed_scenario()
+		return
 	for district: String in DEPOSIT_SITES:
 		var number := 1
 		for local: Vector2 in DEPOSIT_SITES[district]:
@@ -135,6 +139,15 @@ func _init(map_seed := 0) -> void:
 # orthogonal mountain neighbour (the access cell) that itself has an orthogonal open neighbour. One road
 # on the access cell then joins the mine's pad to open ground.
 static func rare_earth_cells() -> Array:
+	if Map.enabled:
+		var result: Array = []
+		var placement: Dictionary = Map.definition().placement
+		var nodes: Array = placement.neutral_nodes.filter(func(n): return n.kind == "rare_earth")
+		for pair: Array in placement.starting_rare_earth_relocation_option.edge_outcrops_by_site.values(): nodes.append_array(pair)
+		for node: Dictionary in nodes:
+			var position := Map.point(node.position_m)
+			result.append({"cell":Battlefield.cell_at(position),"access":Battlefield.cell_at(Map.point(node.open_approach_m)),"position":position})
+		return result
 	if not _ree_cells_cache.is_empty():
 		return _ree_cells_cache
 	var size := Vector2i((Battlefield.BOUNDS.size/Battlefield.CELL_SIZE).floor())
@@ -168,10 +181,12 @@ func export_state() -> Dictionary:
 	var owners := {}
 	for deposit: Dictionary in deposits:
 		owners[deposit.id] = [deposit.owner,deposit.capture]
-	return {"owners":owners,"delivered":delivered,"baseline":baseline_earned,"ore":ore_delivered,"steel":steel_made,
+	return {"deposits":deposits.duplicate(true),"owners":owners,"delivered":delivered,"baseline":baseline_earned,"ore":ore_delivered,"steel":steel_made,
 		"ree":ree_delivered,"chips":chips_made}
 
 func import_state(state: Dictionary) -> void:
+	if state.has("deposits"):
+		deposits.assign(state.deposits.duplicate(true))
 	for deposit: Dictionary in deposits:
 		var saved: Array = state.owners.get(deposit.id,["",0.0])
 		deposit.owner = saved[0]
@@ -182,6 +197,34 @@ func import_state(state: Dictionary) -> void:
 	steel_made = state.steel
 	ree_delivered = state.ree
 	chips_made = state.chips
+
+# Canonical resources are copied once into packaged runtime data, never loaded from planning.
+# Identity is independent of the active template; inactive anchors retain their resources too.
+func _seed_scenario() -> void:
+	var definition: Dictionary = Map.definition()
+	var placement: Dictionary = definition.placement
+	for node: Dictionary in placement.neutral_nodes:
+		if node.kind == "oil": continue
+		var deposit := {"id":node.id,"bundle_id":node.area,"home_site_id":"","credited_site_id":"","district":"central",
+			"position":Map.point(node.position_m),"owner":"","capture":0.0,"resource":node.kind}
+		if node.kind == "rare_earth": deposit["open_approach"] = Map.point(node.open_approach_m)
+		deposits.append(deposit)
+	for site: String in ["blue_north","blue_south","red_north","red_south"]:
+		var side := site.get_slice("_",0)
+		var letter := side.substr(0,1).to_upper()
+		var rare_index := 0
+		for source: Dictionary in definition.source_audit.deposits:
+			if not ((source.resource == "gold" and source.id.begins_with("CEN-" if side == "blue" else "RED-")) or source.id.begins_with("IRN-"+letter) or source.id.begins_with("REE-"+letter)): continue
+			var relative: Array = source["relative_"+side+"_m"]
+			var position := Map.site_anchor(site)+Vector2(relative[0],relative[1])/World.METRES_PER_UNIT
+			var deposit := {"id":site+":"+source.id,"source_id":source.id,"home_site_id":site,"credited_site_id":site,"district":"central",
+				"position":position,"owner":source.owner,"capture":0.0,"resource":source.resource}
+			if source.resource == "rare_earth":
+				var edge: Dictionary = placement.starting_rare_earth_relocation_option.edge_outcrops_by_site[site][rare_index]
+				deposit.position = Map.point(edge.position_m)
+				deposit["open_approach"] = Map.point(edge.open_approach_m)
+				rare_index += 1
+			deposits.append(deposit)
 
 func deposit_by_id(id: String) -> Dictionary:
 	for deposit: Dictionary in deposits:
@@ -307,18 +350,20 @@ func baseline_rate(production) -> float:
 static func output_factor(economy) -> float:
 	return economy.output_factor() if economy != null and economy.has_method("output_factor") else 1.0
 
-func step(delta: float, forces, production, economy, side := "blue") -> void:
+# With `home`, only that site's Miners work for `economy`; `first` marks the tick's first site, which also
+# advances the map-wide captures and crowding counts.
+func step(delta: float, forces, production, economy, side := "blue", home := "", first := true) -> void:
 	if delta <= 0.0 or not is_finite(delta):
 		return
 	var earned := baseline_rate(production)*delta*output_factor(economy)
 	economy.gold += earned
 	if side == "blue":
 		baseline_earned += earned
-		_step_captures(delta,forces)
+		if first: _step_captures(delta,forces)
 	var roster: Dictionary = forces._enemies if side == "red" else forces._units
-	_loaders.clear()
+	if first: _loaders.clear()
 	for unit: Dictionary in roster.values():
-		if unit.get("miner",false):
+		if unit.get("miner",false) and (home == "" or unit.get("home_site_id","") == home):
 			_work(unit,delta,forces,production,economy,side)
 	_step_mills(delta,production,economy)
 

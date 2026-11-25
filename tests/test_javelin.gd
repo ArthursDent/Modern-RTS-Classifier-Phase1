@@ -83,8 +83,8 @@ func _run() -> void:
 	var unit: Dictionary = forces._units[trained]
 	var secondary: Dictionary = unit.secondary
 	check(unit.get("javelin",false) and unit.armor_pen == 0.0
-		and is_equal_approx(secondary.dps,30.0)
-		and is_equal_approx(secondary.range,50.0)
+		and is_equal_approx(secondary.dps,24.0)
+		and is_equal_approx(secondary.range,30.0)
 		and is_equal_approx(unit.sight,87.5)
 		and secondary.armor_pen == 1.0,
 		"Javelin applies its one-launcher DPS, scaled range/observation, and separate 100% penetration")

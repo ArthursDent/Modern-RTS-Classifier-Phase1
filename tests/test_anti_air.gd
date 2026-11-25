@@ -115,7 +115,7 @@ func rules() -> void:
 	var gold: float = bank.gold
 	var battery := p.place("antiair_battery",site,bank)
 	check(battery != "" and bank.gold == gold-150.0 and bank.stockpiles.advanced_munitions == 0,"Battery construction charges 150g and a munition")
-	check(p.buildings[battery].max_hp == 250.0 and p.buildings[battery].build_remaining == 40.0,"Battery has 250 HP and 40s build time")
+	check(p.buildings[battery].max_hp == 500.0 and p.buildings[battery].build_remaining == 40.0,"Battery has doubled 500 HP and unchanged 40s build time")
 
 func _run() -> void:
 	rules()
@@ -190,7 +190,7 @@ func _run() -> void:
 		if arg.begins_with("aa-workbook="): workbook = arg.trim_prefix("aa-workbook=")
 	var report := Balance.load_workbook(workbook)
 	check(report,"Balance workbook is readable")
-	check(Data.PRODUCTS.s300.sheet.range == 800 and Data.SA7_UPGRADE.sheet.range == 600 and Data.BUILDINGS.antiair_battery.health == 250,"Workbook loads the anti-air design values")
+	check(Data.PRODUCTS.s300.sheet.range == 800 and Data.SA7_UPGRADE.sheet.range == 600 and Data.BUILDINGS.antiair_battery.health == 500,"Workbook loads the anti-air design values")
 	if workbook != Balance.PATH:
 		var book := Balance.Reader.read(workbook)
 		check(book.sheets.Infantry.values().any(func(r):return r.get("M","") == "UAVs") and book.sheets["Vehicle Information Sheet"].values().any(func(r):return r.get("F","") == "500"),"Authored workbook contains corrected SA-7 and S300 blocks")
