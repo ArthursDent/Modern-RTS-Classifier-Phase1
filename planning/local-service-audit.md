@@ -31,7 +31,7 @@ Source audit of the two-site pair start (`--template=prepared_pair`). "Home" mea
 
 ## Related gap
 
-`diplomacy._dispatch` sends nothing while a site has no operational Center. The approved rule is that deliveries use the saved Center point until a replacement completes (`two-site-theatre.md`, approved decisions).
+`diplomacy._dispatch` sends nothing while a site has no operational Center. The approved rule is that deliveries use the saved Center point until a replacement completes (`two-site-theatre.md`, approved decisions). **Implemented for paired sites (2026-11-25):** `tests/test_world_two_site_center_loss.gd`.
 
 ## Decisions (user, 2026-11-25)
 

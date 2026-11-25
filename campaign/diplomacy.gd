@@ -451,9 +451,13 @@ func step(delta: float, forces, economy, production) -> Array[String]:
 
 func _dispatch(forces, production, notices: Array[String]) -> void:
 	var centers: Array = production.buildings.values().filter(func(b): return b.kind == "construction_center" and production.operational(b.id))
-	if centers.is_empty():
+	var target: Vector2
+	if not centers.is_empty():
+		target = centers[0].position
+	elif home_site_id != "":
+		target = World.Map.site_anchor(home_site_id) # Center lost: the saved point until a replacement completes (two-site-theatre.md).
+	else:
 		return
-	var center: Dictionary = centers[0]
 	for order: Dictionary in orders:
 		if order.truck != "":
 			continue
@@ -464,7 +468,7 @@ func _dispatch(forces, production, notices: Array[String]) -> void:
 				break
 		if available.is_empty():
 			break
-		if not _route_truck(forces,available,center.position):
+		if not _route_truck(forces,available,target):
 			if not order.route_error:
 				notices.append("No route from the %s-edge road to the Construction Center" % edge())
 				order.route_error = true
