@@ -83,17 +83,20 @@ static func apply(unit: Dictionary, training_bonus: float) -> void:
 static func field_cost(factor: float) -> float:
 	return setting("training_l2_retrain_cost",25.0) if factor <= 2.0+EPSILON else setting("training_l3_retrain_cost",50.0)
 
+# Any friendly Barracks serves (user, 2026-11-25): the paying site's and its pair partner's. The Barracks'
+# own site steps the training, so its level applies and nothing advances twice.
 static func _nearest(production, at: Vector2, factor: float) -> String:
 	var best := ""
 	var distance := setting("training_radius",100.0)
-	for id: String in production.buildings:
-		var building: Dictionary = production.buildings[id]
-		if not _operational(production,id) or factor > maximum_factor(building)+EPSILON:
-			continue
-		var candidate: float = at.distance_to(building.position)
-		if candidate <= distance:
-			best = id
-			distance = candidate
+	for site in [production]+production.neighbours:
+		for id: String in site.buildings:
+			var building: Dictionary = site.buildings[id]
+			if not _operational(site,id) or factor > maximum_factor(building)+EPSILON:
+				continue
+			var candidate: float = at.distance_to(building.position)
+			if candidate <= distance:
+				best = id
+				distance = candidate
 	return best
 
 static func field_error(unit_id: String, forces, production, factor: float, gold: float) -> String:

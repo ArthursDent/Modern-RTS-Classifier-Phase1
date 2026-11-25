@@ -428,16 +428,18 @@ func step(delta: float, builders: Variant = null, economy = null) -> Array:
 				building["upgrade_remaining"] = 0.0
 		var left := delta
 		building["attended"] = builders == null
+		var payer = economy # A visiting Bulldozer's home pays for its repair (user, 2026-11-25).
 		for worker in available:
 			var at: Vector2 = worker if worker is Vector2 else worker.position
 			var assigned: bool = worker is Vector2 or worker.get("project","") == building.id
 			if assigned and at.distance_to(building.position) <= BUILD_REACH:
 				building.attended = true
+				if worker is Dictionary and worker.get("economy") != null: payer = worker.economy
 				available.erase(worker)
 				break
 		building["repairing"] = false
 		if economy != null and builders != null and building.attended and building.build_remaining <= EPSILON and building.hp < building.max_hp:
-			_repair(building,delta,economy)
+			_repair(building,delta,payer)
 		if building.build_remaining > EPSILON and not building.attended:
 			continue
 		if building.build_remaining > EPSILON:
@@ -599,17 +601,19 @@ func step_sa7_training(delta: float, forces) -> void:
 			if not forces.equip_sa7(unit.id):
 				push_error("SA-7 training completed for an ineligible unit: %s" % unit.id)
 
+# Any friendly Barracks rearms (user, 2026-11-25); the Barracks' own site steps the rearm.
 func _nearest_javelin_barracks(at: Vector2) -> String:
 	var best := ""
 	var nearest := JAVELIN_RADIUS
-	for id: String in buildings:
-		var building: Dictionary = buildings[id]
-		if building.kind != "barracks" or not operational(id):
-			continue
-		var distance: float = at.distance_to(building.position)
-		if distance <= nearest:
-			best = id
-			nearest = distance
+	for site in [self]+neighbours:
+		for id: String in site.buildings:
+			var building: Dictionary = site.buildings[id]
+			if building.kind != "barracks" or not site.operational(id):
+				continue
+			var distance: float = at.distance_to(building.position)
+			if distance <= nearest:
+				best = id
+				nearest = distance
 	return best
 
 static func uav_capacity(size: String) -> float:

@@ -2085,17 +2085,18 @@ func build_order_of(site: String) -> int:
 
 func _advance_build_queues() -> void:
 	var production = production_view.production
-	for unit: Dictionary in site_units().values():
+	var every: Dictionary = all_buildings() # A queue may hold either site's construction.
+	for unit: Dictionary in player_units().values():
 		var queue: Array = unit.get("build_queue",[])
 		if queue.is_empty():
 			continue
 		if forces.work_sites.has(unit.get("work_cell",Vector2i(-999,-999))):
 			continue
 		var moved_on := false
-		while not queue.is_empty() and (not production.buildings.has(queue[0]) or production.operational(queue[0])):
+		while not queue.is_empty() and (not every.has(queue[0]) or every[queue[0]].build_remaining <= 0.00000001):
 			queue.pop_front()
 			moved_on = true
-		if queue.is_empty():
+		if queue.is_empty() or not production.buildings.has(queue[0]): # The other site's step handles its own.
 			continue
 		var site: Vector2 = production.buildings[queue[0]].position
 		if moved_on:
@@ -2106,9 +2107,11 @@ func _advance_build_queues() -> void:
 func builder_positions() -> Array:
 	return site_units().values().filter(func(u): return u.get("builder",false)).map(func(u): return u.position)
 
+# Any friendly Bulldozer builds or repairs at either site (user, 2026-11-25); the site whose building it is
+# steps the work, and the Bulldozer's home economy pays for a repair.
 func builder_workers() -> Array:
 	var workers := []
-	for unit: Dictionary in site_units().values():
+	for unit: Dictionary in player_units().values():
 		if not unit.get("builder",false) or unit.destination != null:
 			continue
 		if forces.work_sites.has(unit.get("work_cell",Vector2i(-999,-999))):
@@ -2116,7 +2119,8 @@ func builder_workers() -> Array:
 		var queue: Array = unit.get("build_queue",[])
 		var project: String = queue[0] if not queue.is_empty() else unit.get("repair_project","")
 		if project != "":
-			workers.append({"position":unit.position,"project":project})
+			workers.append({"position":unit.position,"project":project,
+				"economy":forces.site_economies.get(unit.get("home_site_id","")) if registry != null else null})
 	return workers
 
 # Smoke clouds and HE bursts from the simulation's shell effects (render-only).

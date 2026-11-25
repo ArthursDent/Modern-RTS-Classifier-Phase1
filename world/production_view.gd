@@ -697,16 +697,21 @@ func _update_orders() -> void:
 # Repair assigns the nearest Bulldozer to this building, replacing its build queue.
 func send_repair() -> void:
 	var building: Dictionary = production.buildings.get(selected,{})
-	if building.is_empty() or building.hp >= building.max_hp:
+	if building.is_empty() or production.operational(selected) and building.hp >= building.max_hp:
 		return
 	var best := ""
 	var best_distance := INF
-	for unit: Dictionary in world.site_units().values():
+	for unit: Dictionary in world.player_units().values(): # Either site's Bulldozer (user, 2026-11-25).
 		if unit.get("builder",false) and unit.position.distance_to(building.position) < best_distance:
 			best = unit.id
 			best_distance = unit.position.distance_to(building.position)
 	if best == "":
 		world.notify("Needs a Bulldozer: produce one at the Construction Center")
+		return
+	if not production.operational(selected): # An unattended construction site: the Bulldozer finishes it.
+		world.player_units()[best]["build_queue"] = []
+		world.queue_build(best,selected)
+		world.notify("Bulldozer %s on its way to build" % best)
 		return
 	for side: Vector2 in [Vector2.DOWN,Vector2.LEFT,Vector2.RIGHT,Vector2.UP]:
 		if world.forces.submit_move(best,building.position+side*Production.BUILD_REACH*0.5):
@@ -1363,7 +1368,7 @@ func refresh() -> void:
 	var active_mode := mode()
 	# Hiding a button between mouse-down and release cancels its pending press.
 	# Each active mode updates visibility directly; only hide controls owned by inactive modes.
-	if active_mode != "building" or not production.operational(selected):
+	if active_mode != "building":
 		repair_button.visible = false
 	if active_mode != "orders":
 		sa7_button.visible = false
@@ -2227,6 +2232,10 @@ func _update_building() -> void:
 	if not production.operational(selected):
 		detail.text = "Under construction · %d%% · %ds left%s\nHP %d/%d" % [roundi(production.progress(selected)*100),ceili(building.build_remaining),"" if building.get("attended",true) else " - waiting for Bulldozer",building.hp,building.max_hp]
 		upgrade_button.visible = false
+		repair_button.visible = world.build_order_of(selected) == 0 # No Bulldozer has it queued.
+		repair_button.disabled = false
+		repair_button.text = "Send Bulldozer"
+		repair_button.tooltip_text = "Sends the nearest Bulldozer from either site to finish this construction. Replaces its construction queue."
 		return
 	detail.text = "Operational · HP %d/%d%s\nClick a card to recruit; click a queued unit to cancel it." % [building.hp,building.max_hp," · repairing" if building.get("repairing",false) else ""]
 	if building.kind == "antiair_battery":
