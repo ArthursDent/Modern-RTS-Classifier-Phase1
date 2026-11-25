@@ -72,6 +72,11 @@ var drone_buttons := {} # launch role or "return" -> Button (Drone Infantry or a
 var build_buttons := {} # building kind -> Button (Bulldozer selected)
 var advisor_button: Button # Embassy advisor training (not a supplier column)
 var diplomacy_controls := {} # supplier -> {quantity, button}
+# Any Embassy places orders for either paired site (user, 2026-11-25): agreements are team-wide, while orders,
+# trucks, stock and gold belong to the chosen site. Defaults to the Embassy's own site on each selection.
+var trade_site := ""
+var trade_embassy := ""
+var trade_site_button: Button
 var work_buttons := {} # work kind -> Button (engineer selected)
 var work_nodes := {} # field cell -> {"root","kind","site","label"}: finished works and sites
 var ghost_work: Node3D = null # Grey work model carried while placing a work
@@ -1810,6 +1815,14 @@ func _build_embassy() -> void:
 			diplomacy_controls[supplier]["standing"] = standing
 			diplomacy_controls[supplier]["summary"] = summary
 	_build_advisors()
+	trade_site_button = Button.new()
+	trade_site_button.name = "TradeSite"
+	trade_site_button.custom_minimum_size = Vector2(114,38)
+	trade_site_button.focus_mode = Control.FOCUS_NONE
+	trade_site_button.tooltip_text = "Switch which site these orders are for. Agreements serve both sites; orders, trucks, stock and gold are the chosen site's."
+	trade_site_button.visible = false
+	trade_site_button.pressed.connect(_switch_trade_site)
+	cards.add_child(trade_site_button)
 
 func _build_advisors() -> void:
 	var column := VBoxContainer.new()
@@ -1828,17 +1841,19 @@ func _build_advisors() -> void:
 	cards.add_child(column)
 
 func _train_advisors() -> void:
+	var trade := _trade()
 	if selected == "" or not production.operational(selected):
 		world.notify("The Embassy is still under construction")
 		return
-	var error: String = world.diplomacy.hire_advisors(world.economy)
-	world.notify(error if error != "" else "Foreign military advisors trained: Level %d" % world.diplomacy.advisor_level)
+	var error: String = trade.diplomacy.hire_advisors(trade.economy)
+	world.notify(error if error != "" else "Foreign military advisors trained: Level %d" % trade.diplomacy.advisor_level)
 	refresh()
 
 func _update_advisors() -> void:
+	var trade := _trade()
 	if advisor_button == null: return
-	var level: int = world.diplomacy.advisor_level
-	var error: String = world.diplomacy.advisor_error(world.economy.gold)
+	var level: int = trade.diplomacy.advisor_level
+	var error: String = trade.diplomacy.advisor_error(trade.economy.gold)
 	if level >= Diplomacy.ADVISOR_COSTS.size():
 		advisor_button.text = "Advisors L%d · done" % level
 		advisor_button.disabled = true
@@ -1848,23 +1863,25 @@ func _update_advisors() -> void:
 	advisor_button.tooltip_text = "Advisor level %d of %d. %s" % [level,Diplomacy.ADVISOR_COSTS.size(),error if error != "" else "Foreign advisors unlock formation levels."]
 
 func _change_fuel_subscription(steps: int) -> void:
+	var trade := _trade()
 	if selected == "" or not production.operational(selected):
 		return
-	var error: String = world.diplomacy.change_fuel_subscription(steps)
+	var error: String = trade.diplomacy.change_fuel_subscription(steps)
 	if error != "":
 		world.notify(error)
 	refresh()
 
 # Repeat toggle: start a standing order at the card's quantity, or end the running one.
 func _embassy_repeat(direction: String, supplier: String) -> void:
+	var trade := _trade()
 	if selected == "" or not production.operational(selected): return
 	var control: Dictionary = diplomacy_controls[supplier]
 	var resource: String = supplier
 	if supplier == "uas" and direction == "import":
 		resource = control.type.get_item_metadata(control.type.selected)
-	var running: bool = world.diplomacy.standing_quantity(direction,resource) > 0
+	var running: bool = trade.diplomacy.standing_quantity(direction,resource) > 0
 	var quantity := 0 if running else roundi(control.quantity.value)
-	var error: String = world.diplomacy.set_standing(direction,supplier,quantity,resource,production)
+	var error: String = trade.diplomacy.set_standing(direction,supplier,quantity,resource,trade.production)
 	if error != "":
 		world.notify(error)
 	elif running:
@@ -1874,52 +1891,76 @@ func _embassy_repeat(direction: String, supplier: String) -> void:
 	refresh()
 
 func _export_price_selected(index: int, supplier: String) -> void:
+	var trade := _trade()
 	var picker: OptionButton = diplomacy_controls[supplier].export_price
-	world.diplomacy.select_export_price(supplier,float(picker.get_item_metadata(index)))
+	trade.diplomacy.select_export_price(supplier,float(picker.get_item_metadata(index)))
 	refresh()
 
 func _embassy_cancel_exports(supplier: String) -> void:
+	var trade := _trade()
 	if selected == "" or not production.operational(selected): return
-	var cancelled: int = world.diplomacy.cancel_export_pickups(supplier,world.forces)
+	var cancelled: int = trade.diplomacy.cancel_export_pickups(supplier,world.forces)
 	world.notify("%d export pickup%s canceled; stock stays in the Construction Center" % [cancelled,"" if cancelled == 1 else "s"] if cancelled > 0 else "No waiting export pickups")
 	refresh()
 
 func _embassy_export(supplier: String) -> void:
+	var trade := _trade()
 	if selected == "" or not production.operational(selected): return
 	var error: String
-	if world.diplomacy.export_agreements.get(supplier,false):
-		error = world.diplomacy.order_export(supplier,roundi(diplomacy_controls[supplier].quantity.value),world.economy,world.forces)
+	if trade.diplomacy.export_agreements.get(supplier,false):
+		error = trade.diplomacy.order_export(supplier,roundi(diplomacy_controls[supplier].quantity.value),trade.economy,world.forces)
 		if error == "": world.notify("Export ordered; paid when cargo reaches the map edge")
 	else:
-		error = world.diplomacy.negotiate_export(supplier,world.economy)
+		error = trade.diplomacy.negotiate_export(supplier,trade.economy)
 		if error == "": world.notify("Export agreement opened for %s" % Diplomacy.SUPPLIERS[supplier].resource)
 	if error != "": world.notify(error)
 	refresh()
 
 func _embassy_action(supplier: String) -> void:
+	var trade := _trade()
 	if selected == "" or not production.operational(selected):
 		world.notify("The Embassy is still under construction")
 		return
 	var control: Dictionary = diplomacy_controls[supplier]
 	var error := ""
-	if world.diplomacy.agreements.get(supplier,false):
+	if trade.diplomacy.agreements.get(supplier,false):
 		var resource := ""
 		if supplier == "uas":
 			var picker: OptionButton = control.type
 			resource = picker.get_item_metadata(picker.selected)
-		error = world.diplomacy.order_import(supplier,roundi(control.quantity.value),world.economy,world.forces,resource,production)
+		error = trade.diplomacy.order_import(supplier,roundi(control.quantity.value),trade.economy,world.forces,resource,trade.production)
 		if error == "":
 			var product_name: String = Diplomacy.UAS_IMPORT_NAMES.get(resource,Diplomacy.SUPPLIERS[supplier].resource)
 			world.notify("%d %s ordered for delivery" % [roundi(control.quantity.value),product_name])
 	else:
-		error = world.diplomacy.negotiate(supplier,world.economy)
+		error = trade.diplomacy.negotiate(supplier,trade.economy)
 		if error == "":
 			world.notify("Trade agreement reached with %s" % Diplomacy.SUPPLIERS[supplier].name)
 	if error != "":
 		world.notify(error)
 	refresh()
 
+# The site the Embassy panel orders for: {"id","diplomacy","economy","production"}.
+func _trade() -> Dictionary:
+	var registry = world.get("registry")
+	if registry == null or not registry.records.has(trade_site):
+		return {"id":"","diplomacy":world.diplomacy,"economy":world.economy,"production":production}
+	var record: Dictionary = registry.records[trade_site]
+	return {"id":trade_site,"diplomacy":record.diplomacy,"economy":record.economy,"production":record.production}
+
+func _switch_trade_site() -> void:
+	var registry = world.get("registry")
+	if registry == null: return
+	var ids: Array = registry.records.keys()
+	trade_site = ids[(ids.find(trade_site)+1)%ids.size()]
+	refresh()
+
 func _update_embassy() -> void:
+	var registry = world.get("registry")
+	if selected != trade_embassy:
+		trade_embassy = selected
+		trade_site = registry.active if registry != null else ""
+	var trade := _trade()
 	var building: Dictionary = production.buildings[selected]
 	title.text = "Embassy  (%s)" % selected
 	_update_repair(building)
@@ -1927,18 +1968,22 @@ func _update_embassy() -> void:
 		detail.text = "Under construction · %d%% · %ds left%s" % [roundi(production.progress(selected)*100),ceili(building.build_remaining),"" if building.get("attended",true) else " - waiting for Bulldozer"]
 		return
 	var available_trucks := 0
-	for truck: Dictionary in world.diplomacy.trucks(world.forces).values(): # This site's own trucks.
+	for truck: Dictionary in trade.diplomacy.trucks(world.forces).values(): # This site's own trucks.
 		if truck.get("delivery_state","") == "idle":
 			available_trucks += 1
-	detail.text = "Separate import / export agreements.\n\nTrucks ready: %d/%d\nShipments: %d\n\nExports pay at the map edge. Cargo can be lost." % [available_trucks,Diplomacy.TRUCK_COUNT,world.diplomacy.orders.size()]
+	detail.text = "Separate import / export agreements.\n\nTrucks ready: %d/%d\nShipments: %d\n\nExports pay at the map edge. Cargo can be lost." % [available_trucks,Diplomacy.TRUCK_COUNT,trade.diplomacy.orders.size()]
+	if trade_site_button != null:
+		trade_site_button.visible = trade.id != ""
+		trade_site_button.text = "Orders for: %s" % trade.id.replace("_"," ").capitalize()
+		if trade.id != "": detail.text = "Orders for %s · %dg\n%s" % [trade.id.replace("_"," ").capitalize(),floori(trade.economy.gold),detail.text]
 	_update_advisors()
 	for supplier: String in diplomacy_controls:
 		var terms: Dictionary = Diplomacy.SUPPLIERS[supplier]
 		var control: Dictionary = diplomacy_controls[supplier]
-		var agreed: bool = world.diplomacy.agreements.get(supplier,false)
+		var agreed: bool = trade.diplomacy.agreements.get(supplier,false)
 		var quantity := roundi(control.quantity.value)
 		var button: Button = control.button
-		control.quantity.visible = agreed or world.diplomacy.export_agreements.get(supplier,false)
+		control.quantity.visible = agreed or trade.diplomacy.export_agreements.get(supplier,false)
 		if control.has("export_button"):
 			var picker: OptionButton = control.export_price
 			var prices := Diplomacy.price_options(supplier)
@@ -1949,27 +1994,27 @@ func _update_embassy() -> void:
 				for price: float in prices:
 					picker.add_item("Sell @ %dg" % roundi(price))
 					picker.set_item_metadata(picker.item_count-1,price)
-			picker.select(prices.find(world.diplomacy.export_price(supplier)))
-			var export_agreed: bool = world.diplomacy.export_agreements.get(supplier,false)
-			var free_stock: int = world.diplomacy.available_export_stock(supplier,world.economy)
+			picker.select(prices.find(trade.diplomacy.export_price(supplier)))
+			var export_agreed: bool = trade.diplomacy.export_agreements.get(supplier,false)
+			var free_stock: int = trade.diplomacy.available_export_stock(supplier,trade.economy)
 			var waiting := 0
 			var loaded := 0
-			for order: Dictionary in world.diplomacy.orders:
+			for order: Dictionary in trade.diplomacy.orders:
 				if order.get("direction","") == "export" and order.resource == supplier:
 					if order.loaded: loaded += int(order.quantity)
 					else: waiting += int(order.quantity)
-			control.stock.text = "Stock %d · Free %d\nPickup %d · Cargo %d" % [world.economy.stockpiles[supplier],free_stock,waiting,loaded]
+			control.stock.text = "Stock %d · Free %d\nPickup %d · Cargo %d" % [trade.economy.stockpiles[supplier],free_stock,waiting,loaded]
 			control.cancel_button.visible = waiting > 0
 			control.cancel_button.text = "Cancel pickups (%d)" % waiting
 			control.cancel_button.tooltip_text = "Cancels shipments whose cargo has not been loaded. Loaded cargo cannot be recalled."
-			control.export_button.text = "Export · %dg" % roundi(quantity*world.diplomacy.export_price(supplier)) if export_agreed else "Exports · %dg" % roundi(Diplomacy.export_fee())
-			control.export_button.disabled = (free_stock < quantity or world.forces._neutrals.is_empty()) if export_agreed else world.economy.gold < Diplomacy.export_fee()
+			control.export_button.text = "Export · %dg" % roundi(quantity*trade.diplomacy.export_price(supplier)) if export_agreed else "Exports · %dg" % roundi(Diplomacy.export_fee())
+			control.export_button.disabled = (free_stock < quantity or trade.diplomacy.trucks(world.forces).is_empty()) if export_agreed else trade.economy.gold < Diplomacy.export_fee()
 			control.export_button.tooltip_text = "Stock leaves at pickup. Paid at the map edge; destroyed cargo earns nothing. If production uses reserved stock first, pickup waits." if export_agreed else "One-time export agreement, separate from imports"
 		if supplier == "fuel":
 			control.standing.visible = agreed
 			control.summary.text = "Standing order: %d Fuel/min (%dg/min)" % [
-				world.diplomacy.fuel_subscription,roundi(world.diplomacy.fuel_subscription_cost())]
-			control.decrease.disabled = world.diplomacy.fuel_subscription == 0
+				trade.diplomacy.fuel_subscription,roundi(trade.diplomacy.fuel_subscription_cost())]
+			control.decrease.disabled = trade.diplomacy.fuel_subscription == 0
 		var resource := ""
 		var unit_price := float(terms.unit_price)
 		var level_error := ""
@@ -1978,30 +2023,30 @@ func _update_embassy() -> void:
 			resource = picker.get_item_metadata(picker.selected)
 			unit_price = Diplomacy.UAS_IMPORT_PRICES[resource]
 			var needed_level := 2 if resource.begins_with("uas_medium_") else (3 if resource.begins_with("uas_large_") else 1)
-			if production.uav_level() < needed_level:
+			if trade.production.uav_level() < needed_level:
 				level_error = "Needs UAV Factory level %d" % needed_level
 			picker.disabled = not agreed
 		if control.type != null:
 			control.type.visible = agreed
 		if agreed:
 			button.text = "Import · %dg" % roundi(quantity*unit_price)
-			button.disabled = world.economy.gold < quantity*unit_price or world.forces._neutrals.is_empty() or level_error != ""
-			button.tooltip_text = level_error if level_error != "" else ("No delivery trucks available" if world.forces._neutrals.is_empty() else \
+			button.disabled = trade.economy.gold < quantity*unit_price or trade.diplomacy.trucks(world.forces).is_empty() or level_error != ""
+			button.tooltip_text = level_error if level_error != "" else ("No delivery trucks available" if trade.diplomacy.trucks(world.forces).is_empty() else \
 				"%dg per %s" % [roundi(unit_price),terms.unit])
 		else:
 			button.text = "Meet · %dg" % roundi(terms.meeting_fee)
-			button.disabled = world.economy.gold < terms.meeting_fee
+			button.disabled = trade.economy.gold < terms.meeting_fee
 			button.tooltip_text = "One-time meeting fee"
 		var import_key: String = control.type.get_item_metadata(control.type.selected) if supplier == "uas" else supplier
 		var import_repeat: Button = control.repeat_import
-		var import_running: int = world.diplomacy.standing_quantity("import",import_key)
+		var import_running: int = trade.diplomacy.standing_quantity("import",import_key)
 		import_repeat.visible = agreed and supplier != "fuel"
 		import_repeat.text = "Repeating %d · stop" % import_running if import_running > 0 else "Repeat order"
 		import_repeat.tooltip_text = "Orders %d every month (one minute) when Gold allows." % quantity if import_running == 0 else "Stops the standing import."
 		if control.has("repeat_export"):
 			var export_repeat: Button = control.repeat_export
-			var export_running: int = world.diplomacy.standing_quantity("export",supplier)
-			export_repeat.visible = world.diplomacy.export_agreements.get(supplier,false)
+			var export_running: int = trade.diplomacy.standing_quantity("export",supplier)
+			export_repeat.visible = trade.diplomacy.export_agreements.get(supplier,false)
 			export_repeat.text = "Repeating %d · stop" % export_running if export_running > 0 else "Repeat export"
 			export_repeat.tooltip_text = "Exports %d every month (one minute) when free stock allows." % quantity if export_running == 0 else "Stops the standing export."
 
