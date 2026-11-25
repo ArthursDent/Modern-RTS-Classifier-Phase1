@@ -1,0 +1,18 @@
+# Infantry role gear art
+
+Standalone art, 2026-11-25. Four socket-mounted props make the engineer, drone operator and commander read as different roles. In the game they are still only coat tints of the rifleman (`VARIANT_COATS` in `world/world.gd`). No gameplay source is changed.
+
+| Prop | GLB (`assets/models/infantry/`) | Socket | Triangles | Contents |
+| --- | --- | --- | --- | --- |
+| Engineer pack | `engineer_pack.glb` | `Socket_Back` | 296 | Blade-down entrenching tool on the pack face, demolition satchel with an orange band (right side), orange det-cord coil on top, pry bar (left side) |
+| Drone-operator case | `operator_pack.glb` | `Socket_Back` | 292 | Tan hard case over the assault pack, folded quadcopter strapped on top, mast with a small panel antenna |
+| Drone controller | `drone_controller.glb` | `Socket_Hand_R` | 132 | Handheld ground-control unit: grip, screen, two sticks, two antennas. Replaces the placeholder `BoxMesh` in `rifle_visual.gd` |
+| Command radio | `command_radio.glb` | `Socket_Back` | 140 | Second manpack radio on the pack face, a 2.4 m bent whip antenna (the group-scale tell), tan map case (left side) |
+
+**Attach:** each GLB is added as an identity child of its socket, as `rifle.glb` is, and follows the Chest or Hand_R bone. Back props clear the rifleman's existing pack, radio and antenna, so they add to that mesh rather than replace it. The operator takes the controller **instead of** the rifle, playing the unarmed `idle`/`run` clips that `rifle_visual.gd` already uses when `operator_role` is set. One mesh per prop with flat palette materials (3–5 surfaces, `M_IG_*`) like the rifle; no atlas, no animation and no `TeamColour` surface.
+
+**Source:** `art_source/infantry/infantry_gear_kit.blend` holds the rifleman as a fit reference, which is never exported. The props are parented to their sockets there, so posing the rig in Blender shows the fit. Rebuild: open `rifleman.blend`, exec `art_source/pipeline/model_kit.py`, then `infantry_gear_kit_build.py`, and save as `infantry_gear_kit.blend`. Back props are authored in the REST pose (front −Y, back +Y) and moved into Socket_Back's rest frame. The controller is authored in the hand socket's frame (grip at the origin, device toward +X, top +Y). Export with `infantry_gear_kit_export.py` (`__file__` set); it restores the editable source. `infantry_gear_kit_preview.py` renders Workbench fit previews for any clip and frame.
+
+**Verification (isolated project `outputs/infantry-gear/`, Godot 4.7.2):** import clean. `check.gd` PASS: one mesh per prop with identity roots, and posed **vertex** bounds on the imported rifleman match Blender's under `idle_rifle` and `idle` within 0.6 mm (`blender-posed-bounds.json`, `check-results.json`). This confirms the glTF socket-frame conversion. An earlier check failed falsely because it used rotated local AABBs. Four Compatibility views inspected (`render.log` empty of errors): [rear line](media/models/infantry-gear-rear.png), [front line](media/models/infantry-gear-front.png), [operator close-up](media/models/infantry-gear-operator-close.png), [3.3x group overview](media/models/infantry-gear-overview.png). Blender previews in `run`/`run_rifle` show the back gear moving with the chest. Hashes: `outputs/infantry-gear/verification.json`.
+
+**Open:** appearance approval (user). Normal-world integration is for the gameplay session: attach in `prototype3d/rifle_visual.gd` by variant (engineer, drone_infantry, commander); a hostile variant needs the same treatment. The operator holds the controller at its side because no two-handed operating clip exists; a "flying" pose would be a new clip. No Javelin/SA-7 launcher props yet; they are a candidate next gear item.
