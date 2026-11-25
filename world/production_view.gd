@@ -1368,7 +1368,7 @@ func refresh() -> void:
 	var active_mode := mode()
 	# Hiding a button between mouse-down and release cancels its pending press.
 	# Each active mode updates visibility directly; only hide controls owned by inactive modes.
-	if active_mode != "building":
+	if active_mode not in ["building","embassy"]:
 		repair_button.visible = false
 	if active_mode != "orders":
 		sa7_button.visible = false
@@ -1922,11 +1922,12 @@ func _embassy_action(supplier: String) -> void:
 func _update_embassy() -> void:
 	var building: Dictionary = production.buildings[selected]
 	title.text = "Embassy  (%s)" % selected
+	_update_repair(building)
 	if not production.operational(selected):
-		detail.text = "Under construction · %d%% · %ds left" % [roundi(production.progress(selected)*100),ceili(building.build_remaining)]
+		detail.text = "Under construction · %d%% · %ds left%s" % [roundi(production.progress(selected)*100),ceili(building.build_remaining),"" if building.get("attended",true) else " - waiting for Bulldozer"]
 		return
 	var available_trucks := 0
-	for truck: Dictionary in world.forces._neutrals.values():
+	for truck: Dictionary in world.diplomacy.trucks(world.forces).values(): # This site's own trucks.
 		if truck.get("delivery_state","") == "idle":
 			available_trucks += 1
 	detail.text = "Separate import / export agreements.\n\nTrucks ready: %d/%d\nShipments: %d\n\nExports pay at the map edge. Cargo can be lost." % [available_trucks,Diplomacy.TRUCK_COUNT,world.diplomacy.orders.size()]
@@ -2224,6 +2225,21 @@ func _update_engineer() -> void:
 		button.modulate = SELECT if placing == kind else Color.WHITE
 		button.tooltip_text = "%s: %s\n%s%s" % [work.name,work.blurb,"Placeholder cost and time: not in the balance workbook yet." if work.get("placeholder",false) else "Cost and time from the balance workbook.",_work_tip(kind)]
 
+# Repair for a damaged operational building; Send Bulldozer for an unattended construction site.
+func _update_repair(building: Dictionary) -> void:
+	if not production.operational(selected):
+		repair_button.visible = world.build_order_of(selected) == 0 # No Bulldozer has it queued.
+		repair_button.disabled = false
+		repair_button.text = "Send Bulldozer"
+		repair_button.tooltip_text = "Sends the nearest Bulldozer from either site to finish this construction. Replaces its construction queue."
+		return
+	var rates := Production.repair_rates(building)
+	var missing: float = building.max_hp-building.hp
+	repair_button.visible = missing > 0.0
+	repair_button.disabled = building.get("repairing",false)
+	repair_button.text = "Repairing…" if building.get("repairing",false) else "Repair · %dg · %ds" % [ceili(missing*rates.y-0.001),ceili(missing/rates.x-0.001)]
+	repair_button.tooltip_text = "Assigns the nearest Bulldozer to repair this building while stopped within reach. Replaces its construction queue."
+
 func _update_building() -> void:
 	var building: Dictionary = production.buildings[selected]
 	var spec: Dictionary = Data.BUILDINGS[building.kind]
@@ -2232,20 +2248,12 @@ func _update_building() -> void:
 	if not production.operational(selected):
 		detail.text = "Under construction · %d%% · %ds left%s\nHP %d/%d" % [roundi(production.progress(selected)*100),ceili(building.build_remaining),"" if building.get("attended",true) else " - waiting for Bulldozer",building.hp,building.max_hp]
 		upgrade_button.visible = false
-		repair_button.visible = world.build_order_of(selected) == 0 # No Bulldozer has it queued.
-		repair_button.disabled = false
-		repair_button.text = "Send Bulldozer"
-		repair_button.tooltip_text = "Sends the nearest Bulldozer from either site to finish this construction. Replaces its construction queue."
+		_update_repair(building)
 		return
 	detail.text = "Operational · HP %d/%d%s\nClick a card to recruit; click a queued unit to cancel it." % [building.hp,building.max_hp," · repairing" if building.get("repairing",false) else ""]
 	if building.kind == "antiair_battery":
 		detail.text = "HP %d/%d\nAll UAV sizes\nLargest first\nRange %d · %ds reload" % [building.hp,building.max_hp,Data.PRODUCTS.s300.sheet.range,1.0/float(Data.PRODUCTS.s300.sheet.shots_per_second)]
-	var rates := Production.repair_rates(building)
-	var missing: float = building.max_hp-building.hp
-	repair_button.visible = missing > 0.0
-	repair_button.disabled = building.get("repairing",false)
-	repair_button.text = "Repairing…" if building.get("repairing",false) else "Repair · %dg · %ds" % [ceili(missing*rates.y-0.001),ceili(missing/rates.x-0.001)]
-	repair_button.tooltip_text = "Assigns the nearest Bulldozer to repair this building while stopped within reach. Replaces its construction queue."
+	_update_repair(building)
 	if building.kind == "antiair_battery": return
 	if building.kind == "training_complex":
 		var left := float(building.get("complex_upgrade_remaining",0.0))
