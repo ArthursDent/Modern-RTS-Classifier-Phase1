@@ -41,3 +41,4 @@ func run() -> void:
 		await unlocks_case(faction)
 	Map.configure(false)
 	if failures == 0: print("PASS: formation unlocks and trained layouts use the team's best Complex and advisors from either site's view")
+	quit(0 if failures == 0 else 1)

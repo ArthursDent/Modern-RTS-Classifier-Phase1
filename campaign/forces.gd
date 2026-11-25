@@ -419,9 +419,9 @@ func add_product(product: String, at: Vector2) -> String:
 	return id
 
 func equip_javelin(id: String) -> bool:
-	if not _units.has(id):
+	if not controlled_units().has(id):
 		return false
-	var unit: Dictionary = _units[id]
+	var unit: Dictionary = controlled_units()[id]
 	if unit.get("variant","") != "infantry" or unit.get("sa7",false) or float(unit.get("sa7_training_remaining",0.0)) > 0.0:
 		return false
 	var upgrade: Dictionary = ProductionData.JAVELIN_UPGRADE
@@ -776,7 +776,7 @@ func _step_aircraft(delta: float) -> void:
 				unit.ammo = unit.ammo_max.duplicate()
 
 func equip_sa7(id: String) -> bool:
-	var unit: Dictionary = _units.get(id,{})
+	var unit: Dictionary = controlled_units().get(id,{})
 	if unit.get("variant","") != "infantry" or unit.get("javelin",false) or float(unit.get("javelin_training_remaining",0.0)) > 0.0:
 		return false
 	unit["sa7"] = true
@@ -1030,6 +1030,7 @@ func _strike_damage(target: Dictionary, amount: float, source := "") -> void:
 			_remove_unit(target.id)
 		else:
 			_enemies.erase(target.id)
+			_remove_controlled_building(target.id)
 			_remembered.erase(target.id)
 
 func _shoot_down_drone(drone: Dictionary, roster: Dictionary, operators: Dictionary) -> void:
@@ -3145,6 +3146,16 @@ func _remove_world_building(id: String) -> void:
 	_visible_buildings.erase(id)
 
 
+# A Red player's buildings are enemy structures sharing its production records: remove them there too,
+# or the world step re-adds the dead building from production.
+func _remove_controlled_building(id: String) -> void:
+	if controlled_side != "red" or not controlled_buildings.has(id):
+		return
+	destroyed_buildings.append(controlled_buildings[id].get("kind","building"))
+	controlled_buildings.erase(id)
+	for site: Dictionary in linked_buildings: site.erase(id)
+
+
 func _in_bounds(point: Vector2) -> bool:
 	return point.is_finite() and (World.BOUNDS if theatre else MAP_BOUNDS).has_point(point)
 
@@ -3513,6 +3524,7 @@ func _theatre_combat(delta: float) -> void:
 				if _observed(victim):
 					_remembered.erase(id)
 				_enemies.erase(id)
+				_remove_controlled_building(id)
 			elif _units.has(id):
 				_remove_unit(id)
 			else:

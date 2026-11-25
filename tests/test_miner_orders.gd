@@ -38,6 +38,7 @@ func _run() -> void:
 	var saved := Save.snapshot(game)
 	check(Save.restore(game,saved) == "","Assigned miner saves and restores")
 	unit = f._units[id]
+	chosen = mining.deposit_by_id(chosen.id) # Restore replaces the deposit records.
 	check(unit.mining.deposit == chosen.id,"Deposit choice survives restore")
 	var old := saved.duplicate(true)
 	old.version = 34

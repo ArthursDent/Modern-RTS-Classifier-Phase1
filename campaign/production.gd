@@ -503,7 +503,7 @@ func _step_munitions(delta: float, economy) -> void:
 				break
 
 func javelin_training_error(unit_id: String, forces, gold: float) -> String:
-	var unit: Dictionary = forces._units.get(unit_id,{})
+	var unit: Dictionary = forces.controlled_units().get(unit_id,{})
 	if float(unit.get("training_remaining",0.0)) > EPSILON:
 		return "Squad training in progress"
 	if unit.is_empty() or unit.get("variant","") != "infantry":
@@ -528,7 +528,7 @@ func start_javelin_training(unit_id: String, forces, economy) -> String:
 		return error
 	if not economy.spend(Data.JAVELIN_UPGRADE.cost):
 		return "Needs %dg" % ceili(Data.JAVELIN_UPGRADE.cost)
-	var unit: Dictionary = forces._units[unit_id]
+	var unit: Dictionary = forces.controlled_units()[unit_id]
 	unit["javelin_training_remaining"] = Data.JAVELIN_UPGRADE.seconds
 	unit["javelin_barracks"] = _nearest_javelin_barracks(unit.position)
 	return ""
@@ -536,7 +536,7 @@ func start_javelin_training(unit_id: String, forces, economy) -> String:
 func step_javelin_training(delta: float, forces) -> void:
 	if delta <= 0.0 or not is_finite(delta):
 		return
-	for unit: Dictionary in forces._units.values():
+	for unit: Dictionary in forces.controlled_units().values():
 		var remaining := float(unit.get("javelin_training_remaining",0.0))
 		if remaining <= EPSILON:
 			continue
@@ -554,7 +554,7 @@ func step_javelin_training(delta: float, forces) -> void:
 				push_error("Javelin training completed for an ineligible unit: %s" % unit.id)
 
 func sa7_training_error(unit_id: String, forces, gold: float, stockpiles: Dictionary = {}) -> String:
-	var unit: Dictionary = forces._units.get(unit_id,{})
+	var unit: Dictionary = forces.controlled_units().get(unit_id,{})
 	if float(unit.get("training_remaining",0.0)) > EPSILON:
 		return "Squad training in progress"
 	if unit.is_empty() or unit.get("variant","") != "infantry":
@@ -582,7 +582,7 @@ func start_sa7_training(unit_id: String, forces, economy) -> String:
 	if not economy.spend(Data.SA7_UPGRADE.cost):
 		return "Needs %dg" % ceili(Data.SA7_UPGRADE.cost)
 	economy.spend_stockpile({"advanced_munitions":1})
-	var unit: Dictionary = forces._units[unit_id]
+	var unit: Dictionary = forces.controlled_units()[unit_id]
 	unit["sa7_training_remaining"] = Data.SA7_UPGRADE.seconds
 	unit["sa7_barracks"] = _nearest_javelin_barracks(unit.position)
 	return ""
@@ -590,7 +590,7 @@ func start_sa7_training(unit_id: String, forces, economy) -> String:
 func step_sa7_training(delta: float, forces) -> void:
 	if delta <= 0.0 or not is_finite(delta):
 		return
-	for unit: Dictionary in forces._units.values():
+	for unit: Dictionary in forces.controlled_units().values():
 		var remaining := float(unit.get("sa7_training_remaining",0.0))
 		if remaining <= EPSILON:
 			continue

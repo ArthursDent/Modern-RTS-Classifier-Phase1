@@ -61,10 +61,8 @@ func services_case(faction: String) -> void:
 	S.economy.stockpiles.advanced_munitions = 5
 
 	# Retraining at the other site's Barracks: south pays, the north Barracks' Level 2 applies.
-	# Blue only: Barracks retrain/rearm read the Blue roster, so a Red player has none yet (pre-existing).
-	var blue := faction == "blue"
-	var squad := make(south,"infantry",barracks.position+Vector2(20,0)) if blue else {}
-	if blue: await barracks_checks(faction,S,N,squad,barracks)
+	var squad := make(south,"infantry",barracks.position+Vector2(20,0))
+	barracks_checks(faction,S,N,squad,barracks)
 	# Repair: a damaged north building takes the nearer south Bulldozer; south pays.
 	var dozer := make(south,"bulldozer",center.position+Vector2(0,30))
 	center.hp = center.max_hp-100.0
@@ -103,9 +101,8 @@ func services_case(faction: String) -> void:
 
 	# Training and rearm finish at the north Barracks while north is viewed.
 	await step(60)
-	if blue:
-		check(float(squad.get("training",0.0)) > 0.0 and float(squad.get("training_remaining",0.0)) == 0.0,faction+" retraining completed")
-		check(rearm.get("javelin",false),faction+" Javelin rearm completed")
+	check(float(squad.get("training",0.0)) > 0.0 and float(squad.get("training_remaining",0.0)) == 0.0,faction+" retraining completed")
+	check(rearm.get("javelin",false),faction+" Javelin rearm completed")
 	game.free()
 	current_scene = null
 	await process_frame
@@ -116,3 +113,4 @@ func run() -> void:
 		await services_case(faction)
 	Map.configure(false)
 	if failures == 0: print("PASS: either site's Barracks retrains and rearms, and either site's Bulldozer repairs and builds, paid by the unit's home")
+	quit(0 if failures == 0 else 1)

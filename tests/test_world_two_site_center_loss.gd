@@ -13,15 +13,9 @@ func run() -> void:
 		var S: Dictionary = records()[south]
 		var center: Dictionary = building(north,"construction_center")
 		check(center.position.distance_to(Map.site_anchor(north)) < 1.0,faction+" the north Center stands on its saved anchor")
-		if faction == "blue":
-			game.forces._remove_world_building(center.id)
-		else:
-			# A Red player's destroyed building leaves only the enemy roster and is re-added from production
-			# (pre-existing gap, recorded in M1.md), so remove it as a correct destruction would.
-			N.production.buildings.erase(center.id)
-			game.forces._enemies.erase(center.id)
-			game.registry.refresh_buildings()
-		check(not N.production.buildings.has(center.id),faction+" north Center destroyed")
+		game.forces._strike_damage(center,float(center.hp)+1.0) # The ordinary kill path, for either side.
+		await step(1)
+		check(not N.production.buildings.has(center.id) and not game.forces._enemies.has(center.id),faction+" north Center destroyed and not re-added")
 		for record: Dictionary in [N,S]:
 			record.economy.gold = 1000.0
 			record.economy.stockpiles.steel = 20
@@ -45,3 +39,4 @@ func run() -> void:
 		await process_frame
 	Map.configure(false)
 	if failures == 0: print("PASS: a site without its Center still imports and exports through its saved anchor")
+	quit(0 if failures == 0 else 1)

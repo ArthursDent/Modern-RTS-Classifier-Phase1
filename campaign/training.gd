@@ -100,7 +100,7 @@ static func _nearest(production, at: Vector2, factor: float) -> String:
 	return best
 
 static func field_error(unit_id: String, forces, production, factor: float, gold: float) -> String:
-	var unit: Dictionary = forces._units.get(unit_id,{})
+	var unit: Dictionary = forces.controlled_units().get(unit_id,{})
 	if unit.is_empty() or unit.get("variant","") not in PRODUCTS:
 		return "Only Barracks infantry can train"
 	if not is_finite(factor) or factor < 1.0 or factor > 3.0:
@@ -127,7 +127,7 @@ static func start_field(unit_id: String, forces, production, factor: float, econ
 		return error
 	if not economy.spend(field_cost(factor)):
 		return "Needs %dg" % ceili(field_cost(factor))
-	var unit: Dictionary = forces._units[unit_id]
+	var unit: Dictionary = forces.controlled_units()[unit_id]
 	var old_factor := 1.0+float(unit.get("training",0.0))/maxf(EPSILON,setting("training_bonus_per_extra",0.1))
 	unit["training_remaining"] = float(Data.PRODUCTS[unit.variant].seconds)*(factor-old_factor)
 	unit["training_target_bonus"] = bonus(factor)
@@ -137,7 +137,7 @@ static func start_field(unit_id: String, forces, production, factor: float, econ
 static func step_field(delta: float, forces, production) -> void:
 	if not is_finite(delta) or delta <= 0.0:
 		return
-	for unit: Dictionary in forces._units.values():
+	for unit: Dictionary in forces.controlled_units().values():
 		var remaining := float(unit.get("training_remaining",0.0))
 		var id: String = unit.get("training_barracks_id","")
 		if remaining <= EPSILON or not _operational(production,id):
