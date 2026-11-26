@@ -636,7 +636,19 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _refused(self):
+        """Only local programs may call. A browser marks its requests with Origin or Sec-Fetch-Site (any web page
+        can reach 127.0.0.1 and would spend the key), and a rebound domain name shows up in Host."""
+        host = self.headers.get("Host", "").rsplit(":", 1)[0]
+        if "Origin" in self.headers or "Sec-Fetch-Site" in self.headers or host not in ("127.0.0.1", "localhost"):
+            self.close_connection = True
+            self._send(403, {"error": "refused: not a local program"})
+            return True
+        return False
+
     def do_GET(self):
+        if self._refused():
+            return
         if self.path == "/info":
             self._send(200, COMMANDER.info())
         elif self.path == "/probe":
@@ -646,8 +658,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         length = int(self.headers.get("Content-Length", 0))
+        body = self.rfile.read(length)  # Read before refusing, so the caller receives the refusal.
+        if self._refused():
+            return
         try:
-            request = json.loads(self.rfile.read(length).decode("utf-8"))
+            request = json.loads(body.decode("utf-8"))
         except (json.JSONDecodeError, UnicodeDecodeError):
             self._send(400, {"error": "bad JSON"})
             return

@@ -162,13 +162,20 @@ static func restore(game, data: Variant) -> String:
 
 const MAGIC := "DRONERTS-WORLD"
 
+# Written beside the target and renamed over it, so a failed write keeps the previous save.
 static func write(data: Variant, path: String) -> bool:
-	var file := FileAccess.open(path,FileAccess.WRITE)
+	var pending := path+".tmp"
+	var file := FileAccess.open(pending,FileAccess.WRITE)
 	if file == null:
 		return false
-	file.store_buffer(MAGIC.to_ascii_buffer())
-	file.store_var(data)
-	return true
+	var ok := file.store_buffer(MAGIC.to_ascii_buffer()) and file.store_var(data)
+	file.flush()
+	ok = ok and file.get_error() == OK
+	file.close()
+	if ok and DirAccess.rename_absolute(pending,path) == OK:
+		return true
+	DirAccess.remove_absolute(pending)
+	return false
 
 static func save(game, path := PATH) -> bool:
 	return write(snapshot(game),path)

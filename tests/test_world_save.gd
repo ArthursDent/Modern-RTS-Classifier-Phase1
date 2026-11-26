@@ -80,6 +80,13 @@ func _run() -> void:
 	var equipped_id: String = game.forces.add_product("infantry",barracks.position+Vector2(-30,0))
 	check(game.forces.equip_javelin(equipped_id),"A Javelin-equipped unit is present before saving")
 	check(game.save_game(PATH),"Saving writes the file")
+	# A folder where the temporary file belongs makes the next write fail.
+	var kept := FileAccess.get_file_as_bytes(PATH)
+	DirAccess.make_dir_absolute(PATH+".tmp")
+	check(not WorldSave.write({"version":0},PATH) and FileAccess.get_file_as_bytes(PATH) == kept,"A failed write keeps the previous save")
+	DirAccess.remove_absolute(PATH+".tmp")
+	check(WorldSave.write({"version":0},PATH) and FileAccess.get_file_as_bytes(PATH) != kept and not FileAccess.file_exists(PATH+".tmp"),"A good write replaces the save and leaves no temporary file")
+	check(game.save_game(PATH),"Saving over an existing save works")
 	var saved := state()
 	var roster_ids: Array = game.forces.snapshot_for("blue").map(func(u): return u.id)
 

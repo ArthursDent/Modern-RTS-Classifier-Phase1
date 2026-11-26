@@ -21,8 +21,7 @@ extends RefCounted
 # (observation economy.structures); {"rejoin": building id} sends a Bulldozer back to an unfinished one.
 # trade also offers "negotiate_export" and {"action":"export","supplier":id,"quantity":n,"price":p} (the Embassy export rules).
 # Economy policy (user, 2026-11-19: decisions the simulation supported but commanders could not make):
-# {"type":"set_economy","share":0-100} sets the percent of the population working in the economy (more resource output)
-# instead of being available to recruit; {"type":"allocate_uav","role":"isr"|"attack","allocation":{"small":n,"medium":n,"large":n}}
+# {"type":"allocate_uav","role":"isr"|"attack","allocation":{"small":n,"medium":n,"large":n}}
 # divides that role's manufacturing pool at the side's UAV Factory (whole UAVs per minute; small/10 + medium/3 + large/1 <= 1 at the
 # default capacities; Medium needs factory level 2, Large level 3); {"type":"upgrade_uav_factory"} pays for the next level.
 # Combat parameters (user, 2026-11-19), optional on movement orders (null keeps the default behaviour):
@@ -195,7 +194,7 @@ static func available(observation: Dictionary) -> Dictionary:
 # A choice is one distinct (order type, parameter) pair; which units carry out a move is not counted (that would be
 # combinatorial). Moves: one per target (withdraw and hold one); build_unit/build_structure: one per product/kind;
 # build_work: one per site and work; trade: one per deal; launch_uav: one per role per operator; aircraft/transport: one
-# per unit or carrier; set_economy: the ten other deciles; allocate_uav: every other whole-number allocation that fits
+# per unit or carrier; allocate_uav: every other whole-number allocation that fits
 # each role pool; upgrade_uav_factory: one. "non_move" leaves out the five movement orders.
 static func option_count(actions: Dictionary) -> Dictionary:
 	var by_type := {}
@@ -341,6 +340,8 @@ static func validate(order: Dictionary, observation: Dictionary) -> String:
 		if order.action in ["import","export"] and int(order.get("quantity",0)) < 1:
 			return "Quantity must be at least one"
 		return ""
+	if not order.get("units",[]) is Array:
+		return "units is a list of unit ids"
 	var units: Array = order.get("units",[])
 	if units.is_empty():
 		return "No units assigned"

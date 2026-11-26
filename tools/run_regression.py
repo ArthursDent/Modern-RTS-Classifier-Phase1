@@ -1,6 +1,6 @@
 """Headless Godot test runner.
 
-    python tools/run_regression.py                 # every tests/test_*.gd
+    python tools/run_regression.py                 # every tests/test_*.gd and tests/test_*.py
     python tools/run_regression.py --smoke         # quick set for shared-rule changes
     python tools/run_regression.py test_world_save test_forces
 
@@ -34,7 +34,7 @@ args = parser.parse_args()
 if args.smoke and args.suites:
     parser.error('use --smoke or suite names, not both')
 
-available = {p.stem: p for p in (ROOT / 'tests').glob('test_*.gd')}
+available = {p.stem: p for suffix in ('gd', 'py') for p in (ROOT / 'tests').glob('test_*.' + suffix)}
 wanted = ['test_' + s for s in SMOKE] if args.smoke else args.suites or sorted(available)
 missing = [s for s in wanted if s not in available]
 if missing:
@@ -57,8 +57,11 @@ def run(suite):
     log = OUT / (suite + '.log')
     begin = time.time()
     timed_out = False
+    python = available[suite].suffix == '.py'
+    command = ([sys.executable, '-B', str(available[suite])] if python
+        else [GODOT, '--headless', '--path', str(ROOT), '--script', f'res://tests/{suite}.gd'])
     with log.open('w', encoding='utf-8') as stream:
-        process = subprocess.Popen([GODOT, '--headless', '--path', str(ROOT), '--script', f'res://tests/{suite}.gd'],
+        process = subprocess.Popen(command,
             cwd=ROOT, env=env, stdout=stream, stderr=subprocess.STDOUT)
         while process.poll() is None:
             time.sleep(0.25)
@@ -73,9 +76,10 @@ def run(suite):
                 break
         code = process.wait(timeout=15)
     content = log.read_text(encoding='utf-8', errors='replace')
-    passed = (code == 0 and not timed_out
-        and any(line.startswith('PASS') for line in content.splitlines())
-        and not any(s in content for s in ['SCRIPT ERROR:', 'Parse Error:', 'FAIL:']))
+    # unittest reports through its exit code; Godot suites must also print PASS.
+    passed = code == 0 and not timed_out and (python or (
+        any(line.startswith('PASS') for line in content.splitlines())
+        and not any(s in content for s in ['SCRIPT ERROR:', 'Parse Error:', 'FAIL:'])))
     return dict(suite=suite, passed=passed, exit_code=code, timed_out=timed_out,
         seconds=round(time.time() - begin, 2), log=str(log.relative_to(ROOT)))
 

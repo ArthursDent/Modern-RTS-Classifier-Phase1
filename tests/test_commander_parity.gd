@@ -152,6 +152,8 @@ func run_side(side: String) -> Dictionary:
 	return out
 
 func _run() -> void:
+	var nothing := {"own":{"units":[],"economy":{}},"contacts":{}}
+	check(Orders.validate({"type":"hold","units":"R-1"},nothing) != "","An order whose units is not a list is rejected")
 	check(Balance.load_workbook(),"Workbook loads")
 	var red: Dictionary = run_side("red")
 	var blue: Dictionary = run_side("blue")

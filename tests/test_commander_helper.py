@@ -201,27 +201,28 @@ class NewerOrders(unittest.TestCase):
         self.assertEqual(out["units"][0]["gun_deployment"], 0.5)
         self.assertEqual(out["units"][0]["gun_action"], "lay")
 
-    def test_schema_offers_all_nineteen_order_types_with_every_field_required(self):
+    def test_schema_offers_all_order_types_with_every_field_required(self):
         item = helper.SCHEMA["properties"]["orders"]["items"]
-        for kind in ("return_to_base", "land", "board", "unload", "build_structure", "set_economy", "allocate_uav", "upgrade_uav_factory", "lay_guns", "recover_guns"):
+        for kind in ("return_to_base", "land", "board", "unload", "build_structure", "allocate_uav", "upgrade_uav_factory", "lay_guns", "recover_guns"):
             self.assertIn(kind, item["properties"]["type"]["enum"])
         self.assertEqual(len(helper.ORDER_TYPES), 19)
         allocation = item["properties"]["allocation"]["anyOf"][0]
         self.assertEqual(sorted(allocation["required"]), ["large", "medium", "small"])
         self.assertEqual(sorted(item["required"]), sorted(k for k in item["properties"]))  # strict schemas need every field
-        for key in ("carrier", "kind", "rejoin", "price", "share", "allocation", "route", "priority", "stance", "withdraw_at"):
+        for key in ("carrier", "kind", "rejoin", "price", "allocation", "route", "priority", "stance", "withdraw_at"):
             self.assertIn(key, item["properties"])
         self.assertEqual(item["properties"]["route"]["anyOf"][0]["enum"], ["north", "centre", "south"])
 
+    def test_primer_offers_no_removed_order(self):
+        self.assertNotIn("set_economy", helper.PRIMER)
+
     def test_economy_policy_and_expansions_reach_the_prompt(self):
         actions = {"orders": [
-            {"type": "set_economy", "current": 25, "range": [0, 100], "constraints": ""},
             {"type": "allocate_uav", "factory": "UAV-1", "roles": ["isr", "attack"], "sizes": ["small"],
              "capacity_per_minute": {"small": 10, "medium": 3, "large": 1}, "current": {"isr": {"small": 10}}, "constraints": ""},
             {"type": "upgrade_uav_factory", "factory": "UAV-1", "cost": {"gold": 500.0}, "seconds": 60.0, "constraints": "Level 1 -> 2"},
         ], "unavailable": []}
         summary = helper.legal_summary(actions)
-        self.assertEqual(summary["set_economy"]["current_pct"], 25)
         self.assertEqual(summary["allocate_uav"]["sizes"], ["small"])
         self.assertEqual(summary["upgrade_uav_factory"]["cost"], 500.0)
         observation = {"time": 310.0, "home": [212, 321], "contacts": [], "reports": [], "objectives": [],
@@ -231,7 +232,6 @@ class NewerOrders(unittest.TestCase):
         out = helper.compact(observation, {})
         self.assertEqual(out["expansions"][0]["owner"], "none")
         self.assertEqual(out["expansions"][0]["owner_seen_ago"], 10)
-        self.assertIn("share=40", helper._describe({"type": "set_economy", "share": 40}))
         moves = helper.legal_summary({"orders": [{"type": "attack_objective", "units": ["B-1"], "targets": ["enemy_base"]}], "unavailable": []})
         self.assertIn("withdraw_at", moves["combat_parameters"])
         self.assertIn("route=north", helper._describe({"type": "attack_objective", "route": "north", "withdraw_at": 40}))
@@ -288,6 +288,25 @@ class ProviderPinning(unittest.TestCase):
     def test_unpinned_payload_unchanged(self):
         backend = helper.OpenRouter("fake")
         self.assertNotIn("provider", __import__("json").loads(backend.payload("system", "user")))
+
+class LocalCallersOnly(unittest.TestCase):
+    def test_browser_and_foreign_host_requests_are_refused(self):
+        server = helper.ThreadingHTTPServer(("127.0.0.1", 0), helper.Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        def status(method, path, headers):
+            connection = helper.http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=10)
+            self.addCleanup(connection.close)
+            connection.request(method, path, "{}" if method == "POST" else None, headers)
+            return connection.getresponse().status
+
+        for headers in ({"Origin": "https://example.com"}, {"Sec-Fetch-Site": "cross-site"}, {"Host": "attacker.example"}):
+            for method, path in (("GET", "/info"), ("GET", "/probe"), ("POST", "/decide"), ("POST", "/quit")):
+                self.assertEqual(status(method, path, headers), 403, (method, path, headers))
+        self.assertEqual(status("GET", "/info", {}), 200)
+
 
 if __name__ == "__main__":
     unittest.main()

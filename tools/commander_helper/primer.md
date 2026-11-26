@@ -134,9 +134,6 @@ you mean them.
   you; it rises only while the Bulldozer stands at it. To send a Bulldozer back to an unfinished building, give its
   `kind` and `rejoin` (the building id from `economy.buildings` with `under_construction_s`). The Helo Factory makes
   Chinooks and Apaches with `build_unit`.
-- `set_economy`: `share` (0-100): the percent of your population working in the economy. Workers raise every resource
-  output (gold, mined and refined materials, expansion yields) by 1% per 10 workers, capped; only the rest can be recruited,
-  and every unit you build uses population. `economy.population` shows the current split.
 - `allocate_uav`: `role` (`isr` or `attack`), `allocation` {`small`, `medium`, `large`} in whole UAVs per minute for that
   role's manufacturing pool at your UAV Factory. Each role pool holds 10 Small, 3 Medium or 1 Large per minute, or a mix
   (small/10 + medium/3 + large/1 at most 1). Medium needs factory level 2, Large level 3.
