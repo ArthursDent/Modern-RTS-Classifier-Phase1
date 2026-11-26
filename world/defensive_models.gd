@@ -1,16 +1,30 @@
 extends RefCounted
-# Metre-scale field works. All meshes are direct children so placement-ghost
-# tinting and construction progress continue to use the normal world path.
+# Metre-scale field works: Package 6 uses authored concrete wall spans/posts and
+# layered minefield props; trenches and fallback coarse roads stay procedural here.
 
-static func make(kind: String, cell_metres: float) -> Node3D:
+const WALL_STRAIGHT_SCENE = preload("res://assets/models/defenses/wall_straight_5m.glb")
+const WALL_POST_SCENE = preload("res://assets/models/defenses/wall_joint_post.glb")
+const MINE_SIGN_SCENE = preload("res://assets/models/defenses/minefield_warning_sign.glb")
+const MINE_STAKE_SCENE = preload("res://assets/models/defenses/minefield_marker_stake.glb")
+const MINE_GROUND_SCENE = preload("res://assets/models/defenses/minefield_ground_detail.glb")
+const SIDE_NORMALS := [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]
+
+static func make(kind: String, cell_metres: float, options := {}) -> Node3D:
 	var root := Node3D.new()
 	root.name = "Defense_" + kind
 	match kind:
-		"wall": _wall(root, cell_metres)
+		"wall": _wall(root, cell_metres, int(options.get("post_mask", 3)))
 		"trench", "dug_in": _trench(root, cell_metres)
-		"minefield": _minefield(root, cell_metres)
+		"minefield": _minefield(root, cell_metres, int(options.get("open_mask", 15)), options.get("cell", Vector2i.ZERO))
 		"road": _road(root, cell_metres)
 	return root
+
+static func set_minefield_layers(node: Node3D, show_markers: bool, show_detail: bool) -> void:
+	if node == null: return
+	var markers := node.get_node_or_null("Markers")
+	if markers != null: markers.visible = show_markers
+	var detail := node.get_node_or_null("GroundDetail")
+	if detail != null: detail.visible = show_detail
 
 static func _material(color: String) -> StandardMaterial3D:
 	var mat := StandardMaterial3D.new()
@@ -44,22 +58,22 @@ static func _disc(root: Node3D, label: String, radius: float, height: float, at:
 	node.material_override = _material(color)
 	root.add_child(node)
 
-static func _wall(root: Node3D, cell: float) -> void:
-	var half := cell * 0.5
-	var bays := maxi(2, int(cell / 5.0))
-	var bay := half * 2.0 / bays
-	# One narrow straight section, rather than an enclosure around a cell.
-	for i in bays:
-		var along := -half + bay * (i + 0.5)
-		var size := Vector3(bay - 0.045, 2.6, 0.4)
-		_box(root, "ConcretePanel", size, Vector3(along,1.3,0), "#96958a" if i % 3 else "#84867c")
-		_box(root, "Footing", Vector3(size.x,0.22,0.55), Vector3(along,0.11,0), "#77796f")
-		_box(root, "Coping", Vector3(size.x+0.025,0.12,0.48), Vector3(along,2.66,0), "#b0afa1")
-	for j in bays + 1:
-		var along := clampf(-half+j*bay,-half+0.03,half-0.03)
-		_box(root, "WireBracket", Vector3(0.045,0.62,0.045), Vector3(along,2.95,0), "#494d47")
-	for y in [2.87,3.16]:
-		_box(root, "Wire", Vector3(cell,0.025,0.025), Vector3(0,y,0), "#55584f")
+static func _wall(root: Node3D, cell: float, post_mask := 3) -> void:
+	var spans := 1 if cell <= 5.5 else maxi(1, int(floor(cell / 5.0)))
+	var total := spans * 5.0
+	var start_x := -total * 0.5
+	for i in spans:
+		var span: Node3D = WALL_STRAIGHT_SCENE.instantiate()
+		span.name = "WallSpan_%d" % i
+		span.position.x = start_x + (i + 0.5) * 5.0
+		root.add_child(span)
+	for j in spans + 1:
+		if j == 0 and (post_mask & 1) == 0: continue
+		if j == spans and (post_mask & 2) == 0: continue
+		var post: Node3D = WALL_POST_SCENE.instantiate()
+		post.name = "WallJointPost_%d" % j
+		post.position.x = start_x + j * 5.0
+		root.add_child(post)
 
 static func _trench(root: Node3D, cell: float) -> void:
 	# Terrain is not excavated: a dark floor and low revetments imply depth.
@@ -91,27 +105,54 @@ static func _road(root: Node3D, cell: float) -> void:
 	for side in [-1.0, 1.0]:
 		_box(root, "RoadKerb", Vector3(0.5, 0.3, cell * 0.7), Vector3(side * (cell * 0.5 - 0.25), 0.2, 0), "#6c675b")
 
-static func _minefield(root: Node3D, cell: float) -> void:
-	var half := cell * 0.5 - 0.6
-	for side in [-1.0, 1.0]:
-		for i in 7:
-			var along := lerpf(-half, half, i / 6.0)
-			for at: Vector3 in [Vector3(along, 0.55, side * half), Vector3(side * half, 0.55, along)]:
-				_box(root, "MarkerStake", Vector3(0.065, 1.1, 0.065), at, "#93866b")
-		_box(root, "WarningCord", Vector3(half * 2.0, 0.035, 0.025), Vector3(0, 0.92, side * half), "#c5b98d")
-		_box(root, "WarningCord", Vector3(0.025, 0.035, half * 2.0), Vector3(side * half, 0.92, 0), "#c5b98d")
-		for axis in 2:
-			var at := Vector3(0, 0.83, side * half) if axis == 0 else Vector3(side * half, 0.83, 0)
-			_box(root, "WarningSign", Vector3(0.9, 0.6, 0.035) if axis == 0 else Vector3(0.035, 0.6, 0.9), at, "#a74432")
-			# Pale X is readable from both sides without fonts or textures.
-			for angle in [-0.65, 0.65]:
-				var mark := _box(root, "WarningCross", Vector3(0.55, 0.075, 0.05) if axis == 0 else Vector3(0.05, 0.075, 0.55), at, "#e2d8b3")
-				if axis == 0: mark.rotation.z = angle
-				else: mark.rotation.x = angle
-	for row in 4:
-		for column in 5:
-			var x := (column - 2) * cell * 0.155 + sin(row * 7.0 + column) * 1.2
-			var z := (row - 1.5) * cell * 0.20 + cos(column * 4.0 + row) * 1.2
-			_disc(root, "DisturbedSoil", 0.68, 0.035, Vector3(x, 0.025, z), "#665b41")
-			_disc(root, "BuriedMine", 0.23, 0.07, Vector3(x, 0.065, z), "#5a6044")
-			_disc(root, "PressurePlate", 0.12, 0.025, Vector3(x, 0.108, z), "#717357")
+static func _add_mine_prop(parent: Node3D, scene: PackedScene, prop_name: String, at: Vector3, yaw := 0.0) -> void:
+	var node: Node3D = scene.instantiate()
+	node.name = prop_name
+	node.position = at
+	node.rotation.y = yaw
+	parent.add_child(node)
+
+static func _minefield(root: Node3D, cell: float, open_mask := 15, cell_key := Vector2i.ZERO) -> void:
+	var markers := Node3D.new()
+	markers.name = "Markers"
+	root.add_child(markers)
+	var ground_detail := Node3D.new()
+	ground_detail.name = "GroundDetail"
+	root.add_child(ground_detail)
+	var half := cell * 0.5
+	var edge_offset := maxf(0.5, half - 0.35)
+	var isolated := open_mask == 15
+	var segments := 1 if cell <= 5.5 else maxi(2, int(floor(cell / 5.0)))
+	for idx in SIDE_NORMALS.size():
+		if (open_mask & (1 << idx)) == 0: continue
+		var normal := Vector2(SIDE_NORMALS[idx])
+		var tangent := Vector2(-normal.y, normal.x)
+		var yaw := atan2(-normal.x, -normal.y)
+		var axis_coord := cell_key.x if idx >= 2 else cell_key.y
+		for seg in segments:
+			var seg_center := ((seg + 0.5) / segments - 0.5) * (edge_offset * 2.0) if segments > 1 else 0.0
+			var has_sign := (isolated and idx >= 2) or (not isolated and ((axis_coord + seg) & 1) == 0)
+			if has_sign:
+				var sign_pos := normal * edge_offset + tangent * seg_center
+				_add_mine_prop(markers, MINE_SIGN_SCENE, "WarningSign_%d_%d" % [idx, seg], Vector3(sign_pos.x, 0.0, sign_pos.y), yaw)
+			else:
+				var center_stake := normal * edge_offset + tangent * seg_center
+				_add_mine_prop(markers, MINE_STAKE_SCENE, "MarkerStake_%d_%d_c" % [idx, seg], Vector3(center_stake.x, 0.0, center_stake.y), yaw)
+			for side_s: float in [-1.45, 1.45]:
+				var along: float = seg_center + side_s
+				if absf(along) > edge_offset - 0.45: continue
+				var stake_pos: Vector2 = normal * edge_offset + tangent * along
+				_add_mine_prop(markers, MINE_STAKE_SCENE, "MarkerStake_%d_%d_%s" % [idx, seg, "l" if side_s < 0.0 else "r"], Vector3(stake_pos.x, 0.0, stake_pos.y), yaw)
+	var patches_per_axis := 2 if cell <= 5.5 else maxi(3, int(floor(cell / 12.0)))
+	var span := maxf(0.8, half - 0.75)
+	var seed := absi(cell_key.x * 73 + cell_key.y * 151)
+	for row in patches_per_axis:
+		for col in patches_per_axis:
+			var frac_x := ((col + 0.5) / patches_per_axis - 0.5) * 2.0
+			var frac_z := ((row + 0.5) / patches_per_axis - 0.5) * 2.0
+			var jx := sin(float(seed + row * 7 + col * 13)) * minf(0.32, span * 0.2)
+			var jz := cos(float(seed + row * 11 + col * 5)) * minf(0.32, span * 0.2)
+			var px := clampf(frac_x * span + jx, -span, span)
+			var pz := clampf(frac_z * span + jz, -span, span)
+			var patch_yaw := float((seed + row * 3 + col * 5) % 8) * (PI * 0.25)
+			_add_mine_prop(ground_detail, MINE_GROUND_SCENE, "GroundPatch_%d_%d" % [row, col], Vector3(px, 0.0, pz), patch_yaw)

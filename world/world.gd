@@ -1170,35 +1170,12 @@ func _make_member(kind: String, index: int, hostile := false, variant := "") -> 
 	var member := Node3D.new()
 	match kind:
 		"delivery_truck":
-			var body := MeshInstance3D.new()
-			var body_mesh := BoxMesh.new()
-			body_mesh.size = Vector3(6,2.4,10)
-			body.mesh = body_mesh
-			body.position.y = 2.0
-			body.material_override = _flat(Color("#a58d5d"))
-			member.add_child(body)
-			var cab := MeshInstance3D.new()
-			var cab_mesh := BoxMesh.new()
-			cab_mesh.size = Vector3(5,3.2,3.4)
-			cab.mesh = cab_mesh
-			cab.position = Vector3(0,3.5,3.1)
-			cab.material_override = _flat(Color("#76776b"))
-			member.add_child(cab)
-			for x in [-2.7,2.7]:
-				for z in [-3.1,3.1]:
-					var wheel := MeshInstance3D.new()
-					var wheel_mesh := CylinderMesh.new()
-					wheel_mesh.top_radius = 1.1
-					wheel_mesh.bottom_radius = 1.1
-					wheel_mesh.height = 0.7
-					wheel.mesh = wheel_mesh
-					wheel.position = Vector3(x,0.9,z)
-					wheel.rotation.z = PI*0.5
-					wheel.material_override = _flat(Color("#202321"))
-					member.add_child(wheel)
+			member.add_child(TechnicalVisual.new("delivery_truck",hostile))
 		"rifle":
 			var visual := RifleVisual.new()
 			visual.scale = Vector3.ONE*INFANTRY_SCALE
+			visual.variant = variant
+			visual.operator_role = variant == "drone_infantry"
 			visual.uniform = HOSTILE_COAT if hostile else VARIANT_COATS.get(variant,Color("#596748"))
 			visual.phase_offset = index*0.073
 			member.add_child(visual)
@@ -1206,7 +1183,7 @@ func _make_member(kind: String, index: int, hostile := false, variant := "") -> 
 			if VehicleModels.VARIANTS.has(variant) or (hostile and kind == "armored_car"):
 				member.add_child(VehicleModels.build(variant,hostile))
 			else:
-				member.add_child(TechnicalVisual.new())
+				member.add_child(TechnicalVisual.new(variant if variant != "" else "technical",hostile))
 		"105mm", "M777":
 			member.add_child(VehicleModels.build("heavy_howitzer" if kind == "M777" else "howitzer"))
 		"large_drone":
@@ -1393,24 +1370,18 @@ func _pose(view: Dictionary, unit: Dictionary, delta: float) -> void:
 	# Far view: a rifle company whose visible state is unchanged needs no pose work at all.
 	if unit.kind == "rifle" and altitude >= FAR_ALTITUDE and not resuming and delta > 0.0:
 		var signature := [unit.position,unit.get("watch_direction",Vector2.LEFT),alive_members(unit),unit.get("volleys",0),unit.get("dug_in",false),
-			floori(float(unit.get("suppression",0.0))/4.0),unit.destination != null,unit.get("aim"),unit.reload > 0.000001,unit.get("sa7",false)]
+			floori(float(unit.get("suppression",0.0))/4.0),unit.destination != null,unit.get("aim"),unit.reload > 0.000001,unit.get("sa7",false),unit.get("javelin",false)]
 		if view.get("far_signature") == signature:
 			return
 		view["far_signature"] = signature
 	else:
 		view.erase("far_signature") # Anything else (close view, resume, explicit sync) takes the full path.
-	if unit.get("sa7",false) and not view.get("sa7",false) and not view.members.is_empty():
-		var tube := MeshInstance3D.new()
-		var mesh := CylinderMesh.new()
-		mesh.top_radius = 0.16
-		mesh.bottom_radius = 0.16
-		mesh.height = 2.8
-		tube.mesh = mesh
-		tube.position = Vector3(0.55,2.7,0)
-		tube.rotation.x = PI*0.4
-		tube.material_override = _flat(Color("#95a577"))
-		view.members[0].add_child(tube)
-		view["sa7"] = true
+	var wanted_launcher := "sa7" if unit.get("sa7",false) else ("javelin" if unit.get("javelin",false) else "")
+	if wanted_launcher != "" and not view.get(wanted_launcher,false) and not view.members.is_empty():
+		var specialist = view.members[0].get_child(0)
+		if specialist is RifleVisual:
+			specialist.set_launcher(wanted_launcher)
+		view[wanted_launcher] = true
 	if view.has("trench"):
 		view.trench.visible = unit.get("dug_in",false)
 	var facing: Vector2 = unit.get("watch_direction",Vector2.LEFT)

@@ -840,11 +840,42 @@ func _wall_ghost(cells: Array[Vector2i], axis: Vector2i, kind := "wall") -> void
 		ghost_work.queue_free()
 	ghost_work = Node3D.new()
 	ghost.add_child(ghost_work)
+	var planned := {}
+	if kind == "road":
+		for c: Vector2i in world.forces.field.road_cells:
+			planned[c] = true
+		for c: Vector2i in cells:
+			planned[c] = true
+	elif kind == "minefield":
+		for c: Vector2i in world.forces.field.structures:
+			if world.forces.field.structures[c] == "minefield":
+				planned[c] = true
+		for c: Vector2i in world.forces.work_sites:
+			if world.forces.work_sites[c].kind == "minefield" and work_nodes.has(c): # Hidden enemy sites have no node.
+				planned[c] = true
+		for c: Vector2i in cells:
+			planned[c] = true
+	var ghost_wall_masks := {}
+	if kind == "wall":
+		var existing := {}
+		for c: Vector2i in world.forces.field.structures:
+			if world.forces.field.structures[c] == "wall":
+				existing[c] = world.forces.wall_axes.get(c,Vector2i.RIGHT)
+		for c: Vector2i in world.forces.work_sites:
+			if world.forces.work_sites[c].kind == "wall":
+				existing[c] = world.forces.work_sites[c].get("axis",Vector2i.RIGHT)
+		var ghost_walls := {}
+		for c: Vector2i in cells:
+			ghost_walls[c] = axis
+		ghost_wall_masks = _wall_post_masks(ghost_walls,_wall_vertices(existing))
 	var origin: Vector3 = world.ground(Field.key_center(cells[0]))
 	for cell in cells:
-		var model := _road_model(Field.key_center(cell)) if kind == "road" else _work_model(kind)
+		var opts := {}
+		if kind == "wall": opts = {"post_mask":int(ghost_wall_masks.get(cell,3))}
+		elif kind == "minefield": opts = {"open_mask":_road_open_mask(cell,planned),"cell":cell}
+		var model := _road_model(Field.key_center(cell),cell,_road_open_mask(cell,planned)) if kind == "road" else _work_model(kind,opts)
 		model.position = world.ground(Field.key_center(cell))-origin
-		model.rotation.y = PI*0.5 if axis == Vector2i.DOWN else 0.0
+		model.rotation.y = 0.0 if kind == "road" else (PI*0.5 if axis == Vector2i.DOWN else 0.0)
 		_tint(model,GHOST_GREY)
 		ghost_work.add_child(model)
 	_fit_work_footprint()
@@ -992,13 +1023,80 @@ func _box(parent: Node3D, size: Vector3, at: Vector3, color: Color) -> void:
 	box.material_override = world._flat(color)
 	parent.add_child(box)
 
-# A mountain road piece that follows the slope: a graded gravel bed whose corners are sampled from the terrain, so
-# neighbouring pieces join without gaps or steps, inside a darker cut shoulder that blends it into the hillside.
-func _road_model(center: Vector2) -> Node3D:
+const ROAD_BED_TEX = preload("res://assets/models/terrain/road_kit/road_gravel_bed.png")
+const ROAD_SHOULDER_TEX = preload("res://assets/models/terrain/road_kit/road_shoulder_dirt.png")
+const ROAD_POST_SCENE = preload("res://assets/models/terrain/road_kit/road_marker_post.glb")
+const ROAD_KERB_SCENE = preload("res://assets/models/terrain/road_kit/road_kerb_stones.glb")
+const ROAD_GABION_SCENE = preload("res://assets/models/terrain/road_kit/road_gabion_2_5m.glb")
+const ROAD_SIDES := [Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN]
+static var _road_materials := {}
+
+static func _road_material(layer_key: String) -> StandardMaterial3D:
+	if not _road_materials.has(layer_key):
+		var material := StandardMaterial3D.new()
+		material.albedo_texture = ROAD_BED_TEX if layer_key == "bed" else ROAD_SHOULDER_TEX
+		material.roughness = 0.97
+		material.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_road_materials[layer_key] = material
+	return _road_materials[layer_key]
+
+static func _road_open_mask(cell: Vector2i, occupied: Dictionary) -> int:
+	var mask := 0
+	for idx in ROAD_SIDES.size():
+		if not occupied.has(cell+ROAD_SIDES[idx]):
+			mask |= 1 << idx
+	return mask
+
+static func _wall_endpoint(cell: Vector2i, axis: Vector2i, sign_x: int) -> Vector2i:
+	var dir := axis if axis == Vector2i.RIGHT else -axis
+	return cell*2+dir*sign_x
+
+static func _wall_vertices(wall_axes_map: Dictionary) -> Dictionary:
+	var vertices := {}
+	for cell: Vector2i in wall_axes_map:
+		var axis: Vector2i = wall_axes_map[cell]
+		for sign_x: int in [-1,1]:
+			vertices[_wall_endpoint(cell,axis,sign_x)] = true
+	return vertices
+
+static func _wall_post_masks(wall_axes_map: Dictionary, locked_vertices := {}) -> Dictionary:
+	var owners := {}
+	var sorted_cells := wall_axes_map.keys()
+	sorted_cells.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		return a.y < b.y if a.y != b.y else a.x < b.x)
+	for cell: Vector2i in sorted_cells:
+		var axis: Vector2i = wall_axes_map[cell]
+		for sign_x: int in [-1,1]:
+			var vertex := _wall_endpoint(cell,axis,sign_x)
+			if locked_vertices.has(vertex) or owners.has(vertex): continue
+			owners[vertex] = cell
+	var masks := {}
+	for cell: Vector2i in sorted_cells:
+		var axis: Vector2i = wall_axes_map[cell]
+		var mask := 0
+		if owners.get(_wall_endpoint(cell,axis,-1)) == cell: mask |= 1
+		if owners.get(_wall_endpoint(cell,axis,1)) == cell: mask |= 2
+		masks[cell] = mask
+	return masks
+
+func _road_ground_m(point_m: Vector2) -> float:
+	return world.ground(point_m/World.METRES_PER_UNIT).y
+
+func _add_road_prop(scene: PackedScene, at_m: Vector2, outward: Vector2, height_y: float, origin: Vector3, parent: Node3D, prop_kind: String) -> void:
+	var node: Node3D = scene.instantiate()
+	node.set_meta("road_prop",prop_kind)
+	node.position = Vector3(at_m.x-origin.x,height_y-origin.y,at_m.y-origin.z)
+	node.rotation.y = atan2(-outward.x,-outward.y)
+	parent.add_child(node)
+
+# A mountain road piece that follows the slope: a graded gravel bed over a darker soil shoulder,
+# using continuous world-space UVs (5 m period) plus open-edge gabions, kerbs, and alternate posts.
+func _road_model(center: Vector2, cell := Vector2i.ZERO, open_mask := 15) -> Node3D:
 	var root := Node3D.new()
 	root.name = "Defense_road"
 	var origin: Vector3 = world.ground(center)
-	for layer: Array in [[7.0,0.08,Color("#6d6650")],[5.0,0.16,Color("#9a917a")]]:
+	var origin_xz := Vector2(origin.x,origin.z)
+	for layer: Array in [[7.0,0.08,"shoulder"],[5.0,0.16,"bed"]]:
 		var size: float = layer[0]
 		var tool := SurfaceTool.new()
 		tool.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -1008,7 +1106,7 @@ func _road_model(center: Vector2) -> Node3D:
 				var at := Vector3((float(ix)/steps-0.5)*size,0.0,(float(iz)/steps-0.5)*size)
 				var point := center+Vector2(at.x,at.z)/World.METRES_PER_UNIT
 				at.y = world.ground(point).y-origin.y+layer[1]
-				tool.set_uv(Vector2(float(ix)/steps,float(iz)/steps))
+				tool.set_uv((origin_xz+Vector2(at.x,at.z))/5.0)
 				tool.add_vertex(at)
 		for iz in steps:
 			for ix in steps:
@@ -1017,20 +1115,35 @@ func _road_model(center: Vector2) -> Node3D:
 					tool.add_index(index)
 		tool.generate_normals()
 		var node := MeshInstance3D.new()
+		node.name = "RoadShoulder" if layer[2] == "shoulder" else "RoadBed"
 		node.mesh = tool.commit()
-		var material := StandardMaterial3D.new()
-		material.albedo_color = layer[2]
-		material.roughness = 0.97
-		material.cull_mode = BaseMaterial3D.CULL_DISABLED
-		node.material_override = material
+		node.material_override = _road_material(layer[2])
 		node.set_meta("detail","RoadBed")
 		root.add_child(node)
+	for idx in ROAD_SIDES.size():
+		if (open_mask & (1 << idx)) == 0:
+			continue
+		var n := Vector2(ROAD_SIDES[idx])
+		var edge := origin_xz+n*2.5
+		var along := Vector2(-n.y,n.x)
+		var downhill := _road_ground_m(edge+n*3.0) < _road_ground_m(edge)-0.4
+		if downhill:
+			for s in [-1.25,1.25]:
+				var at: Vector2 = edge+along*s
+				_add_road_prop(ROAD_GABION_SCENE,at,n,_road_ground_m(at)+0.16,origin,root,"gabion")
+		else:
+			for s in [-1.6,1.6]:
+				var at: Vector2 = edge+n*0.4+along*s
+				_add_road_prop(ROAD_KERB_SCENE,at,n,_road_ground_m(at),origin,root,"kerb")
+		if (absi(cell.x)+absi(cell.y)+idx) % 2 == 0:
+			var post_at := edge+n*0.9
+			_add_road_prop(ROAD_POST_SCENE,post_at,n,_road_ground_m(post_at),origin,root,"post")
 	return root
 
 # Work models use a cell-centred origin; defensive models live in one shared helper.
-func _work_model(kind: String) -> Node3D:
+func _work_model(kind: String, options := {}) -> Node3D:
 	if kind in ["wall","minefield","trench","dug_in","road"]:
-		return preload("res://world/defensive_models.gd").make(kind,5.0 if Field.is_fine_kind(kind) else (24.0 if kind == "dug_in" else CELL_METRES))
+		return preload("res://world/defensive_models.gd").make(kind,5.0 if Field.is_fine_kind(kind) else (24.0 if kind == "dug_in" else CELL_METRES),options)
 	var root := Node3D.new()
 	var half := CELL_METRES*0.5
 	match kind:
@@ -1062,13 +1175,12 @@ func _work_model(kind: String) -> Node3D:
 	return root
 
 func _tint(model: Node3D, color: Color) -> void:
-	for child in model.get_children():
-		if child is MeshInstance3D:
-			var material := StandardMaterial3D.new()
-			material.albedo_color = color
-			material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-			child.material_override = material
+	var material := StandardMaterial3D.new()
+	material.albedo_color = color
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	for child in model.find_children("*","MeshInstance3D",true,false):
+		child.material_override = material
 
 # Finished works keep their colours; sites are grey and rise with their progress.
 const RoadCut = preload("res://world/road_cut.gd")
@@ -1111,23 +1223,76 @@ func _sync_works() -> void:
 		present[cell] = {"kind":"road","site":false}
 	for cell: Vector2i in forces.work_sites:
 		present[cell] = {"kind":forces.work_sites[cell].kind,"site":true}
+	var finished_roads: Dictionary = forces.field.road_cells
+	var site_roads: Dictionary = finished_roads.duplicate()
+	var finished_walls := {}
+	var site_walls := {}
+	var visible_mines := {}
+	for cell: Vector2i in forces.field.structures:
+		var k: String = forces.field.structures[cell]
+		if k == "wall":
+			finished_walls[cell] = forces.wall_axes.get(cell,Vector2i.RIGHT)
+		elif k == "minefield":
+			visible_mines[cell] = true
+	for cell: Vector2i in forces.work_sites:
+		var site: Dictionary = forces.work_sites[cell]
+		if site.kind == "road":
+			site_roads[cell] = true
+		elif site.kind == "wall":
+			site_walls[cell] = site.get("axis",Vector2i.RIGHT)
+		elif site.kind == "minefield":
+			var site_side: String = site.get("side",forces.controlled_side)
+			var site_center: Vector2 = site.get("position",Field.key_center(cell))
+			if site_side != forces.controlled_side and not world.spectator_mode and not forces._observed({"position":site_center,"kind":"minefield"}):
+				present.erase(cell)
+				continue
+			visible_mines[cell] = true
+	var finished_wall_masks := _wall_post_masks(finished_walls)
+	var site_wall_masks := _wall_post_masks(site_walls,_wall_vertices(finished_walls))
 	for cell: Vector2i in work_nodes.keys():
 		var view: Dictionary = work_nodes[cell]
-		if not present.has(cell) or present[cell].kind != view.kind or present[cell].site != view.site:
+		var p: Dictionary = present.get(cell,{})
+		var desired_axis: Vector2i = Vector2i.RIGHT
+		var desired_mask := 0
+		if not p.is_empty():
+			if p.kind == "road":
+				desired_mask = _road_open_mask(cell,site_roads if p.site else finished_roads)
+			elif p.kind == "wall":
+				desired_axis = site_walls[cell] if p.site else finished_walls[cell]
+				desired_mask = int((site_wall_masks if p.site else finished_wall_masks).get(cell,3))
+			elif p.kind == "minefield":
+				desired_mask = _road_open_mask(cell,visible_mines)
+		var mask_changed: bool = p.get("kind","") in ["road","wall","minefield"] and (int(view.get("work_mask",-1)) != desired_mask or (view.kind == "wall" and view.get("work_axis",Vector2i.RIGHT) != desired_axis))
+		if p.is_empty() or p.kind != view.kind or p.site != view.site or mask_changed:
 			view.root.queue_free()
 			view.label.queue_free()
 			work_nodes.erase(cell)
 	for cell: Vector2i in present:
 		if not work_nodes.has(cell):
 			var center: Vector2 = forces.work_sites[cell].get("position",Field.key_center(cell)) if present[cell].site else forces.field.structure_position(cell)
-			var root := _road_model(center) if present[cell].kind == "road" else _work_model(present[cell].kind)
+			var kind: String = present[cell].kind
+			var work_mask := 0
+			var work_axis := Vector2i.RIGHT
+			var root: Node3D
+			if kind == "road":
+				work_mask = _road_open_mask(cell,site_roads if present[cell].site else finished_roads)
+				root = _road_model(center,cell,work_mask)
+			elif kind == "wall":
+				work_axis = site_walls[cell] if present[cell].site else finished_walls[cell]
+				work_mask = int((site_wall_masks if present[cell].site else finished_wall_masks).get(cell,3))
+				root = _work_model(kind,{"post_mask":work_mask})
+			elif kind == "minefield":
+				work_mask = _road_open_mask(cell,visible_mines)
+				root = _work_model(kind,{"open_mask":work_mask,"cell":cell})
+			else:
+				root = _work_model(kind)
 			root.name = "Work_%d_%d" % [cell.x,cell.y]
 			root.position = world.ground(center)
 			if present[cell].site:
 				_tint(root,Color(0.62,0.63,0.6,0.8))
 			world.add_child(root)
 			var label: Label3D = world._label("",world.ground(center,12.0),22,Color("#f6eed4"))
-			work_nodes[cell] = {"root":root,"kind":present[cell].kind,"site":present[cell].site,"label":label}
+			work_nodes[cell] = {"root":root,"kind":kind,"site":present[cell].site,"label":label,"work_mask":work_mask,"work_axis":work_axis}
 		var view: Dictionary = work_nodes[cell]
 		if view.kind == "wall":
 			var axis: Vector2i = forces.work_sites[cell].get("axis",Vector2i.RIGHT) if view.site else forces.wall_axes.get(cell,Vector2i.RIGHT)

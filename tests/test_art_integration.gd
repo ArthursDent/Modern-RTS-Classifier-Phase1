@@ -3,6 +3,7 @@ extends "res://tests/test_production.gd"
 const Drone = preload("res://prototype3d/drone_visual.gd")
 const Save = preload("res://world/world_save.gd")
 const Balance = preload("res://campaign/balance.gd")
+const Field = preload("res://campaign/battlefield.gd")
 
 func capture(label: String, point: Vector2, altitude: float) -> void:
 	if "render" not in OS.get_cmdline_user_args(): return
@@ -37,7 +38,21 @@ func _run() -> void:
 	check(rifle.motion == "fire_rifle" and rifle.fire_remaining > 0,"New rig plays shot clip")
 	rifle.update_motion(false,true,1,2.0)
 	check(rifle.motion == "idle_rifle","New rig returns to idle")
+	var eng_id: String = f.add_product("engineer",Vector2(305,250))
+	var cmd_id: String = f.add_product("commander",Vector2(315,250))
+	var jav_id: String = f.add_product("infantry",Vector2(320,250))
+	f.equip_javelin(jav_id)
+	var sa7_id: String = f.add_product("infantry",Vector2(325,250))
+	f.equip_sa7(sa7_id)
+	var foe_eng_id: String = f.add_enemy_product("engineer",Vector2(335,250))
+	var foe_jav_id: String = f.add_enemy_product("infantry",Vector2(340,250))
+	f._enemies[foe_jav_id]["javelin"] = true
 	await capture("infantry",Vector2(310,250),65.0)
+	var tech_ids := {}
+	for i in 5:
+		var prod: String = ["technical","anti_armor","engineer_technical","uas_team_medium","uas_team_large"][i]
+		tech_ids[prod] = f.add_product(prod,Vector2(300+i*6,262))
+	var foe_tech: String = f.add_enemy_product("technical",Vector2(330,262))
 	var ids := []
 	for i in 3:
 		var size: String = ["small","medium","large"][i]
@@ -52,6 +67,12 @@ func _run() -> void:
 			f._units[id].position += Vector2(0,8 if role == "fpv" else -8)
 			ids.append(id)
 	game._sync_units(0.0)
+	for prod: String in tech_ids:
+		var tv = game.unit_nodes[tech_ids[prod]].members[0].get_child(0)
+		check(tv.variant == prod and tv.body.scene_file_path.ends_with("/"+prod+".glb"),"World instantiates authored Technical variant "+prod)
+	var foe_tv = game.enemy_nodes[foe_tech].members[0].get_child(0)
+	check(foe_tv.hostile and foe_tv.hull.get_node("TeamMarking").material_override != game.unit_nodes[tech_ids.technical].members[0].get_child(0).hull.get_node("TeamMarking").material_override,"Hostile technical wears red marking")
+	await capture("technicals",Vector2(315,262),75.0)
 	for id: String in ids:
 		var unit: Dictionary = f._units[id]
 		var visual = game.unit_nodes[id].members[0].get_child(0)
@@ -65,11 +86,108 @@ func _run() -> void:
 		for n in 40: visual.animate(0.07,true)
 		check(visual.player.is_playing() and not visual.label.text.contains("LINK LOST"),"Looping prop animation "+expected)
 		await capture(expected,unit.position+Vector2(0,-6),110.0)
+	if not f._neutrals.is_empty():
+		var truck_id: String = f._neutrals.keys()[0]
+		f._neutrals[truck_id].position = Vector2(315,256)
+		f._update_observations()
+		game._sync_units(0.0)
+		var truck_tv = game.neutral_nodes[truck_id].members[0].get_child(0)
+		check(truck_tv.variant == "delivery_truck" and truck_tv.body.scene_file_path.ends_with("/delivery_truck.glb"),"World instantiates authored delivery truck")
+		var before_t: float = truck_tv.travelled
+		f._neutrals[truck_id].position += Vector2(3,0)
+		game._sync_units(0.1)
+		check(truck_tv.travelled > before_t,"Delivery truck wheels roll on travel")
+	# Infantry role gear and launchers (Package 4), for both factions.
+	var eng_vis = game.unit_nodes[eng_id].members[0].get_child(0)
+	check(eng_vis.back_gear != null and eng_vis.back_gear.scene_file_path.ends_with("/engineer_pack.glb") and eng_vis.back_gear.get_parent().name == "Socket_Back" and eng_vis.back_gear.transform.is_equal_approx(Transform3D.IDENTITY),"Engineer wears engineer_pack as identity child of Socket_Back")
+	var cmd_vis = game.unit_nodes[cmd_id].members[0].get_child(0)
+	check(cmd_vis.back_gear != null and cmd_vis.back_gear.scene_file_path.ends_with("/command_radio.glb") and cmd_vis.back_gear.get_parent().name == "Socket_Back","Commander wears command_radio on Socket_Back")
+	var op_id := ""
+	for u_id: String in f._units:
+		if f._units[u_id].get("variant","") == "drone_infantry":
+			op_id = u_id
+			break
+	var op_vis = game.unit_nodes[op_id].members[0].get_child(0)
+	check(op_vis.back_gear != null and op_vis.back_gear.scene_file_path.ends_with("/operator_pack.glb") and op_vis.back_gear.get_parent().name == "Socket_Back","Drone operator wears operator_pack")
+	check(op_vis.weapon != null and op_vis.weapon.scene_file_path.ends_with("/drone_controller.glb") and op_vis.weapon.get_parent().name == "Socket_Hand_R","Drone operator holds drone_controller in Socket_Hand_R")
+	op_vis.update_motion(true,true,0,0.1)
+	check(op_vis.motion == "run","Drone operator plays unarmed run clip")
+	var jav_vis = game.unit_nodes[jav_id].members[0].get_child(0)
+	check(jav_vis.weapon != null and jav_vis.weapon.scene_file_path.ends_with("/javelin_launcher.glb") and jav_vis.motion == "idle_heavy","Javelin squad member swaps to javelin_launcher and idle_heavy")
+	jav_vis.update_motion(false,true,1,0.016)
+	check(jav_vis.motion == "fire_heavy","Javelin member plays fire_heavy")
+	var sa7_vis = game.unit_nodes[sa7_id].members[0].get_child(0)
+	check(sa7_vis.weapon != null and sa7_vis.weapon.scene_file_path.ends_with("/sa7_launcher.glb") and sa7_vis.motion == "idle_heavy","SA-7 squad member swaps to sa7_launcher and idle_heavy")
+	sa7_vis.update_motion(true,true,0,0.1)
+	check(sa7_vis.motion == "run_heavy","SA-7 member plays run_heavy")
+	f._update_observations()
+	game._sync_units(0.0)
+	var foe_eng_vis = game.enemy_nodes[foe_eng_id].members[0].get_child(0)
+	var foe_jav_vis = game.enemy_nodes[foe_jav_id].members[0].get_child(0)
+	check(foe_eng_vis.back_gear != null and foe_eng_vis.back_gear.scene_file_path.ends_with("/engineer_pack.glb"),"Hostile engineer gets role pack")
+	check(foe_jav_vis.weapon != null and foe_jav_vis.weapon.scene_file_path.ends_with("/javelin_launcher.glb"),"Hostile Javelin squad gets launcher")
+	# Defensive works (Package 6): non-duplicating wall posts & perimeter minefield markers + enemy fog hiding.
+	var work_view = game.production_view
+	var wall_base := Field.fine_key(f._units[eng_id].position+Vector2(30,0))
+	var wall_cells := Forces.wall_cells(wall_base,wall_base+Vector2i(2,0))
+	for wc: Vector2i in wall_cells:
+		f.work_sites[wc] = {"kind":"wall","position":Field.key_center(wc),"remaining":5.0,"attended":false,"axis":Vector2i.RIGHT}
+	work_view._sync_works()
+	var count_posts := func(cells: Array[Vector2i]) -> int:
+		var n := 0
+		for c: Vector2i in cells:
+			var r: Node3D = work_view.work_nodes[c].root
+			for child: Node in r.get_children():
+				if child.scene_file_path.ends_with("/wall_joint_post.glb"):
+					n += 1
+		return n
+	check(wall_cells.all(func(c: Vector2i) -> bool: return work_view.work_nodes.has(c)),"Three wall site pieces render")
+	check(count_posts.call(wall_cells) == 4,"Three connected 5 m wall sites share internal joints (4 posts, got %d)" % count_posts.call(wall_cells))
+	for wc: Vector2i in wall_cells:
+		f.work_sites.erase(wc)
+		f.field.structures[wc] = "wall"
+		f.wall_axes[wc] = Vector2i.RIGHT
+	work_view._sync_works()
+	check(count_posts.call(wall_cells) == 4,"Three finished 5 m wall pieces share internal joints (4 posts)")
+	f.field.structures.erase(wall_cells[1])
+	work_view._sync_works()
+	var end_pair: Array[Vector2i] = [wall_cells[0],wall_cells[2]]
+	check(count_posts.call(end_pair) == 4,"Breaching middle wall restores end posts on both remaining segments")
+	var ns_base := wall_base+Vector2i(0,4)
+	for dy in 2:
+		var nc := ns_base+Vector2i(0,dy)
+		f.field.structures[nc] = "wall"
+		f.wall_axes[nc] = Vector2i.DOWN
+	work_view._sync_works()
+	check(count_posts.call(Forces.wall_cells(ns_base,ns_base+Vector2i(0,1))) == 3,"Two adjacent N-S wall pieces share their meeting post cleanly")
+	var mine_a := wall_base+Vector2i(-1,8)
+	var mine_b := wall_base+Vector2i(0,8)
+	var foe_mine := Field.fine_key(Field.BOUNDS.end-Vector2(20,20))
+	f.field.structures[mine_a] = "minefield"
+	f.field.structures[mine_b] = "minefield"
+	game.set_fog(true)
+	f._update_observations()
+	f.work_sites[foe_mine] = {"kind":"minefield","position":Field.key_center(foe_mine),"remaining":5.0,"attended":false,"side":"red"}
+	work_view._sync_works()
+	check(not work_view.work_nodes.has(foe_mine),"Unspotted hostile minefield stays hidden in normal play")
+	f.work_sites[foe_mine].position = f._units[eng_id].position
+	work_view._sync_works()
+	check(work_view.work_nodes.has(foe_mine),"Spotted hostile minefield site renders")
+	f.work_sites[foe_mine].position = Field.key_center(foe_mine)
+	work_view._sync_works()
+	var ma_markers: Node3D = work_view.work_nodes[mine_a].root.get_node("Markers")
+	var mb_markers: Node3D = work_view.work_nodes[mine_b].root.get_node("Markers")
+	var right_edge_markers := ma_markers.get_children().filter(func(c: Node) -> bool: return c.name.begins_with("WarningSign_1") or c.name.begins_with("MarkerStake_1")).size()
+	var left_edge_markers := mb_markers.get_children().filter(func(c: Node) -> bool: return c.name.begins_with("WarningSign_0") or c.name.begins_with("MarkerStake_0")).size()
+	check(right_edge_markers == 0 and left_edge_markers == 0,"Adjacent minefield tiles omit shared interior markers")
+	check(work_view.work_nodes[mine_a].root.get_node("GroundDetail").get_child_count() == 4,"Finished minefield keeps ground detail")
+	f.work_sites.erase(foe_mine)
 	var saved := Save.snapshot(game)
 	check(Save.restore(game,saved) == "","Save/load with all six drone variants")
 	for id: String in ids:
 		var visual = game.unit_nodes[id].members[0].get_child(0)
 		check(visual.model_key.begins_with(f._units[id].drone_size),"Restore rebuilds correct drone size")
+	check(game.production_view.work_nodes.has(mine_a) and game.production_view.work_nodes.has(wall_cells[0]),"Save/load restores wall and minefield visuals")
 	game.free()
 	if failures == 0: print("PASS: new infantry rig/rifle and all six normal drone launches, sizing, animation and restore")
 	quit(1 if failures else 0)

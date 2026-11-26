@@ -3,6 +3,7 @@ extends SceneTree
 # Imported vehicle models: every variant builds, turrets traverse toward the aim point, barrels
 # recoil and flash on a shot, and wheels roll with distance travelled.
 const VehicleModels = preload("res://world/vehicle_models.gd")
+const TechnicalVisual = preload("res://prototype3d/technical_visual.gd")
 var failures := 0
 
 func check(ok: bool, message: String) -> void:
@@ -88,6 +89,46 @@ func _run() -> void:
 	check(gun.turret == null and gun.muzzle.visible and gun.slides[0].position.z > gun.slide_rest[0].z,"Howitzer recoils and flashes")
 	var gun_forward: Vector3 = -gun.slides[0].global_basis.z
 	check(gun_forward.y > 0.3 and gun_forward.z < -0.9,"Howitzer barrel retains authored upward elevation toward -Z")
+
+	# Technical pickup & delivery truck family: own models, authored muzzles, rolling wheels, weaponless paths.
+	for variant: String in TechnicalVisual.SCENES:
+		var prefix: String = TechnicalVisual.PREFIXES[variant]
+		var radius := float(TechnicalVisual.WHEEL_RADII.get(variant,0.462))
+		var pickup := TechnicalVisual.new(variant,false)
+		var foe := TechnicalVisual.new(variant,true)
+		root.add_child(pickup)
+		root.add_child(foe)
+		check(pickup.body.scene_file_path == TechnicalVisual.SCENES[variant].resource_path,"Technical variant loads authored GLB: "+variant)
+		check(pickup.hull != null and pickup.hull.name == prefix+"_Hull","Authored hull pivot for "+variant)
+		if variant != "delivery_truck":
+			check(pickup.hull.get_node("TeamMarking").material_override != foe.hull.get_node("TeamMarking").material_override,"Hostile marking differs for "+variant)
+		var armed := variant in ["technical","anti_armor","engineer_technical"]
+		if armed:
+			check(pickup.gun != null and pickup.muzzle != null and pickup.muzzle.get_parent().name == prefix+"_Muzzle","Armed technical attaches flash to "+prefix+"_Muzzle")
+		else:
+			check(pickup.gun == null and pickup.muzzle == null,"Vehicle is weaponless: "+variant)
+		var wheels := []
+		var initial_wheel_pos := []
+		var initial_wheel_basis := []
+		for side: String in ["L","R"]:
+			for idx in 2:
+				var w: Node3D = pickup.body.find_child(prefix+"_Wheel"+side+str(idx),true,false)
+				check(w != null,"Missing wheel pivot %s_Wheel%s%d" % [prefix,side,idx])
+				wheels.append(w)
+				initial_wheel_pos.append(w.position)
+				initial_wheel_basis.append(w.basis)
+		pickup.update_motion(Vector2.ZERO,true,0,null,0.0)
+		pickup.update_motion(Vector2(0.0,-radius*PI*0.5),true,0,null,0.1)
+		check(is_equal_approx(pickup.travelled,radius*PI*0.5),"Travelled distance tracked for "+variant)
+		for idx in wheels.size():
+			check(wheels[idx].position.is_equal_approx(initial_wheel_pos[idx]),"Wheel stays on axle for "+variant)
+			check(wheels[idx].basis.get_rotation_quaternion().angle_to(initial_wheel_basis[idx].get_rotation_quaternion()) > 0.5,"Wheel rotates with travel for "+variant)
+		pickup.update_motion(Vector2(0.0,-radius*PI*0.5),true,1,Vector3(20.0,0.0,0.0),0.1)
+		if armed:
+			check(pickup.muzzle.visible and pickup.fire_remaining > 0.0,"Armed technical flashes on shot: "+variant)
+			check(absf(pickup.gun.rotation.y+PI*0.5) < 0.25 or absf(pickup.gun.rotation.y-PI*0.5) < 0.25,"Gun traverses toward target: "+variant)
+		pickup.free()
+		foe.free()
 
 	if failures == 0:
 		print("PASS: vehicle models and animation")

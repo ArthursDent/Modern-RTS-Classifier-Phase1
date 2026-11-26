@@ -54,6 +54,30 @@ func _run() -> void:
 	check(not f.field.route(Field.key_center(found.open),Field.key_center(finish),"technical").is_empty(),"Vehicles drive the finished road")
 	view.sync(0.0)
 	check(view.work_nodes.has(finish) and view.work_nodes.has(key),"Finished pieces are drawn")
+	# World-space UVs and open-edge props: adjacent interior edges drop props, while exterior edges keep kerbs/gabions/posts.
+	var mid := key+inward
+	var mid_root: Node3D = view.work_nodes[mid].root
+	var bed: MeshInstance3D = mid_root.get_node("RoadBed")
+	var shoulder: MeshInstance3D = mid_root.get_node("RoadShoulder")
+	check(bed.material_override.albedo_texture.resource_path.ends_with("/road_gravel_bed.png"),"Road bed uses gravel bed texture")
+	check(shoulder.material_override.albedo_texture.resource_path.ends_with("/road_shoulder_dirt.png"),"Road shoulder uses dirt shoulder texture")
+	var mid_m := World.to_metres(Field.key_center(mid))
+	var next_m := World.to_metres(Field.key_center(key+inward*2))
+	var uv_mid: Vector2 = bed.mesh.surface_get_arrays(0)[Mesh.ARRAY_TEX_UV][0]
+	var uv_next: Vector2 = view.work_nodes[key+inward*2].root.get_node("RoadBed").mesh.surface_get_arrays(0)[Mesh.ARRAY_TEX_UV][0]
+	check(uv_mid.distance_to(Vector2(mid_m.x-2.5,mid_m.y-2.5)/5.0) < 0.01,"Road uses world-space 5 m UVs")
+	check(uv_next.distance_to(uv_mid+Vector2(next_m-mid_m)/5.0) < 0.01,"Adjacent road UVs advance continuously across tiles")
+	var mid_props := mid_root.get_children().filter(func(c): return c.get_meta("road_prop","") in ["kerb","gabion"])
+	check(mid_props.size() == 4,"Interior line piece places edge props only on its two open sides (got %d)" % mid_props.size())
+	check(view._model_bounds(mid_root).size.y < 30.0,"Road piece and props stay bounded near terrain height")
+	var open_neighbor := key+inward*2+Vector2i(-inward.y,inward.x)
+	if not f.field.road_cells.has(open_neighbor):
+		f.field.road_cells[open_neighbor] = true
+		view.sync(0.0)
+		var updated_props: int = view.work_nodes[key+inward*2].root.get_children().filter(func(c): return c.get_meta("road_prop","") in ["kerb","gabion"]).size()
+		check(updated_props == 2,"Adding an L-turn neighbour removes interior edge props immediately (got %d)" % updated_props)
+		f.field.road_cells.erase(open_neighbor)
+		view.sync(0.0)
 	# The road is cut into the slope: across the line the ground is level on a piece, though it was not before.
 	var cut = view.road_cut
 	check(cut != null and cut.pieces.size() == f.field.road_cells.size(),"Every finished piece is cut into the terrain")

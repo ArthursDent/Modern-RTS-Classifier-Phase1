@@ -4,11 +4,26 @@ extends Node3D
 # Animation playback never emits combat commands or damage events.
 const FIGURE = preload("res://assets/models/infantry/rifleman.glb")
 const RIFLE = preload("res://assets/models/infantry/rifle.glb")
+const CONTROLLER = preload("res://assets/models/infantry/drone_controller.glb")
+const LAUNCHERS := {
+	"javelin":preload("res://assets/models/infantry/javelin_launcher.glb"),
+	"sa7":preload("res://assets/models/infantry/sa7_launcher.glb"),
+}
+const BACK_PROPS := {
+	"engineer":preload("res://assets/models/infantry/engineer_pack.glb"),
+	"drone_infantry":preload("res://assets/models/infantry/operator_pack.glb"),
+	"commander":preload("res://assets/models/infantry/command_radio.glb"),
+}
 static var team_materials := {}
 var uniform := Color("#596748")
+var variant := ""
+var launcher := ""
 var phase_offset := 0.0
 var body: Node3D
 var weapon: Node3D
+var back_gear: Node3D
+var hand_socket: Node3D
+var back_socket: Node3D
 var player: AnimationPlayer
 var skeleton: Skeleton3D
 var motion := "idle_rifle"
@@ -35,8 +50,9 @@ func _ready() -> void:
 	player = body.find_child("AnimationPlayer",true,false)
 	skeleton = body.find_child("Skeleton3D",true,false)
 	player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
-	for clip: String in ["idle_rifle","walk_rifle","run_rifle","aim_rifle","idle","run"]:
-		player.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
+	for clip: String in ["idle_rifle","walk_rifle","run_rifle","aim_rifle","idle_heavy","run_heavy","aim_heavy","idle","run"]:
+		if player.has_animation(clip):
+			player.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
 	var key := uniform.to_html()
 	for mesh: MeshInstance3D in body.find_children("*","MeshInstance3D",true,false):
 		for surface in mesh.mesh.get_surface_count():
@@ -48,40 +64,75 @@ func _ready() -> void:
 					tinted.roughness = 0.95
 					team_materials[key] = tinted
 				mesh.set_surface_override_material(surface,team_materials[key])
-	var socket: Node3D = body.find_child("Socket_Hand_R",true,false)
-	if operator_role:
-		var controller := MeshInstance3D.new()
-		var box := BoxMesh.new()
-		box.size = Vector3(0.25,0.1,0.16)
-		controller.mesh = box
-		var paint := StandardMaterial3D.new()
-		paint.albedo_color = Color("#283b43")
-		controller.material_override = paint
-		socket.add_child(controller)
-		motion = "idle"
-	else:
-		weapon = RIFLE.instantiate()
-		weapon.name = "IssuedRifle"
-		socket.add_child(weapon)
+	back_socket = body.find_child("Socket_Back",true,false)
+	if back_socket != null and BACK_PROPS.has(variant):
+		back_gear = BACK_PROPS[variant].instantiate()
+		back_gear.name = "RoleBackGear"
+		back_socket.add_child(back_gear)
+	hand_socket = body.find_child("Socket_Hand_R",true,false)
+	_equip_hand()
+	motion = _clip_name(false,false)
 	player.play(motion)
 	player.advance(phase_offset)
 	pending = fposmod(phase_offset*7.31,IDLE_STEP) # Stagger members so their updates do not land on one tick.
+
+func _clip_name(moving: bool, firing: bool) -> String:
+	if launcher != "":
+		if firing: return "fire_heavy"
+		return "run_heavy" if moving else "idle_heavy"
+	if operator_role:
+		return "run" if moving else "idle"
+	if firing:
+		return "fire_rifle"
+	return "run_rifle" if moving else "idle_rifle"
+
+func _equip_hand() -> void:
+	if hand_socket == null:
+		return
+	if weapon != null:
+		hand_socket.remove_child(weapon)
+		weapon.queue_free()
+		weapon = null
+	if launcher != "" and LAUNCHERS.has(launcher):
+		weapon = LAUNCHERS[launcher].instantiate()
+		weapon.name = "IssuedLauncher"
+		hand_socket.add_child(weapon)
+	elif operator_role:
+		weapon = CONTROLLER.instantiate()
+		weapon.name = "DroneController"
+		hand_socket.add_child(weapon)
+	else:
+		weapon = RIFLE.instantiate()
+		weapon.name = "IssuedRifle"
+		hand_socket.add_child(weapon)
+
+func set_launcher(kind: String) -> void:
+	var target := kind if LAUNCHERS.has(kind) else ""
+	if launcher == target and weapon != null:
+		return
+	launcher = target
+	_equip_hand()
+	if player == null:
+		return
+	var next := _clip_name(false,fire_remaining > 0.0)
+	if next != motion:
+		motion = next
+		player.play(motion,0.08)
 
 func update_motion(moving: bool, alive: bool, shot_count: int, delta: float) -> void:
 	if not alive:
 		player.stop()
 		last_shot_count = shot_count
 		return
-	var new_shot := not operator_role and shot_count > last_shot_count
+	var new_shot := (launcher != "" or not operator_role) and shot_count > last_shot_count
 	last_shot_count = shot_count
 	fire_remaining = maxf(0,fire_remaining-maxf(delta,0))
 	if frozen and delta > 0.0:
 		return # A rifleman a few pixels tall: keep the pose. State catches up when the camera comes down.
 	if new_shot:
-		fire_remaining = player.get_animation("fire_rifle").length
-	var desired := "fire_rifle" if fire_remaining > 0 else ("run_rifle" if moving else "idle_rifle")
-	if operator_role:
-		desired = "run" if moving else "idle"
+		var fire_clip := "fire_heavy" if launcher != "" else "fire_rifle"
+		fire_remaining = player.get_animation(fire_clip).length
+	var desired := _clip_name(moving,fire_remaining > 0.0)
 	var changed := desired != motion or new_shot
 	if changed:
 		motion = desired
@@ -91,7 +142,7 @@ func update_motion(moving: bool, alive: bool, shot_count: int, delta: float) -> 
 		elif moving:
 			player.seek(fmod(phase_offset,player.get_animation(motion).length),true)
 	pending += maxf(delta,0)
-	var step := (FIRE_STEP if fire_remaining > 0 else (MOVE_STEP if moving or operator_role and desired == "run" else IDLE_STEP))*lod_scale
+	var step := (FIRE_STEP if fire_remaining > 0 else (MOVE_STEP if moving or desired in ["run","run_heavy"] else IDLE_STEP))*lod_scale
 	if changed or delta <= 0.0 or pending >= step:
 		player.advance(pending)
 		pending = 0.0

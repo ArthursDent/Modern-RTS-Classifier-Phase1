@@ -33,13 +33,18 @@ func _run() -> void:
 	game._update_camera()
 	game._sync_units(0.0)
 	for kind: String in ids:
-		if not load("res://world/factory_visual.gd").supports(kind): continue # Procedural stand-in until imported art exists (training_complex).
+		check(load("res://world/factory_visual.gd").supports(kind),"FactoryVisual supports "+kind)
 		var model: Node3D = view.nodes[ids[kind]].model
 		check(model != null and model.get_meta("building_kind") == kind,"Imported model for "+kind)
 		check(not view.nodes[ids[kind]].body.visible,"Operational placeholder hidden for "+kind)
 		var shell: Node3D = model.get_node("BuildingShell")
 		check(shell.scale == Vector3.ONE and is_equal_approx(absf(shell.rotation.y),PI),"Metre scale and production-facing import for "+kind)
 		check(shell.find_children("*","MeshInstance3D",true,false).size() == 1,"Single atlas mesh for "+kind)
+	var complex_id: String = ids.training_complex
+	view.select(complex_id)
+	view.refresh()
+	check(view.upgrade_button.visible,"Selected imported Training Complex exposes upgrade button")
+	view.select("")
 	await snap("base")
 	game.focus = World.to_metres(p.buildings[ids.barracks].position)
 	game.altitude = 95.0
@@ -78,6 +83,15 @@ func _run() -> void:
 	game.forces._visible.erase("RED-MILL")
 	game._sync_units(0.0)
 	check(not game.enemy_nodes["RED-MILL"].group.visible,"Unobserved enemy building details stay hidden")
+	var red_tc_id: String = red.add_building("training_complex",BASE+Vector2(105,0),true)
+	red.buildings[red_tc_id].id = "RED-TC"
+	game.forces.add_enemy_structure(red.buildings[red_tc_id])
+	game.forces._visible["RED-TC"] = red.buildings[red_tc_id]
+	game._sync_units(0.0)
+	check(game.enemy_nodes["RED-TC"].group.find_child("FactoryVisual",true,false).get_meta("building_kind") == "training_complex","Red Training Complex uses imported model")
+	game.forces._visible.erase("RED-TC")
+	game._sync_units(0.0)
+	check(not game.enemy_nodes["RED-TC"].group.visible,"Unobserved enemy Training Complex stays hidden")
 	game.free()
 	if failures == 0: print("PASS: detailed production buildings, distinct industry, normal selection, construction ghosts, save/load and red visibility")
 	quit(1 if failures else 0)

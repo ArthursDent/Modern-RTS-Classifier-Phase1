@@ -10,34 +10,98 @@ func check(ok: bool, message: String) -> void:
 		failures += 1
 		printerr(message)
 
+func _meshes_of(node: Node) -> Array[MeshInstance3D]:
+	var out: Array[MeshInstance3D] = []
+	for m: MeshInstance3D in node.find_children("*","MeshInstance3D",true,false):
+		out.append(m)
+	return out
+
+func _world_bounds(root_node: Node3D, mesh: MeshInstance3D) -> AABB:
+	var xf := Transform3D.IDENTITY
+	var cur: Node = mesh
+	while cur != null and cur != root_node:
+		if cur is Node3D:
+			xf = (cur as Node3D).transform * xf
+		cur = cur.get_parent()
+	return xf * mesh.get_aabb()
+
 func _run() -> void:
-	for kind in ["wall", "trench", "minefield"]:
-		var model := Models.make(kind, 83.333)
-		check(model.get_child_count() > 20, kind + " has recognizable mesh details")
-		var mines := 0
-		var channels := 0
-		for child: MeshInstance3D in model.get_children():
-			check(child.material_override is StandardMaterial3D, kind + " supports the construction ghost tint")
-			var bounds := child.transform * child.get_aabb()
-			check(absf(bounds.position.x) <= 41.667 and absf(bounds.end.x) <= 41.667 and absf(bounds.position.z) <= 41.667 and absf(bounds.end.z) <= 41.667, kind + ": mesh stays inside work cell")
-			if kind == "wall" and child.get_meta("detail", "") == "ConcretePanel":
-				var size: Vector3 = child.mesh.size
-				check(minf(size.x, size.z) <= 0.40001, "Concrete wall is thin")
-			if child.get_meta("detail", "") == "BuriedMine":
-				mines += 1
-				check(bounds.end.y <= 0.13, "Mines sit mostly buried at ground level")
-			if child.get_meta("detail", "") == "TrenchFloor":
-				channels += 1
-				check(child.mesh.size.z <= 2.1, "Trench channel stays narrow")
-		if kind == "minefield": check(mines == 20, "Minefield has twenty buried discs")
-		if kind == "trench": check(channels == 3, "Trench has three dogleg sections")
-		model.free()
+	# Wall (Package 6): authored 5 m straight span + non-duplicating joint post.
+	var wall := Models.make("wall", 5.0, {"post_mask": 3})
+	check(wall.get_node_or_null("WallSpan_0") != null, "5 m wall uses wall_straight_5m span")
+	check(wall.get_node_or_null("WallJointPost_0") != null and wall.get_node_or_null("WallJointPost_1") != null, "Full post_mask places both end posts")
+	check(_meshes_of(wall).size() >= 3, "Wall GLBs contain tintable MeshInstance3D nodes")
+	var min_z := INF
+	var max_z := -INF
+	for m in _meshes_of(wall):
+		var b := _world_bounds(wall, m)
+		min_z = minf(min_z, b.position.z)
+		max_z = maxf(max_z, b.end.z)
+		check(b.position.x >= -2.9 and b.end.x <= 2.9, "5 m wall span and posts stay within 5 m + joint post footprint")
+	check(max_z - min_z <= 0.85, "Concrete wall stays thin (%.2f m)" % (max_z - min_z))
+	wall.free()
+
+	var shared_wall := Models.make("wall", 5.0, {"post_mask": 2})
+	check(shared_wall.get_node_or_null("WallJointPost_0") == null and shared_wall.get_node_or_null("WallJointPost_1") != null, "Shared-vertex post_mask=2 omits duplicate left post")
+	shared_wall.free()
+
+	var wide_wall := Models.make("wall", 83.333)
+	check(wide_wall.get_node_or_null("WallSpan_0") != null and wide_wall.get_node_or_null("WallSpan_15") != null, "Fallback wide wall tiles 5 m spans cleanly")
+	for m in _meshes_of(wide_wall):
+		var b := _world_bounds(wide_wall, m)
+		check(absf(b.position.x) <= 41.667 and absf(b.end.x) <= 41.667 and absf(b.position.z) <= 41.667 and absf(b.end.z) <= 41.667, "Wide wall stays inside coarse work cell")
+	wide_wall.free()
+
+	# Minefield (Package 6): perimeter-only Markers and GroundDetail layers stay separately toggleable.
+	var mine := Models.make("minefield", 5.0, {"open_mask": 15, "cell": Vector2i(0, 0)})
+	var markers := mine.get_node_or_null("Markers") as Node3D
+	var detail := mine.get_node_or_null("GroundDetail") as Node3D
+	check(markers != null and detail != null, "Minefield separates Markers and GroundDetail containers")
+	var sign_positions: Array[Vector2] = []
+	var stake_positions: Array[Vector2] = []
+	for child: Node3D in markers.get_children():
+		if child.scene_file_path.ends_with("/minefield_warning_sign.glb"):
+			sign_positions.append(Vector2(child.position.x, child.position.z))
+		elif child.scene_file_path.ends_with("/minefield_marker_stake.glb"):
+			stake_positions.append(Vector2(child.position.x, child.position.z))
+	check(sign_positions.size() >= 2 and stake_positions.size() >= 4, "Exposed 5 m minefield renders warning signs and marker stakes")
+	for sp in sign_positions:
+		for st in stake_positions:
+			check(sp.distance_to(st) > 0.45, "Marker stakes avoid overlapping warning sign center")
+	check(detail.get_child_count() == 4, "Minefield places four ground-detail patches inside a 5 m tile")
+	for m in _meshes_of(detail):
+		var b := _world_bounds(mine, m)
+		check(absf(b.position.x) <= 2.5 and absf(b.end.x) <= 2.5 and absf(b.position.z) <= 2.5 and absf(b.end.z) <= 2.5, "Minefield ground detail stays inside 5 m cell")
+		check(b.end.y <= 0.15, "Minefield ground detail stays low to the ground (%.3f)" % b.end.y)
+	Models.set_minefield_layers(mine, false, true)
+	check(not markers.visible and detail.visible, "Minefield Markers layer hides independently of GroundDetail")
+	Models.set_minefield_layers(mine, true, false)
+	check(markers.visible and not detail.visible, "Minefield GroundDetail layer hides independently of Markers")
+	mine.free()
+
+	var interior_mine := Models.make("minefield", 5.0, {"open_mask": 0, "cell": Vector2i(1, 1)})
+	check(interior_mine.get_node("Markers").get_child_count() == 0 and interior_mine.get_node("GroundDetail").get_child_count() == 4, "Interior minefield tile drops boundary markers while keeping ground detail")
+	interior_mine.free()
+
+	# Trench stays procedural until terrain excavation lands (Package 7).
+	var trench := Models.make("trench", 83.333)
+	check(trench.get_child_count() > 20, "trench has recognizable mesh details")
+	var channels := 0
+	for child: MeshInstance3D in trench.get_children():
+		check(child.material_override is StandardMaterial3D, "trench supports the construction ghost tint")
+		var bounds := child.transform * child.get_aabb()
+		check(absf(bounds.position.x) <= 41.667 and absf(bounds.end.x) <= 41.667 and absf(bounds.position.z) <= 41.667 and absf(bounds.end.z) <= 41.667, "trench: mesh stays inside work cell")
+		if child.get_meta("detail", "") == "TrenchFloor":
+			channels += 1
+			check(child.mesh.size.z <= 2.1, "Trench channel stays narrow")
+	check(channels == 3, "Trench has three dogleg sections")
+	trench.free()
 	var bunker := Models.make("bunker", 83.333)
 	check(bunker.get_child_count() == 0, "Helper leaves bunker rendering to existing model")
 	bunker.free()
 	if OS.get_cmdline_user_args().has("render"):
 		await _render()
-	if failures == 0: print("PASS: thin defensive models, cell bounds, ground-level mines and trench details")
+	if failures == 0: print("PASS: authored 5 m wall spans/posts, layered minefield props, and procedural trench checks")
 	quit(1 if failures else 0)
 
 func _render() -> void:
