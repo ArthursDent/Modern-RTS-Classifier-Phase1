@@ -218,6 +218,7 @@ func _review_rules() -> void:
 	f._enemies.erase(foe)
 
 	# A junction laid on the line a train is using must not derail it.
+	f.rail.trains.erase(tid)
 	var second := f.rail.spawn_train("ST1")
 	var runner: Dictionary = f.rail.trains[second]
 	f.derailed_trains.clear()
@@ -233,6 +234,163 @@ func _review_rules() -> void:
 	for i in 200:
 		f._step_rail(0.1)
 	check(f.rail.trains.has(second) and runner.order.is_empty() and runner.station_id == "ST2", "Moving train crosses newly split track and arrives")
+
+# Stations at the given offsets (map units) from the blue north anchor, all operational.
+func _yard(spots: Array) -> Forces:
+	var f := Forces.new()
+	f.theatre = true
+	var at := Map.site_anchor("blue_north")
+	var buildings := {}
+	for i in spots.size():
+		var id := "ST%d" % (i + 1)
+		buildings[id] = {"id": id, "kind": "rail_station", "position": at + spots[i][0], "axis": spots[i][1], "side": "blue", "hp": 800.0, "max_hp": 800.0, "armor": 0.0, "build_remaining": 0.0}
+	f.set_world_buildings(buildings)
+	f.rail.sync_stations(buildings)
+	return f
+
+func _link(f: Forces, from_node: String, to_node: String) -> String:
+	var points := PackedVector2Array([f.rail.nodes[from_node].position, f.rail.nodes[to_node].position])
+	return f.rail._new_section(from_node, to_node, points, "operational", "blue", "", "", 0.0)
+
+func _overlap(f: Forces) -> bool:
+	for tid: String in f.rail.trains:
+		var tr: Dictionary = f.rail.trains[tid]
+		var keys: Array = [tr.section_id] + tr.reserved + tr.tail.map(func(entry): return entry[0])
+		if f.rail.train_claiming(keys, tid) != "":
+			return true
+	return false
+
+func _slice7_rules() -> void:
+	Map.configure(true)
+	var span := 600.0 / World.METRES_PER_UNIT
+	var f := _yard([[Vector2.ZERO, Vector2i.DOWN], [Vector2(0, span), Vector2i.DOWN]])
+	var line := _link(f, f.rail.stations.ST1.node_b, f.rail.stations.ST2.node_a)
+	var tid := f.rail.spawn_train("ST1")
+	var tr: Dictionary = f.rail.trains[tid]
+	var north: Dictionary = f.rail.stations.ST1.inventory
+	var south: Dictionary = f.rail.stations.ST2.inventory
+	north.steel = 10
+	south.gold = 100
+	check(f.order_train_shuttle(tid, "ST1", "ST2", [{"good": "steel", "amount": 4}], [{"good": "gold", "amount": 50}]) == "", "Shuttle accepted")
+	var visits := []
+	for i in 2500:
+		f._step_rail(0.1)
+		var seen := "%s %d/%d" % [tr.station_id, int(north.gold), int(south.steel)]
+		if tr.order.phase == "unload" and (visits.is_empty() or visits[-1] != seen):
+			visits.append(seen)
+		if int(north.gold) == 100 and int(south.steel) == 10:
+			break
+	check(int(south.steel) == 10 and int(north.steel) == 0 and int(north.gold) == 100 and int(south.gold) == 0,
+		"Shuttle carries each direction's own load until both are moved, partial loads included (%s)" % str(visits))
+	check(tr.order.get("auto", false), "Shuttle keeps running after the goods run out")
+	f.order_train_shuttle(tid, "ST1", "ST2", [], null)
+	south.fuel = 5
+	var carried_home := false
+	for i in 600:
+		f._step_rail(0.1)
+		carried_home = carried_home or (tr.order.get("dest", "") == "ST1" and not tr.freight.is_empty())
+	check(not carried_home and int(south.fuel) == 5, "A return load of nothing carries nothing back")
+
+	# Broken track: a waiting shuttle holds at the station and resumes when the line is whole.
+	f.cancel_train(tid)
+	f.order_train_move(tid, "ST1")
+	for i in 100:
+		f._step_rail(0.1)
+	f.damage_rail_section(line, 500.0)
+	north.steel = 2
+	check(f.order_train_shuttle(tid, "ST1", "ST2", [], null) == "", "Shuttle accepted with the line broken")
+	for i in 200:
+		f._step_rail(0.1)
+	check(f.rail.trains.has(tid) and tr.order.phase == "depart", "Shuttle waits for a connected track")
+	f.rail.sections[line].state = "operational"
+	f.rail.sections[line].hp = 200.0
+	for i in 200:
+		f._step_rail(0.1)
+	check(int(south.steel) >= 2, "Shuttle resumes when the track is rebuilt")
+
+	# Head-on on one line: neither train overlaps, derails or reverses.
+	f.cancel_train(tid)
+	f.order_train_move(tid, "ST1")
+	for i in 100:
+		f._step_rail(0.1)
+	var other := f.rail.spawn_train("ST2")
+	tr.section_id = line
+	tr.station_id = ""
+	tr.position = f.rail.sections[line].points[-1]
+	var from_end: Array = f.rail.plan_train_route(tr, "ST2")
+	check(not from_end.is_empty() and from_end[0].section_id == line, "A route from the end of a section still starts on it")
+	tr.section_id = f.rail.station_center_section("ST1")
+	tr.station_id = "ST1"
+	tr.position = f.rail.stations.ST1.position
+	check(f.order_train_move(tid, "ST2") == "" and f.order_train_move(other, "ST1") == "", "Opposing orders accepted")
+	var clashed := false
+	for i in 200:
+		f._step_rail(0.1)
+		clashed = clashed or _overlap(f)
+	check(not clashed and f.rail.trains.size() == 2, "Opposing trains never claim the same track")
+	check(tr.order.get("blocked", false) and tr.order.get("route_blocked", false) and f.rail.trains[other].order.get("route_blocked", false), "A mutual block reports Route blocked")
+	# Repeating the order to a blocked train must not let it skip the check for the next section.
+	for id: String in [tid, other]:
+		f.order_train_move(id, "ST2" if id == tid else "ST1")
+	for i in 50:
+		f._step_rail(0.1)
+		clashed = clashed or _overlap(f)
+	check(not clashed and f.rail.trains[tid].section_id != f.rail.trains[other].section_id, "A reissued order still respects held track")
+	f.cancel_train(tid)
+	check(tr.reserved.is_empty(), "Cancel releases reservations")
+
+	# A crossing: the first request goes through, the other waits clear of it, both arrive.
+	var arm := 400.0 / World.METRES_PER_UNIT
+	var x := _yard([[Vector2(0, -arm), Vector2i.DOWN], [Vector2(0, arm), Vector2i.DOWN], [Vector2(-arm, 0), Vector2i.RIGHT], [Vector2(arm, 0), Vector2i.RIGHT]])
+	var hub := x.rail._new_node(Map.site_anchor("blue_north"), "")
+	_link(x, x.rail.stations.ST1.node_b, hub)
+	_link(x, hub, x.rail.stations.ST2.node_a)
+	_link(x, x.rail.stations.ST3.node_b, hub)
+	_link(x, hub, x.rail.stations.ST4.node_a)
+	var first := x.rail.spawn_train("ST1")
+	var second := x.rail.spawn_train("ST3")
+	check(x.order_train_move(first, "ST2") == "" and x.order_train_move(second, "ST4") == "", "Crossing orders accepted")
+	var waited := false
+	var crossed_clash := false
+	for i in 400:
+		x._step_rail(0.1)
+		crossed_clash = crossed_clash or _overlap(x)
+		waited = waited or x.rail.trains[second].order.get("blocked", false) or x.rail.trains[first].order.get("blocked", false)
+	check(waited and not crossed_clash, "One train waits at the crossing without overlapping")
+	check(x.rail.trains[first].station_id == "ST2" and x.rail.trains[second].station_id == "ST4", "Both trains clear the crossing and arrive")
+
+	# A destroyed station leaves its rails, and the train parked there can drive away.
+	var lost := _yard([[Vector2.ZERO, Vector2i.DOWN], [Vector2(0, span), Vector2i.DOWN]])
+	_link(lost, lost.rail.stations.ST1.node_b, lost.rail.stations.ST2.node_a)
+	var parked := lost.rail.spawn_train("ST1")
+	var kept: Dictionary = lost.route_buildings().duplicate()
+	kept.erase("ST1")
+	lost.set_world_buildings(kept)
+	lost.rail.sync_stations(kept)
+	check(lost.rail.sections.has(lost.rail.trains[parked].section_id) and lost.rail.trains[parked].station_id == "", "Lost station leaves ordinary track under the train")
+	check(lost.unload_train_passengers(parked) != "", "No passengers to unload")
+	check(lost.order_train_move(parked, "ST2") == "", "Stranded train can still be ordered away")
+	for i in 150:
+		lost._step_rail(0.1)
+	check(lost.rail.trains[parked].station_id == "ST2", "Train leaves the lost station")
+
+	# Passengers only leave at a station; both factions can shoot the other's train, also in a yard.
+	var yard := _yard([[Vector2.ZERO, Vector2i.DOWN], [Vector2(0, span), Vector2i.DOWN]])
+	var blue_train := yard.rail.spawn_train("ST1")
+	var rider := yard.add_product("infantry", yard.rail.trains[blue_train].position)
+	yard.submit_board_train(rider, blue_train)
+	yard.rail.trains[blue_train].station_id = ""
+	check(yard.unload_train_passengers(blue_train) != "", "Units cannot unload between stations")
+	yard.rail.trains[blue_train].station_id = "ST1"
+	check(yard._line_of_fire(yard.rail.trains[blue_train].position + Vector2(20, 0), yard.rail.trains[blue_train].position, blue_train), "A train in a station yard can be shot")
+	var red_train := yard.rail.spawn_train("ST2")
+	yard.rail.trains[red_train].side = "red"
+	yard.rail.trains[red_train].station_id = ""
+	yard.rail.trains[red_train].position += Vector2(60, 0)
+	yard.add_product("bmp2", yard.rail.trains[red_train].position + Vector2(8, 0))
+	for i in 100:
+		yard.step(0.1)
+	check(not yard.rail.trains.has(red_train) or float(yard.rail.trains[red_train].hp) < float(yard.rail.trains[red_train].max_hp), "Blue ground units fire on a Red train")
 
 func _world_slice6() -> void:
 	await open("blue_north", "prepared_pair")
@@ -345,6 +503,33 @@ func _world_slice6() -> void:
 	check(tr.get("order", {}).is_empty() and int(f.rail.stations[st2].inventory.fuel) == 5 and int(f.rail.stations[st2].inventory.steel) == 4
 		and f._units.has(bmp_id), "Train completes shipment to ST2, credits Fuel + Steel and disembarks BMP-2 awaiting orders")
 
+	# Shuttle from the train HUD, saved and restored mid-run.
+	game.select_unit("")
+	view.selected_train = tid
+	view.train_source_id = "station:" + st2
+	view.train_dest_id = "station:" + st1
+	game._refresh()
+	await process_frame
+	view.train_controls["return"].pressed.emit()
+	view.train_controls.shuttle.pressed.emit()
+	check(tr.order.get("auto", false) and tr.order.get("return") != null, "Shuttle and Return buttons start a repeating route")
+	await step(1.0)
+	game._refresh()
+	await process_frame
+	check(view.detail.text.contains("Shuttle"), "Train HUD names the running shuttle: " + view.detail.text)
+	var screen := root.get_visible_rect()
+	check(screen.encloses(view.panel.get_global_rect()), "Train HUD with shuttle controls fits the viewport (%s)" % view.panel.get_global_rect())
+	await _snap("rail-shuttle-hud.png")
+	for i in 80:
+		await step(0.25)
+		if tr.order.phase == "move_unload":
+			break
+	var before: Dictionary = tr.duplicate(true)
+	check(game.save_game(save_path) and game.load_game(save_path), "Save and load mid-shuttle")
+	tr = f.rail.trains[tid]
+	check(tr.order == before.order and tr.tail == before.tail and tr.reserved == before.reserved and tr.freight == before.freight,
+		"Shuttle, held track and cargo restore without duplication")
+
 	game.queue_free()
 	await process_frame
 	world_done = true
@@ -352,6 +537,7 @@ func _world_slice6() -> void:
 func run() -> void:
 	_rules()
 	_review_rules()
+	_slice7_rules()
 	await _world_slice6()
 	check(rules_done and world_done, "Both rule and world train suites completed without abort")
 	if failures == 0:

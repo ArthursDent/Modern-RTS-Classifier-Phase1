@@ -113,11 +113,13 @@ var cargo_manifest_qty := {"gold":0,"fuel":0,"steel":0,"semiconductor_chips":0,"
 var cargo_source_id := ""
 var cargo_dest_id := ""
 var cargo_controls := {}
+var cargo_return: Variant = null # Shuttle load on the way back; null carries nothing.
 var train_priority: Array[String] = ["steel","semiconductor_chips","advanced_munitions","fuel","gold"]
 var train_manifest_qty := {"gold":0,"fuel":0,"steel":0,"semiconductor_chips":0,"advanced_munitions":0}
 var train_source_id := ""
 var train_dest_id := ""
 var train_controls := {}
+var train_return: Variant = null
 var _shape := ""
 const BAY_GAP := Production.BAY_GAP_M # Metres between a building front and its production bay.
 const RALLY_COLOR := Color("#f2d16b")
@@ -1050,7 +1052,7 @@ func _wall_ghost(cells: Array[Vector2i], axis: Vector2i, kind := "wall") -> void
 		var model := _road_model(Field.key_center(cell),cell,_road_open_mask(cell,planned)) if kind == "road" else _work_model(kind,opts)
 		model.position = world.ground(Field.key_center(cell))-origin
 		model.rotation.y = 0.0 if kind == "road" else (PI*0.5 if axis == Vector2i.DOWN else 0.0)
-		if kind == "trench" and not world.Map.enabled:
+		if kind == "trench":
 			var module: Array = DefensiveModels.trench_module(15 ^ _road_open_mask(cell,planned),axis)
 			model.free()
 			model = _work_model(kind,{"module":module[0]})
@@ -1385,9 +1387,9 @@ func pick_work(screen: Vector2) -> Variant:
 	return best
 
 # Cell of the finished bunker this company is drawn inside, or null. The rules cover a wider field cell; only a
-# company standing on the pad is moved into the model. The dev map has no openings, so it keeps the field display.
+# company standing on the pad is moved into the model.
 func bunker_of(unit: Dictionary) -> Variant:
-	if world.Map.enabled or unit.get("kind","") != "rifle" or unit.get("destination") != null: return null
+	if unit.get("kind","") != "rifle" or unit.get("destination") != null: return null
 	var cell: Vector2i = Field.cell_at(unit.position)
 	if not work_nodes.has(cell) or work_nodes[cell].kind != "bunker" or work_nodes[cell].site: return null
 	var offset: Vector2 = (World.to_metres(unit.position)-World.to_metres(work_nodes[cell].center)).abs()
@@ -1532,7 +1534,6 @@ var trench_slots := {} # unit id -> Array of {"at": metres, "ports": connected s
 
 func plan_trenches() -> void:
 	trench_slots.clear()
-	if world.Map.enabled: return
 	var forces = world.forces
 	var structures: Dictionary = forces.field.structures
 	var companies: Array = (forces._units.values()+forces._enemies.values()).filter(func(u: Dictionary) -> bool:
@@ -1717,11 +1718,13 @@ func _exit_tree() -> void:
 # Finished bunkers also open the surface over their footprint. Returns true when the heights changed, so the road
 # surfaces can be rebuilt on them.
 func _cut_ground() -> bool:
-	if world.Map.enabled: return false # Development terrain uses the shared analytic surface.
-	if world.terrain == null: return false
-	if road_cut == null:
+	# The two-site map opens its ground but never regrades it: its heights are the simulation's own.
+	var target = world.map_view.ground_material if world.Map.enabled else world.terrain
+	if target == null: return false
+	if openings == null or not is_instance_valid(openings.terrain) or openings.terrain != target:
+		openings = TerrainOpenings.new(target)
+	if not world.Map.enabled and road_cut == null:
 		road_cut = RoadCut.new(world.terrain)
-		openings = TerrainOpenings.new(world.terrain)
 	var field = world.forces.field
 	var wanted := {} # key -> [centre in metres, half side]
 	var holes := PackedVector4Array()
@@ -1738,6 +1741,9 @@ func _cut_ground() -> bool:
 		# One vertex wider than the pad, so the ground is level right up to the opening's edge.
 		wanted[key] = [at,BUNKER_HALF+world.terrain.vertex_spacing]
 		holes.append(Vector4(at.x,at.y,BUNKER_HALF,0.0))
+	if world.Map.enabled:
+		openings.apply(holes,trenches)
+		return false
 	var changed := false
 	for key: Vector2i in road_cut.pieces.keys():
 		if not wanted.has(key) or road_cut.pieces[key] != wanted[key][0]:
@@ -1901,8 +1907,6 @@ func _sync_works() -> void:
 				work_axis = _trench_axis(cell,present[cell].site)
 				work_mask = 15 ^ _road_open_mask(cell,site_trenches if present[cell].site else finished_trenches)
 				var module: Array = DefensiveModels.trench_module(work_mask,work_axis)
-				if world.Map.enabled:
-					module = ["",1 if work_axis == Vector2i.DOWN else 0]
 				turns = module[1]
 				root = _work_model(kind,{"module":module[0]})
 			elif kind == "bridge":
@@ -3306,6 +3310,64 @@ func _cargo_send_trip() -> void:
 	world.notify("Dispatched %d Cargo Truck(s)" % sent if sent > 0 else error)
 	refresh()
 
+# "Shuttle" repeats the trip; "Return" sets what it brings back (the list above, or nothing).
+func _shuttle_row(box: VBoxContainer, on_shuttle: Callable, on_return: Callable) -> Array:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation",3)
+	box.add_child(row)
+	var buttons := []
+	for spec: Array in [["Shuttle",62,on_shuttle,"Repeat: load the list below at From, unload at To, load the return list there and come back. Press again to change a running shuttle."],
+			["Return: none",150,on_return,"What the shuttle loads at To for the way back. Click to use the list below; click again for nothing."]]:
+		var button := Button.new()
+		button.text = spec[0]
+		button.custom_minimum_size = Vector2(spec[1],24)
+		button.clip_text = true
+		button.focus_mode = Control.FOCUS_NONE
+		button.add_theme_font_size_override("font_size",11)
+		button.tooltip_text = spec[3]
+		button.pressed.connect(spec[2])
+		row.add_child(button)
+		buttons.append(button)
+	return buttons
+
+static func _return_text(manifest: Variant) -> String:
+	if manifest == null:
+		return "Return: none"
+	var amounts := {}
+	for item: Dictionary in manifest:
+		if int(item.amount) < 999999:
+			amounts[item.good] = item.amount
+	return "Return: %s" % ("all goods" if amounts.is_empty() else Rail.freight_summary(amounts))
+
+func _cargo_toggle_return() -> void:
+	cargo_return = cargo_manifest() if cargo_return == null else null
+	refresh()
+
+func _train_toggle_return() -> void:
+	train_return = train_manifest() if train_return == null else null
+	refresh()
+
+func _cargo_send_shuttle() -> void:
+	var sent := 0
+	var error := ""
+	for id: String in world.selected_units():
+		if not world.player_units().get(id,{}).get("cargo_truck",false):
+			continue
+		var err: String = world.forces.order_freight_shuttle(id,cargo_source_id,cargo_dest_id,cargo_manifest(),cargo_return)
+		if err == "":
+			sent += 1
+		elif error == "":
+			error = err
+	world.notify("%d Cargo Truck(s) running a shuttle" % sent if sent > 0 else error)
+	refresh()
+
+func _train_send_shuttle() -> void:
+	if selected_train == "":
+		return
+	var err: String = world.forces.order_train_shuttle(selected_train,train_source_id.trim_prefix("station:"),train_dest_id.trim_prefix("station:"),train_manifest(),train_return)
+	world.notify("Train %s running a shuttle" % selected_train if err == "" else err)
+	refresh()
+
 func _cargo_cancel() -> void:
 	for id: String in world.selected_units():
 		if world.player_units().get(id,{}).get("cargo_truck",false):
@@ -3354,6 +3416,7 @@ func _build_cargo_truck() -> void:
 	var trip_row := HBoxContainer.new()
 	trip_row.add_theme_constant_override("separation",4)
 	box.add_child(trip_row)
+	var shuttle_row := _shuttle_row(box,_cargo_send_shuttle,_cargo_toggle_return)
 	var from_lbl := Label.new()
 	from_lbl.text = "From"
 	from_lbl.add_theme_font_size_override("font_size",11)
@@ -3442,7 +3505,7 @@ func _build_cargo_truck() -> void:
 		max_btn.pressed.connect(_cargo_max.bind(slot))
 		row.add_child(max_btn)
 		rows.append({"name":name_lbl,"qty":qty_lbl,"plus":plus,"minus":minus,"max":max_btn})
-	cargo_controls = {"source":source,"dest":dest,"send":send_btn,"auto":auto_btn,"rows":rows}
+	cargo_controls = {"source":source,"dest":dest,"send":send_btn,"auto":auto_btn,"rows":rows,"shuttle":shuttle_row[0],"return":shuttle_row[1]}
 
 func _update_cargo_truck() -> void:
 	var lead := _lead()
@@ -3458,6 +3521,7 @@ func _update_cargo_truck() -> void:
 		elif ph == "unload": task = "Unloading %ds" % ceili(float(fo.get("timer",0.0)))
 		elif ph == "move_load": task = "Heading to pickup"
 		elif ph == "move_unload": task = "Hauling to dropoff"
+		if fo.get("auto",false): task = "Shuttle · "+task
 	detail.text = "Load: %.2f / %.0f cars\n%s\nTask: %s\nRight-click Base/Station: %s" % [
 		cars,cap,Rail.freight_summary(freight),task,"deliver" if not freight.is_empty() else "pick up"]
 	detail.tooltip_text = "1 boxcar = %dg / %d Fuel / %d Stl / %d Chp / %d Mun. Truck holds %.0f cars; %ds load/unload." % [
@@ -3498,6 +3562,8 @@ func _update_cargo_truck() -> void:
 	send_btn.disabled = cargo_source_id == "" or cargo_dest_id == "" or cargo_source_id == cargo_dest_id
 	send_btn.text = "Trip Auto" if auto_mode else "Trip %.2fc" % manifest_cars
 	cargo_controls.auto.disabled = auto_mode
+	cargo_controls.shuttle.disabled = send_btn.disabled
+	cargo_controls["return"].text = _return_text(cargo_return)
 	drone_buttons["cancel_freight"].disabled = not lead.has("freight_order") and lead.destination == null
 	var rows: Array = cargo_controls.rows
 	for slot in mini(rows.size(),cargo_priority.size()):
@@ -3664,6 +3730,7 @@ func _build_train_panel() -> void:
 	var trip_row := HBoxContainer.new()
 	trip_row.add_theme_constant_override("separation",3)
 	box.add_child(trip_row)
+	var shuttle_row := _shuttle_row(box,_train_send_shuttle,_train_toggle_return)
 	var from_lbl := Label.new()
 	from_lbl.text = "From"
 	from_lbl.add_theme_font_size_override("font_size",11)
@@ -3750,7 +3817,7 @@ func _build_train_panel() -> void:
 		max_btn.pressed.connect(_train_max.bind(slot))
 		row.add_child(max_btn)
 		rows.append({"name":name_lbl,"qty":qty_lbl,"plus":plus,"minus":minus,"max":max_btn})
-	train_controls = {"source":source,"dest":dest,"send":send_btn,"auto":auto_btn,"rows":rows}
+	train_controls = {"source":source,"dest":dest,"send":send_btn,"auto":auto_btn,"rows":rows,"shuttle":shuttle_row[0],"return":shuttle_row[1]}
 
 func _update_train() -> void:
 	var tr: Dictionary = world.forces.rail.trains.get(selected_train,{})
@@ -3767,10 +3834,12 @@ func _update_train() -> void:
 	if not ord.is_empty():
 		if ord.get("stopped",false): task = "Stopped (paused)"
 		elif ord.get("out_of_fuel",false): task = "Out of Fuel (paused)"
-		elif ord.get("blocked",false): task = "Waiting clear track"
+		elif ord.get("blocked",false): task = "Route blocked" if ord.get("route_blocked",false) else "Waiting clear track"
+		elif ord.phase == "depart": task = "No connected track"
 		elif ord.phase == "load": task = "Loading %ds" % ceili(float(ord.get("timer",0.0)))
 		elif ord.phase == "unload": task = "Unloading %ds" % ceili(float(ord.get("timer",0.0)))
 		elif ord.phase in ["move","move_load","move_unload"]: task = "En route"
+		if ord.get("auto",false): task = "Shuttle · "+task
 	detail.text = "HP %d/%d · Dep: %s\nLoad: %.2f / %.0f cars (%d unit%s)\n%s\nTask: %s" % [
 		roundi(float(tr.hp)),roundi(float(tr.max_hp)),dep if dep != "" else "Local",
 		used_cars,cap,p_count,"" if p_count == 1 else "s",Rail.freight_summary(freight),task]
@@ -3807,9 +3876,11 @@ func _update_train() -> void:
 	train_controls.send.disabled = train_source_id == "" or train_dest_id == "" or train_source_id == train_dest_id
 	train_controls.send.text = "Trip Auto" if auto_mode else "Trip %.2fc" % manifest_cars
 	train_controls.auto.disabled = auto_mode
+	train_controls.shuttle.disabled = train_controls.send.disabled
+	train_controls["return"].text = _return_text(train_return)
 	drone_buttons["train_stop"].text = "Resume" if ord.get("stopped",false) else "Stop"
 	drone_buttons["train_stop"].disabled = ord.is_empty()
-	drone_buttons["train_unload"].disabled = p_count == 0 or world.forces.train_is_moving(tr)
+	drone_buttons["train_unload"].disabled = p_count == 0 or world.forces.train_is_moving(tr) or String(tr.get("station_id","")) == ""
 	drone_buttons["train_cancel"].disabled = ord.is_empty()
 	var rows: Array = train_controls.rows
 	for slot in mini(rows.size(),train_priority.size()):

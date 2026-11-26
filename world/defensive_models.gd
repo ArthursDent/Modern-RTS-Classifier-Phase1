@@ -40,7 +40,7 @@ static func make(kind: String, cell_metres: float, options := {}) -> Node3D:
 		"trench", "dug_in":
 			var module: String = options.get("module","single")
 			if kind == "trench" and cell_metres <= 5.5 and module != "": root.add_child(TRENCH_SCENES[module].instantiate())
-			else: _trench(root, cell_metres) # A company's own scrape, and the dev map, which has no openings.
+			else: _trench(root, cell_metres) # A company's own scrape.
 		"minefield": _minefield(root, cell_metres, int(options.get("open_mask", 15)), options.get("cell", Vector2i.ZERO))
 		"road": _road(root, cell_metres)
 	return root

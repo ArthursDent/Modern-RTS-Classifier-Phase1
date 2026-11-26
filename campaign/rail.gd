@@ -31,6 +31,7 @@ var revision := 1
 var _next_node := 1
 var _next_section := 1
 var _next_train := 1
+var _next_wait := 1 # Order in which blocked trains first asked for track.
 
 static func section_cost_gold() -> float:
 	return float(Data.SETTINGS.get("rail_section_cost", 15.0))
@@ -168,6 +169,7 @@ func clear() -> void:
 	_next_node = 1
 	_next_section = 1
 	_next_train = 1
+	_next_wait = 1
 	revision += 1
 
 func export_state() -> Dictionary:
@@ -179,6 +181,7 @@ func export_state() -> Dictionary:
 		"next_node": _next_node,
 		"next_section": _next_section,
 		"next_train": _next_train,
+		"next_wait": _next_wait,
 	}
 
 func import_state(state: Variant) -> void:
@@ -192,6 +195,7 @@ func import_state(state: Variant) -> void:
 	_next_node = int(state.get("next_node", 1))
 	_next_section = int(state.get("next_section", 1))
 	_next_train = int(state.get("next_train", 1))
+	_next_wait = int(state.get("next_wait", 1))
 	revision += 1
 
 func _new_node(at: Vector2, station_id := "") -> String:
@@ -272,6 +276,7 @@ func register_station(building: Dictionary, operational_now := false) -> void:
 		var seg_pts := PackedVector2Array([nodes[prev_node].position, next_pt])
 		sec_ids.append(_new_section(prev_node, next_node, seg_pts, state, side, site_id, bid, 0.0))
 		prev_node = next_node
+	_replace_plain_track(p_a, p_b, sec_ids)
 	stations[bid] = {
 		"id": bid,
 		"position": building.position,
@@ -314,12 +319,50 @@ func set_station_operational(building_id: String, active: bool) -> void:
 func remove_station(building_id: String) -> void:
 	if not stations.has(building_id):
 		return
+	# Rails of a commissioned station survive its building as ordinary track; unfinished ones go with it.
 	for sid: String in sections.keys():
-		if sections[sid].station_id == building_id:
+		var sec: Dictionary = sections[sid]
+		if sec.station_id != building_id:
+			continue
+		if sec.state == "operational":
+			sec.station_id = ""
+		else:
 			sections.erase(sid)
+	for node: Dictionary in nodes.values():
+		if node.station_id == building_id:
+			node.station_id = ""
+	for tr: Dictionary in trains.values():
+		if tr.get("station_id", "") == building_id:
+			tr.station_id = ""
 	stations.erase(building_id)
 	_prune_orphan_nodes()
 	revision += 1
+
+# Plain track lying wholly on a new station line is replaced by the station's own sections.
+func _replace_plain_track(p_a: Vector2, p_b: Vector2, station_sections: Array[String]) -> void:
+	var reach := 1.0 / World.METRES_PER_UNIT
+	var removed: Array[String] = []
+	for sid: String in sections.keys():
+		var sec: Dictionary = sections[sid]
+		if sec.station_id != "" or station_sections.has(sid):
+			continue
+		var on_line := true
+		for point: Vector2 in sec.points:
+			on_line = on_line and Geometry2D.get_closest_point_to_segment(point, p_a, p_b).distance_to(point) <= reach
+		if on_line:
+			removed.append(sid)
+			sections.erase(sid)
+	if removed.is_empty():
+		return
+	for tr: Dictionary in trains.values():
+		if removed.has(tr.get("section_id", "")):
+			var best := station_sections[0]
+			for sid: String in station_sections:
+				best = _nearer_section(best, sid, tr.position)
+			tr.section_id = best
+			tr.order = {}
+		tr["tail"] = tr.get("tail", []).filter(func(entry): return not removed.has(entry[0]))
+		tr["reserved"] = []
 
 func _prune_orphan_nodes() -> void:
 	var used := {}
@@ -876,6 +919,15 @@ func _retarget_trains(old_id: String, id_l: String, id_r: String, junction: Vect
 	for tr: Dictionary in trains.values():
 		if tr.get("section_id", "") == old_id:
 			tr.section_id = _nearer_section(id_l, id_r, tr.position)
+			tr.get("tail", []).append([id_r if tr.section_id == id_l else id_l, float(tr.get("travelled_m", 0.0)) + train_length_m(tr)])
+		for entry: Array in tr.get("tail", []).duplicate():
+			if entry[0] == old_id:
+				entry[0] = id_l
+				tr.tail.append([id_r, entry[1]])
+		var held: Array = tr.get("reserved", [])
+		if held.has(old_id):
+			held.erase(old_id)
+			held.append_array([id_l, id_r])
 		var order: Dictionary = tr.get("order", {})
 		var segs: Array = order.get("segments", [])
 		for i in range(segs.size() - 1, -1, -1):
@@ -1257,6 +1309,8 @@ func station_clear_for_spawn(station_id: String) -> bool:
 		return false
 	var st: Dictionary = stations[station_id]
 	var sec_ids: Array = st.get("section_ids", [])
+	if train_claiming(sec_ids) != "":
+		return false
 	for tr: Dictionary in trains.values():
 		if tr.get("station_id", "") == station_id or sec_ids.has(tr.get("section_id", "")):
 			return false
@@ -1327,7 +1381,12 @@ func spawn_train(station_id: String, site_id := "") -> String:
 		"freight": {},
 		"passengers": [],
 		"order": {},
+		"tail": [], # [section or junction node id, travelled_m at which the train's end has left it]
+		"reserved": [], # Section and junction node ids granted ahead of the train.
 	}
+	for other: String in st.section_ids:
+		if other != sec_id:
+			trains[id].tail.append([other, train_length_m(trains[id])])
 	revision += 1
 	return id
 
@@ -1415,12 +1474,115 @@ static func _make_segment(section_id: String, pts: PackedVector2Array) -> Dictio
 		"length_m": float(cum[-1]),
 	}
 
-func section_occupied(section_id: String, ignore_train := "") -> bool:
+# ---------------------------------------------------------------- shared track (slice 7)
+# A train holds the section under its head, what its length has not yet left, and what it has
+# reserved ahead. Two trains never claim the same section or junction.
+
+const LOCOMOTIVE_M := 20.0
+const CAR_M := 15.2
+
+# Matches the drawn consist: one flatcar per unit, one tank car for Fuel, one boxcar per other good.
+static func train_length_m(tr: Dictionary) -> float:
+	var cars: int = tr.get("passengers", []).size() + clean_freight(tr.get("freight", {})).size()
+	return LOCOMOTIVE_M + CAR_M * maxi(1, cars)
+
+func train_claiming(keys: Array, ignore_train := "") -> String:
 	for tid: String in trains:
 		if tid == ignore_train:
 			continue
-		if trains[tid].get("section_id", "") == section_id:
+		var tr: Dictionary = trains[tid]
+		if keys.has(tr.get("section_id", "")) or tr.get("reserved", []).any(func(k): return keys.has(k)) \
+				or tr.get("tail", []).any(func(entry): return keys.has(entry[0])):
+			return tid
+	return ""
+
+func shared_node(first: String, second: String) -> String:
+	if not sections.has(first) or not sections.has(second):
+		return ""
+	var a: Dictionary = sections[first]
+	var b: Dictionary = sections[second]
+	if a.a == b.a or a.a == b.b:
+		return a.a
+	return a.b if a.b == b.a or a.b == b.b else ""
+
+func is_junction(node_id: String) -> bool:
+	return node_id != "" and degree(node_id) >= 3
+
+# What must be free before the head enters segments[index]: that section, and if a junction is
+# involved, everything through it until a stretch long enough to stop in clear of it.
+func reservation_stretch(segments: Array, index: int, length_m: float) -> Array:
+	var keys: Array = []
+	var through := false
+	var clear_m := 0.0
+	var i := index
+	while i < segments.size():
+		var node := shared_node(segments[i - 1].section_id, segments[i].section_id)
+		if is_junction(node):
+			keys.append(node)
+			through = true
+			clear_m = 0.0
+		keys.append(String(segments[i].section_id))
+		clear_m += float(segments[i].length_m)
+		i += 1
+		if i >= segments.size() or is_junction(shared_node(segments[i - 1].section_id, segments[i].section_id)):
+			continue
+		if not through or clear_m >= length_m:
+			break
+	return keys
+
+# Grants the stretch to `train_id`, or returns the id of the train in the way.
+func reserve(train_id: String, segments: Array, index: int) -> String:
+	var tr: Dictionary = trains[train_id]
+	if tr.get("reserved", []).has(segments[index].section_id):
+		return ""
+	var keys := reservation_stretch(segments, index, train_length_m(tr))
+	var blocker := train_claiming(keys, train_id)
+	if blocker == "":
+		if not tr.has("reserved"):
+			tr["reserved"] = []
+		tr.reserved.append_array(keys)
+	return blocker
+
+# The head moves from one section to the next after `travelled_m` metres in total.
+func advance_head(tr: Dictionary, from_section: String, to_section: String, travelled_m: float) -> void:
+	var until := travelled_m + train_length_m(tr)
+	tr["tail"] = tr.get("tail", []).filter(func(entry): return entry[1] > travelled_m)
+	tr.tail.append([from_section, until])
+	var node := shared_node(from_section, to_section)
+	if is_junction(node):
+		tr.tail.append([node, until])
+	tr.get("reserved", []).erase(to_section)
+	tr.get("reserved", []).erase(node)
+
+func wait_ticket() -> int:
+	_next_wait += 1
+	return _next_wait
+
+# Blocked trains first, in the order they asked: freed track goes to the first request.
+func train_step_order() -> Array:
+	var ids := trains.keys()
+	ids.sort_custom(func(a, b):
+		var first := int(trains[a].get("wait", 0))
+		var second := int(trains[b].get("wait", 0))
+		if (first == 0) != (second == 0):
+			return first != 0
+		return first < second if first != second else String(a) < String(b))
+	return ids
+
+# True when waiting cannot help: the train in the way is parked, paused, or (through others) waiting on this one.
+func route_deadlocked(train_id: String, blocker: String) -> bool:
+	var seen := {train_id: true}
+	var current := blocker
+	while trains.has(current):
+		var order: Dictionary = trains[current].get("order", {})
+		if order.is_empty() or order.get("stopped", false):
 			return true
+		if not order.get("blocked", false):
+			return false
+		if seen.has(current):
+			return true
+		seen[current] = true
+		current = String(order.get("blocker", ""))
 	return false
 
 # The station section under the yard centre, where trains stop. Splits change how many there are.
@@ -1447,7 +1609,7 @@ func _station_leg(station_id: String, from_index: int, from_frac: float) -> Arra
 		var pts: PackedVector2Array = sections[sid].points
 		var finish := _nearest_frac(pts, st.position) if index == middle else (1.0 if step > 0 else 0.0)
 		var part := _slice_points(pts, start, finish)
-		if polyline_length_m(part) > 0.05:
+		if index == from_index or polyline_length_m(part) > 0.05:
 			out.append(_make_segment(sid, part))
 		if index == middle:
 			break
@@ -1520,8 +1682,8 @@ func plan_train_route(train: Dictionary, dest_station_id: String) -> Array:
 			if total_m < best_len:
 				best_len = total_m
 				best_segs = []
-				if first_len > 0.05:
-					best_segs.append(_make_segment(cur_sid, first_pts))
+				# Kept even at zero length: leaving a section must always pass the track-claim check.
+				best_segs.append(_make_segment(cur_sid, first_pts))
 				best_segs.append_array(mid_secs)
 				best_segs.append_array(lead_segs)
 	return best_segs

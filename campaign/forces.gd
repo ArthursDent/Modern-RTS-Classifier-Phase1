@@ -2997,6 +2997,8 @@ func _abort_freight(unit: Dictionary) -> void:
 	unit.destination = null
 
 func _load_truck_from_endpoint(unit: Dictionary, ep: Dictionary, side: String, order: Dictionary) -> void:
+	if order.get("manifest", []) == null:
+		return # This direction of a shuttle carries nothing.
 	var freight := Rail.clean_freight(unit.get("freight", {}))
 	var manifest := Rail.normalize_manifest(order.get("manifest", []))
 	var lines: Array = manifest
@@ -3075,7 +3077,10 @@ func _step_freight(delta: float) -> void:
 					if _within_endpoint(unit, dest_ep):
 						if unit.destination == null:
 							if unit.freight.is_empty():
-								unit.erase("freight_order")
+								if order.get("auto", false):
+									_reverse_shuttle(order)
+								else:
+									unit.erase("freight_order")
 							else:
 								order.phase = "unload"
 								order.timer = Rail.cargo_handling_seconds()
@@ -3090,12 +3095,18 @@ func _step_freight(delta: float) -> void:
 							_abort_freight(unit)
 						continue
 					if unit.freight.is_empty():
-						unit.erase("freight_order")
+						if order.get("auto", false):
+							_reverse_shuttle(order)
+						else:
+							unit.erase("freight_order")
 						continue
 					order.timer = maxf(0.0, float(order.get("timer", 0.0)) - delta)
 					if float(order.timer) <= 0.000001:
 						_unload_truck_to_endpoint(unit, dest_ep, side)
-						unit.erase("freight_order")
+						if order.get("auto", false):
+							_reverse_shuttle(order)
+						else:
+							unit.erase("freight_order")
 			else:
 				unit.erase("freight_order")
 
@@ -3193,6 +3204,8 @@ func unload_train_passengers(train_id: String) -> String:
 		return "No passengers aboard"
 	if train_is_moving(tr):
 		return "Stop the train before unloading units"
+	if String(tr.get("station_id", "")) == "":
+		return "Units unload at a Rail Station"
 	var list: Array = tr.passengers.duplicate(true)
 	tr.passengers = []
 	_unload_train_list(list, tr.position, String(tr.get("side", "blue")))
@@ -3248,6 +3261,8 @@ func _begin_train_order(train_id: String, action: String, source_station: String
 		"blocked": false,
 		"out_of_fuel": false,
 	}
+	tr["reserved"] = []
+	tr["wait"] = 0
 	rail.revision += 1
 	return ""
 
@@ -3262,6 +3277,35 @@ func order_train_deliver(train_id: String, dest_station_id: String) -> String:
 
 func order_train_trip(train_id: String, source_station_id: String, dest_station_id: String, manifest: Array = []) -> String:
 	return _begin_train_order(train_id, "trip", source_station_id, dest_station_id, manifest)
+
+# A repeating trip: load `outbound` at the source, unload, load `inbound` at the destination, and back.
+# An empty list loads everything available; null loads nothing.
+func order_train_shuttle(train_id: String, source_station_id: String, dest_station_id: String, outbound: Array = [], inbound: Variant = null) -> String:
+	var error := _begin_train_order(train_id, "trip", source_station_id, dest_station_id, outbound)
+	if error == "":
+		var order: Dictionary = rail.trains[train_id].order
+		order["auto"] = true
+		order["return"] = null if inbound == null else Rail.normalize_manifest(inbound)
+	return error
+
+func order_freight_shuttle(id: String, source_id: String, dest_id: String, outbound: Array = [], inbound: Variant = null) -> String:
+	var error := order_freight_trip(id, source_id, dest_id, outbound)
+	if error == "":
+		var order: Dictionary = _roster_of(id)[id].freight_order
+		order["auto"] = true
+		order["return"] = null if inbound == null else Rail.normalize_manifest(inbound)
+	return error
+
+# A shuttle at the end of a leg turns round: the far end becomes the pickup, with the other load.
+static func _reverse_shuttle(order: Dictionary) -> void:
+	var source: String = order.source
+	order.source = order.dest
+	order.dest = source
+	var load_list: Variant = order.get("manifest")
+	order.manifest = order.get("return")
+	order["return"] = load_list
+	order.phase = "load"
+	order.timer = Rail.cargo_handling_seconds()
 
 func stop_train(train_id: String) -> bool:
 	var tr: Dictionary = rail.trains.get(train_id, {})
@@ -3284,10 +3328,14 @@ func cancel_train(train_id: String) -> bool:
 	if tr.is_empty():
 		return false
 	tr["order"] = {}
+	tr["reserved"] = []
+	tr["wait"] = 0
 	rail.revision += 1
 	return true
 
 func _load_train_from_station(tr: Dictionary, st: Dictionary, order: Dictionary) -> void:
+	if order.get("manifest", []) == null:
+		return # This direction of a shuttle carries nothing.
 	var inv: Dictionary = st.get("inventory", {})
 	var freight := Rail.clean_freight(tr.get("freight", {}))
 	tr["freight"] = freight
@@ -3345,6 +3393,7 @@ func _advance_train_segments(tid: String, tr: Dictionary, delta: float) -> Strin
 		return "out_of_fuel"
 	ord["out_of_fuel"] = false
 	ord["blocked"] = false
+	ord["route_blocked"] = false
 	var segs: Array = ord.get("segments", [])
 	var seg_i := int(ord.get("seg_idx", 0))
 	if segs.is_empty() or seg_i >= segs.size():
@@ -3378,10 +3427,17 @@ func _advance_train_segments(tid: String, tr: Dictionary, delta: float) -> Strin
 			var next_sid := String(segs[seg_i + 1].section_id)
 			if not rail.sections.has(next_sid) or rail.sections[next_sid].state != "operational":
 				return "derailed"
-			if rail.section_occupied(next_sid, tid):
+			var blocker := rail.reserve(tid, segs, seg_i + 1)
+			if blocker != "":
 				arc_m = len_m
 				ord["blocked"] = true
+				ord["blocker"] = blocker
+				ord["route_blocked"] = rail.route_deadlocked(tid, blocker)
+				if int(tr.get("wait", 0)) == 0:
+					tr["wait"] = rail.wait_ticket()
 				break
+			rail.advance_head(tr, sid, next_sid, float(tr.travelled_m) + moved_m)
+			tr["wait"] = 0
 			seg_i += 1
 			arc_m = 0.0
 	if seg_i < segs.size():
@@ -3408,6 +3464,7 @@ func _advance_train_segments(tid: String, tr: Dictionary, delta: float) -> Strin
 			trail.remove_at(0)
 		tr["trail"] = trail
 		tr.travelled_m = float(tr.get("travelled_m", 0.0)) + moved_m
+		tr["tail"] = tr.get("tail", []).filter(func(entry): return entry[1] > tr.travelled_m)
 	ord["seg_idx"] = seg_i
 	ord["arc_m"] = arc_m
 	if moved_m > 0.0:
@@ -3419,13 +3476,28 @@ func _advance_train_segments(tid: String, tr: Dictionary, delta: float) -> Strin
 		return "blocked"
 	return "moving"
 
+# Plan the loaded leg. Without a connected track a shuttle waits for one; a single trip ends.
+func _depart_train(tr: Dictionary) -> void:
+	var order: Dictionary = tr.order
+	var segs: Array = rail.plan_train_route(tr, String(order.get("dest", "")))
+	if segs.is_empty():
+		if not order.get("auto", false):
+			tr["order"] = {}
+		return
+	order["phase"] = "move_unload"
+	order["segments"] = segs
+	order["seg_idx"] = 0
+	order["arc_m"] = 0.0
+	order["timer"] = 0.0
+	tr["reserved"] = []
+
 func _step_trains(delta: float) -> void:
 	for tid: String in rail.step_purchases(delta, route_buildings()):
 		launched_trains.append(tid)
 	_step_boarding_trains()
 	if delta <= 0.0:
 		return
-	for tid: String in rail.trains.keys():
+	for tid: String in rail.train_step_order():
 		var tr: Dictionary = rail.trains.get(tid, {})
 		if tr.is_empty() or tr.get("order", {}).is_empty():
 			continue
@@ -3446,12 +3518,16 @@ func _step_trains(delta: float) -> void:
 				tr.position = st.position
 				tr.station_id = target_st_id
 				tr.section_id = rail.station_center_section(target_st_id)
+				tr["reserved"] = []
 				if phase == "move_load":
 					ord["phase"] = "load"
 					ord["timer"] = Rail.cargo_handling_seconds()
 				elif phase == "move_unload":
 					if tr.get("freight", {}).is_empty() and tr.get("passengers", []).is_empty():
-						tr["order"] = {}
+						if ord.get("auto", false):
+							_reverse_shuttle(ord)
+						else:
+							tr["order"] = {}
 					else:
 						ord["phase"] = "unload"
 						ord["timer"] = Rail.cargo_handling_seconds()
@@ -3468,20 +3544,15 @@ func _step_trains(delta: float) -> void:
 			ord["timer"] = maxf(0.0, float(ord.get("timer", 0.0)) - delta)
 			if float(ord.timer) <= 0.000001:
 				_load_train_from_station(tr, st, ord)
-				var dest_id := String(ord.get("dest", ""))
-				if String(ord.get("action", "")) == "trip" and dest_id != "" and rail.stations.has(dest_id):
+				if String(ord.get("action", "")) == "trip":
 					tr["departure_site_id"] = String(st.get("site_id", tr.get("site_id", "")))
-					var segs: Array = rail.plan_train_route(tr, dest_id)
-					if segs.is_empty():
-						tr["order"] = {}
-					else:
-						ord["phase"] = "move_unload"
-						ord["segments"] = segs
-						ord["seg_idx"] = 0
-						ord["arc_m"] = 0.0
-						ord["timer"] = 0.0
+					ord["phase"] = "depart"
+					_depart_train(tr)
 				else:
 					tr["order"] = {}
+		elif phase == "depart":
+			if not ord.get("stopped", false):
+				_depart_train(tr)
 		elif phase == "unload":
 			if ord.get("stopped", false):
 				continue
@@ -3493,7 +3564,10 @@ func _step_trains(delta: float) -> void:
 			ord["timer"] = maxf(0.0, float(ord.get("timer", 0.0)) - delta)
 			if float(ord.timer) <= 0.000001:
 				_unload_train_to_station(tr, st)
-				tr["order"] = {}
+				if ord.get("auto", false):
+					_reverse_shuttle(ord)
+				else:
+					tr["order"] = {}
 		else:
 			tr["order"] = {}
 
@@ -4026,6 +4100,8 @@ func _focus(unit: Dictionary) -> Dictionary:
 		return _neutrals[unit.focus]
 	if _world_buildings.has(unit.focus):
 		return _world_buildings[unit.focus]
+	if rail.trains.has(unit.focus) and (rail.trains[unit.focus].get("side","blue") == "red") != _enemies.has(unit.id):
+		return _combatant(unit.focus)
 	unit.erase("focus")
 	return {}
 
@@ -4396,13 +4472,14 @@ func _building_blocks(from: Vector2, to: Vector2, subject := "", observer := "")
 		return false
 	# A footprint clear of the segment's bounding box can neither hold an end nor cross the segment.
 	var span := Rect2(from,Vector2.ZERO).expand(to).grow(0.01)
+	var yard: String = rail.trains[subject].get("station_id","") if rail.trains.has(subject) else ""
 	if _pass_footprints_ready:
 		for entry: Array in _pass_footprints:
-			if entry[1].intersects(span,true) and entry[0] != subject and entry[0] != observer and _rect_blocks(entry[1],from,to):
+			if entry[1].intersects(span,true) and entry[0] != subject and entry[0] != observer and entry[0] != yard and _rect_blocks(entry[1],from,to):
 				return true
 		return false
 	for id: String in route_buildings():
-		if id == subject or id == observer:
+		if id == subject or id == observer or id == yard:
 			continue
 		var rect := _footprint(route_buildings()[id])
 		if rect.intersects(span,true) and _rect_blocks(rect,from,to):
@@ -4502,7 +4579,13 @@ func _theatre_combat(delta: float) -> void:
 	for roster: Dictionary in [_units,_enemies,_neutrals]:
 		for unit: Dictionary in roster.values():
 			Combat.step_suppression(unit,combat_clock,delta,fire_interval()*1.25)
-	if _enemies.is_empty() and _neutrals.is_empty() and _world_buildings.is_empty() and damage.is_empty():
+	var blue_targets := _enemies
+	for tid: String in rail.trains:
+		if String(rail.trains[tid].get("side","blue")) == "red":
+			if is_same(blue_targets,_enemies):
+				blue_targets = _enemies.duplicate()
+			blue_targets[tid] = _combatant(tid)
+	if _enemies.is_empty() and _neutrals.is_empty() and _world_buildings.is_empty() and damage.is_empty() and is_same(blue_targets,_enemies):
 		return
 	var red_targets := _units.duplicate()
 	for id: String in _neutrals:
@@ -4574,7 +4657,7 @@ func _theatre_combat(delta: float) -> void:
 			_hit(damage, enemy.id, MINE_DAMAGE)
 			blue_credit[enemy.id] = true
 	_clear_target_grids()
-	_use_target_grid(_enemies) # Red formations have finished moving for this pass.
+	_use_target_grid(blue_targets) # Red formations have finished moving for this pass.
 	for unit: Dictionary in _units.values():
 		if unit.special_forces and not unit.spotted:
 			continue
@@ -4589,7 +4672,7 @@ func _theatre_combat(delta: float) -> void:
 		var reach := maxf(primary,second.get("range",0.0))
 		var target := _focus(unit)
 		if target.is_empty() or not _can_engage(unit, target, reach):
-			target = _nearest(unit, _enemies, reach)
+			target = _nearest(unit, blue_targets, reach)
 		if target.is_empty():
 			continue
 		var rate: float = FIRE_DAMAGE[unit.kind]*ground_weapon_damage_scale()

@@ -4,6 +4,19 @@ extends Node3D
 # the same definition as picking and movement; these nodes add no collision.
 const Map = preload("res://shared/two_site_map.gd")
 const Assets = preload("res://world/scenery_assets.gd")
+const Openings = preload("res://world/terrain_openings.gd")
+# Vertex-coloured ground that can be cut open over trenches and bunkers.
+const GROUND_SHADER := """shader_type spatial;
+varying vec3 v_vertex;
+void vertex() {
+	v_vertex = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+void fragment() {
+	ALBEDO = COLOR.rgb;
+	ROUGHNESS = 1.0;
+}
+"""
+var ground_material: ShaderMaterial
 const METRES_PER_UNIT := 4000.0/960.0
 const SHIFT := Vector2(1585,1250)
 const GRID_M := 20.0
@@ -104,9 +117,11 @@ func _build_ground(layout: Dictionary, placement: Dictionary) -> void:
 	var ground := MeshInstance3D.new()
 	ground.name = "ContinuousGround"
 	ground.mesh = surface.commit()
-	var material := _material(Color.WHITE)
-	material.vertex_color_use_as_albedo = true
-	ground.material_override = material
+	var shader := Shader.new()
+	shader.code = GROUND_SHADER.replace(Openings.MARK,Openings.CODE)
+	ground_material = ShaderMaterial.new()
+	ground_material.shader = shader
+	ground.material_override = ground_material
 	ground.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(ground)
 	terrain_vertices = vertices

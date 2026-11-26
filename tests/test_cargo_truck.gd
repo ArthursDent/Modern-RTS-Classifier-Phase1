@@ -91,7 +91,20 @@ func _rules() -> void:
 	check(f_fuel._units[ct_n].home_site_id == "blue_north", "Cargo Truck retains permanent home_site_id across site switches")
 	check(f_fuel.site_fuel.blue_north.seconds > 0.0 and is_equal_approx(f_fuel.site_fuel.blue_south.seconds, 0.0),
 		"Cargo Truck burns Fuel on home_site_id only, never another site")
+	_shuttle_rules()
 	rules_done = true
+
+# A truck shuttle swaps ends after each unload and carries each direction's own list.
+func _shuttle_rules() -> void:
+	var f := Forces.new()
+	var truck := {"id": "T1", "cargo_truck": true, "freight": {}}
+	var order := {"source": "A", "dest": "B", "manifest": [{"good": "steel", "amount": 2}], "return": null, "phase": "unload", "timer": 0.0}
+	Forces._reverse_shuttle(order)
+	check(order.source == "B" and order.dest == "A" and order.manifest == null and order.phase == "load", "Shuttle turns round with the return list")
+	f._load_truck_from_endpoint(truck, {}, "blue", order)
+	check(truck.freight.is_empty(), "A direction set to nothing loads nothing")
+	Forces._reverse_shuttle(order)
+	check(order.source == "A" and order.manifest.size() == 1 and order["return"] == null, "Outbound list comes back on the next leg")
 
 func _world_slice5() -> void:
 	await open("blue_north", "prepared_pair")
@@ -334,6 +347,32 @@ func _world_slice5() -> void:
 			break
 	check(truck.freight.is_empty() and south_econ.gold >= south_g0 + 25.0
 		and int(south_econ.stockpiles["steel"]) == south_s0 + 1, "Blue_south stockpile receives delivered Gold + Steel across sites! (freight=%s order=%s g=%.1f->%.1f stl=%d->%d)" % [truck.freight, truck.get("freight_order", {}), south_g0, south_econ.gold, south_s0, int(south_econ.stockpiles["steel"])])
+
+	# Truck shuttle from the truck HUD: Station -> blue_south and back, 2 Fuel a trip, nothing coming home.
+	st_inv.fuel = 4
+	var south_fuel := int(south_econ.stockpiles.get("fuel", 0))
+	view.select("")
+	game.select_unit(truck_id)
+	view.cargo_source_id = "station:" + st_id
+	view.cargo_dest_id = "site:blue_south"
+	for good: String in view.cargo_manifest_qty.keys():
+		view.cargo_manifest_qty[good] = 0
+	view.cargo_manifest_qty["fuel"] = 2
+	game._refresh()
+	await process_frame
+	view.cargo_controls.shuttle.pressed.emit()
+	check(truck.has("freight_order") and truck.freight_order.get("auto", false), "Shuttle button starts a repeating truck route")
+	game._refresh()
+	await process_frame
+	check(view.detail.text.contains("Shuttle") and root.get_visible_rect().encloses(view.panel.get_global_rect()),
+		"Truck HUD names the shuttle and fits the viewport (%s)" % view.panel.get_global_rect())
+	for i in 900:
+		await step(0.5)
+		if int(st_inv.fuel) == 0 and truck.freight.is_empty():
+			break
+	check(int(st_inv.fuel) == 0 and truck.freight.is_empty() and truck.has("freight_order")
+		and int(south_econ.stockpiles.get("fuel", 0)) > south_fuel, "Truck shuttle makes repeated trips and keeps running")
+	f.cancel_freight(truck_id)
 
 	# Destroyed Construction Center fallback: destroy blue_north Center, verify endpoint survives at site anchor!
 	for bid: String in north_prod.buildings.keys():
