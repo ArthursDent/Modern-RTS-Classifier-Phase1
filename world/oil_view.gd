@@ -98,6 +98,7 @@ func sync() -> void:
 				root.add_child(tar)
 			var label: Label3D = world._label("Oil reservoir",Vector3.ZERO,24,Color("#e9c889"))
 			label.name = "Amount"
+			label.visible = false # Hover only (world._sync_hover_labels).
 			world.remove_child(label)
 			root.add_child(label)
 			label.position.y = 8.0

@@ -480,7 +480,8 @@ func _dispatch(forces, production, notices: Array[String]) -> void:
 func _route_truck(forces, truck: Dictionary, target: Vector2) -> bool:
 	var start: Vector2 = truck.position if World.BOUNDS.has_point(truck.position) else entry()
 	var finish: Vector2 = target if World.BOUNDS.has_point(target) else entry()
-	var route := World.route(start,finish,"technical",forces.field)
+	var route: PackedVector2Array = forces.field.road_preferred_route(start,finish)
+	if route.is_empty(): route = World.route(start,finish,"technical",forces.field)
 	if route.is_empty() and start != finish:
 		return false
 	var points := PackedVector2Array()

@@ -25,10 +25,12 @@ const WORK_REACH := 16.0 # Map units (~67 m) for a Bulldozer to build/rebuild a 
 
 var nodes := {} # id -> {"id", "position": Vector2, "station_id": String}
 var sections := {} # id -> {"id", "a", "b", "points": PackedVector2Array, "length_m": float, "hp", "max_hp", "state": "site"|"operational"|"destroyed", "remaining": float, "attended": bool, "side": String, "site_id": String, "station_id": String, "rebuild": bool}
-var stations := {} # building_id -> {"id", "position": Vector2, "axis": Vector2i, "side": String, "site_id": String, "node_a": String, "node_b": String, "section_ids": Array[String], "inventory": Dictionary}
+var stations := {} # building_id -> {"id", "position": Vector2, "axis": Vector2i, "side": String, "site_id": String, "node_a": String, "node_b": String, "section_ids": Array[String], "inventory": Dictionary, "purchase_remaining": float, "purchase_site_id": String}
+var trains := {} # train_id -> train record Dictionary
 var revision := 1
 var _next_node := 1
 var _next_section := 1
+var _next_train := 1
 
 static func section_cost_gold() -> float:
 	return float(Data.SETTINGS.get("rail_section_cost", 15.0))
@@ -47,6 +49,29 @@ static func max_slope() -> float:
 
 static func min_curve_m() -> float:
 	return maxf(10.0, float(Data.SETTINGS.get("rail_min_curve_m", 120.0)))
+
+const PASSENGER_BOXCARS := 2.0
+
+static func train_cost_gold() -> float:
+	return float(Data.SETTINGS.get("train_cost_gold", 200.0))
+
+static func train_cost_steel() -> int:
+	return int(Data.SETTINGS.get("train_cost_steel", 20.0))
+
+static func train_seconds() -> float:
+	return maxf(0.1, float(Data.SETTINGS.get("train_seconds", 30.0)))
+
+static func train_health() -> float:
+	return maxf(1.0, float(Data.SETTINGS.get("train_health", 1000.0)))
+
+static func train_boxcars() -> float:
+	return maxf(1.0, float(Data.SETTINGS.get("train_boxcars", 20.0)))
+
+static func train_speed_mps() -> float:
+	return maxf(1.0, float(Data.SETTINGS.get("train_speed_mps", 116.6667)))
+
+static func train_fuel_scale() -> float:
+	return maxf(0.0, float(Data.SETTINGS.get("train_fuel_scale", 5.0)))
 
 # Exact station footprint in map units around its track-centreline origin.
 # Unrotated (`axis == Vector2i.DOWN`, N-S track): GLB X -10..+24 m, Z -32..+32 m.
@@ -139,8 +164,10 @@ func clear() -> void:
 	nodes.clear()
 	sections.clear()
 	stations.clear()
+	trains.clear()
 	_next_node = 1
 	_next_section = 1
+	_next_train = 1
 	revision += 1
 
 func export_state() -> Dictionary:
@@ -148,8 +175,10 @@ func export_state() -> Dictionary:
 		"nodes": nodes.duplicate(true),
 		"sections": sections.duplicate(true),
 		"stations": stations.duplicate(true),
+		"trains": trains.duplicate(true),
 		"next_node": _next_node,
 		"next_section": _next_section,
+		"next_train": _next_train,
 	}
 
 func import_state(state: Variant) -> void:
@@ -159,8 +188,10 @@ func import_state(state: Variant) -> void:
 	nodes = state.get("nodes", {}).duplicate(true)
 	sections = state.get("sections", {}).duplicate(true)
 	stations = state.get("stations", {}).duplicate(true)
+	trains = state.get("trains", {}).duplicate(true)
 	_next_node = int(state.get("next_node", 1))
 	_next_section = int(state.get("next_section", 1))
+	_next_train = int(state.get("next_train", 1))
 	revision += 1
 
 func _new_node(at: Vector2, station_id := "") -> String:
@@ -251,6 +282,8 @@ func register_station(building: Dictionary, operational_now := false) -> void:
 		"node_b": node_b,
 		"section_ids": sec_ids,
 		"inventory": default_inventory(),
+		"purchase_remaining": -1.0,
+		"purchase_site_id": "",
 	}
 	revision += 1
 
@@ -1166,3 +1199,302 @@ static func section_modules(sec: Dictionary) -> Array[Dictionary]:
 		var dir := (p1 - p0).normalized() if p0.distance_squared_to(p1) > 1e-8 else Vector2.DOWN
 		mods.append({"center": mid, "dir": dir, "length_m": d1 - d0})
 	return mods
+
+# ---------------------------------------------------------------- trains & rolling stock (slice 6)
+
+static func train_used_boxcars(train: Dictionary) -> float:
+	return freight_boxcars(train.get("freight", {})) + float(train.get("passengers", []).size()) * PASSENGER_BOXCARS
+
+static func train_free_boxcars(train: Dictionary) -> float:
+	return maxf(0.0, train_boxcars() - train_used_boxcars(train))
+
+static func train_max_addable(train: Dictionary, good: String) -> int:
+	var cap := boxcar_capacity(good)
+	if cap <= 0.0:
+		return 0
+	var free := train_boxcars() - train_used_boxcars(train)
+	if free <= -CARGO_EPS:
+		return 0
+	return maxi(0, floori((free + CARGO_EPS) * cap))
+
+func station_clear_for_spawn(station_id: String) -> bool:
+	if not stations.has(station_id):
+		return false
+	var st: Dictionary = stations[station_id]
+	var sec_ids: Array = st.get("section_ids", [])
+	for tr: Dictionary in trains.values():
+		if tr.get("station_id", "") == station_id or sec_ids.has(tr.get("section_id", "")):
+			return false
+		if tr.position.distance_to(st.position) * World.METRES_PER_UNIT < 40.0:
+			return false
+	return true
+
+func purchase_train_error(station_id: String, economy, buildings: Dictionary) -> String:
+	if not stations.has(station_id) or not buildings.has(station_id):
+		return "Select a completed Rail Station"
+	var b: Dictionary = buildings[station_id]
+	if float(b.get("build_remaining", 0.0)) > 0.000001 or float(b.get("hp", 0.0)) <= 0.0:
+		return "Station must be operational first"
+	var st: Dictionary = stations[station_id]
+	if float(st.get("purchase_remaining", -1.0)) >= 0.0:
+		return "Train purchase already in progress"
+	var cost_g := train_cost_gold()
+	var cost_s := train_cost_steel()
+	if economy != null:
+		if economy.gold < cost_g:
+			return "Needs %dg" % ceili(cost_g)
+		if int(economy.stockpiles.get("steel", 0)) < cost_s:
+			return "Needs %d Steel" % cost_s
+	return ""
+
+func start_purchase_train(station_id: String, economy, buildings: Dictionary, site_id := "") -> String:
+	var err := purchase_train_error(station_id, economy, buildings)
+	if err != "":
+		return err
+	var cost_g := train_cost_gold()
+	var cost_s := train_cost_steel()
+	if economy != null:
+		if not economy.spend(cost_g):
+			return "Needs %dg" % ceili(cost_g)
+		if cost_s > 0 and not economy.spend_stockpile({"steel": cost_s}):
+			economy.gold += cost_g
+			return "Needs %d Steel" % cost_s
+	var st: Dictionary = stations[station_id]
+	st["purchase_remaining"] = train_seconds()
+	st["purchase_site_id"] = site_id if site_id != "" else String(st.site_id)
+	revision += 1
+	return ""
+
+func spawn_train(station_id: String, site_id := "") -> String:
+	if not stations.has(station_id):
+		return ""
+	var st: Dictionary = stations[station_id]
+	var id := "TR-%02d" % _next_train
+	_next_train += 1
+	var dir := station_axis_dir(st.get("axis", Vector2i.DOWN))
+	var sec_id: String = st.section_ids[1] if st.section_ids.size() >= 2 else (st.section_ids[0] if not st.section_ids.is_empty() else "")
+	var back_u := 80.0 / World.METRES_PER_UNIT
+	var hp := train_health()
+	var home := site_id if site_id != "" else String(st.get("site_id", ""))
+	trains[id] = {
+		"id": id,
+		"side": String(st.get("side", "blue")),
+		"site_id": home,
+		"departure_site_id": home,
+		"hp": hp,
+		"max_hp": hp,
+		"station_id": station_id,
+		"section_id": sec_id,
+		"position": st.position,
+		"facing": dir,
+		"trail": PackedVector2Array([st.position - dir * back_u, st.position]),
+		"travelled_m": 0.0,
+		"freight": {},
+		"passengers": [],
+		"order": {},
+	}
+	revision += 1
+	return id
+
+func step_purchases(delta: float, buildings: Dictionary) -> Array[String]:
+	var launched: Array[String] = []
+	if delta <= 0.0:
+		return launched
+	for bid: String in stations.keys():
+		var st: Dictionary = stations[bid]
+		var rem := float(st.get("purchase_remaining", -1.0))
+		if rem < 0.0:
+			continue
+		var b: Dictionary = buildings.get(bid, {})
+		if b.is_empty() or float(b.get("hp", 0.0)) <= 0.0 or float(b.get("build_remaining", 0.0)) > 0.000001:
+			continue
+		rem = maxf(0.0, rem - delta)
+		st["purchase_remaining"] = rem
+		if rem <= 0.000001 and station_clear_for_spawn(bid):
+			var tid := spawn_train(bid, String(st.get("purchase_site_id", st.site_id)))
+			st["purchase_remaining"] = -1.0
+			st["purchase_site_id"] = ""
+			if tid != "":
+				launched.append(tid)
+			revision += 1
+	return launched
+
+func damage_train(train_id: String, amount: float) -> bool:
+	if amount <= 0.0 or not trains.has(train_id):
+		return false
+	var tr: Dictionary = trains[train_id]
+	tr.hp = maxf(0.0, float(tr.hp) - amount)
+	if float(tr.hp) <= 0.000001:
+		trains.erase(train_id)
+		revision += 1
+		return true
+	return false
+
+static func _reverse_points(pts: PackedVector2Array) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for i in range(pts.size() - 1, -1, -1):
+		out.append(pts[i])
+	return out
+
+static func _slice_points(pts: PackedVector2Array, start_frac: float, end_frac: float) -> PackedVector2Array:
+	var dists := _polyline_arc_lengths(pts)
+	var total := dists[-1]
+	var s0 := clampf(start_frac, 0.0, 1.0) * total
+	var s1 := clampf(end_frac, 0.0, 1.0) * total
+	var out := PackedVector2Array([_point_at_arc_m(pts, dists, s0)])
+	if s1 >= s0:
+		for i in range(1, pts.size() - 1):
+			if dists[i] > s0 + 0.01 and dists[i] < s1 - 0.01:
+				out.append(pts[i])
+	else:
+		for i in range(pts.size() - 2, 0, -1):
+			if dists[i] < s0 - 0.01 and dists[i] > s1 + 0.01:
+				out.append(pts[i])
+	out.append(_point_at_arc_m(pts, dists, s1))
+	return out
+
+static func _nearest_frac(pts: PackedVector2Array, at: Vector2) -> float:
+	var dists := _polyline_arc_lengths(pts)
+	var total := dists[-1]
+	if total <= 0.001:
+		return 0.5
+	var best_d2 := INF
+	var best_s := 0.0
+	for i in range(1, pts.size()):
+		var seg := pts[i] - pts[i - 1]
+		var len2 := seg.length_squared()
+		var t := clampf((at - pts[i - 1]).dot(seg) / len2, 0.0, 1.0) if len2 > 1e-8 else 0.0
+		var proj := pts[i - 1] + seg * t
+		var d2 := proj.distance_squared_to(at)
+		if d2 < best_d2:
+			best_d2 = d2
+			best_s = lerpf(dists[i - 1], dists[i], t)
+	return best_s / total
+
+static func _make_segment(section_id: String, pts: PackedVector2Array) -> Dictionary:
+	var cum := _polyline_arc_lengths(pts)
+	return {
+		"section_id": section_id,
+		"points": pts,
+		"cum_m": cum,
+		"length_m": float(cum[-1]),
+	}
+
+func section_occupied(section_id: String, ignore_train := "") -> bool:
+	for tid: String in trains:
+		if tid == ignore_train:
+			continue
+		if trains[tid].get("section_id", "") == section_id:
+			return true
+	return false
+
+# Builds ordered polyline segments from a train's current position/section to the center of `dest_station_id`,
+# or empty Array if no currently operational path exists.
+func plan_train_route(train: Dictionary, dest_station_id: String) -> Array:
+	if not stations.has(dest_station_id):
+		return []
+	var st_dest: Dictionary = stations[dest_station_id]
+	var dest_secs: Array = st_dest.get("section_ids", [])
+	if dest_secs.size() < 3:
+		return []
+	var cur_sid := String(train.get("section_id", ""))
+	if not sections.has(cur_sid) or sections[cur_sid].state != "operational":
+		return []
+	var cur_sec: Dictionary = sections[cur_sid]
+	var cur_pos: Vector2 = train.position
+	if cur_pos.distance_to(st_dest.position) * World.METRES_PER_UNIT < 1.0 and String(train.get("station_id", "")) == dest_station_id:
+		return []
+	var cur_frac := _nearest_frac(cur_sec.points, cur_pos)
+	# Same-station fast center align.
+	if dest_secs.has(cur_sid):
+		var target_mid := String(dest_secs[1])
+		var segs: Array = []
+		var idx_cur := dest_secs.find(cur_sid)
+		if idx_cur == 1:
+			var pts := _slice_points(cur_sec.points, cur_frac, 0.5)
+			if polyline_length_m(pts) > 0.05:
+				segs.append(_make_segment(cur_sid, pts))
+			return segs
+		elif idx_cur == 0:
+			segs.append(_make_segment(dest_secs[0], _slice_points(sections[dest_secs[0]].points, cur_frac, 1.0)))
+			segs.append(_make_segment(target_mid, _slice_points(sections[target_mid].points, 0.0, 0.5)))
+			return segs
+		else:
+			segs.append(_make_segment(dest_secs[2], _slice_points(sections[dest_secs[2]].points, cur_frac, 0.0)))
+			segs.append(_make_segment(target_mid, _slice_points(sections[target_mid].points, 1.0, 0.5)))
+			return segs
+	var best_len := INF
+	var best_segs: Array = []
+	for exit_end: Array in [[cur_sec.a, 0.0], [cur_sec.b, 1.0]]:
+		var exit_node := String(exit_end[0])
+		var exit_frac := float(exit_end[1])
+		var first_pts := _slice_points(cur_sec.points, cur_frac, exit_frac)
+		var first_len := polyline_length_m(first_pts)
+		for entry_node: String in [st_dest.node_a, st_dest.node_b]:
+			var node_path := shortest_path(exit_node, entry_node)
+			if node_path.is_empty():
+				continue
+			# Never reverse back across the same current section right at start.
+			if node_path.size() >= 2 and ((node_path[0] == cur_sec.a and node_path[1] == cur_sec.b) or (node_path[0] == cur_sec.b and node_path[1] == cur_sec.a)):
+				continue
+			var total_m := first_len
+			var mid_secs: Array = []
+			var valid := true
+			for k in range(1, node_path.size()):
+				var u := node_path[k - 1]
+				var v := node_path[k]
+				var chosen_sid := ""
+				var chosen_len := INF
+				for sid: String in sections:
+					var s: Dictionary = sections[sid]
+					if s.state == "operational" and ((s.a == u and s.b == v) or (s.a == v and s.b == u)):
+						if float(s.length_m) < chosen_len:
+							chosen_len = float(s.length_m)
+							chosen_sid = sid
+				if chosen_sid == "":
+					valid = false
+					break
+				var s_dict: Dictionary = sections[chosen_sid]
+				var s_pts: PackedVector2Array = s_dict.points if s_dict.a == u else _reverse_points(s_dict.points)
+				total_m += float(s_dict.length_m)
+				mid_secs.append(_make_segment(chosen_sid, s_pts))
+			if not valid:
+				continue
+			# Append destination station lead-in to center of middle section.
+			var lead_segs: Array = []
+			if entry_node == st_dest.node_a:
+				lead_segs.append(_make_segment(dest_secs[0], sections[dest_secs[0]].points))
+				lead_segs.append(_make_segment(dest_secs[1], _slice_points(sections[dest_secs[1]].points, 0.0, 0.5)))
+			else:
+				lead_segs.append(_make_segment(dest_secs[2], _reverse_points(sections[dest_secs[2]].points)))
+				lead_segs.append(_make_segment(dest_secs[1], _slice_points(sections[dest_secs[1]].points, 1.0, 0.5)))
+			for ls: Dictionary in lead_segs:
+				total_m += float(ls.length_m)
+			if total_m < best_len:
+				best_len = total_m
+				best_segs = []
+				if first_len > 0.05:
+					best_segs.append(_make_segment(cur_sid, first_pts))
+				best_segs.append_array(mid_secs)
+				best_segs.append_array(lead_segs)
+	return best_segs
+
+static func sample_trail(trail: PackedVector2Array, back_m: float) -> Dictionary:
+	if trail.is_empty():
+		return {"position": Vector2.ZERO, "dir": Vector2.DOWN}
+	if trail.size() == 1:
+		return {"position": trail[0], "dir": Vector2.DOWN}
+	var rem := maxf(0.0, back_m)
+	for i in range(trail.size() - 1, 0, -1):
+		var a := trail[i - 1]
+		var b := trail[i]
+		var seg_m := a.distance_to(b) * World.METRES_PER_UNIT
+		var dir := (b - a).normalized() if seg_m > 0.0001 else Vector2.DOWN
+		if rem <= seg_m or seg_m <= 0.0001:
+			var t := clampf(rem / maxf(seg_m, 0.0001), 0.0, 1.0)
+			return {"position": b.lerp(a, t), "dir": dir}
+		rem -= seg_m
+	var tail_dir := (trail[1] - trail[0]).normalized()
+	if tail_dir == Vector2.ZERO:
+		tail_dir = Vector2.DOWN
+	return {"position": trail[0] - tail_dir * (rem / World.METRES_PER_UNIT), "dir": tail_dir}

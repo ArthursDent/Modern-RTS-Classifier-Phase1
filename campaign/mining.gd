@@ -38,9 +38,8 @@ const IRON_SITES := {
 }
 
 # Rare Earth -> Semiconductor Chips (user, 2026-11-15: "seeded in mountains"; recipe mirrors Steel).
-# Rare Earth deposits sit in mountain cells of the Stonecross district, two cells deep: a Rare Earth
-# Mine paves its own cell as a road pad, and one Bulldozer road cell links the pad to open ground so
-# the Miner (a vehicle) can drive in. Miners load Rare Earth at ORE_RATE and haul it to a Chip
+# Rare Earth deposits sit just inside the edge of the Stonecross mountains (user, 2026-11-26): a Rare Earth
+# Mine paves its own pad, which reaches open ground, so the Miner (a vehicle) can drive in without a road. Miners load Rare Earth at ORE_RATE and haul it to a Chip
 # Factory, which makes one Semiconductor Chip from REE_PER_CHIP Rare Earth every CHIP_SECONDS.
 static var REE_PER_CHIP := 5.0
 static var CHIP_SECONDS := 10.0
@@ -52,7 +51,8 @@ const REE_CANDIDATES := 4 # Each side's nearest few candidate cells; the seed pi
 const PROCESSORS := {"iron":{"building":"steel_mill","output":"steel"},"rare_earth":{"building":"chip_factory","output":"semiconductor_chips"}}
 const RESOURCE_NAMES := {"gold":"Gold","iron":"Iron Ore","rare_earth":"Rare Earth"}
 const SINK_NAMES := {"gold":"Gold Mine","iron":"Steel Mill","rare_earth":"Chip Factory"}
-static var _ree_cells_cache: Array = [] # [{"cell","access"}] Mountain cells two deep, computed once.
+static var _ree_cells_cache: Array = [] # [{"cell","access","position"}] Points along the mountain edges, computed once.
+const REE_EDGE_DEPTH := 1.0 # Map units inside the edge: under one 5 m pad piece, so the pad always reaches open ground.
 
 # Apply the live settings (workbook or defaults).
 static func apply_settings(settings: Dictionary) -> void:
@@ -120,12 +120,12 @@ func _init(map_seed := 0) -> void:
 	for side: String in ["blue","red"]:
 		var anchor: Vector2 = SIDE_ANCHORS[side]
 		var near := candidates.duplicate()
-		near.sort_custom(func(a,b): return Battlefield.center_of(a.cell).distance_to(anchor) < Battlefield.center_of(b.cell).distance_to(anchor))
+		near.sort_custom(func(a,b): return a.position.distance_to(anchor) < b.position.distance_to(anchor))
 		# Spread the nearest candidates apart (at least 60 units), keep the nearest REE_CANDIDATES of those,
 		# and let the seed choose two consecutive ones.
 		var spread: Array = []
 		for entry: Dictionary in near:
-			if spread.all(func(p): return Battlefield.center_of(p.cell).distance_to(Battlefield.center_of(entry.cell)) >= 60.0):
+			if spread.all(func(p): return p.position.distance_to(entry.position) >= 60.0):
 				spread.append(entry)
 			if spread.size() == REE_CANDIDATES:
 				break
@@ -133,20 +133,17 @@ func _init(map_seed := 0) -> void:
 		var start := (map_seed+offset) % maxi(1,spread.size())
 		for k in spread.size():
 			var entry: Dictionary = spread[(start+k) % spread.size()]
-			var centre: Vector2 = Battlefield.center_of(entry.cell)
-			if picked.any(func(p): return Battlefield.center_of(p.cell).distance_to(centre) < 60.0):
+			if picked.any(func(p): return p.position.distance_to(entry.position) < 60.0):
 				continue
 			picked.append(entry)
 			if picked.size() == 2:
 				break
 		for k in picked.size():
 			deposits.append({"id":"REE-%s%d" % [side.substr(0,1).to_upper(),k+1],"district":"central",
-				"position":Battlefield.center_of(picked[k].cell),"access":picked[k].access,"owner":"","capture":0.0,"resource":"rare_earth"})
+				"position":picked[k].position,"access":picked[k].access,"owner":"","capture":0.0,"resource":"rare_earth"})
 		offset += 1
 
-# Mountain cells (central district) two cells deep: inside a mountain with no open neighbour, with an
-# orthogonal mountain neighbour (the access cell) that itself has an orthogonal open neighbour. One road
-# on the access cell then joins the mine's pad to open ground.
+# Points just inside the central district's mountain edges, each with open ground straight outside it.
 static func rare_earth_cells() -> Array:
 	if Map.enabled:
 		var result: Array = []
@@ -159,31 +156,19 @@ static func rare_earth_cells() -> Array:
 		return result
 	if not _ree_cells_cache.is_empty():
 		return _ree_cells_cache
-	var size := Vector2i((Battlefield.BOUNDS.size/Battlefield.CELL_SIZE).floor())
-	var sides := [Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN]
-	var open := {}
-	for y in size.y:
-		for x in size.x:
-			open[Vector2i(x,y)] = Battlefield.is_open_cell(Vector2i(x,y))
-	for y in range(1,size.y-1):
-		for x in range(1,size.x-1):
-			var cell := Vector2i(x,y)
-			if open[cell] or Landforms.kind_at(Battlefield.center_of(cell)) != "Mountain":
-				continue
-			var touches_open := false
-			for dy in range(-1,2):
-				for dx in range(-1,2):
-					if open.get(cell+Vector2i(dx,dy),false):
-						touches_open = true
-			if touches_open:
-				continue
-			for side_step: Vector2i in sides:
-				var access: Vector2i = cell+side_step
-				if open.get(access,true) or not Battlefield.is_mountain_cell(access):
-					continue
-				if sides.any(func(s): return open.get(access+s,false)):
-					_ree_cells_cache.append({"cell":cell,"access":access})
-					break
+	for polygon: Array in Landforms.MOUNTAINS:
+		for i in polygon.size():
+			var from: Vector2 = polygon[i]
+			var to: Vector2 = polygon[(i+1)%polygon.size()]
+			var normal := (to-from).orthogonal().normalized()
+			for k in range(1,floori(from.distance_to(to)/6.0)):
+				var edge := from.move_toward(to,k*6.0)
+				for outward: Vector2 in [normal,-normal]:
+					var inside := edge-outward*REE_EDGE_DEPTH
+					var outside := edge+outward*8.0
+					if not Battlefield.BOUNDS.grow(-8.0).has_point(inside) or not Battlefield.BOUNDS.grow(-8.0).has_point(outside): continue
+					if Landforms.kind_at(inside) != "Mountain" or Landforms.kind_at(outside) != "" or Landforms.kind_at(edge+outward*2.0) != "": continue
+					_ree_cells_cache.append({"cell":Battlefield.cell_at(inside),"access":Battlefield.cell_at(outside),"position":inside})
 	return _ree_cells_cache
 
 func export_state() -> Dictionary:

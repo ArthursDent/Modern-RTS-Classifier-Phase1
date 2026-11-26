@@ -56,9 +56,9 @@ func _initialize() -> void:
 	var squad := forces.add_unit("rifle",open_point)
 	check(forces.work_error("road",center) == "","a mountain frontier piece takes a road")
 	check(forces.order_work(squad,"road",center) != "","infantry cannot build roads")
-	check(forces.order_work(dozer,"road",open_point) != "","open ground takes no road")
+	check(forces.work_error("road",open_point) == "","open ground takes a road too")
 	check(forces.order_work(dozer,"road",center) == "","bulldozer takes the road order")
-	var piece_seconds: float = Data.WORKS.road.seconds*Field.PIECE_FRACTION
+	var piece_seconds: float = Data.WORKS.road.seconds*Field.PIECE_FRACTION*3.0 # Mountain: 200% longer.
 	check(forces.work_sites.has(key) and is_equal_approx(forces.work_sites[key].remaining,piece_seconds),"road site: one 5 m piece, %.2f s" % piece_seconds)
 	check(forces.work_error("road",center) != "","a second road order for the piece is refused")
 	for _i in 200:

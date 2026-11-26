@@ -118,6 +118,7 @@ static func role_of(unit: Dictionary) -> String:
 	if variant == "abrams": return "armor"
 	if variant == "apache": return "apache"
 	if variant == "f18": return "jet"
+	if variant in ["ew_vehicle","breacher"]: return "support" # The Breaching Vehicle rides beside EW (user, 2026-11-26).
 	if variant in CAVALRY or unit.get("kind","") in ["armored_car","technical"]: return "cavalry"
 	if unit.get("artillery") != null or unit.get("kind","") in ["105mm","M777","mortar"]: return "artillery"
 	if unit.get("kind","") == "rifle": return "infantry"

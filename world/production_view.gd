@@ -40,6 +40,7 @@ var production := Production.new()
 var nodes := {} # building id -> {"root","body","label","ring"}
 var selected := ""
 var selected_rail := ""
+var selected_train := ""
 var placing := ""
 var pipe_anchor: Variant = null
 var pipe_preview: Array[Vector2i] = []
@@ -112,6 +113,11 @@ var cargo_manifest_qty := {"gold":0,"fuel":0,"steel":0,"semiconductor_chips":0,"
 var cargo_source_id := ""
 var cargo_dest_id := ""
 var cargo_controls := {}
+var train_priority: Array[String] = ["steel","semiconductor_chips","advanced_munitions","fuel","gold"]
+var train_manifest_qty := {"gold":0,"fuel":0,"steel":0,"semiconductor_chips":0,"advanced_munitions":0}
+var train_source_id := ""
+var train_dest_id := ""
+var train_controls := {}
 var _shape := ""
 const BAY_GAP := Production.BAY_GAP_M # Metres between a building front and its production bay.
 const RALLY_COLOR := Color("#f2d16b")
@@ -325,6 +331,7 @@ func reset() -> void:
 	selected = ""
 	selected_work = null
 	selected_rail = ""
+	selected_train = ""
 	placing = ""
 	ghost.visible = false
 	ghost.rotation.y = 0.0
@@ -502,7 +509,17 @@ func begin_placing(kind: String) -> void:
 		hover(world.get_viewport().get_mouse_position())
 
 # R while carrying a wall, trench or rail station: turn it a quarter, redraw the ghost at once.
+var breach_axis := Vector2i.ZERO # ZERO: the shorter span; R turns it while the Breach order is armed.
+
 func rotate_work() -> bool:
+	if world.pending_order == "breach":
+		var shown: Vector2i = breach_axis
+		if shown == Vector2i.ZERO and breach_ghost_cells.size() > 1:
+			shown = (breach_ghost_cells[1]-breach_ghost_cells[0]).abs()
+		breach_axis = Vector2i.DOWN if shown == Vector2i.RIGHT else Vector2i.RIGHT
+		preview_breach(world.get_viewport().get_mouse_position())
+		world.notify("Bridge turned %s" % ("east-west" if breach_axis == Vector2i.RIGHT else "north-south"))
+		return true
 	if placing not in ["wall","trench","rail_station"]:
 		return false
 	work_facing = Vector2i.DOWN if work_facing == Vector2i.RIGHT else Vector2i.RIGHT
@@ -771,7 +788,9 @@ func _order_cards() -> void:
 		infantry = infantry or (unit.get("kind","") == "rifle" and unit.get("drone_role","") == "")
 		artillery = artillery or unit.has("artillery")
 	var breacher: bool = not world.Map.enabled and world.player_units().get(world.selected_id,{}).get("breacher",false)
+	var simple := _mixed_group()
 	for entry: Array in ORDER_CARDS:
+		if simple and entry[0] not in GROUP_ORDERS: continue
 		if entry[0] == "breach" and not breacher: continue
 		if entry[0] in ["lay_guns","recover_guns"] and not artillery: continue
 		if entry[0] == "suppress" and not armed or entry[0] in ["capture","call_fire"] and not infantry:
@@ -1053,7 +1072,7 @@ func _work_tip(kind: String) -> String:
 		"trench": return "\nClick to dig one 5 m piece. Hold Ctrl and drag for a length, or keep Ctrl-clicking to queue more. Press R to rotate a single piece (E-W / N-S)."
 		"minefield": return "\nClick to lay one 5 m piece. Hold Ctrl and drag for a line, or keep Ctrl-clicking to queue more."
 		"road": return "
-Only mountain ground takes a road. Click one 5 m piece beside open ground or an existing road, or hold Ctrl and drag a straight line from open ground across the mountain."
+Any dry ground takes a road: click one 5 m piece, or hold Ctrl and drag a straight line. Woods take twice and mountains three times as long; a mountain road starts from open ground or another road."
 		"bunker": return "\nHold Ctrl and keep clicking to queue more bunkers."
 	return ""
 
@@ -1467,7 +1486,7 @@ var breach_ghost_cells: Array = []
 func preview_breach(screen: Vector2) -> void:
 	var unit: Dictionary = world.player_units().get(world.selected_id,{})
 	var point: Variant = world.screen_to_theatre(screen)
-	var task: Dictionary = {} if point == null or not unit.get("breacher",false) else Breaching.plan(world.forces,unit,point)
+	var task: Dictionary = {} if point == null or not unit.get("breacher",false) else Breaching.plan(world.forces,unit,point,breach_axis)
 	if task.get("type","") not in ["river","trench"]:
 		clear_breach_ghost()
 		return
@@ -1517,12 +1536,15 @@ func plan_trenches() -> void:
 	var forces = world.forces
 	var structures: Dictionary = forces.field.structures
 	var companies: Array = (forces._units.values()+forces._enemies.values()).filter(func(u: Dictionary) -> bool:
-		return u.get("kind","") == "rifle" and u.get("destination") == null and structures.get(Field.fine_key(u.position),"") == "trench")
+		return forces.in_trench(u))
 	companies.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.id < b.id)
 	var used := {}
 	for unit: Dictionary in companies:
 		var need: int = world.alive_members(unit)
 		var slots := []
+		if unit.get("destination") != null:
+			trench_slots[unit.id] = _trench_file(unit,need)
+			continue
 		var queue: Array = [[Field.fine_key(unit.position),0]]
 		var seen := {queue[0][0]:true}
 		while not queue.is_empty() and slots.size() < need:
@@ -1549,6 +1571,23 @@ func plan_trenches() -> void:
 			for i in 2:
 				if slots.size() < need: slots.append({"at":centre+places[i],"centre":centre,"ports":ports})
 		if not slots.is_empty(): trench_slots[unit.id] = slots
+
+# A company on the move in a trench files along the pieces ahead of it.
+const TRENCH_FILE_M := 0.9
+func _trench_file(unit: Dictionary, need: int) -> Array:
+	var path := PackedVector2Array([unit.position])
+	path.append_array(unit.route)
+	var slots := []
+	var leg := 0
+	var along := 0.0
+	for i in need:
+		while leg < path.size()-2 and along > path[leg].distance_to(path[leg+1]):
+			along -= path[leg].distance_to(path[leg+1])
+			leg += 1
+		var spot: Vector2 = path[leg] if path.size() < 2 else path[leg].move_toward(path[leg+1],along)
+		slots.append({"at":World.to_metres(spot),"centre":World.to_metres(Field.key_center(Field.fine_key(spot))),"ports":15})
+		along += TRENCH_FILE_M/World.METRES_PER_UNIT
+	return slots
 
 # Who holds each bunker, by the cover rules: cell -> {"id","hostile"}. An enemy shows only while observed.
 func bunker_occupants() -> Dictionary:
@@ -1714,8 +1753,8 @@ func _cut_ground() -> bool:
 # Grey concrete under each of our buildings, covering the ground too close for another one to be placed.
 var pad_nodes := {} # building key -> MeshInstance3D
 var pad_material: StandardMaterial3D
-const PAD_RINGS := 24
-const PAD_SEGMENTS := 64
+const PAD_MARGIN_M := 6.0 # Apron beyond the building (user, 2026-11-26: smaller and square; no longer the no-build radius).
+const PAD_STEP_M := 4.0
 
 func _sync_pads() -> void:
 	var present := {}
@@ -1723,13 +1762,22 @@ func _sync_pads() -> void:
 		for building: Dictionary in owner.buildings.values():
 			var key := str([building.id,building.position])
 			present[key] = true
-			if not pad_nodes.has(key): pad_nodes[key] = _pad(building.position)
+			if not pad_nodes.has(key): pad_nodes[key] = _pad(building)
 	for key: String in pad_nodes.keys():
 		if not present.has(key):
 			pad_nodes[key].queue_free()
 			pad_nodes.erase(key)
 
-func _pad(center: Vector2) -> MeshInstance3D:
+# The apron's ground rectangle in metres: a square round the building, or the station's own long footprint.
+func pad_rect_m(building: Dictionary) -> Rect2:
+	if building.kind == "rail_station":
+		var station := Rail.station_rect(building.position,building.get("axis",Vector2i.DOWN))
+		return Rect2(World.to_metres(station.position),World.to_metres(station.size)).grow(PAD_MARGIN_M*0.5)
+	var size: Vector3 = Data.BUILDINGS[building.kind].size
+	var side := maxf(size.x,size.z)+PAD_MARGIN_M*2.0
+	return Rect2(World.to_metres(building.position)-Vector2.ONE*side*0.5,Vector2.ONE*side)
+
+func _pad(building: Dictionary) -> MeshInstance3D:
 	if pad_material == null:
 		pad_material = StandardMaterial3D.new()
 		pad_material.albedo_color = Color("#6c6e6b")
@@ -1737,17 +1785,18 @@ func _pad(center: Vector2) -> MeshInstance3D:
 		pad_material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var middle := World.to_metres(center)
-	var radius: float = Production.SPACING*World.METRES_PER_UNIT
-	var at := func(ring: int, segment: int) -> Vector3:
-		var m := middle+Vector2.from_angle(TAU*segment/PAD_SEGMENTS)*radius*ring/PAD_RINGS
+	var rect := pad_rect_m(building)
+	var columns := ceili(rect.size.x/PAD_STEP_M)
+	var rows := ceili(rect.size.y/PAD_STEP_M)
+	var at := func(column: int, row: int) -> Vector3:
+		var m := rect.position+Vector2(rect.size.x*column/columns,rect.size.y*row/rows)
 		return Vector3(m.x,world.height_at(m)+0.35,m.y)
-	for ring in PAD_RINGS:
-		for segment in PAD_SEGMENTS:
-			var quad: Array[Vector3] = [at.call(ring,segment),at.call(ring+1,segment),at.call(ring+1,segment+1),at.call(ring,segment+1)]
+	for row in rows:
+		for column in columns:
+			var quad: Array[Vector3] = [at.call(column,row),at.call(column+1,row),at.call(column+1,row+1),at.call(column,row+1)]
 			var mid := (quad[0]+quad[2])*0.5
 			if World.terrain_at(World.from_metres(Vector2(mid.x,mid.z))) in ["River","Mountain"]: continue
-			for i: int in ([0,1,2,0,2,3] if ring > 0 else [0,1,2]):
+			for i: int in [0,1,2,0,2,3]:
 				surface.set_normal(Vector3.UP)
 				surface.add_vertex(quad[i])
 	var node := MeshInstance3D.new()
@@ -1878,7 +1927,8 @@ func _sync_works() -> void:
 		if view.site:
 			var site: Dictionary = forces.work_sites[cell]
 			var work: Dictionary = Data.WORKS[site.kind]
-			var done: float = 1.0-site.remaining/work_seconds(site.kind)
+			var full: float = work_seconds(site.kind)*(world.forces.road_time_scale(World.from_metres(Vector2(view.root.position.x,view.root.position.z))) if site.kind == "road" else 1.0)
+			var done: float = clampf(1.0-site.remaining/full,0.0,1.0)
 			view.root.scale.y = lerpf(0.15,1.0,done)
 			var state := "%d%%" % roundi(done*100) if site.attended else "waiting for an engineer"
 			if site.get("blocked",false):
@@ -1921,6 +1971,7 @@ func select(id: String) -> void:
 	selected = id
 	if id != "":
 		selected_rail = ""
+		selected_train = ""
 		world.select_unit("")
 		world.follow_selection()
 	sync(0.0)
@@ -2097,6 +2148,7 @@ func _create(building: Dictionary) -> void:
 	ring.material_override = world._flat(SELECT)
 	root.add_child(ring)
 	var label: Label3D = world._label(spec.name,Vector3(m.x,world.height_at(m)+spec.size.y+7.0,m.y),26,Color("#f6eed4"))
+	label.visible = false # Hover only (world._sync_hover_labels).
 	var bay := Node3D.new()
 	bay.position = Vector3(0,0,spec.size.z*0.5+BAY_GAP+4.0)
 	# Rest on the terrain at the bay, not on the building's level pad.
@@ -2142,8 +2194,20 @@ func set_rally_at_screen(screen: Vector2) -> bool:
 func rail_selected() -> bool:
 	return selected_rail != "" and world.forces.rail.sections.has(selected_rail) and selected == "" and world.selected_id == ""
 
+func train_selected() -> bool:
+	return selected_train != "" and world.forces.rail.trains.has(selected_train) and selected == "" and world.selected_id == ""
+
 # "building" while a building is selected, "dozer" while a Bulldozer leads the
 # unit selection, "engineer" while an engineer does, otherwise "" (bar hidden).
+# Several units of different kinds: one simple bar instead of one member's own (user, 2026-11-26). Units all of
+# one product keep their bar, so a few Bulldozers still build and a few drone squads still launch.
+const GROUP_ORDERS := ["move","attack","suppress"]
+func _mixed_group() -> bool:
+	var kinds := {}
+	for unit: Dictionary in _group():
+		kinds[str(unit.get("variant",unit.get("kind","")))] = true
+	return kinds.size() > 1
+
 func mode() -> String:
 	if "spectator_mode" in world and world.spectator_mode: return ""
 	if selected != "" and production.buildings.has(selected):
@@ -2152,9 +2216,13 @@ func mode() -> String:
 		return "building"
 	if work_selected():
 		return "work"
+	if train_selected():
+		return "train"
 	if rail_selected():
 		return "rail"
 	var lead := _lead()
+	if _mixed_group():
+		return "group"
 	if lead.get("builder",false):
 		return "dozer"
 	if lead.get("engineer",false):
@@ -2183,15 +2251,20 @@ func _structure() -> String:
 		"rail":
 			var sec: Dictionary = world.forces.rail.sections.get(selected_rail,{})
 			return "rail|%s|%s" % [selected_rail,sec.get("state","")]
-		"dozer", "engineer", "drone_squad", "drone_unit", "miner", "cargo_truck", "orders":
+		"train":
+			var tr: Dictionary = world.forces.rail.trains.get(selected_train,{})
+			return "train|%s|%s" % [selected_train,tr.get("order",{}).get("phase","")]
+		"dozer", "engineer", "drone_squad", "drone_unit", "miner", "cargo_truck", "orders", "group":
 			return "%s|%s|%s" % [mode(),world.selected_id,_group_signature()]
 	return ""
 
 func refresh() -> void:
 	world.follow_selection()
-	if world.pending_order != "breach": clear_breach_ghost()
+	if world.pending_order != "breach":
+		clear_breach_ghost()
+		breach_axis = Vector2i.ZERO
 	hint.position.y = 124.0 if world.commander_label.text == "" else 132.0+world.commander_label.get_minimum_size().y
-	var info_width := 164.0 if mode() == "cargo_truck" else (184.0 if mode() == "orders" else 132.0)
+	var info_width := 164.0 if mode() in ["cargo_truck","train"] else (184.0 if mode() == "orders" else 132.0)
 	info.custom_minimum_size.x = info_width
 	title.custom_minimum_size.x = info_width
 	detail.custom_minimum_size.x = info_width
@@ -2214,6 +2287,8 @@ func refresh() -> void:
 		selected = ""
 	if selected_rail != "" and not world.forces.rail.sections.has(selected_rail):
 		selected_rail = ""
+	if selected_train != "" and not world.forces.rail.trains.has(selected_train):
+		selected_train = ""
 	var shape := _structure()
 	panel.visible = shape != ""
 	if shape != _shape:
@@ -2226,7 +2301,7 @@ func refresh() -> void:
 		repair_button.visible = false
 		subsidize_button.visible = false
 		decommission_button.visible = false
-	if active_mode in ["building","embassy","work","rail"]:
+	if active_mode in ["group","building","embassy","work","rail","train"]:
 		demobilize_button.visible = false
 	if active_mode != "orders":
 		equip_box.visible = false
@@ -2251,16 +2326,22 @@ func refresh() -> void:
 			_update_drone_unit()
 		"orders":
 			_update_orders()
+		"group":
+			title.text = "Formation · %d units" % _group().size()
+			detail.text = "Choose an order, then click.\nRight-click: move / attack"
+			detail.tooltip_text = ""
 		"miner":
 			_update_miner()
 		"cargo_truck":
 			_update_cargo_truck()
+		"train":
+			_update_train()
 		"work":
 			_update_work()
 		"rail":
 			_update_rail()
 	leave_button.visible = panel.visible and _group().any(func(u): return u.has("commander"))
-	if active_mode not in ["","building","embassy","work","rail"]:
+	if active_mode not in ["","group","building","embassy","work","rail"]:
 		_update_demobilize()
 	_sync_order_cards()
 	if training_controls != null:
@@ -2300,6 +2381,7 @@ func _rebuild_bar() -> void:
 	work_buttons.clear()
 	drone_buttons.clear()
 	cargo_controls.clear()
+	train_controls.clear()
 	uav_stock_cards.clear()
 	uav_allocation_controls.clear()
 	uav_capacity_labels.clear()
@@ -2349,7 +2431,7 @@ func _rebuild_bar() -> void:
 			for role: String in ["isr","fpv"]:
 				drone_buttons["goto"+role] = _card("GoTo_"+role,"drone_infantry",go_to_drone.bind(role))
 			_compact_cards("DroneGrid",4)
-		"orders":
+		"orders", "group":
 			_order_cards()
 		"drone_unit":
 			drone_buttons["return"] = _card("Return","drone_infantry",recall_drone)
@@ -2357,13 +2439,19 @@ func _rebuild_bar() -> void:
 			drone_buttons["deliver"] = _card("Deliver","miner",deliver_gold)
 		"cargo_truck":
 			_build_cargo_truck()
+		"train":
+			_build_train_panel()
 		"building":
 			if not production.operational(selected):
 				var cancel := _card("CancelSite",production.buildings[selected].kind,cancel_site)
 				cancel.text = "Cancel site\nrefund %dg" % Data.BUILDINGS[production.buildings[selected].kind].cost
 				drone_buttons["cancel_site"] = cancel
 				return
-			if production.buildings[selected].kind in ["antiair_battery","rail_station"]: return
+			if production.buildings[selected].kind == "rail_station":
+				drone_buttons["buy_train"] = _card("BuyTrain","train",buy_train_at_station)
+				ConstructionCard.prepare(drone_buttons["buy_train"],Vector2(104,88))
+				return
+			if production.buildings[selected].kind == "antiair_battery": return
 			for product: String in Data.BUILDINGS[production.buildings[selected].kind].products:
 				product_buttons[product] = _card("Produce_"+product,product,queue_product.bind(product))
 			if production.buildings[selected].kind == "barracks":
@@ -2519,7 +2607,7 @@ func _build_recruitment() -> void:
 	area.add_theme_constant_override("separation",8)
 	var grid := GridContainer.new()
 	grid.name = "RecruitmentGrid"
-	grid.columns = 5
+	grid.columns = 6 if product_buttons.size() > 10 else 5 # Two rows at most.
 	grid.add_theme_constant_override("h_separation",6)
 	grid.add_theme_constant_override("v_separation",6)
 	for product: String in product_buttons:
@@ -2645,6 +2733,14 @@ func _build_embassy() -> void:
 			price.custom_minimum_size = Vector2(114,30)
 			price.item_selected.connect(_export_price_selected.bind(supplier))
 			column.add_child(price)
+			var export_quantity := SpinBox.new()
+			export_quantity.name = "ExportQty_"+supplier
+			export_quantity.min_value = Diplomacy.MIN_ORDER
+			export_quantity.step = Diplomacy.MIN_ORDER
+			export_quantity.max_value = Diplomacy.MIN_ORDER
+			export_quantity.value = Diplomacy.MIN_ORDER
+			export_quantity.prefix = "Sell "
+			column.add_child(export_quantity)
 			var export_button := Button.new()
 			export_button.custom_minimum_size = Vector2(114,36)
 			export_button.focus_mode = Control.FOCUS_NONE
@@ -2665,7 +2761,7 @@ func _build_embassy() -> void:
 			cancel_button.add_theme_font_size_override("font_size",11)
 			cancel_button.pressed.connect(_embassy_cancel_exports.bind(supplier))
 			column.add_child(cancel_button)
-			diplomacy_controls[supplier].merge({"export_price":price,"export_button":export_button,"stock":stock,"cancel_button":cancel_button,"repeat_export":repeat_export})
+			diplomacy_controls[supplier].merge({"export_price":price,"export_quantity":export_quantity,"export_button":export_button,"stock":stock,"cancel_button":cancel_button,"repeat_export":repeat_export})
 		if supplier == "fuel":
 			var standing := VBoxContainer.new()
 			standing.visible = false
@@ -2753,7 +2849,7 @@ func _embassy_repeat(direction: String, supplier: String) -> void:
 	if supplier == "uas" and direction == "import":
 		resource = control.type.get_item_metadata(control.type.selected)
 	var running: bool = trade.diplomacy.standing_quantity(direction,resource) > 0
-	var quantity := 0 if running else roundi(control.quantity.value)
+	var quantity := 0 if running else roundi((control.export_quantity if direction == "export" else control.quantity).value)
 	var error: String = trade.diplomacy.set_standing(direction,supplier,quantity,resource,trade.production)
 	if error != "":
 		world.notify(error)
@@ -2781,7 +2877,7 @@ func _embassy_export(supplier: String) -> void:
 	if selected == "" or not production.operational(selected): return
 	var error: String
 	if trade.diplomacy.export_agreements.get(supplier,false):
-		error = trade.diplomacy.order_export(supplier,roundi(diplomacy_controls[supplier].quantity.value),trade.economy,world.forces)
+		error = trade.diplomacy.order_export(supplier,roundi(diplomacy_controls[supplier].export_quantity.value),trade.economy,world.forces)
 		if error == "": world.notify("Export ordered; paid when cargo reaches the map edge")
 	else:
 		error = trade.diplomacy.negotiate_export(supplier,trade.economy)
@@ -2857,7 +2953,7 @@ func _update_embassy() -> void:
 		var agreed: bool = trade.diplomacy.agreements.get(supplier,false)
 		var quantity := roundi(control.quantity.value)
 		var button: Button = control.button
-		control.quantity.visible = agreed or trade.diplomacy.export_agreements.get(supplier,false)
+		control.quantity.visible = agreed
 		if control.has("export_button"):
 			var picker: OptionButton = control.export_price
 			var prices := Diplomacy.price_options(supplier)
@@ -2881,9 +2977,15 @@ func _update_embassy() -> void:
 			control.cancel_button.visible = waiting > 0
 			control.cancel_button.text = "Cancel pickups (%d)" % waiting
 			control.cancel_button.tooltip_text = "Cancels shipments whose cargo has not been loaded. Loaded cargo cannot be recalled."
-			control.export_button.text = "Export · %dg" % roundi(quantity*trade.diplomacy.export_price(supplier)) if export_agreed else "Exports · %dg" % roundi(Diplomacy.export_fee())
-			control.export_button.disabled = (free_stock < quantity or trade.diplomacy.trucks(world.forces).is_empty()) if export_agreed else trade.economy.gold < Diplomacy.export_fee()
-			control.export_button.tooltip_text = "Stock leaves at pickup. Paid at the map edge; destroyed cargo earns nothing. If production uses reserved stock first, pickup waits." if export_agreed else "One-time export agreement, separate from imports"
+			var most: int = maxi(Diplomacy.MIN_ORDER,free_stock/Diplomacy.MIN_ORDER*Diplomacy.MIN_ORDER)
+			control.export_quantity.max_value = most
+			control.export_quantity.visible = export_agreed
+			var selling := roundi(control.export_quantity.value)
+			var unit_gold: float = trade.diplomacy.export_price(supplier)
+			control.export_quantity.tooltip_text = "Steps of %d, up to %d (unreserved stock %d)" % [Diplomacy.MIN_ORDER,most,free_stock]
+			control.export_button.text = "Export · %dg" % roundi(selling*unit_gold) if export_agreed else "Exports · %dg" % roundi(Diplomacy.export_fee())
+			control.export_button.disabled = (free_stock < selling or trade.diplomacy.trucks(world.forces).is_empty()) if export_agreed else trade.economy.gold < Diplomacy.export_fee()
+			control.export_button.tooltip_text = "Export %d at %dg each = %dg. Up to %d now (unreserved stock %d).\nStock leaves at pickup. Paid at the map edge; destroyed cargo earns nothing. If production uses reserved stock first, pickup waits." % [selling,roundi(unit_gold),roundi(selling*unit_gold),free_stock/Diplomacy.MIN_ORDER*Diplomacy.MIN_ORDER,free_stock] if export_agreed else "One-time export agreement, separate from imports"
 		if supplier == "fuel":
 			control.standing.visible = agreed
 			control.summary.text = "Standing order: %d Fuel/min (%dg/min)" % [
@@ -2928,7 +3030,7 @@ func _update_dozer() -> void:
 	var lead: Dictionary = world.player_units()[world.selected_id]
 	title.text = "Bulldozer  (%s)" % lead.id
 	if placing == "road":
-		detail.text = "Placing Road (5 m pieces): click a mountain piece beside open ground or another road, or Ctrl+drag a line · Esc cancels"
+		detail.text = "Placing Road (5 m pieces): click dry ground, or Ctrl+drag a line · Esc cancels"
 	elif placing == "pipeline":
 		detail.text = "Click a well, then route to a refinery.\nShift-click removes a section without refund."
 	elif placing == "rail_track":
@@ -3082,11 +3184,9 @@ func _update_drone_squad() -> void:
 		else:
 			var stock: int = world.economy.stockpiles.get(spec.stock,0)
 			var locked: bool = production.uav_level() < required_level
-			# Medium and Large ISR cards drop the stock readout (player feedback 2026-11-21); the card still disables at zero stock.
-			var show_stock: bool = not (role == "isr" and size != "small")
-			button.text = "%s%s%s" % [spec.name,"\nStock %d" % stock if show_stock else "","\nFactory level %d required" % required_level if locked else ""]
+			button.text = "%s %s\nStock %d%s" % [size.capitalize(),"ISR" if role == "isr" else "FPV",stock," · L%d" % required_level if locked else ""]
 			button.disabled = locked or stock < 1 or lead.destination != null
-		button.tooltip_text = "%s · %ds flight. Intact returns replenish stock; losses consume it." % [spec.name,spec.seconds]
+		button.tooltip_text = "%s · %ds · stock %d" % [spec.name,spec.seconds,int(world.economy.stockpiles.get(spec.stock,0))]
 
 func go_to_drone(role: String) -> void:
 	var drone: String = _drone_lead().get("drones",{}).get(role,"")
@@ -3403,12 +3503,324 @@ func _update_cargo_truck() -> void:
 	for slot in mini(rows.size(),cargo_priority.size()):
 		var good: String = cargo_priority[slot]
 		var r: Dictionary = rows[slot]
+		var qty_lbl: Label = r.qty
+		var minus_btn: Button = r.minus
+		var plus_btn: Button = r.plus
+		var max_btn: Button = r.max
 		var avail := int(src_inv.get(good,0))
 		var qty := int(cargo_manifest_qty.get(good,0))
 		r.name.text = "%d. %s (%d)" % [slot+1,Rail.CARGO_LABELS.get(good,good),avail]
+		qty_lbl.text = "Auto" if qty == 0 else "%d (%.2fc)" % [qty,float(qty)/Rail.boxcar_capacity(good)]
+		minus_btn.disabled = qty <= 0
+		var fit := Rail.max_addable(cargo_manifest_qty,good)
+		plus_btn.disabled = fit <= 0
+		max_btn.disabled = fit <= 0
+
+func buy_train_at_station() -> void:
+	if selected == "":
+		return
+	var err: String = world.forces.order_buy_train(selected,world.economy)
+	world.notify("Purchasing train at %s (30s · 200g + 20 Steel)" % selected if err == "" else err)
+	refresh()
+
+func train_manifest() -> Array:
+	return _manifest_from_cfg(train_priority,train_manifest_qty)
+
+static func _manifest_from_cfg(priority: Array[String], qtys: Dictionary) -> Array:
+	var explicit := []
+	for good: String in priority:
+		var q := int(qtys.get(good,0))
+		if q > 0:
+			explicit.append({"good":good,"amount":q})
+	if not explicit.is_empty():
+		return explicit
+	var auto := []
+	for good: String in priority:
+		auto.append({"good":good,"amount":999999})
+	return auto
+
+func _train_step(slot: int, direction: int) -> void:
+	var tr: Dictionary = world.forces.rail.trains.get(selected_train,{})
+	var max_cars := maxf(0.0,Rail.train_boxcars()-float(tr.get("passengers",[]).size())*Rail.PASSENGER_BOXCARS)
+	var good: String = train_priority[slot]
+	var step_amt: int = int(CARGO_STEPS.get(good,1))*direction
+	var next_qty := maxi(0,int(train_manifest_qty.get(good,0))+step_amt)
+	if direction > 0:
+		var without := train_manifest_qty.duplicate()
+		without[good] = 0
+		next_qty = mini(next_qty,Rail.max_addable(without,good,max_cars))
+	train_manifest_qty[good] = next_qty
+	refresh()
+
+func _train_max(slot: int) -> void:
+	var tr: Dictionary = world.forces.rail.trains.get(selected_train,{})
+	var max_cars := maxf(0.0,Rail.train_boxcars()-float(tr.get("passengers",[]).size())*Rail.PASSENGER_BOXCARS)
+	var good: String = train_priority[slot]
+	var cur := int(train_manifest_qty.get(good,0))
+	train_manifest_qty[good] = cur+Rail.max_addable(train_manifest_qty,good,max_cars)
+	refresh()
+
+func _train_promote(slot: int) -> void:
+	if slot <= 0 or slot >= train_priority.size():
+		return
+	var g: String = train_priority[slot]
+	train_priority[slot] = train_priority[slot-1]
+	train_priority[slot-1] = g
+	refresh()
+
+func _train_clear_manifest() -> void:
+	for good: String in train_manifest_qty.keys():
+		train_manifest_qty[good] = 0
+	refresh()
+
+func _train_source_selected(index: int) -> void:
+	var picker: OptionButton = train_controls.get("source")
+	if picker != null and index >= 0 and index < picker.item_count:
+		train_source_id = String(picker.get_item_metadata(index))
+	refresh()
+
+func _train_dest_selected(index: int) -> void:
+	var picker: OptionButton = train_controls.get("dest")
+	if picker != null and index >= 0 and index < picker.item_count:
+		train_dest_id = String(picker.get_item_metadata(index))
+	refresh()
+
+func _train_send_trip() -> void:
+	if selected_train == "":
+		return
+	var src_st := train_source_id.trim_prefix("station:")
+	var dst_st := train_dest_id.trim_prefix("station:")
+	var err: String = world.forces.order_train_trip(selected_train,src_st,dst_st,train_manifest())
+	world.notify("Dispatched train %s" % selected_train if err == "" else err)
+	refresh()
+
+func _train_toggle_stop() -> void:
+	var tr: Dictionary = world.forces.rail.trains.get(selected_train,{})
+	if tr.is_empty():
+		return
+	if tr.get("order",{}).get("stopped",false):
+		world.forces.resume_train(selected_train)
+	else:
+		world.forces.stop_train(selected_train)
+	refresh()
+
+func _train_unload() -> void:
+	if selected_train == "":
+		return
+	var err: String = world.forces.unload_train_passengers(selected_train)
+	world.notify("Units unloaded at station" if err == "" else err)
+	world._sync_units(0.0)
+	refresh()
+
+func _train_cancel() -> void:
+	if selected_train == "":
+		return
+	world.forces.cancel_train(selected_train)
+	world.cancel_order()
+	refresh()
+
+func _build_train_panel() -> void:
+	var grid := GridContainer.new()
+	grid.name = "TrainOrders"
+	grid.columns = 3
+	grid.add_theme_constant_override("h_separation",4)
+	grid.add_theme_constant_override("v_separation",6)
+	cards.add_child(grid)
+	var specs := [
+		["train_move","Move","order_move",world.begin_order.bind("train_move")],
+		["train_pickup","Pick up","cargo_truck",world.begin_order.bind("train_pickup")],
+		["train_deliver","Deliver","rail_station",world.begin_order.bind("train_deliver")],
+		["train_stop","Stop","",_train_toggle_stop],
+		["train_unload","Unload","",_train_unload],
+		["train_cancel","Cancel","",_train_cancel],
+	]
+	for spec: Array in specs:
+		var btn := Button.new()
+		btn.name = "Train_"+spec[0]
+		if spec[2] != "":
+			btn.icon = Icons.icon(spec[2])
+			btn.custom_minimum_size = Vector2(62,64)
+		else:
+			btn.custom_minimum_size = Vector2(62,40)
+		btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		btn.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+		btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		btn.add_theme_font_size_override("font_size",11)
+		btn.focus_mode = Control.FOCUS_NONE
+		btn.text = spec[1]
+		btn.add_theme_stylebox_override("normal",SteelTheme.inset(Color("#252c2c"),Color("#626c68")))
+		btn.add_theme_stylebox_override("hover",SteelTheme.inset(Color("#35413e"),SELECT))
+		btn.add_theme_stylebox_override("pressed",SteelTheme.inset(Color("#423e2b"),SELECT))
+		btn.pressed.connect(spec[3])
+		grid.add_child(btn)
+		if spec[0] in ["train_move","train_pickup","train_deliver"]:
+			order_buttons[spec[0]] = btn
+		else:
+			drone_buttons[spec[0]] = btn
+	var box := VBoxContainer.new()
+	box.name = "TrainManifest"
+	box.add_theme_constant_override("separation",3)
+	cards.add_child(box)
+	var trip_row := HBoxContainer.new()
+	trip_row.add_theme_constant_override("separation",3)
+	box.add_child(trip_row)
+	var from_lbl := Label.new()
+	from_lbl.text = "From"
+	from_lbl.add_theme_font_size_override("font_size",11)
+	trip_row.add_child(from_lbl)
+	var source := OptionButton.new()
+	source.name = "TrainSource"
+	source.clip_text = true
+	source.fit_to_longest_item = false
+	source.custom_minimum_size = Vector2(92,24)
+	source.focus_mode = Control.FOCUS_NONE
+	source.add_theme_font_size_override("font_size",11)
+	source.item_selected.connect(_train_source_selected)
+	trip_row.add_child(source)
+	var to_lbl := Label.new()
+	to_lbl.text = "To"
+	to_lbl.add_theme_font_size_override("font_size",11)
+	trip_row.add_child(to_lbl)
+	var dest := OptionButton.new()
+	dest.name = "TrainDest"
+	dest.clip_text = true
+	dest.fit_to_longest_item = false
+	dest.custom_minimum_size = Vector2(92,24)
+	dest.focus_mode = Control.FOCUS_NONE
+	dest.add_theme_font_size_override("font_size",11)
+	dest.item_selected.connect(_train_dest_selected)
+	trip_row.add_child(dest)
+	var send_btn := Button.new()
+	send_btn.name = "SendTrainTrip"
+	send_btn.text = "Send Trip"
+	send_btn.custom_minimum_size = Vector2(66,24)
+	send_btn.focus_mode = Control.FOCUS_NONE
+	send_btn.add_theme_font_size_override("font_size",11)
+	send_btn.pressed.connect(_train_send_trip)
+	trip_row.add_child(send_btn)
+	var auto_btn := Button.new()
+	auto_btn.name = "TrainAuto"
+	auto_btn.text = "Auto"
+	auto_btn.custom_minimum_size = Vector2(40,24)
+	auto_btn.focus_mode = Control.FOCUS_NONE
+	auto_btn.add_theme_font_size_override("font_size",11)
+	auto_btn.pressed.connect(_train_clear_manifest)
+	trip_row.add_child(auto_btn)
+	var rows := []
+	for slot in train_priority.size():
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation",3)
+		box.add_child(row)
+		var up := Button.new()
+		up.text = "↑"
+		up.custom_minimum_size = Vector2(22,22)
+		up.focus_mode = Control.FOCUS_NONE
+		up.add_theme_font_size_override("font_size",11)
+		up.disabled = slot == 0
+		up.pressed.connect(_train_promote.bind(slot))
+		row.add_child(up)
+		var name_lbl := Label.new()
+		name_lbl.custom_minimum_size = Vector2(104,22)
+		name_lbl.add_theme_font_size_override("font_size",11)
+		row.add_child(name_lbl)
+		var minus := Button.new()
+		minus.text = "−"
+		minus.custom_minimum_size = Vector2(24,22)
+		minus.focus_mode = Control.FOCUS_NONE
+		minus.add_theme_font_size_override("font_size",11)
+		minus.pressed.connect(_train_step.bind(slot,-1))
+		row.add_child(minus)
+		var qty_lbl := Label.new()
+		qty_lbl.custom_minimum_size = Vector2(78,22)
+		qty_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		qty_lbl.add_theme_font_size_override("font_size",11)
+		row.add_child(qty_lbl)
+		var plus := Button.new()
+		plus.text = "+"
+		plus.custom_minimum_size = Vector2(24,22)
+		plus.focus_mode = Control.FOCUS_NONE
+		plus.add_theme_font_size_override("font_size",11)
+		plus.pressed.connect(_train_step.bind(slot,1))
+		row.add_child(plus)
+		var max_btn := Button.new()
+		max_btn.text = "Max"
+		max_btn.custom_minimum_size = Vector2(36,22)
+		max_btn.focus_mode = Control.FOCUS_NONE
+		max_btn.add_theme_font_size_override("font_size",11)
+		max_btn.pressed.connect(_train_max.bind(slot))
+		row.add_child(max_btn)
+		rows.append({"name":name_lbl,"qty":qty_lbl,"plus":plus,"minus":minus,"max":max_btn})
+	train_controls = {"source":source,"dest":dest,"send":send_btn,"auto":auto_btn,"rows":rows}
+
+func _update_train() -> void:
+	var tr: Dictionary = world.forces.rail.trains.get(selected_train,{})
+	if tr.is_empty():
+		return
+	title.text = "Train  (%s)" % selected_train
+	var freight: Dictionary = Rail.clean_freight(tr.get("freight",{}))
+	var used_cars: float = Rail.train_used_boxcars(tr)
+	var cap: float = Rail.train_boxcars()
+	var p_count: int = tr.get("passengers",[]).size()
+	var dep := String(tr.get("departure_site_id","")).replace("blue_","Blue ").replace("red_","Red ")
+	var ord: Dictionary = tr.get("order",{})
+	var task := "Idle"
+	if not ord.is_empty():
+		if ord.get("stopped",false): task = "Stopped (paused)"
+		elif ord.get("out_of_fuel",false): task = "Out of Fuel (paused)"
+		elif ord.get("blocked",false): task = "Waiting clear track"
+		elif ord.phase == "load": task = "Loading %ds" % ceili(float(ord.get("timer",0.0)))
+		elif ord.phase == "unload": task = "Unloading %ds" % ceili(float(ord.get("timer",0.0)))
+		elif ord.phase in ["move","move_load","move_unload"]: task = "En route"
+	detail.text = "HP %d/%d · Dep: %s\nLoad: %.2f / %.0f cars (%d unit%s)\n%s\nTask: %s" % [
+		roundi(float(tr.hp)),roundi(float(tr.max_hp)),dep if dep != "" else "Local",
+		used_cars,cap,p_count,"" if p_count == 1 else "s",Rail.freight_summary(freight),task]
+	detail.tooltip_text = "Train: 20 boxcars total, 2 cars per ground element, 5x Technical Fuel while moving (paid by departure site)."
+	if train_controls.is_empty():
+		return
+	var endpoints: Array = world.forces.freight_endpoints().filter(func(e): return e.kind == "station")
+	var source: OptionButton = train_controls.source
+	var dest: OptionButton = train_controls.dest
+	var sig: String = "|".join(endpoints.map(func(e): return e.id+":"+e.label))
+	if String(source.get_meta("sig","")) != sig:
+		source.clear()
+		dest.clear()
+		for i in endpoints.size():
+			var ep: Dictionary = endpoints[i]
+			source.add_item(ep.label,i)
+			source.set_item_metadata(i,ep.id)
+			dest.add_item(ep.label,i)
+			dest.set_item_metadata(i,ep.id)
+		source.set_meta("sig",sig)
+	var ids: Array = endpoints.map(func(e): return e.id)
+	if train_source_id == "" or not ids.has(train_source_id):
+		train_source_id = ids[0] if not ids.is_empty() else ""
+	if train_dest_id == "" or not ids.has(train_dest_id) or (train_dest_id == train_source_id and ids.size() > 1):
+		train_dest_id = ids[1] if ids.size() > 1 and ids[0] == train_source_id else (ids[0] if not ids.is_empty() else "")
+	for i in source.item_count:
+		if String(source.get_item_metadata(i)) == train_source_id: source.select(i)
+	for i in dest.item_count:
+		if String(dest.get_item_metadata(i)) == train_dest_id: dest.select(i)
+	var src_inv: Dictionary = world.forces.endpoint_inventory(train_source_id) if train_source_id != "" else {}
+	var manifest_cars: float = Rail.freight_boxcars(train_manifest_qty)
+	var auto_mode := manifest_cars <= 0.00001
+	var max_cars := maxf(0.0,cap-float(p_count)*Rail.PASSENGER_BOXCARS)
+	train_controls.send.disabled = train_source_id == "" or train_dest_id == "" or train_source_id == train_dest_id
+	train_controls.send.text = "Trip Auto" if auto_mode else "Trip %.2fc" % manifest_cars
+	train_controls.auto.disabled = auto_mode
+	drone_buttons["train_stop"].text = "Resume" if ord.get("stopped",false) else "Stop"
+	drone_buttons["train_stop"].disabled = ord.is_empty()
+	drone_buttons["train_unload"].disabled = p_count == 0 or world.forces.train_is_moving(tr)
+	drone_buttons["train_cancel"].disabled = ord.is_empty()
+	var rows: Array = train_controls.rows
+	for slot in mini(rows.size(),train_priority.size()):
+		var good: String = train_priority[slot]
+		var r: Dictionary = rows[slot]
+		var avail := int(src_inv.get(good,0))
+		var qty := int(train_manifest_qty.get(good,0))
+		r.name.text = "%d. %s (%d)" % [slot+1,Rail.CARGO_LABELS.get(good,good),avail]
 		r.qty.text = "Auto" if qty == 0 else "%d (%.2fc)" % [qty,float(qty)/Rail.boxcar_capacity(good)]
 		r.minus.disabled = qty <= 0
-		var fit := Rail.max_addable(cargo_manifest_qty,good)
+		var fit := Rail.max_addable(train_manifest_qty,good,max_cars)
 		r.plus.disabled = fit <= 0
 		r.max.disabled = fit <= 0
 
@@ -3430,7 +3842,7 @@ func _update_engineer() -> void:
 	elif Data.WORKS.has(placing):
 		detail.text = "Placing %s: click ground · Esc cancels" % Data.WORKS[placing].name
 	elif not site.is_empty():
-		detail.text = "Building a %s · %ds left%s" % [Data.WORKS[site.kind].name.to_lower(),ceili(site.remaining),"" if site.attended else " (on the way)"]
+		detail.text = "Building a %s · %ds left%s" % [Data.WORKS[site.kind].name.to_lower(),ceili(site.remaining/world.forces.builder_speed(lead)),"" if site.attended else " (on the way)"]
 		if not lead.get("work_queue",[]).is_empty(): detail.text += "\n%d wall pieces queued" % lead.work_queue.size()
 	elif lead.has("work_queue_error"):
 		detail.text = "Wall line paused: %s. Select Wall to resume unfinished pieces." % lead.work_queue_error
@@ -3522,10 +3934,28 @@ func _update_building() -> void:
 	elif building.kind == "rail_station":
 		var st: Dictionary = world.forces.rail.stations.get(selected,{})
 		var inv: Dictionary = st.get("inventory",{})
-		detail.text = "HP %d/%d · %s\nTrack %s · Cargo: %s (%dg, %d Stl, %d Chp, %d Fuel, %d Mun)" % [
+		var p_rem := float(st.get("purchase_remaining",-1.0))
+		var p_note := ""
+		if p_rem > 0.000001:
+			p_note = "\nBuying train: %ds left" % ceili(p_rem)
+		elif p_rem >= 0.0:
+			p_note = "\nTrain ready: clear station track to deploy"
+		detail.text = "HP %d/%d · %s\nTrack %s · Cargo: %s (%dg, %d Stl, %d Chp, %d Fuel, %d Mun)%s" % [
 			building.hp,building.max_hp,staff,"E-W" if building.get("axis",Vector2i.DOWN) == Vector2i.RIGHT else "N-S",
 			Rail.freight_summary(inv),int(inv.get("gold",0)),int(inv.get("steel",0)),
-			int(inv.get("semiconductor_chips",0)),int(inv.get("fuel",0)),int(inv.get("advanced_munitions",0))]
+			int(inv.get("semiconductor_chips",0)),int(inv.get("fuel",0)),int(inv.get("advanced_munitions",0)),p_note]
+		if drone_buttons.has("buy_train"):
+			var btn: Button = drone_buttons["buy_train"]
+			var err: String = world.forces.train_purchase_error(selected,world.economy)
+			btn.disabled = err != ""
+			if p_rem > 0.000001:
+				btn.text = "Buying Train\n%ds" % ceili(p_rem)
+			elif p_rem >= 0.0:
+				btn.text = "Train Ready\nTrack Blocked"
+			else:
+				btn.text = "Buy Train\n%dg · %d Stl" % [int(Rail.train_cost_gold()),Rail.train_cost_steel()]
+			btn.tooltip_text = err if err != "" else "Buy a complete train (20 boxcars, 1,000 HP, 30s) at this station."
+			ConstructionCard.refresh(btn,false)
 	_update_repair(building)
 	if building.kind in ["antiair_battery","rail_station"]: return
 	if building.kind == "training_complex":

@@ -123,7 +123,7 @@ var rock_count := 0
 @export var ridge_outcrops_enabled := true # Authoring comparison; render-only, not save state.
 var cover_count := 0
 var tree_spots: Array[Transform3D] = [] # Ground transforms; headless renderers keep no multimesh data.
-const TREE_SPACING := 16.0
+const TREE_SPACING := 11.3 # Metres; 16 / sqrt(2), twice the trees in a wood (user, 2026-11-26).
 const EDGE_REACH := 0.3 # Fraction of a wood's radius that lone trees may stray beyond it.
 const TREE_CULL := 3000.0
 const TOWN_HOUSES := 5
@@ -191,10 +191,13 @@ var pending_order := "" # "move", "attack", "suppress" or "capture": the next le
 var deposit_labels := {} # deposit id -> Label3D
 const ORDER_KEYS := {KEY_M:"move", KEY_T:"attack", KEY_F:"suppress", KEY_C:"capture", KEY_G:"call_fire", KEY_B:"breach"} # A and S pan the camera.
 const ORDER_HINTS := {"move":"Move: left-click ground","attack":"Attack: left-click an observed enemy",
-	"suppress":"Suppress: left-click a point to fire on, seen or not","breach":"Breach: left-click a river, trench or minefield","capture":"Capture: left-click a gold deposit (infantry only)",
+	"suppress":"Suppress: left-click a point to fire on, seen or not","breach":"Breach: left-click a river, trench or minefield · R turns the bridge","capture":"Capture: left-click a gold deposit (infantry only)",
 	"call_fire":"Call for Fire: left-click an enemy your infantry can see; artillery must finish Lay Guns; artillery for infantry, jets for armor, both for mixed groups within 100 m",
 	"freight_pickup":"Pick up: left-click a friendly Construction Center or Rail Station",
-	"freight_deliver":"Deliver: left-click a friendly Construction Center or Rail Station"}
+	"freight_deliver":"Deliver: left-click a friendly Construction Center or Rail Station",
+	"train_move":"Move Train: left-click a connected friendly Rail Station",
+	"train_pickup":"Train Pick up: left-click a connected friendly Rail Station",
+	"train_deliver":"Train Deliver: left-click a connected friendly Rail Station"}
 var shell_nodes: Array[MeshInstance3D] = [] # Pool: one per live smoke cloud or HE burst.
 var load_button := Button.new()
 var status := Label.new()
@@ -681,12 +684,58 @@ func _build_map_symbols() -> void:
 	overlay.mesh = lines
 	overlay.material_override = _flat(Color("#5a2f2a"))
 	add_child(overlay)
+	_build_water()
 	for district: String in Atlas.DISTRICTS:
 		var name_label := _label(Atlas.NAMES[district].to_upper()+" DISTRICT",ground(World.to_theatre(district,Vector2(780,40)),12),40,Color("#f1ead2"))
 		map_symbols.append(name_label)
 		var towns: Array = CENTRAL_TOWNS if district == "central" else Atlas.towns(district)
 		for town: Dictionary in towns:
 			map_symbols.append(_label("◆ "+town.name,ground(World.to_theatre(district,town.pos),12),30,Color("#f6eed4")))
+
+# The baked riverbed texture reads as grey mud, so a blue sheet is draped over every river (user, 2026-11-26).
+const WATER_STEP := 4.0 # Map units: longest water triangle edge, so the sheet follows the carved bed.
+const WATER_COLOR := Color(0.05,0.22,0.5) # Opaque, so overlapping river polygons leave no darker patch.
+func _build_water() -> void:
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for district: String in Atlas.DISTRICTS:
+		for polygon: Array in Atlas.rivers(district):
+			var shape := PackedVector2Array()
+			for vertex: Vector2 in polygon: shape.append(World.to_theatre(district,vertex))
+			var indices := Geometry2D.triangulate_polygon(shape)
+			for i in range(0,indices.size(),3):
+				_water_triangle(surface,shape[indices[i]],shape[indices[i+1]],shape[indices[i+2]])
+	var node := MeshInstance3D.new()
+	node.name = "Water"
+	node.mesh = surface.commit()
+	var material := StandardMaterial3D.new()
+	material.albedo_color = WATER_COLOR
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	material.roughness = 0.6
+	node.material_override = material
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(node)
+
+# Split the longest edge until every piece is small.
+func _water_triangle(surface: SurfaceTool, a: Vector2, b: Vector2, c: Vector2) -> void:
+	var ab := a.distance_to(b)
+	var bc := b.distance_to(c)
+	var ca := c.distance_to(a)
+	var longest := maxf(ab,maxf(bc,ca))
+	if longest > WATER_STEP:
+		if longest == ab:
+			_water_triangle(surface,a,(a+b)*0.5,c)
+			_water_triangle(surface,(a+b)*0.5,b,c)
+		elif longest == bc:
+			_water_triangle(surface,a,b,(b+c)*0.5)
+			_water_triangle(surface,a,(b+c)*0.5,c)
+		else:
+			_water_triangle(surface,a,b,(c+a)*0.5)
+			_water_triangle(surface,(c+a)*0.5,b,c)
+		return
+	for point: Vector2 in [a,b,c]:
+		surface.set_normal(Vector3.UP)
+		surface.add_vertex(ground(point,0.6))
 
 # Resource markers retain their existing interaction footprint and map labels.
 func _build_deposits() -> void:
@@ -698,7 +747,7 @@ func _build_deposits() -> void:
 		visual.name = "Deposit_"+deposit.id
 		add_child(visual)
 		var label: Label3D = _label("◆ %s deposit" % Mining.RESOURCE_NAMES[resource].replace(" Ore",""),ground(deposit.position,12),26,DEPOSIT_LABEL_COLORS[resource])
-		map_symbols.append(label)
+		label.visible = false # Shown only under the mouse (user, 2026-11-26).
 		deposit_labels[deposit.id] = label
 
 # Deposit labels show ownership and capture progress (shown at map altitude with the other symbols).
@@ -716,7 +765,7 @@ func _sync_deposits() -> void:
 		if resource != "gold":
 			# Legacy deep mines need an approach road; development-map edge pads meet Open ground.
 			var mine_name: String = ProductionView.Data.BUILDINGS[Mining.mine_of(resource)].name
-			var free := "free: build a %s%s" % [mine_name," + a road in" if resource == "rare_earth" and not Map.enabled else ""]
+			var free := "free: build a %s%s" % [mine_name,""]
 			var ownership := "your mine" if deposit.owner == player_side() else ("enemy mine" if deposit.owner != "" else free)
 			label.text = "◆ %s deposit · %s · %s" % [Mining.RESOURCE_NAMES[resource].replace(" Ore",""),ownership,_left_text(deposit)]
 			label.modulate = DEPOSIT_LABEL_COLORS[resource] if deposit.owner in ["",player_side()] else Color("#c9c4b4")
@@ -1047,6 +1096,7 @@ func _update_hover() -> void:
 			id = pick_enemy(mouse)
 			unit = forces._enemies.get(id,{})
 	hover_id = id if not unit.is_empty() else ""
+	_sync_hover_labels(mouse,hover_id == "" and box_from == null and get_viewport().gui_get_hovered_control() == null)
 	hover_panel.visible = hover_id != ""
 	if hover_id == "":
 		return
@@ -1061,6 +1111,24 @@ func _update_hover() -> void:
 	at.x = minf(at.x,screen.x-hover_panel.size.x-4.0)
 	at.y = minf(at.y,screen.y-hover_panel.size.y-4.0)
 	hover_panel.position = at
+
+# Names over buildings, deposits and reservoirs show only for the one under the mouse.
+const SITE_HOVER_PIXELS := 28.0
+func _near_screen(point: Vector2, mouse: Vector2) -> bool:
+	var at := ground(point)
+	return not camera.is_position_behind(at) and camera.unproject_position(at).distance_to(mouse) <= SITE_HOVER_PIXELS
+
+func _sync_hover_labels(mouse: Vector2, enabled: bool) -> void:
+	var building: String = production_view.pick(mouse) if enabled else ""
+	for id: String in production_view.nodes:
+		var label: Label3D = production_view.nodes[id].label
+		if label.visible != (id == building): label.visible = id == building
+	for deposit: Dictionary in mining.deposits:
+		var label: Label3D = deposit_labels.get(deposit.id)
+		if label != null: label.visible = enabled and building == "" and _near_screen(deposit.position,mouse)
+	for reservoir: Dictionary in production_view.production.oil.reservoirs:
+		if oil_view.markers.has(reservoir.id):
+			oil_view.markers[reservoir.id].get_node("Amount").visible = enabled and building == "" and _near_screen(reservoir.position,mouse)
 
 # ---------------------------------------------------------------- camera
 
@@ -1148,7 +1216,7 @@ func zoom_at(screen: Vector2, factor: float) -> void:
 func _apply_detail() -> void:
 	symbol_alpha = smoothstep(SYMBOL_FADE.x,SYMBOL_FADE.y,altitude)
 	for label in map_symbols:
-		var map_visible := not spectator_mode or (not "DISTRICT" in label.text and not "deposit" in label.text)
+		var map_visible := not spectator_mode or not "DISTRICT" in label.text
 		if label.visible != map_visible: label.visible = map_visible
 		_set_label_alpha(label,lerpf(0.35,1.0,symbol_alpha))
 	var show_models := altitude < MODEL_CUTOFF
@@ -1885,6 +1953,23 @@ func box_select(rect: Rect2, additive := false) -> Array[String]:
 	_sync_units(0.0)
 	return chosen
 
+# Hide the trees standing on a road piece, or beside it, so a road through a wood reads as a cutting. Render only.
+var _tree_road_hash := 0
+func _clear_road_trees() -> void:
+	var roads: Dictionary = forces.field.road_cells
+	var stamp := roads.keys().hash()
+	if stamp == _tree_road_hash: return
+	_tree_road_hash = stamp
+	var gone := Transform3D(Basis.from_scale(Vector3.ZERO),Vector3(0,-1000,0))
+	for node: Node in get_children():
+		if not node is MultiMeshInstance3D or not str(node.name).begins_with("Woods_"): continue
+		var trees_here: MultiMesh = (node as MultiMeshInstance3D).multimesh
+		for i in trees_here.instance_count:
+			var at := trees_here.get_instance_transform(i).origin
+			var key: Vector2i = Field.fine_key(World.from_metres(Vector2(at.x,at.z)))
+			if [Vector2i.ZERO,Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN].any(func(side: Vector2i) -> bool: return roads.has(key+side)):
+				trees_here.set_instance_transform(i,gone)
+
 # Nearest unit to a screen point, measured on screen so it works at any zoom.
 func pick_unit(screen: Vector2) -> String:
 	return _pick(screen,player_units().values()) # _pick only reads, so no deep snapshot copy.
@@ -1943,6 +2028,7 @@ func _step_site(delta: float, first: bool) -> void:
 		var gone: Dictionary = mining.deposit_by_id(deposit_id)
 		if gone.owner == player_side(): _notify("%s deposit %s is mined out" % [Mining.RESOURCE_NAMES[gone.get("resource","gold")].replace(" Ore",""),deposit_id])
 	_sync_deposits()
+	_clear_road_trees()
 	for message: String in diplomacy.step(delta,forces,economy,production_view.production):
 		_notify(message)
 	for done: Dictionary in production_view.production.step(delta,builder_workers(),economy):
@@ -2027,6 +2113,10 @@ func _physics_process(delta: float) -> void:
 	_each_site(func(_first: bool): _settle_site(delta))
 	for kind: String in forces.destroyed_buildings:
 		_notify("%s destroyed" % ProductionView.Data.BUILDINGS.get(kind,{}).get("name","Building"))
+	for tid: String in forces.launched_trains:
+		_notify("Train %s ready at station" % tid)
+	for tid: String in forces.derailed_trains:
+		_notify("Train %s derailed on broken track!" % tid)
 	for lost: Dictionary in forces.destroyed_building_events:
 		if lost.side == player_side():
 			var lost_econ = registry.records[lost.home_site_id].economy if registry != null and registry.records.has(lost.home_site_id) else economy
@@ -2434,11 +2524,17 @@ func _refresh() -> void:
 				elif phase == "move_unload": selection += " · to deliver"
 		var count := selected_units().size()
 		if count > 1:
-			selection = "%d units selected  ·  lead %s" % [count,selection]
+			selection = "%d units selected" % count if production_view.mode() == "group" else "%d units selected  ·  lead %s" % [count,selection]
 	elif production_view.selected != "":
 		selection = "%s selected" % production_view.selected
 	elif production_view.work_selected():
 		selection = "%s selected" % production_view.work_name(production_view.work_nodes[production_view.selected_work].kind)
+	elif production_view.train_selected():
+		var tr: Dictionary = forces.rail.trains.get(production_view.selected_train,{})
+		var u_count: int = tr.get("passengers",[]).size()
+		selection = "Train %s · %d/%d HP · %.2f/20 cars (%d unit%s)" % [
+			production_view.selected_train,roundi(float(tr.get("hp",0.0))),roundi(float(tr.get("max_hp",0.0))),
+			Forces.Rail.train_used_boxcars(tr),u_count,"" if u_count == 1 else "s"]
 	elif production_view.rail_selected():
 		selection = "Rail section %s selected" % production_view.selected_rail
 	var carried := 0
@@ -2508,11 +2604,13 @@ func _click_select(screen: Vector2) -> void:
 				unit = id
 				best = distance
 	select_unit(unit)
-	var building: String = production_view.pick(screen) if selected_id == "" else ""
+	var train: String = rail_view.pick_train(screen) if selected_id == "" else ""
+	var building: String = production_view.pick(screen) if selected_id == "" and train == "" else ""
 	if building != "" and work != null and not _on_building_ground(building,screen): building = ""
+	production_view.selected_train = train
 	production_view.selected = building
-	production_view.selected_work = work if selected_id == "" and building == "" else null
-	production_view.selected_rail = rail_view.pick_section(screen) if selected_id == "" and building == "" and work == null else ""
+	production_view.selected_work = work if selected_id == "" and building == "" and train == "" else null
+	production_view.selected_rail = rail_view.pick_section(screen) if selected_id == "" and building == "" and work == null and train == "" else ""
 
 # Screen distance from the cursor to the nearest drawn figure (unless hidden under a roof) or visible symbol.
 func _figure_distance(view: Dictionary, screen: Vector2, roofed: bool) -> float:
@@ -2622,6 +2720,10 @@ func _unhandled_input(event: InputEvent) -> void:
 					pass
 				elif selected_id != "" and freight_at_screen(event.position):
 					pass
+				elif selected_id != "" and board_train_at_screen(event.position):
+					pass
+				elif selected_id == "" and production_view.train_selected() and train_at_screen(event.position):
+					pass
 				elif selected_id == "" and production_view.selected != "":
 					production_view.set_rally_at_screen(event.position)
 				else:
@@ -2714,6 +2816,16 @@ func _spectator_input(event: InputEvent) -> void:
 
 func begin_order(kind: String) -> bool:
 	if spectator_mode: return false
+	if kind in ["train_move","train_pickup","train_deliver"]:
+		if not production_view.train_selected():
+			_notify("Select a Train")
+			return false
+		production_view.cancel_placing()
+		targeting_smoke = false
+		pending_order = kind
+		_notify(ORDER_HINTS[kind]+" · right-click or Esc cancels")
+		production_view.refresh()
+		return true
 	var units := selected_units()
 	if kind in ["lay_guns","recover_guns"]:
 		production_view.cancel_placing()
@@ -2788,9 +2900,74 @@ func carry_out_order(screen: Vector2) -> bool:
 		"freight_deliver":
 			done = freight_at_screen(screen,"deliver")
 			if not done: _notify("Click a friendly Construction Center or Rail Station")
+		"train_move":
+			done = train_at_screen(screen,"move")
+			if not done: _notify("Click a friendly Rail Station")
+		"train_pickup":
+			done = train_at_screen(screen,"pickup")
+			if not done: _notify("Click a friendly Rail Station")
+		"train_deliver":
+			done = train_at_screen(screen,"deliver")
+			if not done: _notify("Click a friendly Rail Station")
 	if done:
 		cancel_order()
 	return done
+
+func board_train_at_screen(screen: Vector2) -> bool:
+	var tid: String = rail_view.pick_train(screen)
+	if tid == "":
+		return false
+	var boarding := 0
+	var error := ""
+	for id: String in selected_units():
+		var err: String = forces.submit_board_train(id,tid)
+		if err == "":
+			boarding += 1
+		elif error == "":
+			error = err
+	if boarding > 0:
+		_notify("%d unit(s) boarding %s" % [boarding,tid])
+	elif error != "":
+		_notify(error)
+	_sync_units(0.0)
+	return boarding > 0 or error != ""
+
+func train_at_screen(screen: Vector2, forced_action := "") -> bool:
+	if not production_view.train_selected():
+		return false
+	var point: Variant = screen_to_theatre(screen)
+	if point == null:
+		return false
+	var best := {}
+	var best_d := 14.0
+	for ep: Dictionary in forces.freight_endpoints():
+		if ep.kind != "station":
+			continue
+		var d := Forces._rect_distance(ep.rect,point)
+		if d <= best_d:
+			best_d = d
+			best = ep
+	if best.is_empty():
+		return false
+	var tid: String = production_view.selected_train
+	var tr: Dictionary = forces.rail.trains.get(tid,{})
+	var action := forced_action
+	if action == "":
+		var loaded: bool = not Forces.Rail.clean_freight(tr.get("freight",{})).is_empty() or not tr.get("passengers",[]).is_empty()
+		var st_inv: Dictionary = forces.endpoint_inventory(best.id)
+		var any_stock := Forces.Rail.CARGO_GOODS.any(func(g): return int(st_inv.get(g,0)) > 0)
+		action = "deliver" if loaded else ("pickup" if any_stock else "move")
+	var st_id: String = best.building_id
+	var err := ""
+	if action == "deliver":
+		err = forces.order_train_deliver(tid,st_id)
+	elif action == "pickup":
+		err = forces.order_train_pickup(tid,st_id,production_view.train_manifest())
+	else:
+		err = forces.order_train_move(tid,st_id)
+	_notify("Train %s -> %s (%s)" % [tid,best.label,action] if err == "" else err)
+	_sync_units(0.0)
+	return err == "" or err != ""
 
 func freight_at_screen(screen: Vector2, forced_action := "") -> bool:
 	var trucks: Array = selected_units().filter(func(id): return player_units().get(id,{}).get("cargo_truck",false))
@@ -2995,9 +3172,10 @@ func breach_at_screen(screen: Vector2) -> bool:
 	var unit: Dictionary = player_units().get(selected_id,{})
 	var point: Variant = screen_to_theatre(screen)
 	if Map.enabled or point == null or not unit.get("breacher",false): return false
-	var task: Dictionary = Breaching.plan(forces,unit,point)
+	var turn: Vector2i = production_view.breach_axis
+	var task: Dictionary = Breaching.plan(forces,unit,point,turn)
 	if task.is_empty(): return false
-	var error := Breaching.order(forces,selected_id,point)
+	var error := Breaching.order(forces,selected_id,point,turn)
 	_notify(error if error != "" else {"river":"Bridging the river · 20s","trench":"Bridging the trench · 10s","mine":"Clearing a lane · 5s a piece"}[task.type])
 	_sync_units(0.0)
 	return true
@@ -3260,6 +3438,9 @@ func _place_group(units: Array, target: Vector2, facing: Vector2, shape: String,
 			player_units()[units[i]].erase("capture") # A move order ends a capture order (a Bulldozer keeps its build queue).
 		if units[i] == occupant:
 			slot = forces.field.structure_position(cell)-target
+		var mover: Dictionary = player_units().get(units[i],{})
+		if forces.in_trench(mover) and forces.field.piece_at(target) == "trench" and forces.field.piece_at(target+slot) != "trench":
+			slot = Vector2.ZERO # A click on a trench keeps its company in the trench.
 		if forces.submit_move_facing(units[i],target+slot,facing) or forces.submit_move_facing(units[i],target,facing):
 			moved += 1
 	return moved

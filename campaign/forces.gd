@@ -32,6 +32,24 @@ func _burn_fuel(unit: Dictionary, used: float, red: bool) -> void:
 	elif red: red_vehicle_fuel_seconds += used
 	else: vehicle_fuel_seconds += used
 
+var derailed_trains: Array[String] = []
+var launched_trains: Array[String] = []
+
+func site_out_of_fuel(site_id: String, red := false) -> bool:
+	if site_id != "" and site_fuel.has(site_id):
+		return bool(site_fuel[site_id].get("empty", false))
+	return red_fuel_empty if red else fuel_empty
+
+func _burn_fuel_site(site_id: String, red: bool, used: float) -> void:
+	if used <= 0.0:
+		return
+	if site_id != "" and site_fuel.has(site_id):
+		site_fuel[site_id].seconds += used
+	elif red:
+		red_vehicle_fuel_seconds += used
+	else:
+		vehicle_fuel_seconds += used
+
 func controlled_units() -> Dictionary:
 	return _enemies if controlled_side == "red" else _units
 
@@ -1030,6 +1048,9 @@ func _strike(drone: Dictionary, target: Dictionary) -> void:
 	_land(drone)
 
 func _strike_damage(target: Dictionary, amount: float, source := "") -> void:
+	if rail.trains.has(target.get("id","")):
+		rail.damage_train(target.id,amount)
+		return
 	if target.hp <= 0.0:
 		return
 	target.hp = maxf(0.0,target.hp-amount)
@@ -1372,10 +1393,47 @@ func _update_observations() -> void:
 	_end_pass_footprints()
 
 
+const TRENCH_SIDES := [Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN]
+
+# Waypoints through connected trench pieces from `from` to `to`, or empty when they are not one network.
+func trench_path(from: Vector2, to: Vector2) -> PackedVector2Array:
+	var start := Battlefield.fine_key(from)
+	var goal := Battlefield.fine_key(to)
+	if field.structures.get(start,"") != "trench" or field.structures.get(goal,"") != "trench":
+		return PackedVector2Array()
+	var back := {start:start}
+	var queue: Array[Vector2i] = [start]
+	var head := 0
+	while head < queue.size() and not back.has(goal):
+		var cell := queue[head]
+		head += 1
+		for side: Vector2i in TRENCH_SIDES:
+			var next := cell+side
+			if not back.has(next) and field.structures.get(next,"") == "trench":
+				back[next] = cell
+				queue.append(next)
+	if not back.has(goal): return PackedVector2Array()
+	var points := PackedVector2Array([to])
+	var step := goal
+	while step != start:
+		step = back[step]
+		points.insert(0,Battlefield.key_center(step))
+	return points
+
+# In a trench and, if moving, staying in it all the way.
+func in_trench(unit: Dictionary) -> bool:
+	if unit.get("kind","") != "rifle" or field.piece_at(unit.position) != "trench": return false
+	if unit.get("destination") == null: return true
+	if field.piece_at(unit.destination) != "trench": return false
+	return Array(unit.get("route",PackedVector2Array())).all(func(point: Vector2) -> bool: return field.piece_at(point) == "trench")
+
 func _assign_route(unit: Dictionary, target: Vector2) -> bool:
 	var points := PackedVector2Array([target])
 	var movement_kind: String = unit.get("move_kind",unit.kind)
-	if movement_kind != "large_drone":
+	var along_trench := trench_path(unit.position,target) if movement_kind == "rifle" and theatre else PackedVector2Array()
+	if not along_trench.is_empty():
+		points = along_trench
+	elif movement_kind != "large_drone":
 		# Outpost and Stonecross share the battlefield router, including built walls.
 		if theatre:
 			points = World.route(unit.position, target, movement_kind, field)
@@ -1385,7 +1443,7 @@ func _assign_route(unit: Dictionary, target: Vector2) -> bool:
 			points = Atlas.route(terrain_district, unit.position, target, movement_kind)
 	if points.is_empty() and unit.position != target:
 		return false
-	if movement_kind != "large_drone":
+	if movement_kind != "large_drone" and along_trench.is_empty():
 		points = avoid_buildings(unit.position,points)
 	unit.route = points
 	unit.destination = target if unit.position != target else null
@@ -1806,6 +1864,7 @@ func submit_move(id: String, target: Vector2) -> bool:
 	unit.sabotage_left = 0.0
 	unit.breach_remaining = 0.0
 	unit.erase("boarding") # Any other move cancels a boarding order.
+	unit.erase("boarding_train")
 	unit.erase("returning")
 	if unit.get("aircraft",false):
 		unit["landed"] = false # Take off.
@@ -1844,7 +1903,7 @@ func submit_stop(id: String) -> bool:
 	if unit.is_empty() or unit.get("aircraft",false): return false
 	unit.route = PackedVector2Array()
 	unit.destination = null
-	for key in ["focus","suppress_at","work_queue","work_queue_error","work_cell","rail_queue","rail_site","freight_order","arrive_facing","flank_leg","boarding","returning","breach_task"]:
+	for key in ["focus","suppress_at","work_queue","work_queue_error","work_cell","rail_queue","rail_site","freight_order","boarding_train","arrive_facing","flank_leg","boarding","returning","breach_task"]:
 		unit.erase(key)
 	unit.breach_cell = null
 	unit.sabotage_cell = null
@@ -1988,6 +2047,14 @@ func construct(kind: String, point: Vector2) -> bool:
 const ARMORED_RAIDER := {"hp":360.0, "armor":0.5, "speed":38.0, "damage_scale":1.6, "armor_pen":0.3}
 
 # Starts the standard raid; with `armored` an enemy armored vehicle rides in with the riflemen.
+func _march_as_infantry(unit: Dictionary) -> void:
+	var move: Array = ProductionData.PRODUCTS.infantry.sheet.get("movement",[])
+	unit.speed = UNIT_SPEED.rifle
+	if move.size() < 3: return
+	unit["terrain_speed"] = {"Road":float(move[0])/ProductionData.SHEET_UNITS_PER_MAP_UNIT,
+		"Woods":float(move[2])/ProductionData.SHEET_UNITS_PER_MAP_UNIT}
+	unit.speed = float(move[1])/ProductionData.SHEET_UNITS_PER_MAP_UNIT
+
 func raid(armored := false) -> bool:
 	if raiding:
 		return false
@@ -1999,6 +2066,7 @@ func raid(armored := false) -> bool:
 		enemy.drone_active = enemy.has_drone
 		enemy["pursues_reports"] = enemy.has_drone
 		enemy.speed = 32.0
+		if theatre: _march_as_infantry(enemy) # Raiders were twice the pace of friendly infantry (user, 2026-11-26).
 		if not _assign_route(enemy, RAID_GOAL):
 			for raider: String in _enemies.keys():
 				if _enemies[raider].get("raider",false):
@@ -2138,9 +2206,14 @@ func _work_busy(id: String) -> bool:
 
 func _new_site(kind: String, cell: Vector2i, center: Vector2, team := "blue", facing := Vector2i.RIGHT) -> Dictionary:
 	var site := {"kind":kind,"remaining":float(ProductionData.WORKS[kind].seconds)*(Battlefield.PIECE_FRACTION if Battlefield.is_fine(cell) else 1.0),"attended":false,"blocked":false,"side":team}
+	if kind == "road": site.remaining *= road_time_scale(Battlefield.key_center(cell))
 	if kind == "bunker": site["position"] = center
 	if kind == "trench" and facing == Vector2i.DOWN: site["facing"] = facing # Trench runs north-south.
 	return site
+
+static func road_time_scale(point: Vector2) -> float:
+	if Landforms.kind_at(point) == "Mountain": return 3.0
+	return 2.0 if Battlefield.terrain_at(point) == "Woods" else 1.0
 
 func order_wall_line(id: String, start: Vector2i, finish: Vector2i, bank, facing := Vector2i.RIGHT, queued := false) -> String:
 	if not builds_works(controlled_units().get(id,{})): return "Select an engineer or Bulldozer to build this wall line"
@@ -2303,6 +2376,13 @@ func work_error(kind: String, point: Vector2, side := "blue", check_seal := true
 	if kind == "road":
 		if work_sites.has(cell):
 			return "A road is already under way here"
+		if field.structures.has(cell):
+			return "This ground already has a %s" % field.structures[cell]
+		var pad_conflict := _bunker_pad_conflict(kind,center)
+		if pad_conflict != "":
+			return pad_conflict
+		if route_buildings().values().any(func(b): return _footprint(b).has_point(center)):
+			return "A building stands here"
 		return Battlefield.road_error(cell,_road_sites())
 	if kind == "trench" and Battlefield.terrain_at(center) in ["River","Mountain"]:
 		return "Trenches need ground outside rivers and mountains"
@@ -2413,15 +2493,20 @@ func _road_sites() -> Dictionary:
 	return pending
 
 
-# The mountain pieces of a straight line that still need a road, in an order each can be built from the last (from
-# open ground or the existing road). Empty when no order works. `error` explains why.
+# The pieces of a straight line that still need a road, in an order each mountain piece can be built from the last
+# (from open ground or the existing road). Empty when no order works. `error` explains why.
 func road_line_pieces(cells: Array[Vector2i]) -> Dictionary:
 	var pieces: Array[Vector2i] = []
 	for cell in cells:
 		if Battlefield.road_cells.has(cell) or work_sites.get(cell,{}).get("kind","") == "road": continue
-		if Landforms.kind_at(Battlefield.key_center(cell)) == "Mountain": pieces.append(cell)
+		if Battlefield.terrain_at(Battlefield.key_center(cell)) != "Road": pieces.append(cell)
 	if pieces.is_empty():
-		return {"pieces":pieces,"error":"No new road needed: this line crosses no unroaded mountain"}
+		return {"pieces":pieces,"error":"No new road needed along this line"}
+	for cell in pieces:
+		if field.structures.has(cell):
+			return {"pieces":[] as Array[Vector2i],"error":"The line crosses a %s" % field.structures[cell]}
+		if route_buildings().values().any(func(b): return _footprint(b).has_point(Battlefield.key_center(cell))):
+			return {"pieces":[] as Array[Vector2i],"error":"The line crosses a building"}
 	var error := ""
 	for attempt in 2:
 		var ordered: Array[Vector2i] = pieces.duplicate()
@@ -2447,7 +2532,7 @@ func road_line_error(cells: Array[Vector2i]) -> String:
 	return road_line_pieces(cells).error
 
 
-# A Bulldozer lays a straight line of road pieces across the mountain, paid and queued like a minefield line.
+# A Bulldozer lays a straight line of road pieces, paid and queued like a minefield line.
 func order_road_line(id: String, start: Vector2i, finish: Vector2i, bank, queued := false) -> String:
 	if not controlled_units().get(id,{}).get("builder",false): return "Only Bulldozers build roads"
 	var cells := wall_cells(start,finish)
@@ -2497,6 +2582,20 @@ func _engineers_at(cell: Vector2i, side := "blue", kind := "", assigned := false
 	return (_enemies if side == "red" else _units).values().any(func(u): return builds_works(u) and (not assigned or u.get("work_cell") == cell) and u.destination == null and u.position.distance_to(center) <= WORK_REACH)
 
 
+static func builder_speed(unit: Dictionary) -> float:
+	if unit.get("builder",false): return 1.0
+	return 0.25 if unit.get("kind","") == "rifle" else 0.5
+
+# The fastest builder standing at the site sets its pace.
+func _work_speed(cell: Vector2i, site: Dictionary) -> float:
+	var center: Vector2 = site.get("position",Battlefield.key_center(cell))
+	var reach := ROAD_REACH if site.kind == "road" else WORK_REACH
+	var best := 0.0
+	for unit: Dictionary in (_enemies if site.get("side","blue") == "red" else _units).values():
+		if builds_works(unit) and unit.destination == null and unit.position.distance_to(center) <= reach:
+			best = maxf(best,builder_speed(unit))
+	return best
+
 # Re-route ground formations on the move after something that blocks or opens a way changes. A new trench or bridge only
 # matters to vehicles; a new wall to everyone.
 func replan_vehicles(everyone := false) -> void:
@@ -2512,7 +2611,7 @@ func _step_works(delta: float) -> void:
 		var site: Dictionary = work_sites[cell]
 		site.attended = _engineers_at(cell,site.get("side","blue"),site.kind,site.has("axis") and _work_claimed(cell,site.get("side","blue")))
 		if site.attended:
-			site.remaining = maxf(0.0,site.remaining-delta)
+			site.remaining = maxf(0.0,site.remaining-delta*_work_speed(cell,site))
 		if site.remaining > 0.000001:
 			continue
 		# A wall waits until nobody stands inside its cell.
@@ -2612,6 +2711,12 @@ func damage_rail_in_blast(at: Vector2, blast_radius: float, base_damage: float) 
 		if d <= blast_radius:
 			var falloff := 1.0-(1.0-HE_EDGE)*minf(1.0,d/maxf(blast_radius,0.001))
 			rail.damage_section(sid,base_damage*falloff)
+	for tid: String in rail.trains.keys():
+		var tr: Dictionary = rail.trains[tid]
+		var d: float = tr.position.distance_to(at)
+		if d <= blast_radius:
+			var falloff := 1.0-(1.0-HE_EDGE)*minf(1.0,d/maxf(blast_radius,0.001))
+			rail.damage_train(tid,base_damage*falloff)
 
 func _step_rail(delta: float) -> void:
 	rail.sync_stations(route_buildings())
@@ -2634,6 +2739,7 @@ func _step_rail(delta: float) -> void:
 				if _send_to_rail_section(unit,next_id):
 					unit["rail_site"] = next_id
 	_step_freight(delta)
+	_step_trains(delta)
 
 func _site_economy_ref(site_id: String, side := ""):
 	if site_id != "" and site_economies.has(site_id):
@@ -2993,12 +3099,407 @@ func _step_freight(delta: float) -> void:
 			else:
 				unit.erase("freight_order")
 
+func train_purchase_error(station_id: String, fallback_economy = null) -> String:
+	var st: Dictionary = rail.stations.get(station_id, {})
+	if st.is_empty():
+		return "Select a completed Rail Station"
+	var bank = _site_economy_ref(String(st.get("site_id", "")), String(st.get("side", controlled_side)))
+	if bank == null:
+		bank = fallback_economy
+	return rail.purchase_train_error(station_id, bank, route_buildings())
+
+func order_buy_train(station_id: String, fallback_economy = null) -> String:
+	var st: Dictionary = rail.stations.get(station_id, {})
+	if st.is_empty():
+		return "Select a completed Rail Station"
+	var bank = _site_economy_ref(String(st.get("site_id", "")), String(st.get("side", controlled_side)))
+	if bank == null:
+		bank = fallback_economy
+	return rail.start_purchase_train(station_id, bank, route_buildings(), String(st.get("site_id", "")))
+
+func train_is_moving(tr: Dictionary) -> bool:
+	var ord: Dictionary = tr.get("order", {})
+	if ord.is_empty() or ord.get("stopped", false) or ord.get("out_of_fuel", false) or ord.get("blocked", false):
+		return false
+	return String(ord.get("phase", "")) in ["move", "move_load", "move_unload"]
+
+func train_board_error(unit_id: String, train_id: String) -> String:
+	var roster := _roster_of(unit_id)
+	var unit: Dictionary = roster.get(unit_id, {})
+	var tr: Dictionary = rail.trains.get(train_id, {})
+	if unit.is_empty() or tr.is_empty():
+		return "No unit or train"
+	var side := "red" if roster == _enemies else "blue"
+	if String(tr.get("side", "blue")) != side:
+		return "Cannot board an enemy train"
+	if String(tr.get("station_id", "")) == "" or train_is_moving(tr):
+		return "Train must be stopped at a station to board"
+	if unit.get("aircraft", false) or unit.get("drone_role", "") != "" or not unit.get("drones", {}).is_empty():
+		return "Aircraft and flying drones cannot board a train"
+	if unit.get("structure", false):
+		return "Structures cannot board a train"
+	if Rail.train_free_boxcars(tr) + Rail.CARGO_EPS < Rail.PASSENGER_BOXCARS:
+		return "Train full (%.1f/%.0f cars)" % [Rail.train_used_boxcars(tr), Rail.train_boxcars()]
+	return ""
+
+func _embed_in_train(unit_id: String, train_id: String) -> void:
+	var roster := _roster_of(unit_id)
+	if not roster.has(unit_id) or not rail.trains.has(train_id):
+		return
+	var tr: Dictionary = rail.trains[train_id]
+	var unit: Dictionary = roster[unit_id].duplicate(true)
+	unit.erase("boarding_train")
+	unit.erase("boarding")
+	unit.destination = null
+	unit.route = PackedVector2Array()
+	tr.passengers.append(unit)
+	roster.erase(unit_id)
+	rail.revision += 1
+	_update_cover()
+	_update_observations()
+
+func submit_board_train(unit_id: String, train_id: String) -> String:
+	var err := train_board_error(unit_id, train_id)
+	if err != "":
+		return err
+	var roster := _roster_of(unit_id)
+	var unit: Dictionary = roster[unit_id]
+	var tr: Dictionary = rail.trains[train_id]
+	if unit.position.distance_to(tr.position) <= Rail.CARGO_HANDOFF_MARGIN:
+		_embed_in_train(unit_id, train_id)
+		return ""
+	var ok := _assign_route(unit, tr.position) if roster == _enemies else submit_move(unit_id, tr.position)
+	if not ok:
+		return "No route to train"
+	unit["boarding_train"] = train_id
+	return ""
+
+func _unload_train_list(passengers: Array, at: Vector2, side: String) -> void:
+	if passengers.is_empty():
+		return
+	var roster: Dictionary = _enemies if side == "red" else _units
+	_place_cargo(passengers, at, 1.0, roster)
+
+func unload_train_passengers(train_id: String) -> String:
+	var tr: Dictionary = rail.trains.get(train_id, {})
+	if tr.is_empty():
+		return "No train"
+	if tr.get("passengers", []).is_empty():
+		return "No passengers aboard"
+	if train_is_moving(tr):
+		return "Stop the train before unloading units"
+	var list: Array = tr.passengers.duplicate(true)
+	tr.passengers = []
+	_unload_train_list(list, tr.position, String(tr.get("side", "blue")))
+	rail.revision += 1
+	return ""
+
+func _train_departure_site(tr: Dictionary) -> String:
+	var sid := String(tr.get("station_id", ""))
+	if sid != "" and rail.stations.has(sid):
+		return String(rail.stations[sid].get("site_id", tr.get("site_id", "")))
+	return String(tr.get("departure_site_id", tr.get("site_id", "")))
+
+func _begin_train_order(train_id: String, action: String, source_station: String, dest_station: String, manifest: Array) -> String:
+	var tr: Dictionary = rail.trains.get(train_id, {})
+	if tr.is_empty():
+		return "No train"
+	var side := String(tr.get("side", "blue"))
+	var first_station := dest_station if action in ["deliver", "move"] else source_station
+	if not rail.stations.has(first_station):
+		return "Destination station missing"
+	if String(rail.stations[first_station].get("side", "blue")) != side:
+		return "Choose a friendly Rail Station"
+	if action == "trip":
+		if source_station == dest_station:
+			return "Pick two different stations"
+		if not rail.stations.has(dest_station) or String(rail.stations[dest_station].get("side", "blue")) != side:
+			return "Destination station missing"
+	if action == "deliver" and Rail.clean_freight(tr.get("freight", {})).is_empty() and tr.get("passengers", []).is_empty():
+		return "Train has no cargo or units to deliver"
+	var at_first: bool = String(tr.get("station_id", "")) == first_station and Vector2(tr.position).distance_to(rail.stations[first_station].position) * World.METRES_PER_UNIT < 2.0
+	var segs: Array = [] if at_first else rail.plan_train_route(tr, first_station)
+	if not at_first and segs.is_empty():
+		return "No connected operational track to station"
+	tr["departure_site_id"] = _train_departure_site(tr)
+	var phase := action
+	if action == "move":
+		phase = "move"
+	elif action == "deliver":
+		phase = "unload" if at_first else "move_unload"
+	else:
+		phase = "load" if at_first else "move_load"
+	tr["order"] = {
+		"action": action,
+		"phase": phase,
+		"source": source_station,
+		"dest": dest_station,
+		"manifest": Rail.normalize_manifest(manifest),
+		"timer": Rail.cargo_handling_seconds() if (phase == "load" or phase == "unload") else 0.0,
+		"segments": segs,
+		"seg_idx": 0,
+		"arc_m": 0.0,
+		"stopped": false,
+		"blocked": false,
+		"out_of_fuel": false,
+	}
+	rail.revision += 1
+	return ""
+
+func order_train_move(train_id: String, dest_station_id: String) -> String:
+	return _begin_train_order(train_id, "move", "", dest_station_id, [])
+
+func order_train_pickup(train_id: String, station_id: String, manifest: Array = []) -> String:
+	return _begin_train_order(train_id, "pickup", station_id, "", manifest)
+
+func order_train_deliver(train_id: String, dest_station_id: String) -> String:
+	return _begin_train_order(train_id, "deliver", "", dest_station_id, [])
+
+func order_train_trip(train_id: String, source_station_id: String, dest_station_id: String, manifest: Array = []) -> String:
+	return _begin_train_order(train_id, "trip", source_station_id, dest_station_id, manifest)
+
+func stop_train(train_id: String) -> bool:
+	var tr: Dictionary = rail.trains.get(train_id, {})
+	if tr.is_empty() or tr.get("order", {}).is_empty():
+		return false
+	tr.order["stopped"] = true
+	rail.revision += 1
+	return true
+
+func resume_train(train_id: String) -> bool:
+	var tr: Dictionary = rail.trains.get(train_id, {})
+	if tr.is_empty() or tr.get("order", {}).is_empty():
+		return false
+	tr.order["stopped"] = false
+	rail.revision += 1
+	return true
+
+func cancel_train(train_id: String) -> bool:
+	var tr: Dictionary = rail.trains.get(train_id, {})
+	if tr.is_empty():
+		return false
+	tr["order"] = {}
+	rail.revision += 1
+	return true
+
+func _load_train_from_station(tr: Dictionary, st: Dictionary, order: Dictionary) -> void:
+	var inv: Dictionary = st.get("inventory", {})
+	var freight := Rail.clean_freight(tr.get("freight", {}))
+	tr["freight"] = freight
+	var lines := Rail.normalize_manifest(order.get("manifest", []))
+	if lines.is_empty():
+		lines = []
+		for good: String in Rail.CARGO_GOODS:
+			lines.append({"good": good, "amount": 999999})
+	for item: Dictionary in lines:
+		var good: String = item.good
+		var want := int(item.amount)
+		var have := maxi(0, int(inv.get(good, 0)))
+		var fit := Rail.train_max_addable(tr, good)
+		var take := mini(want, mini(have, fit))
+		if take > 0:
+			inv[good] = have - take
+			freight[good] = int(freight.get(good, 0)) + take
+	tr["freight"] = Rail.clean_freight(freight)
+	rail.revision += 1
+
+func _unload_train_to_station(tr: Dictionary, st: Dictionary) -> void:
+	if not st.has("inventory"):
+		st["inventory"] = Rail.default_inventory()
+	var inv: Dictionary = st.inventory
+	var freight := Rail.clean_freight(tr.get("freight", {}))
+	for good: String in Rail.CARGO_GOODS:
+		var qty := int(freight.get(good, 0))
+		if qty > 0:
+			inv[good] = int(inv.get(good, 0)) + qty
+	tr["freight"] = {}
+	var passengers: Array = tr.passengers.duplicate(true)
+	tr["passengers"] = []
+	_unload_train_list(passengers, st.position, String(tr.get("side", "blue")))
+	rail.revision += 1
+
+func _step_boarding_trains() -> void:
+	for roster: Dictionary in [_units, _enemies]:
+		for id: String in roster.keys():
+			var unit: Dictionary = roster.get(id, {})
+			if not unit.has("boarding_train"):
+				continue
+			var tid: String = unit.boarding_train
+			if train_board_error(id, tid) != "":
+				unit.erase("boarding_train")
+			elif unit.position.distance_to(rail.trains[tid].position) <= Rail.CARGO_HANDOFF_MARGIN:
+				_embed_in_train(id, tid)
+
+func _advance_train_segments(tid: String, tr: Dictionary, delta: float) -> String:
+	var ord: Dictionary = tr.order
+	if ord.get("stopped", false):
+		return "stopped"
+	var dep_site := String(tr.get("departure_site_id", tr.get("site_id", "")))
+	if site_out_of_fuel(dep_site, String(tr.get("side", "blue")) == "red"):
+		ord["out_of_fuel"] = true
+		return "out_of_fuel"
+	ord["out_of_fuel"] = false
+	ord["blocked"] = false
+	var segs: Array = ord.get("segments", [])
+	var seg_i := int(ord.get("seg_idx", 0))
+	if segs.is_empty() or seg_i >= segs.size():
+		return "arrived"
+	# Broken-track derailment: if the section currently entered/underneath is destroyed while moving, derail cleanly.
+	var cur_sec_id := String(segs[seg_i].section_id)
+	if not rail.sections.has(cur_sec_id) or rail.sections[cur_sec_id].state != "operational":
+		return "derailed"
+	var move_m := Rail.train_speed_mps() * delta
+	var moved_m := 0.0
+	var arc_m := float(ord.get("arc_m", 0.0))
+	while move_m > 0.0001 and seg_i < segs.size():
+		var seg: Dictionary = segs[seg_i]
+		var sid := String(seg.section_id)
+		if not rail.sections.has(sid) or rail.sections[sid].state != "operational":
+			return "derailed"
+		var len_m := float(seg.length_m)
+		var rem_m := len_m - arc_m
+		if move_m <= rem_m + 0.0001:
+			var step_here := minf(move_m, rem_m)
+			arc_m += step_here
+			moved_m += step_here
+			move_m = 0.0
+		else:
+			moved_m += rem_m
+			move_m -= rem_m
+			if seg_i + 1 >= segs.size():
+				seg_i += 1
+				arc_m = 0.0
+				break
+			var next_sid := String(segs[seg_i + 1].section_id)
+			if not rail.sections.has(next_sid) or rail.sections[next_sid].state != "operational":
+				return "derailed"
+			if rail.section_occupied(next_sid, tid):
+				arc_m = len_m
+				ord["blocked"] = true
+				break
+			seg_i += 1
+			arc_m = 0.0
+	if seg_i < segs.size():
+		var active_seg: Dictionary = segs[seg_i]
+		var pts: PackedVector2Array = active_seg.points
+		var cum: PackedFloat64Array = active_seg.cum_m
+		var pos := Rail._point_at_arc_m(pts, cum, arc_m)
+		var p_next := Rail._point_at_arc_m(pts, cum, minf(float(active_seg.length_m), arc_m + 0.5))
+		var p_prev := Rail._point_at_arc_m(pts, cum, maxf(0.0, arc_m - 0.5))
+		var dir := (p_next - p_prev).normalized() if p_prev.distance_squared_to(p_next) > 1e-8 else Vector2(tr.facing)
+		tr.position = pos
+		tr.facing = dir
+		tr.section_id = String(active_seg.section_id)
+		var sec_ref: Dictionary = rail.sections.get(tr.section_id, {})
+		tr.station_id = String(sec_ref.get("station_id", ""))
+		var trail: PackedVector2Array = tr.get("trail", PackedVector2Array())
+		if trail.is_empty():
+			trail.append(pos)
+		elif trail[-1].distance_to(pos) * World.METRES_PER_UNIT >= 2.0:
+			trail.append(pos)
+		else:
+			trail[-1] = pos
+		while trail.size() > 200:
+			trail.remove_at(0)
+		tr["trail"] = trail
+		tr.travelled_m = float(tr.get("travelled_m", 0.0)) + moved_m
+	ord["seg_idx"] = seg_i
+	ord["arc_m"] = arc_m
+	if moved_m > 0.0:
+		var move_time := moved_m / Rail.train_speed_mps()
+		_burn_fuel_site(dep_site, String(tr.get("side", "blue")) == "red", move_time * Fuel.FUEL_PER_MIN * Rail.train_fuel_scale())
+	if seg_i >= segs.size():
+		return "arrived"
+	if ord.get("blocked", false):
+		return "blocked"
+	return "moving"
+
+func _step_trains(delta: float) -> void:
+	for tid: String in rail.step_purchases(delta, route_buildings()):
+		launched_trains.append(tid)
+	_step_boarding_trains()
+	if delta <= 0.0:
+		return
+	for tid: String in rail.trains.keys():
+		var tr: Dictionary = rail.trains.get(tid, {})
+		if tr.is_empty() or tr.get("order", {}).is_empty():
+			continue
+		var ord: Dictionary = tr.order
+		var phase := String(ord.get("phase", ""))
+		if phase in ["move", "move_load", "move_unload"]:
+			var res := _advance_train_segments(tid, tr, delta)
+			if res == "derailed":
+				rail.damage_train(tid, 9999999.0)
+				derailed_trains.append(tid)
+				continue
+			if res == "arrived":
+				var target_st_id := String(ord.dest if phase == "move_unload" or phase == "move" else ord.source)
+				var st: Dictionary = rail.stations.get(target_st_id, {})
+				if st.is_empty():
+					tr["order"] = {}
+					continue
+				tr.position = st.position
+				tr.station_id = target_st_id
+				tr.section_id = String(st.section_ids[1]) if st.section_ids.size() >= 2 else String(tr.section_id)
+				if phase == "move_load":
+					ord["phase"] = "load"
+					ord["timer"] = Rail.cargo_handling_seconds()
+				elif phase == "move_unload":
+					if tr.get("freight", {}).is_empty() and tr.get("passengers", []).is_empty():
+						tr["order"] = {}
+					else:
+						ord["phase"] = "unload"
+						ord["timer"] = Rail.cargo_handling_seconds()
+				else:
+					tr["order"] = {}
+		elif phase == "load":
+			if ord.get("stopped", false):
+				continue
+			var src_id := String(ord.get("source", ""))
+			var st: Dictionary = rail.stations.get(src_id, {})
+			if st.is_empty():
+				tr["order"] = {}
+				continue
+			ord["timer"] = maxf(0.0, float(ord.get("timer", 0.0)) - delta)
+			if float(ord.timer) <= 0.000001:
+				_load_train_from_station(tr, st, ord)
+				var dest_id := String(ord.get("dest", ""))
+				if String(ord.get("action", "")) == "trip" and dest_id != "" and rail.stations.has(dest_id):
+					tr["departure_site_id"] = String(st.get("site_id", tr.get("site_id", "")))
+					var segs: Array = rail.plan_train_route(tr, dest_id)
+					if segs.is_empty():
+						tr["order"] = {}
+					else:
+						ord["phase"] = "move_unload"
+						ord["segments"] = segs
+						ord["seg_idx"] = 0
+						ord["arc_m"] = 0.0
+						ord["timer"] = 0.0
+				else:
+					tr["order"] = {}
+		elif phase == "unload":
+			if ord.get("stopped", false):
+				continue
+			var dest_id := String(ord.get("dest", ""))
+			var st: Dictionary = rail.stations.get(dest_id, {})
+			if st.is_empty():
+				tr["order"] = {}
+				continue
+			ord["timer"] = maxf(0.0, float(ord.get("timer", 0.0)) - delta)
+			if float(ord.timer) <= 0.000001:
+				_unload_train_to_station(tr, st)
+				tr["order"] = {}
+		else:
+			tr["order"] = {}
+
 
 func step(delta: float) -> void:
 	if not is_finite(delta) or delta <= 0:
 		return
 	destroyed_buildings.clear()
 	destroyed_building_events.clear()
+	derailed_trains.clear()
+	launched_trains.clear()
 	_replan_for_new_buildings()
 	var remaining := delta
 	while remaining > 0.0000001:
@@ -3149,6 +3650,8 @@ func _advance_with_fuel(unit: Dictionary, delta: float, red: bool) -> void:
 		var used := delta*(Fuel.FUEL_PER_MIN if not was.is_equal_approx(unit.position) else Fuel.FUEL_IDLE_PER_MIN)*float(unit.get("fuel_scale",1.0))
 		_burn_fuel(unit,used,red)
 
+const STRANDED_CRAWL := 0.25
+
 func _advance(unit: Dictionary, delta: float) -> void:
 	if unit.has("artillery"):
 		delta = _advance_guns(unit,delta)
@@ -3170,6 +3673,8 @@ func _advance(unit: Dictionary, delta: float) -> void:
 			var by_terrain: Dictionary = unit.get("terrain_speed",{})
 			if factor > 0.0 and by_terrain.has(ground):
 				speed = by_terrain[ground]
+			elif factor <= 0.0 and ground in ["Mountain","River"]:
+				speed *= STRANDED_CRAWL # Inside an impassable edge: crawl out instead of stopping for good.
 			else:
 				speed *= factor
 		speed *= vehicle_move_scale(unit)
@@ -3209,6 +3714,8 @@ func _update_cover() -> void:
 	var occupied := {}
 	for unit: Dictionary in _units.values()+_enemies.values().filter(func(e): return e.has("dps") and e.kind == "rifle"):
 		unit.cover = "Dug in" if unit.dug_in else "Open"
+		if in_trench(unit) and unit.destination != null:
+			unit.cover = "Trench"
 		if unit.kind != "rifle" or unit.destination != null:
 			continue
 		var cell := field.cell_at(unit.position)
@@ -3845,7 +4352,7 @@ func cover_of(unit: Dictionary) -> String:
 		return "Bunker"
 	var best := ""
 	var candidates: Array[String] = []
-	if structure == "trench" and unit.get("kind","") == "rifle" and unit.get("destination") == null:
+	if structure == "trench" and in_trench(unit):
 		candidates.append("Trench")
 	if unit.get("dug_in",false):
 		candidates.append("Dug in")
@@ -3937,6 +4444,9 @@ func _combatant(id: String) -> Dictionary:
 	if rail.sections.has(id) and rail.sections[id].state == "operational" and rail.sections[id].station_id == "":
 		var sec: Dictionary = rail.sections[id]
 		return {"id":id,"position":Rail.section_center(sec),"hp":sec.hp,"max_hp":sec.max_hp,"structure":true,"kind":"rail_track","armor":0.0}
+	if rail.trains.has(id):
+		var tr: Dictionary = rail.trains[id]
+		return {"id":id,"position":tr.position,"hp":tr.hp,"max_hp":tr.max_hp,"kind":"armored_car","armor":0.5,"train":true,"side":tr.side}
 	return {}
 
 # Either faction's recruited formations earn XP for opposing casualties.
@@ -3995,6 +4505,9 @@ func _theatre_combat(delta: float) -> void:
 			red_targets[id] = _neutrals[id]
 	for id: String in _world_buildings:
 		red_targets[id] = _world_buildings[id]
+	for tid: String in rail.trains:
+		if String(rail.trains[tid].get("side","blue")) == "blue":
+			red_targets[tid] = _combatant(tid)
 	_begin_pass_footprints()
 	_use_target_grid(red_targets)
 	for enemy: Dictionary in _enemies.values():
@@ -4094,6 +4607,9 @@ func _theatre_combat(delta: float) -> void:
 	for id: String in damage:
 		if rail.sections.has(id):
 			rail.damage_section(id,float(damage[id]))
+			continue
+		if rail.trains.has(id):
+			rail.damage_train(id,float(damage[id]))
 			continue
 		var victim := _combatant(id)
 		if victim.is_empty():

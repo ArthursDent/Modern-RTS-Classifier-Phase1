@@ -67,7 +67,7 @@ func _run() -> void:
 	# One vehicle with the Bulldozer's stats, built at the Construction Center.
 	var spec: Dictionary = Data.PRODUCTS.breacher
 	var dozer_spec: Dictionary = Data.PRODUCTS.bulldozer
-	check(Data.BUILDINGS.construction_center.products.has("breacher"),"The Construction Center builds it")
+	check(Data.BUILDINGS.vehicle_factory.products.has("breacher") and not Data.BUILDINGS.construction_center.products.has("breacher"),"The Vehicle Factory builds it")
 	check(["cost","seconds","members","health","personnel"].all(func(k): return spec[k] == dozer_spec[k]) and spec.sheet.keys().all(func(k): return k == "targets" or spec.sheet[k] == dozer_spec.sheet[k]),"Same stats as the Bulldozer")
 	var health: float = dozer_spec.health # A changed Bulldozer row carries over.
 	dozer_spec.health = health+25.0

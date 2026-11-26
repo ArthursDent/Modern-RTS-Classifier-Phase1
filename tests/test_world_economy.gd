@@ -39,7 +39,7 @@ func _frontier() -> Vector2i:
 			for fy in range(0,4):
 				for fx in range(0,4):
 					var key := Field.fine_key(Vector2(cell*Field.CELL_SIZE)+Vector2(fx,fy)*Field.FINE*4.0)
-					if Field.road_error(key) == "": return key
+					if Landforms.kind_at(Field.key_center(key)) == "Mountain" and Field.road_error(key) == "": return key
 	return Vector2i(-1,-1)
 
 func _run() -> void:
@@ -121,7 +121,8 @@ func _run() -> void:
 	view.sync(0.0)
 	check(view.work_nodes.has(cell),"The finished road cell is drawn")
 	view.begin_placing("road")
-	check(view.try_place(game.screen_position(Field.center_of(Vector2i(0,0)))) == false,"Open ground takes no road")
+	check(game.forces.work_error("road",Field.center_of(Vector2i(2,12))) == "","Open ground takes a road too")
+	view.cancel_placing()
 	view.cancel_placing()
 	forces._units[_builder()].erase("work_cell")
 

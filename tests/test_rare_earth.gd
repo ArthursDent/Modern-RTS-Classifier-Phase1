@@ -26,6 +26,7 @@ func _ree(mining: Mining, side_letter: String) -> Array:
 
 # An open-ground point just outside the access cell (where a vehicle can wait for the road).
 func _outside(access: Vector2i) -> Vector2:
+	if Field.passable(Field.center_of(access),"technical"): return Field.center_of(access)
 	for side: Vector2i in [Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN]:
 		if Field.is_open_cell(access+side):
 			return Field.center_of(access+side)
@@ -69,10 +70,11 @@ func _rules() -> void:
 		var found := _ree(mining,side)
 		check(found.size() == 2,"Two Rare Earth deposits for side %s (%d)" % [side,found.size()])
 		for deposit: Dictionary in found:
-			var cell := Field.cell_at(deposit.position)
-			check(Landforms.kind_at(deposit.position) == "Mountain" and not Field.is_open_cell(cell),"%s lies inside a mountain" % deposit.id)
-			var access: Vector2i = deposit.access
-			check((access-cell).abs().x+(access-cell).abs().y == 1 and Field.is_mountain_cell(access) and _outside(access).x >= 0,"%s has a mountain access cell beside open ground" % deposit.id)
+			check(Landforms.kind_at(deposit.position) == "Mountain","%s lies inside a mountain" % deposit.id)
+			var near_open := false
+			for k in 16:
+				near_open = near_open or Landforms.kind_at(deposit.position+Vector2.from_angle(TAU*k/16.0)*2.6) == ""
+			check(near_open,"%s is at the mountain's edge" % deposit.id)
 	var blue := _ree(mining,"B")
 	var red := _ree(mining,"R")
 	check(blue.all(func(d): return d.position.distance_to(Mining.SIDE_ANCHORS.blue) < d.position.distance_to(Mining.SIDE_ANCHORS.red)),"Blue's deposits are on blue's side")
@@ -93,9 +95,7 @@ func _rules() -> void:
 	check(id != "" and production.buildings[id].position == deposit.position and deposit.owner == "blue" and economy.gold == 1750.0,"The mine snaps to the deposit, claims it and costs 250g")
 	check(Field.road_cells.has(Field.fine_key(deposit.position)),"The mine paves its own pad")
 	var field := Field.new()
-	check(field.route(outside,deposit.position,"technical").is_empty(),"Pad alone: still no way in from open ground")
-	_pave(outside,deposit.position)
-	check(not field.route(outside,deposit.position,"technical").is_empty(),"A road from open ground to the pad lets vehicles drive onto it")
+	check(not field.route(outside,deposit.position,"technical").is_empty(),"The pad alone lets vehicles drive in from open ground")
 	check(production.placement_error("rare_earth_mine",deposit.position,mining) != "","A claimed deposit takes no second mine")
 	production.step(46.0)
 	check(production.requirement_error("chip_factory") == "","A finished Rare Earth Mine unlocks the Chip Factory")

@@ -7,7 +7,7 @@ extends RefCounted
 # Saves from older versions are rejected, never migrated (development build).
 const PATH := "user://world_save.dat"
 const Registry = preload("res://world/site_registry.gd")
-const VERSION := 66 # Cargo Truck goods transport (slice 5). 65: Finite deposits. 64: 5 m pipe pieces. 63: rail stations and track graph (slice 4). No migration.
+const VERSION := 67 # Trains, rolling stock and rail shipment (slice 6); playtest batch (new western wood, Rare Earth at mountain edges). 66: Cargo Truck goods transport (slice 5). 65: Finite deposits. 64: 5 m pipe pieces. 63: rail stations and track graph (slice 4). No migration.
 
 static func snapshot(game) -> Dictionary:
 	var forces = game.forces

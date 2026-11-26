@@ -63,7 +63,7 @@ func _run() -> void:
 	f._units[gun].position = at+Vector2(40,1)
 	check(f.submit_call_fire(observer,foot).begins_with("No artillery"),"Artillery refuses unsafe friendly blast")
 	f._units[gun].position = at+Vector2(-40,0)
-	f._units[jet].ammo.bombs = 6
+	f._units[jet].ammo.bombs = 2
 	f._units[jet].weapon_cd.cannon = 0.0
 	game.focus = World.to_metres(at+Vector2(20,0))
 	game.altitude = 420.0

@@ -26,8 +26,8 @@ func _run() -> void:
 	game.select_unit(rifle) # A rifle company leads: the old bar showed no drone cards at all.
 	for id in [squad_a,squad_b,gun]: game.toggle_unit(id)
 	view.refresh()
-	check(view.mode() == "drone_squad","A drone squad inside a mixed selection brings the launch cards: %s" % view.mode())
-	check(view.drone_buttons.has("isr_small") and view.order_buttons.has("lay_guns") and view.order_buttons.has("capture"),"Cards show for any unit that can use them: %s %s" % [view.drone_buttons.keys(),view.order_buttons.keys()])
+	check(view.mode() == "group","A mixed selection opens the simple group bar: %s" % view.mode())
+	check(view.drone_buttons.is_empty() and view.order_buttons.keys() == ["move","attack","suppress"],"Only Move, Attack and Suppress: %s %s" % [view.drone_buttons.keys(),view.order_buttons.keys()])
 	view.launch_drone("isr","small")
 	check(f._units[squad_a].drones.has("isr") and f._units[squad_b].drones.has("isr"),"Launch UAV launches from every selected squad")
 	check(game.economy.stockpiles.uas_small_isr == 3,"Each launch takes one UAV from stock (%d left)" % game.economy.stockpiles.uas_small_isr)

@@ -171,6 +171,13 @@ func sync() -> void:
 		trained_buttons[i].modulate = warn if has_layout and not has_commander and not trained_buttons[i].disabled else Color.WHITE
 		trained_buttons[i].tooltip_text = "Right-drag forms the group in this layout (needs a Commander in the group) · right-click to delete" if has_layout else "Save a layout to fill this slot"
 	heading.text = "SELECTED UNITS · %d" % ids.size()
+	# No single unit stands out in a mixed group (user, 2026-11-26).
+	var mixed: bool = world.production_view.mode() == "group"
+	for id in ids:
+		var lead_here: bool = id == world.selected_id and not mixed
+		var style := SteelTheme.inset(Color("#20292b"),Color("#f2d16b") if lead_here else Color("#626c68"),5)
+		if lead_here: style.set_border_width_all(2)
+		entries[id].button.add_theme_stylebox_override("normal",style)
 	for id in ids:
 		var unit: Dictionary = world.player_units()[id]
 		var entry: Dictionary = entries[id]

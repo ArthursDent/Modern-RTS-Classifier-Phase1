@@ -54,7 +54,10 @@ func _run() -> void:
 	game.altitude = 1800.0
 	game._update_camera()
 	game._sync_units(0.0)
-	check(game.deposit_labels[site.id].visible,"Strategic map retains deposit symbol")
+	check(not game.deposit_labels[site.id].visible,"Deposit labels show only on hover")
+	game.hover_probe = game.camera.unproject_position(game.ground(site.position))
+	game._update_hover()
+	check(game.deposit_labels[site.id].visible,"Hovering a deposit shows its label")
 	await snap("map")
 	game.free()
 	if failures == 0: print("PASS: normal-world gold outcrops, shared resources, footprint and ownership/capture labels")

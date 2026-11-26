@@ -93,6 +93,8 @@ Each test prints `PASS:` on success. Tests with a render mode accept `-- render`
 godot --headless --path . --script res://tests/test_world_theatre.gd
 ```
 
+To run suites in parallel with logs and timeouts, use `python tools/run_regression.py` (all suites), `--smoke`, or name them.
+
 | Area | Tests |
 | --- | --- |
 | World | `test_world_frame`, `test_world_theatre`, `test_world_terrain`, `test_world_combat`, `test_projectile_visuals` |

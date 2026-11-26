@@ -93,14 +93,15 @@ func _rules() -> void:
 	check(unit.position.distance_to(spot) <= Forces.WORK_REACH and Field.cell_at(unit.position) != cell,"They work from just outside the cell")
 	ticks(f,8.0)
 	var left: float = f.work_sites[cell].remaining
-	check(f.work_sites[cell].attended and absf(left-12.0) < 0.1,"Building while attended: %.1f s left" % left)
+	check(f.work_sites[cell].attended and absf(left-16.0) < 0.1, # Engineer Technical: half speed.
+		"Building while attended: %.1f s left" % left)
 	f.submit_move(et,unit.position+Vector2(-60,0))
 	until_idle(f,et)
 	ticks(f,5.0)
 	check(not f.work_sites[cell].attended and is_equal_approx(f.work_sites[cell].remaining,left),"Paused while no engineer is there")
 	check(f.order_work(et,"bunker",spot) == "","Engineers resume the same site without a new site")
 	until_idle(f,et)
-	ticks(f,12.2)
+	ticks(f,32.2)
 	check(not f.work_sites.has(cell) and f.field.structures.get(cell) == "bunker" and not unit.has("work_cell"),"Bunker completes")
 	var squad := f.add_product("infantry",spot)
 	ticks(f,1.0/60)

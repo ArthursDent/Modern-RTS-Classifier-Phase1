@@ -54,7 +54,7 @@ func _red_works_and_bunkers() -> void:
 	var blue := forces.add_product("engineer",Vector2(800,270))
 	check(forces.order_work(blue,"bunker",site) == "The enemy is building here","Blue cannot take over a red site")
 	forces._units.erase(blue)
-	_run(forces,40.0,func(): return forces.field.structures.has(cell))
+	_run(forces,110.0,func(): return forces.field.structures.has(cell)) # Engineer infantry build at quarter speed.
 	check(forces.field.structures.get(cell,"") == "bunker","The red engineer finished the bunker")
 	forces._enemies[engineer].position = Vector2(890,290)
 	var first := forces.add_enemy_product("infantry",Vector2(890,270))

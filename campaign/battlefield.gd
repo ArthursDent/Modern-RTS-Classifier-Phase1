@@ -20,7 +20,9 @@ const DEFAULT_GROVES := [Vector2(35, 82), Vector2(335, 110), Vector2(480, 147),
 	# West: a wood along the edge from the road down to the river.
 	Vector2(60, 435), Vector2(45, 395), Vector2(40, 350), Vector2(125, 440),
 	# East, below Eastgate.
-	Vector2(790, 225), Vector2(830, 255), Vector2(750, 200)]
+	Vector2(790, 225), Vector2(830, 255), Vector2(750, 200),
+	# West, astride the import/export trucks' path to the Construction Center (user, 2026-11-26).
+	Vector2(62, 314)]
 # The woods in use: the drawn map, or a seeded layout for one headless match (shared/terrain_seed.gd).
 static var GROVES: Array = DEFAULT_GROVES.duplicate()
 static var BOUNDS: Rect2:
@@ -83,11 +85,12 @@ static func terrain_at(point: Vector2) -> String:
 	_sync_definition()
 	if Map.enabled:
 		var terrain := Map.terrain_at(point)
-		return "Road" if terrain == "Mountain" and road_cells.has(fine_key(point)) else terrain
+		return "Road" if terrain != "" and road_cells.has(fine_key(point)) else terrain
 	var landform := Landforms.kind_at(point)
 	if not landform.is_empty():
 		if landform == "River" and bridge_cells.has(fine_key(point)): return "Road"
 		return "Road" if landform == "Mountain" and road_cells.has(fine_key(point)) else landform
+	if not road_cells.is_empty() and road_cells.has(fine_key(point)): return "Road"
 	for i in range(1, ROAD.size()):
 		var closest := Geometry2D.get_closest_point_to_segment(point, ROAD[i - 1], ROAD[i])
 		if point.distance_squared_to(closest) <= ROAD_HALF_WIDTH * ROAD_HALF_WIDTH:
@@ -143,8 +146,9 @@ static func is_open_cell(cell: Vector2i) -> bool:
 	return not _obstacles().any(func(polygon): return _cell_touches_polygon(rect,polygon))
 
 
-# Empty string when a Bulldozer may build a road piece at fine key `key`: a mountain piece that touches open ground, a
-# built road piece, or (`pending`) another piece of the same order, so roads grow outward from the network.
+# Empty string when a Bulldozer may build a road piece at fine key `key`. Roads go on any dry ground (user,
+# 2026-11-26); a mountain piece must also touch open ground, a built road piece or (`pending`) another piece of the
+# same order, so the Bulldozer can reach it.
 static func road_error(key: Vector2i, pending: Dictionary = {}) -> String:
 	_sync_definition()
 	var centre := key_center(key)
@@ -156,7 +160,7 @@ static func road_error(key: Vector2i, pending: Dictionary = {}) -> String:
 	if landform == "River":
 		return "Roads cannot cross a river"
 	if landform != "Mountain":
-		return "Roads are built across mountains"
+		return ""
 	for step: Vector2i in [Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN]:
 		var other := key+step
 		if road_cells.has(other) or pending.has(other):
@@ -164,7 +168,7 @@ static func road_error(key: Vector2i, pending: Dictionary = {}) -> String:
 		var other_centre := key_center(other)
 		if BOUNDS.has_point(other_centre) and Landforms.kind_at(other_centre) == "":
 			return ""
-	return "A road must start beside open ground or another road"
+	return "A mountain road must start beside open ground or another road"
 
 
 # A mine's own pad: a 4 x 4 block of mountain pieces (20 m) around its deposit becomes road, so the Bulldozer only
@@ -283,8 +287,15 @@ func route(start: Vector2, target: Vector2, kind: String = "rifle") -> PackedVec
 		_vehicle_solids.clear()
 		_coarse_roads_size = -1
 		_map_generation = Map.generation
-	if not passable(start, kind) or not passable(target, kind):
+	if not passable(target, kind):
 		return PackedVector2Array()
+	if not passable(start, kind):
+		var out := _nearest_passable(start, kind)
+		if out == Vector2.INF: return PackedVector2Array()
+		var onward := route(out, target, kind)
+		if onward.is_empty() and out != target: return onward
+		onward.insert(0, out)
+		return onward
 	var start_cell := cell_at(start)
 	var target_cell := cell_at(target)
 	if wall_at(start) or wall_at(target):
@@ -316,10 +327,10 @@ func route(start: Vector2, target: Vector2, kind: String = "rifle") -> PackedVec
 		start_cell = _anchor(grid, start)
 		target_cell = _anchor(grid, target)
 		if start_cell.x < 0 or target_cell.x < 0:
-			return PackedVector2Array()
+			return _road_only_route(start,target)
 	var cells := grid.get_id_path(start_cell, target_cell)
 	if cells.is_empty():
-		return PackedVector2Array()
+		return _road_only_route(start,target) if vehicle else PackedVector2Array()
 
 	# Anchor both off-center endpoints inside their own cells before turning.
 	var path := PackedVector2Array()
@@ -334,6 +345,63 @@ func route(start: Vector2, target: Vector2, kind: String = "rifle") -> PackedVec
 	if previous != target:
 		path.append(target)
 	return _detour_walls(start,path,vehicle)
+
+
+# The closest piece centre a unit may stand on, within three pieces (the edge slivers it can be stranded in).
+func _nearest_passable(point: Vector2, kind: String) -> Vector2:
+	var best := Vector2.INF
+	var origin := fine_key(point)
+	for dy in range(-3,4):
+		for dx in range(-3,4):
+			var at := key_center(origin+Vector2i(dx,dy))
+			if passable(at,kind) and not wall_at(at) and (best == Vector2.INF or point.distance_squared_to(at) < point.distance_squared_to(best)):
+				best = at
+	return best
+
+
+# Delivery trucks follow a player-built road when it is quicker than ploughing through woods (user, 2026-11-26):
+# a weighted search over 5 m cells. Empty when no road helps, and the ordinary route is used.
+const WOODS_COST := 12.0
+const OFF_ROAD_COST := 1.2
+const ROAD_SEARCH_MARGIN := 60.0
+func road_preferred_route(a: Vector2, b: Vector2) -> PackedVector2Array:
+	if road_cells.is_empty() or not passable(a,"technical") or not passable(b,"technical"):
+		return PackedVector2Array()
+	var window := Rect2(a,Vector2.ZERO).expand(b).grow(ROAD_SEARCH_MARGIN).intersection(BOUNDS)
+	if not road_cells.keys().any(func(key: Vector2i) -> bool: return window.has_point(key_center(key))):
+		return PackedVector2Array()
+	var origin := Vector2i((window.position/FINE).floor())
+	var grid := AStarGrid2D.new()
+	grid.region = Rect2i(origin,Vector2i((window.size/FINE).ceil())+Vector2i.ONE)
+	grid.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
+	grid.update()
+	for y in range(grid.region.position.y,grid.region.end.y):
+		for x in range(grid.region.position.x,grid.region.end.x):
+			var cell := Vector2i(x,y)
+			var key := cell+Vector2i(FINE_BASE,0)
+			var at := key_center(key)
+			if road_cells.has(key): continue
+			if not passable(at,"technical") or structures.get(key,"") == "wall" or _trench_at(key):
+				grid.set_point_solid(cell)
+				continue
+			var ground := terrain_at(at)
+			grid.set_point_weight_scale(cell,WOODS_COST if ground == "Woods" else (1.0 if ground == "Road" else OFF_ROAD_COST))
+	var from := Vector2i((a/FINE).floor())
+	var to := Vector2i((b/FINE).floor())
+	if not grid.region.has_point(from) or not grid.region.has_point(to) or grid.is_point_solid(from) or grid.is_point_solid(to):
+		return PackedVector2Array()
+	var cells := grid.get_id_path(from,to)
+	var points := PackedVector2Array()
+	for i in range(1,cells.size()-1): # Keep only the turns, so the truck stays on the pieces it searched.
+		if cells[i]-cells[i-1] != cells[i+1]-cells[i]:
+			points.append((Vector2(cells[i])+Vector2(0.5,0.5))*FINE)
+	if not cells.is_empty(): points.append(b)
+	return points
+
+
+# A mine pad or road end the coarse cells cannot reach may still be joined piece by piece.
+func _road_only_route(start: Vector2, target: Vector2) -> PackedVector2Array:
+	return _fine_route(start,target,true) if _has_crossings() else PackedVector2Array()
 
 
 # The coarse route ignores 5 m walls and mountain road pieces; any leg they block is replaced by a fine-grid detour.

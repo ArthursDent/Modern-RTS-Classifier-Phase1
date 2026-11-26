@@ -79,7 +79,7 @@ func _run() -> void:
 	check(Balance.load_workbook(),"Workbook loads")
 	var Data = Forces.ProductionData
 	check(Data.BUILDINGS.helo_factory.cost == 600.0 and Data.BUILDINGS.air_factory.seconds == 75.0 and Data.PRODUCTS.apache.sheet.attack == 10.0 and Data.PRODUCTS.f18.sheet.attack == 150.0 and Data.PRODUCTS.chinook.cost == 300.0,"Workbook rows supply the factories and aircraft")
-	check(Data.PRODUCTS.apache.ammo.hellfire == 8 and Data.PRODUCTS.f18.ammo.bombs == 6 and Data.PRODUCTS.chinook.capacity == 24 and Data.PRODUCTS.apc.capacity == 12 and Data.PRODUCTS.apache.fuel_scale == 8.0,"Workbook rows supply ammo, capacity and Fuel multipliers")
+	check(Data.PRODUCTS.apache.ammo.hellfire == 8 and Data.PRODUCTS.f18.ammo.bombs == 2 and Data.PRODUCTS.chinook.capacity == 24 and Data.PRODUCTS.apc.capacity == 12 and Data.PRODUCTS.apache.fuel_scale == 8.0,"Workbook rows supply ammo, capacity and Fuel multipliers")
 	Data.SETTINGS.f18_bomb_ammo = 4.0 # Live tuning: new aircraft pick up changed settings.
 	Data.SETTINGS.apache_hellfire_damage = 80.0
 	Data.SETTINGS.chinook_capacity = 36.0
@@ -88,7 +88,7 @@ func _run() -> void:
 	var tuned_jet: Dictionary = tuned._units[tuned.add_product("f18",Vector2(300,150))]
 	var tuned_apache: Dictionary = tuned._units[tuned.add_product("apache",Vector2(300,170))]
 	check(tuned_jet.ammo.bombs == 4 and is_equal_approx(tuned_apache.weapons[1].attack,80.0) and Data.PRODUCTS.chinook.capacity == 36,"Changed settings reach newly built aircraft")
-	check(Balance.load_workbook() and Data.PRODUCTS.f18.ammo.bombs == 6 and Data.PRODUCTS.chinook.capacity == 24,"Reloading the workbook (F6) restores the sheet values")
+	check(Balance.load_workbook() and Data.PRODUCTS.f18.ammo.bombs == 2 and Data.PRODUCTS.chinook.capacity == 24,"Reloading the workbook (F6) restores the sheet values")
 
 	# Apache: chain gun and Hellfire ranges, ground only.
 	var f := fresh()
@@ -149,25 +149,25 @@ func _run() -> void:
 	check(is_equal_approx(apache.hp,apache.max_hp) and is_equal_approx(jet.hp,jet.max_hp) and is_equal_approx(chinook.hp,chinook.max_hp),"Ground weapons cannot hit aircraft")
 	check(f.submit_attack(chinook.id,f._enemies.keys()[0]) == "%s has no weapon" % chinook.id,"The Chinook has no weapon")
 
-	# F-18: six 150-damage bombs with a 50 m blast, cannon vs air and ground.
+	# F-18: two 150-damage bombs with a 50 m blast, cannon vs air and ground.
 	f = fresh()
 	jet = airborne(f,"f18",P(300,0))
-	check(jet.ammo.bombs == 6 and is_equal_approx(jet.weapons[0].range,125.0) and is_equal_approx(jet.weapons[1].range,75.0),"F-18 loads 6 bombs; ranges 1000/600 half scale")
+	check(jet.ammo.bombs == 2 and is_equal_approx(jet.weapons[0].range,125.0) and is_equal_approx(jet.weapons[1].range,75.0),"F-18 loads 2 bombs; ranges 1000/600 half scale")
 	var centre := P(300+110,0)
 	var a := enemy(f,"infantry",centre,1000.0)
 	var b := enemy(f,"infantry",centre+Vector2(3,0),1000.0)
 	var far := enemy(f,"infantry",centre+Vector2(40,0),1000.0)
 	step(f,0.1)
-	check(jet.ammo.bombs == 5,"First bomb dropped")
+	check(jet.ammo.bombs == 1,"First bomb dropped")
 	var blast: float = jet.weapons[0].blast
 	check(is_equal_approx(blast,50.0/World.METRES_PER_UNIT),"Blast radius is 50 m in map units")
 	var dealt_a: float = 1000.0-a.hp
 	var dealt_b: float = 1000.0-b.hp
 	check(dealt_a > 100.0 and dealt_b > 100.0 and dealt_a <= 150.0 and is_equal_approx(far.hp,1000.0),"Bomb hurts both nearby formations (%.1f, %.1f) and spares the distant one" % [dealt_a,dealt_b])
 	step(f,2.0)
-	check(jet.ammo.bombs == 4,"Bombs drop at 0.5/s")
+	check(jet.ammo.bombs == 0,"Bombs drop at 0.5/s")
 	step(f,20.0)
-	check(jet.ammo.bombs == 0,"All six bombs used")
+	check(jet.ammo.bombs == 0,"Both bombs used")
 	var hp_after: float = a.hp
 	step(f,3.0)
 	check(a.hp <= hp_after,"No bombs left: cannon continues without ammo limits")
@@ -185,7 +185,7 @@ func _run() -> void:
 	f._enemies[hostile_helo.id] = hostile_helo
 	f._update_observations()
 	step(f,40.0) # Twice the former kill window for doubled aircraft HP; cannon damage is unchanged.
-	check(not f._enemies.has(hostile_helo.id) and jet.ammo.bombs == 6,"The F-18 cannon can destroy an enemy helicopter, bombs untouched")
+	check(not f._enemies.has(hostile_helo.id) and jet.ammo.bombs == 2,"The F-18 cannon can destroy an enemy helicopter, bombs untouched")
 
 	# Anti-air: S300 and Anti-Air Battery hit every aircraft; the SA-7 only helicopters.
 	var air_results := {}

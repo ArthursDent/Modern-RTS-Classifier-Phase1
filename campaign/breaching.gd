@@ -6,7 +6,7 @@ const Field = preload("res://campaign/battlefield.gd")
 const Landforms = preload("res://shared/landforms.gd")
 const SECONDS := {"river":20.0,"trench":10.0,"mine":5.0}
 const SIDES := [Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN]
-const LONGEST := 40 # Pieces: the widest river one job can span (200 m).
+const LONGEST := 20 # Pieces: small gaps only, 100 m (user, 2026-11-26). Wider water needs a map crossing.
 const AT_STAND := 1.0 # Map units from the working position that still count as being there.
 
 static func _dominant(delta: Vector2) -> Vector2i:
@@ -25,8 +25,9 @@ static func _free_stand(forces, cell: Vector2i) -> bool:
 	return not forces.field.structures.has(cell) and not _wet(cell) and Field.passable(at,"technical")
 
 # What the vehicle would do for a click at `point`: {"type","cells","stand","heading"}, {"error"}, or {} when there
-# is nothing there to breach (so the click stays an ordinary move).
-static func plan(forces, unit: Dictionary, point: Vector2) -> Dictionary:
+# is nothing there to breach (so the click stays an ordinary move). `turn` (R while the order is armed) forces the
+# river span east-west (RIGHT) or north-south (DOWN); otherwise the shorter one is taken.
+static func plan(forces, unit: Dictionary, point: Vector2, turn := Vector2i.ZERO) -> Dictionary:
 	var cell := Field.fine_key(point)
 	var piece: String = forces.field.structures.get(cell,"")
 	if piece == "trench" and Field.bridge_cells.has(cell): return {}
@@ -46,7 +47,7 @@ static func plan(forces, unit: Dictionary, point: Vector2) -> Dictionary:
 		return {"error":"No room beside it to work from"}
 	if Landforms.kind_at(point) != "River" or Field.bridge_cells.has(cell): return {}
 	var best := {}
-	for axis: Vector2i in [Vector2i.RIGHT,Vector2i.DOWN]:
+	for axis: Vector2i in ([Vector2i.RIGHT,Vector2i.DOWN] if turn == Vector2i.ZERO else [turn]):
 		var first := cell
 		var last := cell
 		var length := 1
@@ -64,12 +65,12 @@ static func plan(forces, unit: Dictionary, point: Vector2) -> Dictionary:
 		var cells: Array = []
 		for i in length: cells.append(start+heading*i)
 		best = {"type":"river","cells":cells,"stand":Field.key_center(start-heading),"heading":heading}
-	return best if not best.is_empty() else {"error":"The river is too wide to bridge here"}
+	return best if not best.is_empty() else {"error":"Too wide to bridge: the span reaches 100 m"}
 
-static func order(forces, id: String, point: Vector2) -> String:
+static func order(forces, id: String, point: Vector2, turn := Vector2i.ZERO) -> String:
 	var unit: Dictionary = forces.controlled_units().get(id,{})
 	if not unit.get("breacher",false): return "Select a Breaching Vehicle"
-	var task := plan(forces,unit,point)
+	var task := plan(forces,unit,point,turn)
 	if task.is_empty(): return "Nothing to breach there"
 	if task.has("error"): return task.error
 	if not forces.submit_move(id,task.stand): return "No route to a working position"

@@ -154,6 +154,14 @@ static func _draw(product: String) -> Image:
 			_rect(image,Rect2i(30,16,5,4),Color("#69b2c0"))
 			for cx in [10,18,30]:
 				_circle(image,Vector2(cx,29),3.5,Color("#15181a"))
+		"train":
+			_rect(image,Rect2i(2,30,36,2),METAL)
+			_rect(image,Rect2i(4,15,15,12),Color("#3a5942")) # Locomotive hood/cab.
+			_rect(image,Rect2i(13,11,5,5),Color("#496e52"))
+			_rect(image,Rect2i(4,19,15,2),Color("#f2d16b"))
+			_rect(image,Rect2i(21,14,15,13),Color("#944638")) # Boxcar.
+			for x in [7,12,17,24,33]:
+				_circle(image,Vector2(x,28),2.5,Color("#15181a"))
 		"bmp2":
 			_tracked(image,Color("#6f7a5a"),Rect2i(14,12,12,6),Rect2i(2,14,14,2))
 		"chinook":

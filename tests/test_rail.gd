@@ -47,7 +47,7 @@ func _rules() -> void:
 	check(Rail.sections_for_length_m(1.0) == 1 and Rail.sections_for_length_m(25.0) == 1, "Up to 25 m = 1 section")
 	check(Rail.sections_for_length_m(25.1) == 2 and Rail.sections_for_length_m(50.0) == 2, "Started 25 m section rounds up")
 	check(int(Rail.section_cost_gold()) == 15 and Rail.section_cost_steel() == 1, "Track cost is 15g + 1 Steel per started 25 m")
-	check(is_equal_approx(Rail.section_seconds(), 5.0) and is_equal_approx(Rail.section_health(), 200.0), "Section builds in 5 s and has 200 HP")
+	check(is_equal_approx(Rail.section_seconds(), 10.0) and is_equal_approx(Rail.section_health(), 200.0), "Section builds in 10 s and has 200 HP")
 
 	# 2. Station build rules: anywhere suitable, 250g / 30s / 800 HP, remote excluded from capture B.
 	var p := Production.new()
@@ -196,7 +196,7 @@ func _rules() -> void:
 	var rb_err := r.start_rebuild(first_sec_id, e, "blue_north")
 	check(rb_err == "", "Destroyed section rebuild starts cleanly: " + rb_err)
 	check(is_equal_approx(e.gold, rb_gold - Rail.section_cost_gold()) and int(e.stockpiles["steel"]) == rb_steel - Rail.section_cost_steel(), "Rebuild debits 15g + 1 Steel")
-	check(r.sections[first_sec_id].state == "site" and is_equal_approx(r.sections[first_sec_id].remaining, Rail.section_seconds()), "Rebuild enters 5s construction site")
+	check(r.sections[first_sec_id].state == "site" and is_equal_approx(r.sections[first_sec_id].remaining, Rail.section_seconds()), "Rebuild enters 10s construction site")
 	var dummy_dozer := {"position": Rail.section_center(r.sections[first_sec_id]), "rail_site": first_sec_id}
 	r.step_construction(Rail.section_seconds() + 0.1, [dummy_dozer])
 	check(r.sections[first_sec_id].state == "operational" and is_equal_approx(r.sections[first_sec_id].hp, Rail.section_health()), "Rebuilt section restores to full operational 200 HP")

@@ -18,7 +18,7 @@ const DEFAULT_BUILDINGS := {
 		"products":["infantry","engineer","drone_infantry","commander"]},
 	"vehicle_factory": {"name":"Vehicle Factory", "cost":400.0, "seconds":60.0, "health":1000.0, "size":Vector3(32,10,20),
 		"color":Color("#8a7d5f"), "inputs":["Gold","Personnel","Steel"],
-		"products":["technical","anti_armor","engineer_technical","bmp2","apc","bradley","abrams","ew_vehicle","s300","cargo_truck"]},
+		"products":["technical","anti_armor","engineer_technical","bmp2","apc","bradley","abrams","ew_vehicle","breacher","s300","cargo_truck"]},
 	# Manned aircraft (user, 2026-11-18; planning/air-units.md). Costs are placeholders. Each factory needs a Vehicle Factory,
 	# Refinery and Steel Mill; its products take one Steel like other heavy vehicles.
 	"helo_factory": {"name":"Helo Factory", "cost":600.0, "seconds":60.0, "health":1000.0, "size":Vector3(34,10,26),
@@ -62,7 +62,7 @@ const DEFAULT_BUILDINGS := {
 		"color":Color("#827b67"), "inputs":["Gold"], "products":[], "requires":["gold_mine"]},
 	"construction_center": {"name":"Construction Center", "cost":500.0, "seconds":60.0, "health":2000.0, "size":Vector3(30,21,30),
 		"color":Color("#8a7a4a"), "inputs":["Gold"],
-		"products":["bulldozer","breacher"]},
+		"products":["bulldozer"]},
 	"rail_station": {"name":"Rail Station", "cost":250.0, "seconds":30.0, "health":800.0, "size":Vector3(34,13.2,64),
 		"color":Color("#6b685c"), "inputs":["Gold"], "products":[], "anywhere":true},
 	"uav_factory": {"name":"UAV Factory", "cost":250.0, "seconds":30.0, "health":500.0, "size":Vector3(20,7,14),
@@ -119,7 +119,7 @@ const DEFAULT_PRODUCTS := {
 		"sheet":{"weapon":"Chain gun + Hellfire","damage":"Armor-piercing","attack":10,"rate":"1.25 per second","shots_per_second":1.25,"armor":"medium armor","range":600,"observation":1000,"targets":"Infantry, armored","armor_pen":0,"accuracy":60,"suppression":1,"movement":[105,105,105],"firing":"Fire while moving",
 			"secondary":{"attack":50,"shots_per_second":0.25,"targets":"Armored vehicles","range":1000}}},
 	"f18": {"name":"F/A-18 Strike Fighter", "cost":600.0, "seconds":75.0, "building":"air_factory", "requires":[], "placeholder":true,
-		"landing":"air_factory", "fuel_scale":15.0, "ammo":{"bombs":6},
+		"landing":"air_factory", "fuel_scale":15.0, "ammo":{"bombs":2},
 		"weapons":[{"id":"bomb","kind":"bomb","attack":150,"rate":0.5,"range":1000,"targets":"All types","pen":0,"blast_m":50.0,"ammo":"bombs"},
 			{"id":"cannon","kind":"gun","attack":8,"rate":4.0,"range":600,"targets":"All types","pen":0,"accuracy":60,"air":true}],
 		"sim":{"kind":"large_drone","aircraft":true}, "members":1, "health":200.0, "personnel":2,
@@ -166,7 +166,7 @@ const DEFAULT_PRODUCTS := {
 		"sheet":{"weapon":"None","damage":"None","attack":0,"rate":"none","shots_per_second":0.0,"armor":"heavy armor","range":0,"observation":600,"targets":"None (builds)","armor_pen":0,"movement":[150,150,10]}},
 	# Breaching Vehicle (user, 2026-11-26): one vehicle with the Bulldozer's stats, price and build time, copied from the
 	# Bulldozer after the workbook loads. It bridges rivers and trenches and clears minefields (campaign/breaching.gd).
-	"breacher": {"name":"Breaching Vehicle", "cost":150.0, "seconds":30.0, "building":"construction_center", "requires":[], "stats_of":"bulldozer",
+	"breacher": {"name":"Breaching Vehicle", "cost":150.0, "seconds":30.0, "building":"vehicle_factory", "requires":[], "stats_of":"bulldozer",
 		"sim":{"kind":"technical","breacher":true}, "members":1, "health":500.0, "personnel":2,
 		"sheet":{"weapon":"None","damage":"None","attack":0,"rate":"none","shots_per_second":0.0,"armor":"heavy armor","range":0,"observation":600,"targets":"None (breaches)","armor_pen":0,"movement":[150,150,10]}},
 	"cargo_truck": {"name":"Cargo Truck", "cost":100.0, "seconds":30.0, "building":"vehicle_factory", "requires":[], "steel":2,
@@ -209,7 +209,7 @@ const DEFAULT_WORKS := {
 	"minefield": {"name":"Minefield", "cost":50.0, "seconds":15.0, "placeholder":true,
 		"blurb":"Hits the first enemy to enter for 75, then is spent"},
 	"road": {"name":"Road", "cost":5.0, "seconds":5.0, "placeholder":true,
-		"blurb":"A Bulldozer lays 5 m pieces of road that make a mountain passable to vehicles"},
+		"blurb":"A Bulldozer lays 5 m pieces of road anywhere dry; woods take twice and mountains three times as long"},
 }
 # "road" is a Bulldozer-built mountain road (economy design, 2026-11-14): 5g and 5s per 20-unit
 # cell. It is not in WORK_ORDER, so no engineer menu offers it.
@@ -228,12 +228,14 @@ const DEFAULT_SETTINGS := {
 	"air_chinook_fuel":6.0, "air_apache_fuel":8.0, "air_f18_fuel":15.0,
 	"ground_bmp2_fuel":1.5, "ground_apc_fuel":1.5, "ground_bradley_fuel":1.5, "ground_abrams_fuel":2.0,
 	"apache_hellfire_ammo":8.0, "apache_hellfire_damage":50.0, "apache_hellfire_rate":0.25, "apache_hellfire_range":1000.0,
-	"f18_bomb_ammo":6.0, "f18_bomb_blast_m":50.0, "f18_cannon_damage":8.0, "f18_cannon_rate":4.0, "f18_cannon_range":600.0,
+	"f18_bomb_ammo":2.0, "f18_bomb_blast_m":50.0, "f18_cannon_damage":8.0, "f18_cannon_rate":4.0, "f18_cannon_range":600.0,
 	"aircraft_repair_seconds":30.0, "aircraft_rearm_seconds":10.0, "chinook_capacity":24.0, "apc_capacity":12.0,
 	"pipeline_section_cost":5.0,
-	# Rail (user, 2026-11-26; planning/two-site-theatre.md slice 4): 25 m sections, 4% max slope, 120 m tightest curve.
-	"rail_section_cost":15.0, "rail_section_steel":1.0, "rail_section_seconds":5.0, "rail_section_health":200.0,
+	# Rail (user, 2026-11-26; planning/two-site-theatre.md slice 4 & 6): 25 m sections, 4% max slope, 120 m curve; trains 200g+20 Steel, 30s, 1000 HP, 20 cars, 116.67 m/s, 5x Technical Fuel.
+	"rail_section_cost":15.0, "rail_section_steel":1.0, "rail_section_seconds":10.0, "rail_section_health":200.0,
 	"rail_max_slope_pct":4.0, "rail_min_curve_m":120.0,
+	"train_cost_gold":200.0, "train_cost_steel":20.0, "train_seconds":30.0, "train_health":1000.0,
+	"train_boxcars":20.0, "train_speed_mps":116.6667, "train_fuel_scale":5.0,
 	# Cargo logistics (user, 2026-11-25; planning/M1-history-20261125.md): 2 boxcars/truck, 10s handling, boxcar capacities.
 	"cargo_truck_boxcars":2.0, "cargo_handling_seconds":10.0,
 	"boxcar_gold":50.0, "boxcar_fuel":5.0, "boxcar_steel":2.0, "boxcar_chips":10.0, "boxcar_munitions":5.0,

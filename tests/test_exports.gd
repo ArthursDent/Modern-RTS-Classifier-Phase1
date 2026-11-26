@@ -30,14 +30,14 @@ func rules(side: String) -> void:
 	trade.select_export_price("steel",6)
 	trade.step(0.1,f,economy,p)
 	var truck: Dictionary = trade.trucks(f)[trade.orders[0].truck]
-	for i in 2000:
+	for i in 8000:
 		trade.step(0.1,f,economy,p)
 		if truck.delivery_state == "export_departure": break
 	check(truck.delivery_state == "export_departure" and economy.stockpiles.steel == 90 and economy.gold == 4800,"Pickup loads ten units and pays nothing yet")
 	var copy := Diplomacy.new()
 	copy.import_state(trade.export_state())
 	check(copy.export_state() == trade.export_state(),"Loaded cargo, price snapshot and export agreements roundtrip")
-	for i in 2000:
+	for i in 8000:
 		trade.step(0.1,f,economy,p)
 		if trade.orders.is_empty(): break
 	check(trade.orders.is_empty() and economy.gold == 4880,"Map-edge sale pays the original 8g price exactly once")
@@ -50,7 +50,7 @@ func rules(side: String) -> void:
 	trade.step(0.1,f,economy,p)
 	check(trade.orders.is_empty() and economy.stockpiles.steel == 90,"Destroyed empty pickup releases its reservation")
 	trade.order_export("steel",10,economy,f)
-	for i in 2000:
+	for i in 8000:
 		trade.step(0.1,f,economy,p)
 		if not trade.orders.is_empty() and trade.orders[0].loaded: break
 	check(not trade.orders.is_empty() and trade.orders[0].loaded,"Second shipment loads for cargo-loss check")

@@ -81,7 +81,11 @@ func _run() -> void:
 	view.refresh()
 	check(steel.repeat_export.visible and steel.repeat_export.text == "Repeat export","Repeat export appears once the agreement is open")
 	game.economy.stockpiles.steel = 25
-	steel.quantity.value = 10
+	view.refresh()
+	steel.export_quantity.value = 25
+	check(steel.export_quantity.value == 20 and steel.export_quantity.max_value == 20,"Export quantity steps by 10 up to free stock")
+	check(steel.export_button.tooltip_text.contains("Up to 20 now"),"The export tooltip states the quantity limit")
+	steel.export_quantity.value = 10
 	await press(steel.repeat_export)
 	check(d.standing_quantity("export","steel") == 10,"Standing export started")
 	var gold_pre: float = game.economy.gold

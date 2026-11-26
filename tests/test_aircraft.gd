@@ -59,7 +59,7 @@ func _run() -> void:
 	check(Data.PRODUCTS.chinook.fuel_scale == 6.0 and Data.PRODUCTS.apache.fuel_scale == 8.0 and Data.PRODUCTS.f18.fuel_scale == 15.0,"Fuel multipliers")
 	var tech: float = Data.PRODUCTS.technical.sheet.movement[1]
 	check(is_equal_approx(Data.PRODUCTS.chinook.sheet.movement[1],tech) and is_equal_approx(Data.PRODUCTS.apache.sheet.movement[1],tech*1.5) and is_equal_approx(Data.PRODUCTS.f18.sheet.movement[1],tech*3.0),"Speeds are 1x / 1.5x / 3x a Technical")
-	check(Data.PRODUCTS.apache.ammo.hellfire == 8 and Data.PRODUCTS.f18.ammo.bombs == 6,"Ammo loads")
+	check(Data.PRODUCTS.apache.ammo.hellfire == 8 and Data.PRODUCTS.f18.ammo.bombs == 2,"Ammo loads")
 
 	game = load(ProjectSettings.get_setting("application/run/main_scene")).instantiate()
 	root.add_child(game)

@@ -86,7 +86,7 @@ func refresh() -> void:
 	var unit: Dictionary = view._lead()
 	var is_building: bool = building.get("kind","") == "barracks" and p.operational(view.selected)
 	var is_unit: bool = view.selected == "" and unit.get("variant","") in Training.PRODUCTS
-	box.visible = is_building or is_unit
+	box.visible = (is_building or is_unit) and view.mode() != "group"
 	frame.visible = box.visible
 	if not box.visible:
 		context = ""
