@@ -168,6 +168,72 @@ func _rules() -> void:
 	check(not f.rail.trains.has(tid) and int(f.rail.stations["ST2"].inventory.steel) == 0, "Blast destroying train loses cargo without duplication")
 	rules_done = true
 
+# Review regressions: track that splits a station's own rails, orders left on a boarding unit, enemy fire.
+func _review_rules() -> void:
+	var f := Forces.new()
+	f.theatre = true
+	var at := Map.site_anchor("blue_north")
+	var length := 600.0 / World.METRES_PER_UNIT
+	var buildings := {}
+	for pair: Array in [["ST1", 0.0], ["ST2", length]]:
+		buildings[pair[0]] = {"id": pair[0], "kind": "rail_station", "position": at + Vector2(0, pair[1]), "axis": Vector2i.DOWN, "side": "blue", "hp": 800.0, "max_hp": 800.0, "armor": 0.0, "build_remaining": 0.0}
+	f.set_world_buildings(buildings)
+	f.rail.sync_stations(buildings)
+	_connect_stations_operational(f.rail, "ST1", "ST2")
+	# New track joining the middle of either station's rails splits that section.
+	for sid: String in ["ST1", "ST2"]:
+		var mid: String = f.rail.stations[sid].section_ids[1]
+		f.rail.split_section(mid, f.rail.stations[sid].position + Vector2(0, 3.0 / World.METRES_PER_UNIT))
+	var tid := f.rail.spawn_train("ST1")
+	var tr: Dictionary = f.rail.trains[tid]
+	check(Rail.distance_to_section(f.rail.sections[tr.section_id], tr.position) < 0.01, "Train spawns on the section under the station centre after a split")
+	var segs := f.rail.plan_train_route(tr, "ST2")
+	var joined := not segs.is_empty()
+	var end: Vector2 = tr.position
+	for seg: Dictionary in segs:
+		joined = joined and end.distance_to(seg.points[0]) < 0.01
+		end = seg.points[-1]
+	check(joined and end.distance_to(f.rail.stations["ST2"].position) < 0.01, "Route across split station rails is continuous and ends at the station centre")
+
+	var id := f.add_product("infantry", tr.position)
+	f._units[id].dug_in = true
+	f._units[id]["suppress_at"] = tr.position + Vector2(5, 0)
+	f._units[id]["work_queue"] = [Vector2i(1, 1)]
+	check(f.submit_board_train(id, tid) == "" and f.unload_train_passengers(tid) == "", "Unit boards and unloads at the station")
+	var u: Dictionary = f._units[id]
+	check(not u.dug_in and not u.has("suppress_at") and not u.has("work_queue"), "Boarding drops dug-in state and old orders")
+
+	f._remove_unit(id)
+	var foe := f.add_enemy_product("bmp2", tr.position + Vector2(8, 0))
+	check(foe != "", "Enemy BMP placed beside the train")
+	for i in 100:
+		f.step(0.1)
+	# At a station the building itself blocks direct fire, so test the train on open track.
+	tr.position = at + Vector2(0, length * 0.5)
+	tr.station_id = ""
+	f._enemies[foe].position = tr.position + Vector2(8, 0)
+	for i in 100:
+		f.step(0.1)
+	check(not f.rail.trains.has(tid) or float(tr.hp) < float(tr.max_hp), "Enemy armour damages a Blue train on open track")
+	f._enemies.erase(foe)
+
+	# A junction laid on the line a train is using must not derail it.
+	var second := f.rail.spawn_train("ST1")
+	var runner: Dictionary = f.rail.trains[second]
+	f.derailed_trains.clear()
+	check(f.order_train_move(second, "ST2") == "", "Train ordered across the line")
+	f._step_rail(0.5)
+	var line := ""
+	for sid: String in f.rail.sections:
+		if f.rail.sections[sid].station_id == "":
+			line = sid
+	f.rail.split_section(runner.section_id, runner.position + Vector2(0, 2.0 / World.METRES_PER_UNIT))
+	f.rail.split_section(line, at + Vector2(0, length * 0.5))
+	check(f.rail.sections.has(runner.section_id), "Train stays on an existing section after a split")
+	for i in 200:
+		f._step_rail(0.1)
+	check(f.rail.trains.has(second) and runner.order.is_empty() and runner.station_id == "ST2", "Moving train crosses newly split track and arrives")
+
 func _world_slice6() -> void:
 	await open("blue_north", "prepared_pair")
 	var view = game.production_view
@@ -285,6 +351,7 @@ func _world_slice6() -> void:
 
 func run() -> void:
 	_rules()
+	_review_rules()
 	await _world_slice6()
 	check(rules_done and world_done, "Both rule and world train suites completed without abort")
 	if failures == 0:

@@ -859,11 +859,46 @@ func split_section(section_id: String, at: Vector2) -> String:
 	sections[id_r].max_hp = old_max_hp
 	if old_station != "" and stations.has(old_station):
 		var st_secs: Array = stations[old_station].section_ids
-		st_secs.erase(section_id)
-		st_secs.append(id_l)
-		st_secs.append(id_r)
+		# Keep the list ordered from node_a to node_b: station routes walk it.
+		var index := st_secs.find(section_id)
+		st_secs[index] = id_l
+		st_secs.insert(index + 1, id_r)
+	_retarget_trains(section_id, id_l, id_r, best_pt)
 	revision += 1
 	return jid
+
+func _nearer_section(first: String, second: String, at: Vector2) -> String:
+	return first if distance_to_section(sections[first], at) <= distance_to_section(sections[second], at) else second
+
+# A split replaces one section with two. Move trains and their planned routes onto the halves,
+# or the next step reads the missing section as broken track.
+func _retarget_trains(old_id: String, id_l: String, id_r: String, junction: Vector2) -> void:
+	for tr: Dictionary in trains.values():
+		if tr.get("section_id", "") == old_id:
+			tr.section_id = _nearer_section(id_l, id_r, tr.position)
+		var order: Dictionary = tr.get("order", {})
+		var segs: Array = order.get("segments", [])
+		for i in range(segs.size() - 1, -1, -1):
+			if segs[i].section_id != old_id:
+				continue
+			var pts: PackedVector2Array = segs[i].points
+			var length := float(segs[i].length_m)
+			var cut := _nearest_frac(pts, junction) * length
+			var parts: Array[PackedVector2Array] = [pts]
+			if float(_closest_on_polyline(pts, junction).dist_m) < 0.5 and cut > 0.05 and cut < length - 0.05:
+				parts = [_subpolyline(pts, 0.0, cut), _subpolyline(pts, cut, length)]
+				var current := int(order.get("seg_idx", 0))
+				if current > i:
+					order["seg_idx"] = current + 1
+				elif current == i and float(order.get("arc_m", 0.0)) > cut:
+					order["seg_idx"] = current + 1
+					order["arc_m"] = float(order.arc_m) - cut
+			segs.remove_at(i)
+			for k in range(parts.size() - 1, -1, -1):
+				var part: PackedVector2Array = parts[k]
+				var dists := _polyline_arc_lengths(part)
+				var middle := _point_at_arc_m(part, dists, dists[-1] * 0.5)
+				segs.insert(i, _make_segment(_nearer_section(id_l, id_r, middle), part))
 
 static func _polyline_arc_lengths(pts: PackedVector2Array) -> PackedFloat64Array:
 	var dists := PackedFloat64Array([0.0])
@@ -1272,7 +1307,7 @@ func spawn_train(station_id: String, site_id := "") -> String:
 	var id := "TR-%02d" % _next_train
 	_next_train += 1
 	var dir := station_axis_dir(st.get("axis", Vector2i.DOWN))
-	var sec_id: String = st.section_ids[1] if st.section_ids.size() >= 2 else (st.section_ids[0] if not st.section_ids.is_empty() else "")
+	var sec_id := station_center_section(station_id)
 	var back_u := 80.0 / World.METRES_PER_UNIT
 	var hp := train_health()
 	var home := site_id if site_id != "" else String(st.get("site_id", ""))
@@ -1388,6 +1423,38 @@ func section_occupied(section_id: String, ignore_train := "") -> bool:
 			return true
 	return false
 
+# The station section under the yard centre, where trains stop. Splits change how many there are.
+func station_center_section(station_id: String) -> String:
+	var st: Dictionary = stations.get(station_id, {})
+	for sid: String in st.get("section_ids", []):
+		if float(_closest_on_polyline(sections[sid].points, st.position).dist_m) < 0.5:
+			return sid
+	return ""
+
+# Segments along a station's own rails from `from_frac` of its `from_index` section to the yard centre.
+func _station_leg(station_id: String, from_index: int, from_frac: float) -> Array:
+	var st: Dictionary = stations[station_id]
+	var ids: Array = st.section_ids
+	var middle := ids.find(station_center_section(station_id))
+	if middle < 0:
+		return []
+	var step := 1 if from_index < middle else -1
+	var out: Array = []
+	var index := from_index
+	var start := from_frac
+	while true:
+		var sid := String(ids[index])
+		var pts: PackedVector2Array = sections[sid].points
+		var finish := _nearest_frac(pts, st.position) if index == middle else (1.0 if step > 0 else 0.0)
+		var part := _slice_points(pts, start, finish)
+		if polyline_length_m(part) > 0.05:
+			out.append(_make_segment(sid, part))
+		if index == middle:
+			break
+		index += step
+		start = 0.0 if step > 0 else 1.0
+	return out
+
 # Builds ordered polyline segments from a train's current position/section to the center of `dest_station_id`,
 # or empty Array if no currently operational path exists.
 func plan_train_route(train: Dictionary, dest_station_id: String) -> Array:
@@ -1395,7 +1462,7 @@ func plan_train_route(train: Dictionary, dest_station_id: String) -> Array:
 		return []
 	var st_dest: Dictionary = stations[dest_station_id]
 	var dest_secs: Array = st_dest.get("section_ids", [])
-	if dest_secs.size() < 3:
+	if station_center_section(dest_station_id) == "":
 		return []
 	var cur_sid := String(train.get("section_id", ""))
 	if not sections.has(cur_sid) or sections[cur_sid].state != "operational":
@@ -1405,24 +1472,9 @@ func plan_train_route(train: Dictionary, dest_station_id: String) -> Array:
 	if cur_pos.distance_to(st_dest.position) * World.METRES_PER_UNIT < 1.0 and String(train.get("station_id", "")) == dest_station_id:
 		return []
 	var cur_frac := _nearest_frac(cur_sec.points, cur_pos)
-	# Same-station fast center align.
+	# Already on this station's rails: just run to the centre.
 	if dest_secs.has(cur_sid):
-		var target_mid := String(dest_secs[1])
-		var segs: Array = []
-		var idx_cur := dest_secs.find(cur_sid)
-		if idx_cur == 1:
-			var pts := _slice_points(cur_sec.points, cur_frac, 0.5)
-			if polyline_length_m(pts) > 0.05:
-				segs.append(_make_segment(cur_sid, pts))
-			return segs
-		elif idx_cur == 0:
-			segs.append(_make_segment(dest_secs[0], _slice_points(sections[dest_secs[0]].points, cur_frac, 1.0)))
-			segs.append(_make_segment(target_mid, _slice_points(sections[target_mid].points, 0.0, 0.5)))
-			return segs
-		else:
-			segs.append(_make_segment(dest_secs[2], _slice_points(sections[dest_secs[2]].points, cur_frac, 0.0)))
-			segs.append(_make_segment(target_mid, _slice_points(sections[target_mid].points, 1.0, 0.5)))
-			return segs
+		return _station_leg(dest_station_id, dest_secs.find(cur_sid), cur_frac)
 	var best_len := INF
 	var best_segs: Array = []
 	for exit_end: Array in [[cur_sec.a, 0.0], [cur_sec.b, 1.0]]:
@@ -1461,13 +1513,8 @@ func plan_train_route(train: Dictionary, dest_station_id: String) -> Array:
 			if not valid:
 				continue
 			# Append destination station lead-in to center of middle section.
-			var lead_segs: Array = []
-			if entry_node == st_dest.node_a:
-				lead_segs.append(_make_segment(dest_secs[0], sections[dest_secs[0]].points))
-				lead_segs.append(_make_segment(dest_secs[1], _slice_points(sections[dest_secs[1]].points, 0.0, 0.5)))
-			else:
-				lead_segs.append(_make_segment(dest_secs[2], _reverse_points(sections[dest_secs[2]].points)))
-				lead_segs.append(_make_segment(dest_secs[1], _slice_points(sections[dest_secs[1]].points, 1.0, 0.5)))
+			var from_a: bool = entry_node == st_dest.node_a
+			var lead_segs := _station_leg(dest_station_id, 0 if from_a else dest_secs.size() - 1, 0.0 if from_a else 1.0)
 			for ls: Dictionary in lead_segs:
 				total_m += float(ls.length_m)
 			if total_m < best_len:

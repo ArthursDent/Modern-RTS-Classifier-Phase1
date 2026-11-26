@@ -12,7 +12,7 @@ Marks: **DELETE** safe once re-checked · **ARCHIVE** move to `planning/archive/
 
 1. **DONE 2026-11-26: one test runner.** `tools/run_regression.py` is the only runner; the handoff and `README.md` point at it, and the untracked `outputs/locality-regression/run.py` was deleted.
 2. **FIX: `README.md` is out of date.** It gives save versions 31, 40 and 55 (now 67), describes an "Economy share" slider that no longer exists, and says Bulldozers build only mountain roads. Replace the history bullets with current rules and one save-version sentence, or none.
-3. **FIX: `planning/M1.md` breaks its own "keep this short" rule.** It stacks old "current" handoffs, calls committed work "uncommitted", has stale "next action" lines and an out-of-date "Sessions" section. After both open sessions commit, keep one current section and move the rest to an archive file.
+3. **DONE 2026-11-26 (old text is in `M1-history-20261126.md`):** ~~`planning/M1.md` breaks its own "keep this short" rule.** It stacks old "current" handoffs, calls committed work "uncommitted", has stale "next action" lines and an out-of-date "Sessions" section. After both open sessions commit, keep one current section and move the rest to an archive file.~~
 4. **FIX: Godot imports the `planning/` folder.** This made 124 `.import` files and six `.translation` files (4.4 MiB, tracked in Git) from the old cleanup CSV. Add an empty `planning/.gdignore`, then delete the sidecars. Check that screenshot tests still write to `planning/media`.
 
 ## Files

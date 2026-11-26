@@ -3148,8 +3148,13 @@ func _embed_in_train(unit_id: String, train_id: String) -> void:
 		return
 	var tr: Dictionary = rail.trains[train_id]
 	var unit: Dictionary = roster[unit_id].duplicate(true)
-	unit.erase("boarding_train")
-	unit.erase("boarding")
+	# Passengers arrive awaiting orders: nothing from before boarding carries over.
+	for key in ["focus","suppress_at","work_queue","work_queue_error","work_cell","rail_queue","rail_site","freight_order","boarding_train","arrive_facing","flank_leg","boarding","returning","breach_task","disengage"]:
+		unit.erase(key)
+	unit.breach_cell = null
+	unit.sabotage_cell = null
+	unit.dug_in = false
+	unit.dig_remaining = 0.0
 	unit.destination = null
 	unit.route = PackedVector2Array()
 	tr.passengers.append(unit)
@@ -3440,7 +3445,7 @@ func _step_trains(delta: float) -> void:
 					continue
 				tr.position = st.position
 				tr.station_id = target_st_id
-				tr.section_id = String(st.section_ids[1]) if st.section_ids.size() >= 2 else String(tr.section_id)
+				tr.section_id = rail.station_center_section(target_st_id)
 				if phase == "move_load":
 					ord["phase"] = "load"
 					ord["timer"] = Rail.cargo_handling_seconds()
