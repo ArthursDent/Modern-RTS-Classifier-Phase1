@@ -15,6 +15,22 @@ static func icon(product: String) -> ImageTexture:
 	return _cache[product]
 
 # Stockpile icons for the HUD: steel, chips, munitions, drones.
+# Gold five-point star with a dark rim, shown above the Commander.
+static func commander_badge() -> ImageTexture:
+	var image := Image.create(32,32,false,Image.FORMAT_RGBA8)
+	var outer := PackedVector2Array()
+	var inner := PackedVector2Array()
+	for i in 10:
+		var direction := Vector2.from_angle(-PI/2.0+PI*i/5.0)
+		outer.append(Vector2(16,17)+direction*(16.0 if i%2 == 0 else 7.5))
+		inner.append(Vector2(16,17)+direction*(12.0 if i%2 == 0 else 5.0))
+	for y in 32:
+		for x in 32:
+			var at := Vector2(x+0.5,y+0.5)
+			if Geometry2D.is_point_in_polygon(at,inner): image.set_pixel(x,y,Color("#ffd23f"))
+			elif Geometry2D.is_point_in_polygon(at,outer): image.set_pixel(x,y,Color("#1c1a12"))
+	return ImageTexture.create_from_image(image)
+
 static func resource_icon(resource: String) -> ImageTexture:
 	var key := "resource_"+resource
 	if not _cache.has(key):
@@ -76,6 +92,11 @@ static func _draw(product: String) -> Image:
 				_rect(image,Rect2i(7,y,17,2),Color("#aeb8b0"))
 				_circle(image,Vector2(28,y+1),3,Color("#f2d16b"))
 			_rect(image,Rect2i(34,7,2,26),Color("#f2d16b"))
+		"order_breach":
+			_rect(image,Rect2i(4,14,32,5),Color("#c9a45c")) # Deck.
+			_rect(image,Rect2i(4,10,32,2),Color("#aeb8b0"))
+			for x in [9,19,29]: _rect(image,Rect2i(x,19,3,13),Color("#aeb8b0"))
+			_rect(image,Rect2i(4,31,32,3),Color("#4d8fc4"))
 		"order_capture":
 			_rect(image,Rect2i(11,6,3,28),Color("#e5e8df"))
 			_rect(image,Rect2i(14,7,16,11),Color("#f2d16b"))
@@ -172,7 +193,13 @@ static func _draw(product: String) -> Image:
 			_rect(image,Rect2i(4,22,22,5),Color("#4f5a43"))
 			_rect(image,Rect2i(22,26,14,3),Color("#4f5a43")) # Trail.
 			_circle(image,Vector2(12,29),5,Color("#15181a"))
-		"bulldozer","breacher":
+		"breacher":
+			_rect(image,Rect2i(9,19,25,9),Color("#566243")) # Hull.
+			_rect(image,Rect2i(8,9,28,3),Color("#a6a88a")) # Folded bridge, two layers.
+			_rect(image,Rect2i(8,14,28,3),Color("#a6a88a"))
+			_rect(image,Rect2i(3,17,4,13),Color("#8e8e86")) # Plough.
+			_rect(image,Rect2i(9,27,26,6),Color("#15181a"))
+		"bulldozer":
 			_rect(image,Rect2i(10,14,22,10),Color("#d1a33a"))
 			_rect(image,Rect2i(18,8,9,7),Color("#b98c2c"))
 			_rect(image,Rect2i(3,12,4,16),Color("#8e8e86")) # Blade.
@@ -336,6 +363,20 @@ static func _draw(product: String) -> Image:
 			_rect(image,Rect2i(4,8,32,26),Color("#6c675b"))
 			_rect(image,Rect2i(8,12,24,18),Color("#8f8672"))
 			_rect(image,Rect2i(19,12,2,18),Color("#d9d2b5"))
+		"rail_track", "rail":
+			_rect(image,Rect2i(4,12,32,16),Color("#6c675b"))
+			for x in [8,15,22,29]:
+				_rect(image,Rect2i(x,11,3,18),Color("#8f8776"))
+			_rect(image,Rect2i(4,14,32,3),METAL)
+			_rect(image,Rect2i(4,23,32,3),METAL)
+		"rail_station":
+			_rect(image,Rect2i(4,25,32,10),Color("#5a5850"))
+			_rect(image,Rect2i(4,29,32,2),METAL)
+			_rect(image,Rect2i(4,33,32,2),METAL)
+			_rect(image,Rect2i(10,12,22,12),Color("#5f6a59"))
+			_rect(image,Rect2i(9,10,24,3),Color("#3a403a"))
+			_rect(image,Rect2i(6,7,3,20),SIGNAL)
+			_rect(image,Rect2i(6,7,14,3),SIGNAL)
 		"pipeline":
 			_rect(image,Rect2i(5,15,16,9),Color("#d4af75"))
 			_rect(image,Rect2i(16,15,9,18),Color("#d4af75"))

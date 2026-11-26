@@ -9,6 +9,7 @@ const World = preload("res://shared/world.gd")
 const Diplomacy = preload("res://campaign/diplomacy.gd")
 const Battlefield = preload("res://campaign/battlefield.gd")
 const OilNetwork = preload("res://campaign/oil_network.gd")
+const Rail = preload("res://campaign/rail.gd")
 const Map = preload("res://shared/two_site_map.gd")
 const EPSILON := 0.00000001
 const SPACING := 14.0 # Minimum distance between buildings, in map units.
@@ -102,7 +103,7 @@ func refill_workers(economy) -> int:
 		filled += 1
 	return filled
 
-func add_building(kind: String, at: Vector2, built := false) -> String:
+func add_building(kind: String, at: Vector2, built := false, axis := Vector2i.DOWN) -> String:
 	if not Data.BUILDINGS.has(kind):
 		return ""
 	var spec: Dictionary = Data.BUILDINGS[kind]
@@ -111,6 +112,9 @@ func add_building(kind: String, at: Vector2, built := false) -> String:
 	buildings[id] = {"id":id,"kind":kind,"position":at,"hp":spec.health,"max_hp":spec.health,
 		"armor":0.0,"build_remaining":0.0 if built else spec.seconds,"queue":[], # Buildings have no armor (user, 2026-11-21).
 		"rally":default_rally(kind,at),"rally_set":false,"workers":staff_required()}
+	if kind == "rail_station":
+		buildings[id]["axis"] = axis
+		buildings[id]["inventory"] = Rail.default_inventory()
 	if Map.enabled:
 		buildings[id]["home_site_id"] = home_site_id
 		buildings[id]["credited_site_id"] = home_site_id
@@ -139,9 +143,16 @@ func set_rally(id: String, at: Vector2) -> String:
 	buildings[id].rally_set = true
 	return ""
 
+static func footprint_rect(kind: String, at: Vector2, axis := Vector2i.DOWN) -> Rect2:
+	if kind == "rail_station":
+		return Rail.station_rect(at,axis)
+	var size: Vector3 = Data.BUILDINGS[kind].size
+	var half := Vector2(size.x,size.z)*0.5/World.METRES_PER_UNIT
+	return Rect2(at-half,half*2.0)
+
 # Empty string when `kind` may be placed at `at`, otherwise the reason. A resource mine (a building with
 # a "deposit") goes on a free deposit of its resource anywhere a Bulldozer can reach, so it needs `mining`.
-func placement_error(kind: String, at: Vector2, mining = null, working_age: float = INF) -> String:
+func placement_error(kind: String, at: Vector2, mining = null, working_age: float = INF, axis := Vector2i.DOWN, height_fn := Callable()) -> String:
 	if not Data.BUILDINGS.has(kind):
 		return "Unknown building"
 	var requirement: String = requirement_error(kind)
@@ -162,26 +173,41 @@ func placement_error(kind: String, at: Vector2, mining = null, working_age: floa
 		at = mining.free_deposit(resource,at).position
 	elif not Map.enabled and not Data.BUILDINGS[kind].get("anywhere",false) and at.distance_to(OUTPOST) > BUILD_RADIUS:
 		return "Too far from the outpost"
+	var rect := footprint_rect(kind,at,axis)
 	if Map.enabled:
-		var size: Vector3 = Data.BUILDINGS[kind].size
-		var half := Vector2(size.x,size.z)*0.5/World.METRES_PER_UNIT
-		if Map.excluded_rect(Rect2(at-half,half*2.0)):
+		if Map.excluded_rect(rect):
 			return "Buildings must remain outside the 50 m capture area"
 	# A mountain mine (Rare Earth) stands on its mountain deposit; everything else needs open ground.
 	if not Data.BUILDINGS[kind].get("mountain",false) and (World.terrain_at(at) not in ["Open","Hills"] or not World.passable(at,"technical")):
 		return "Needs open ground"
+	if kind == "rail_station":
+		var dir := Rail.station_axis_dir(axis)
+		var track_half := dir*(Rail.STATION_TRACK_HALF_M/World.METRES_PER_UNIT)
+		var probes := [at-track_half,at+track_half,rect.position,Vector2(rect.end.x,rect.position.y),rect.end,Vector2(rect.position.x,rect.end.y)]
+		for probe: Vector2 in probes:
+			if not World.BOUNDS.has_point(probe):
+				return "Outside the theatre"
+			if World.terrain_at(probe) not in ["Open","Hills"] or not World.passable(probe,"technical"):
+				return "Needs open ground"
+		var start_m := World.to_metres(at-track_half)
+		var end_m := World.to_metres(at+track_half)
+		var max_s := Rail.max_slope()+0.002
+		if Rail.local_slope(World.to_metres(at),height_fn) > max_s or Rail.local_slope(start_m,height_fn) > max_s or Rail.local_slope(end_m,height_fn) > max_s:
+			return "Slope exceeds 4% maximum"
 	for production in [self]+neighbours:
 		for other: Dictionary in production.buildings.values():
 			if other.position.distance_to(at) < SPACING:
 				return "Too close to another building"
+			if (kind == "rail_station" or other.kind == "rail_station") and rect.intersects(footprint_rect(other.kind,other.position,other.get("axis",Vector2i.DOWN))):
+				return "Too close to another building"
 	return ""
 
 # Places a building and charges its cost and 20 Working-Age workers. A resource mine snaps to its deposit and claims it for `side`.
-func place(kind: String, at: Vector2, economy, mining = null, side := "blue") -> String:
+func place(kind: String, at: Vector2, economy, mining = null, side := "blue", axis := Vector2i.DOWN, height_fn := Callable()) -> String:
 	if kind == "antiair_battery" and int(economy.stockpiles.get("advanced_munitions",0)) < 1:
 		return ""
 	var wa: float = float(economy.working_age_count()) if economy != null and economy.has_method("working_age_count") else INF
-	if placement_error(kind,at,mining,wa) != "" or not economy.spend(Data.BUILDINGS[kind].cost):
+	if placement_error(kind,at,mining,wa,axis,height_fn) != "" or not economy.spend(Data.BUILDINGS[kind].cost):
 		return ""
 	if economy != null and economy.has_method("working_age_count"):
 		economy.working_age -= float(staff_required())
@@ -194,7 +220,7 @@ func place(kind: String, at: Vector2, economy, mining = null, side := "blue") ->
 			Battlefield.pave_pad(at) # The mine's own pad: vehicles may drive onto it.
 	if kind == "oil_well": at = oil.site_at(at,true).position
 	if kind == "antiair_battery": economy.spend_stockpile({"advanced_munitions":1})
-	return add_building(kind,at)
+	return add_building(kind,at,false,axis)
 
 func cancel_site(id: String, economy) -> bool:
 	if not buildings.has(id) or operational(id):

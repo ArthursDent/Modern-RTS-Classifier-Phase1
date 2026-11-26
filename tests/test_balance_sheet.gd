@@ -165,6 +165,8 @@ const SETTING_HOME := {
 	"complex_upgrade_cost":"Buildings", "complex_upgrade_seconds":"Buildings",
 	"gold_mine_income":"Buildings","ore_per_steel":"Buildings","steel_seconds":"Buildings","ree_per_chip":"Buildings","chip_seconds":"Buildings",
 	"crude_rate":"Buildings","pipeline_section_cost":"Buildings","crude_per_fuel":"Buildings","fuel_seconds":"Buildings",
+	"rail_section_cost":"Buildings","rail_section_steel":"Buildings","rail_section_seconds":"Buildings",
+	"rail_section_health":"Buildings","rail_max_slope_pct":"Buildings","rail_min_curve_m":"Buildings",
 	"munitions_seconds":"Buildings","munitions_steel":"Buildings","munitions_chips":"Buildings","munitions_fuel":"Buildings",
 	"barracks_l2_kills":"Buildings","barracks_l3_kills":"Buildings","barracks_l2_cost":"Buildings","barracks_l3_cost":"Buildings",
 	"barracks_l2_seconds":"Buildings","barracks_l3_seconds":"Buildings","training_bonus_per_extra":"Buildings",

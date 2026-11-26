@@ -32,7 +32,7 @@ func open_spot(production: Production, skip := 0) -> Vector2:
 
 func _rules() -> void:
 	# Sheet values for buildings and units.
-	var rows := {"barracks":[200.0,30.0,600.0],"vehicle_factory":[500.0,60.0,1000.0],"uav_factory":[250.0,30.0,500.0],"gold_mine":[250.0,60.0,600.0],"embassy":[250.0,30.0,600.0],"construction_center":[500.0,60.0,2000.0]}
+	var rows := {"barracks":[100.0,30.0,600.0],"vehicle_factory":[400.0,60.0,1000.0],"uav_factory":[250.0,30.0,500.0],"gold_mine":[250.0,60.0,600.0],"embassy":[250.0,30.0,600.0],"construction_center":[500.0,60.0,2000.0]}
 	for kind in rows:
 		var spec: Dictionary = Data.BUILDINGS[kind]
 		check(spec.cost == rows[kind][0] and spec.seconds == rows[kind][1] and spec.health == rows[kind][2],"%s matches the design sheet" % kind)
@@ -58,15 +58,16 @@ func _rules() -> void:
 	# Construction: gold charged once, nothing queued until it is built.
 	check(economy.gold == 300.0,"Opening gold")
 	var id := p.place("barracks",spot,economy)
-	check(id != "" and economy.gold == 100.0,"Placing a Barracks charges 200g")
+	check(id != "" and economy.gold == 200.0,"Placing a Barracks charges 100g")
 	check(p.placement_error("barracks",spot+Vector2(5,0)) == "Too close to another building","Buildings keep their distance")
 	check(p.queue_error(id,"infantry",economy.gold) == "Under construction","Site cannot produce yet")
-	check(p.place("vehicle_factory",open_spot(p),economy) == "" and economy.gold == 100.0,"Unaffordable building is refused without charge")
+	check(p.place("vehicle_factory",open_spot(p),economy) == "" and economy.gold == 200.0,"Unaffordable building is refused without charge")
 	p.step(29.9)
 	check(not p.operational(id) and absf(p.progress(id)-29.9/30.0) < 0.0001,"Construction takes 30 s")
 	p.step(0.1)
 	check(p.operational(id),"Barracks operational after 30 s")
 	# Queue: gold at queue time, sequential 20 s jobs, refund on cancel.
+	economy.gold = 100.0 # Exactly two squads, so the third order is unaffordable.
 	check(p.queue(id,"infantry",economy) and economy.gold == 50.0,"Queueing infantry charges 50g")
 	check(p.queue(id,"engineer",economy) and economy.gold == 0.0,"Second order queues behind the first")
 	check(p.queue_error(id,"infantry",economy.gold) == "Needs 50g","No gold, no order")
@@ -205,15 +206,15 @@ func _world() -> void:
 	var cards: Dictionary = view.build_buttons
 	check(cards.keys() == view.BUILD_ORDER and cards.values().all(func(c): return c.icon != null),"Build bar has a card with an icon for every building, including the Embassy")
 	check(cards.embassy.disabled and cards.embassy.text.contains("Needs Gold Mine"),"The Embassy card is locked until a Gold Mine is operational")
-	check(cards.barracks.text == "Barracks\n200g · 30s" and cards.uav_factory.text == "UAV Factory\n250g · 30s" and cards.gold_mine.text.begins_with("Gold Mine\n250g · 60s"),"Cards show names, costs and build times: %s" % [cards.values().map(func(c): return c.text.replace("\n"," / "))])
-	check(not cards.barracks.disabled and cards.vehicle_factory.disabled and cards.vehicle_factory.text.contains("Needs 500g") and not cards.uav_factory.disabled,"With 300g the Vehicle Factory (500g) card is locked and the others are available")
+	check(cards.barracks.text == "Barracks\n100g · 30s" and cards.uav_factory.text == "UAV Factory\n250g · 30s" and cards.gold_mine.text.begins_with("Gold Mine\n250g · 60s"),"Cards show names, costs and build times: %s" % [cards.values().map(func(c): return c.text.replace("\n"," / "))])
+	check(not cards.barracks.disabled and cards.vehicle_factory.disabled and cards.vehicle_factory.text.contains("Needs 400g") and not cards.uav_factory.disabled,"With 300g the Vehicle Factory (400g) card is locked and the others are available")
 	check(cards.gold_mine.text.begins_with("Gold Mine\n250g · 60s"),"The Gold Mine card shows its cost and build time: %s" % cards.gold_mine.text)
 	await press(cards.barracks)
 	check(view.placing == "barracks","Clicking the Barracks card starts placement")
 	var road := Vector2(184,260)
 	view.hover(game.screen_position(road))
 	var body: Color = view.ghost_body.material_override.albedo_color
-	check(view.ghost_body.mesh.size == Data.BUILDINGS.barracks.size and body.s < 0.1 and body.a < 0.8 and view.ghost_label.text == "Barracks · 200g · 20 workers","The Bulldozer carries a greyed-out Barracks of the real size")
+	check(view.ghost_body.mesh.size == Data.BUILDINGS.barracks.size and body.s < 0.1 and body.a < 0.8 and view.ghost_label.text == "Barracks · 100g · 20 workers","The Bulldozer carries a greyed-out Barracks of the real size")
 	check(view.ghost.visible and view.ghost_footprint.material_override.albedo_color.r > 0.9 and view.ghost.position.distance_to(game.ground(road)) < 0.5,"Ghost follows the cursor; its footprint is red over a road")
 	mouse(game.screen_position(road),MOUSE_BUTTON_LEFT)
 	check(view.placing == "barracks" and production.buildings.size() == 3 and game.economy.gold == gold,"Clicking a road places nothing and charges nothing")
@@ -235,7 +236,7 @@ func _world() -> void:
 	for id: String in production.buildings:
 		if production.buildings[id].position.distance_to(spot) < 1.0:
 			new_id = id
-	check(new_id != "" and absf(game.economy.gold-(gold-200.0)) < 0.001,"Clicking open ground places a Barracks and charges 200g once")
+	check(new_id != "" and absf(game.economy.gold-(gold-100.0)) < 0.001,"Clicking open ground places a Barracks and charges 100g once")
 	check(view.placing == "" and view.selected == new_id and view.panel.visible,"Site is selected and its panel opens")
 	check(not production.operational(new_id) and view.panel_box.find_child("Produce_infantry",true,false) == null,"Site offers no orders until built")
 	check(view.title.text.contains("Barracks") and view.detail.text.contains("Under construction"),"Panel shows construction: %s" % view.detail.text.replace("\n"," · "))
@@ -301,14 +302,14 @@ func _world() -> void:
 	view.refresh()
 	check(view.drone_buttons.has("cancel_site"),"A construction site offers a Cancel site card")
 	view.drone_buttons.cancel_site.pressed.emit()
-	check(not production.buildings.has(cancelled_site) and absf(game.economy.gold-refund_from-200.0) < 0.001,"Cancelling a site refunds its cost")
+	check(not production.buildings.has(cancelled_site) and absf(game.economy.gold-refund_from-100.0) < 0.001,"Cancelling a site refunds its cost")
 	step(0.1)
 	check(game.forces._units[early_dozer].build_queue.is_empty(),"The cancelled site leaves the Bulldozer's queue")
 	for built: String in queued: # Later checks expect no UAV Factory.
 		production.buildings.erase(built)
 	view.sync(0.0)
 	# Repair: a damaged building near a Bulldozer regains HP and costs gold in proportion.
-	var damaged: Dictionary = production.buildings[new_id] # The Barracks built above (200g, 30 s, 600 HP).
+	var damaged: Dictionary = production.buildings[new_id] # The Barracks built above (100g, 30 s, 600 HP).
 	game.forces.submit_move(early_dozer,game.forces._units[early_dozer].position) # Stop, then park it away from the Barracks.
 	var park := Vector2.INF
 	for k in 16:
@@ -321,7 +322,7 @@ func _world() -> void:
 	damaged.hp = damaged.max_hp-300.0
 	view.select(new_id)
 	view.refresh()
-	check(view.repair_button.visible and not view.repair_button.disabled and view.repair_button.text == "Repair · 50g · 8s","The Repair button shows the cost and time for half the doubled HP missing: %s" % view.repair_button.text)
+	check(view.repair_button.visible and not view.repair_button.disabled and view.repair_button.text == "Repair · 25g · 8s","The Repair button shows the cost and time for half the doubled HP missing: %s" % view.repair_button.text)
 	step(3.0)
 	check(damaged.hp == damaged.max_hp-300.0,"No repair without a Bulldozer nearby")
 	view.repair_button.pressed.emit()
@@ -339,15 +340,15 @@ func _world() -> void:
 	shed.hp = shed.max_hp-300.0
 	var purse := {"gold":1000.0}
 	rules.step(4.0,[shed.position],purse)
-	check(is_equal_approx(shed.hp,shed.max_hp-300.0+4.0*shed.max_hp/15.0) and is_equal_approx(purse.gold,1000.0-4.0*shed.max_hp/15.0*100.0/shed.max_hp),"Repair runs at max HP per half the build time and costs half the build cost per full repair: %.1f HP, %.2f g" % [shed.hp,purse.gold])
+	check(is_equal_approx(shed.hp,shed.max_hp-300.0+4.0*shed.max_hp/15.0) and is_equal_approx(purse.gold,1000.0-4.0*shed.max_hp/15.0*50.0/shed.max_hp),"Repair runs at max HP per half the build time and costs half the build cost per full repair: %.1f HP, %.2f g" % [shed.hp,purse.gold])
 	rules.step(10.0,[shed.position],purse)
-	check(shed.hp == shed.max_hp and is_equal_approx(purse.gold,950.0),"Half the doubled HP costs 50g to repair: %.2f g" % purse.gold)
+	check(shed.hp == shed.max_hp and is_equal_approx(purse.gold,975.0),"Half the doubled HP costs 25g to repair: %.2f g" % purse.gold)
 	shed.hp = shed.max_hp-200.0
 	purse.gold = 10.0
 	rules.step(10.0,[shed.position],purse)
-	check(is_equal_approx(shed.hp,shed.max_hp-140.0) and purse.gold <= 0.0001,"Repair stops when the gold runs out: %.1f HP left" % (shed.max_hp-shed.hp))
+	check(is_equal_approx(shed.hp,shed.max_hp-80.0) and purse.gold <= 0.0001,"Repair stops when the gold runs out: %.1f HP left" % (shed.max_hp-shed.hp))
 	rules.step(10.0,[shed.position+Vector2(Production.BUILD_REACH+1,0)],{"gold":1000.0})
-	check(is_equal_approx(shed.hp,shed.max_hp-140.0),"No repair without a Bulldozer within reach")
+	check(is_equal_approx(shed.hp,shed.max_hp-80.0),"No repair without a Bulldozer within reach")
 	# Queue controls on the starting Barracks.
 	var barracks: Dictionary = production.buildings.values().filter(func(b): return b.kind == "barracks")[0]
 	look_at_outpost(180.0)

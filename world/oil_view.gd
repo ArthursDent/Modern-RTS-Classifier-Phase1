@@ -97,11 +97,16 @@ func sync() -> void:
 				tar.position = mound+Vector3(0,-0.4,0)
 				root.add_child(tar)
 			var label: Label3D = world._label("Oil reservoir",Vector3.ZERO,24,Color("#e9c889"))
+			label.name = "Amount"
 			world.remove_child(label)
 			root.add_child(label)
 			label.position.y = 8.0
 			markers[reservoir.id] = root
 		markers[reservoir.id].position = world.ground(reservoir.position,0.6)
+		var left: float = network.remaining(reservoir)
+		var text := "Oil reservoir · mined out" if left <= 0.0 else "Oil reservoir · %d" % ceili(left)
+		var label: Label3D = markers[reservoir.id].get_node("Amount")
+		if label.text != text: label.text = text
 		markers[reservoir.id].visible = reservoir.known or world.spectator_mode
 	var buildings: Array = world.all_buildings().values().filter(func(b): return b.kind in ["oil_well","refinery"])
 	var building_key := str(buildings.map(func(b): return [b.id,b.position]))
@@ -122,8 +127,8 @@ func sync() -> void:
 				_tube(root,world.ground(at,1.4),world.ground(end,1.4))
 			pipe_nodes[cell] = root
 		for building: Dictionary in buildings:
-			var cell := Oil.cell(building.position)
-			if pipe_nodes.has(cell):
+			var cell: Variant = Oil.tie_in(building,network.pipes)
+			if cell != null:
 				_tube(pipe_nodes[cell],world.ground(building.position,1.4),world.ground(Oil.centre(cell),1.4))
 	_sync_red()
 	var line: ImmediateMesh = preview.mesh

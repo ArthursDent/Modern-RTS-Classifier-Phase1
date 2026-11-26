@@ -129,3 +129,12 @@ static func excluded_rect(footprint: Rect2) -> bool:
 		# Inclusive boundary; 1mm covers float32 coordinate precision over 6km.
 		if flag.distance_to(nearest)*METRES_PER_UNIT <= 50.001: return true
 	return false
+
+# True when `at` (map units) lies inside `site_id`'s fixed 1,000 x 1,000 m home territory.
+static func in_territory(site_id: String, at: Vector2) -> bool:
+	if site_id == "": return false
+	var anchor := site_anchor(site_id)
+	if not is_finite(anchor.x): return false
+	var half_m := float(definition().layout.get("fixed_territory_side",1000.0))*0.5
+	var delta_m := (at-anchor)*METRES_PER_UNIT
+	return absf(delta_m.x) <= half_m+0.001 and absf(delta_m.y) <= half_m+0.001

@@ -38,7 +38,8 @@ func _run() -> void:
 		check(model != null and model.get_meta("building_kind") == kind,"Imported model for "+kind)
 		check(not view.nodes[ids[kind]].body.visible,"Operational placeholder hidden for "+kind)
 		var shell: Node3D = model.get_node("BuildingShell")
-		check(shell.scale == Vector3.ONE and is_equal_approx(absf(shell.rotation.y),PI),"Metre scale and production-facing import for "+kind)
+		var expected_yaw := 0.0 if kind == "rail_station" else PI
+		check(shell.scale == Vector3.ONE and is_equal_approx(absf(shell.rotation.y),expected_yaw),"Metre scale and production-facing import for "+kind)
 		check(shell.find_children("*","MeshInstance3D",true,false).size() == 1,"Single atlas mesh for "+kind)
 	var complex_id: String = ids.training_complex
 	view.select(complex_id)

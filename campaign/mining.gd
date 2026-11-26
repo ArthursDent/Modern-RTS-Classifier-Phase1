@@ -3,7 +3,7 @@ extends RefCounted
 # Gold mining: visible deposits, Miner Vehicles that load at a deposit and haul to a
 # Gold Mine, and the Gold Mine's slow baseline income. Design agreed 2026-11-13:
 # a Gold Mine can go anywhere, so haul distance is the only reason to build it close.
-# Deposits are infinite for now. All numbers are provisional playtest values.
+# Deposits are finite (user, 2026-11-26). All numbers are provisional playtest values.
 const World = preload("res://shared/world.gd")
 const Battlefield = preload("res://campaign/battlefield.gd")
 const Landforms = preload("res://shared/landforms.gd")
@@ -23,7 +23,7 @@ const DEPOSIT_SITES := {
 	"south": [Vector2(100,200), Vector2(140,280), Vector2(180,240)],
 }
 
-# Iron (economy design, 2026-11-14). Iron deposits are infinite and seeded: each side has three
+# Iron (economy design, 2026-11-14). Iron deposits are seeded: each side has three
 # candidate sites close to its base and the seed picks two. A deposit is claimed by building an Iron
 # Mine on it. Miners haul Iron Ore from a claimed deposit to a Steel Mill, which refines
 # ORE_PER_STEEL ore into one Steel every STEEL_SECONDS and adds it to the shared Steel stockpile.
@@ -66,6 +66,15 @@ static func apply_settings(settings: Dictionary) -> void:
 	CHIP_SECONDS = settings.get("chip_seconds",10.0)
 	FULL_MINERS = maxi(0,int(settings.get("miner_full_rate_count",3)))
 	CROWD_LOSS = clampf(float(settings.get("miner_crowd_loss_pct",20.0))/100.0,0.0,1.0)
+	AMOUNTS = {"gold":float(settings.get("gold_deposit_amount",15000.0)),"iron":float(settings.get("iron_deposit_amount",2500.0)),
+		"rare_earth":float(settings.get("rare_earth_deposit_amount",2500.0))}
+
+# What a fresh deposit of each resource holds. A deposit without an "amount" yet has not been mined.
+static var AMOUNTS := {"gold":15000.0,"iron":2500.0,"rare_earth":2500.0}
+var mined_out: Array[String] = [] # Deposit ids emptied during the last step (for notices).
+
+static func remaining(deposit: Dictionary) -> float:
+	return float(deposit.get("amount",AMOUNTS[deposit.get("resource","gold")]))
 
 # Deposit ownership (user, 2026-11-14): Miners load only at deposits the player owns.
 # The central deposits start owned; the rest start neutral. Infantry given a Capture
@@ -233,12 +242,14 @@ func deposit_by_id(id: String) -> Dictionary:
 	return {}
 
 # The nearest deposit of `resource` to `from`; with `owner`, only deposits that side owns.
-func nearest_deposit(from: Vector2, owner := "*", resource := "gold") -> Dictionary:
+func nearest_deposit(from: Vector2, owner := "*", resource := "gold", live := false) -> Dictionary:
 	var best := {}
 	for deposit: Dictionary in deposits:
 		if deposit.get("resource","gold") != resource:
 			continue
 		if owner != "*" and deposit.owner != owner:
+			continue
+		if live and remaining(deposit) <= 0.0:
 			continue
 		if best.is_empty() or deposit.position.distance_to(from) < best.position.distance_to(from):
 			best = deposit
@@ -317,17 +328,21 @@ static func crowd_factor(rank: int) -> float:
 # Miners working the same deposit as `unit` (heading there or loading), this one's place in that queue and the
 # rate it loads at: for the Miner HUD. Empty `deposit` when it has none yet.
 func crowd_info(unit: Dictionary, roster: Dictionary) -> Dictionary:
-	var deposit: String = unit.get("mining",{}).get("deposit","")
+	var deposit: String = site_of(unit.get("mining",{}))
 	var count := 0
 	var rank := 0
 	if deposit != "":
 		for other: Dictionary in roster.values():
 			if not other.get("miner",false): continue
 			var job: Dictionary = other.get("mining",{})
-			if job.get("deposit","") != deposit or job.get("state","") not in ["to_deposit","loading"]: continue
+			if site_of(job) != deposit or job.get("state","") not in ["to_deposit","loading"]: continue
 			count += 1
 			if other.id == unit.id: rank = count
 	return {"deposit":deposit,"count":count,"rank":rank,"factor":crowd_factor(rank) if rank > 0 else 1.0}
+
+# The deposit a Miner is working: the one it was sent to, assigned or automatic.
+static func site_of(job: Dictionary) -> String:
+	return job.get("site",job.get("deposit",""))
 
 # Iron Ore and Rare Earth load at the same rate (economy design: 1.25 units/s each).
 static func load_rate(resource: String) -> float:
@@ -366,7 +381,9 @@ func step(delta: float, forces, production, economy, side := "blue", home := "",
 		baseline_earned += earned
 		if first: _step_captures(delta,forces)
 	var roster: Dictionary = forces._enemies if side == "red" else forces._units
-	if first: _loaders.clear()
+	if first:
+		_loaders.clear()
+		mined_out.clear()
 	for unit: Dictionary in roster.values():
 		if unit.get("miner",false) and (home == "" or unit.get("home_site_id","") == home):
 			_work(unit,delta,forces,production,economy,side)
@@ -419,11 +436,22 @@ func _work(unit: Dictionary, delta: float, forces, production, economy, side := 
 			if unit.destination != null:
 				job.state = "idle" # Ordered away mid-load; the load so far is kept.
 				return
-			var rank: int = _loaders.get(job.get("deposit",""),0)+1
-			_loaders[job.get("deposit","")] = rank
-			job.load = minf(CAPACITY,job.load+load_rate(resource)*crowd_factor(rank)*delta)
+			var rank: int = _loaders.get(site_of(job),0)+1
+			_loaders[site_of(job)] = rank
+			var source := deposit_by_id(site_of(job))
+			var left := INF if source.is_empty() else remaining(source)
+			var taken := minf(minf(left,CAPACITY-job.load),load_rate(resource)*crowd_factor(rank)*delta)
+			job.load += taken
+			if not source.is_empty():
+				source["amount"] = left-taken if left-taken > 0.000001 else 0.0
+				if source.amount == 0.0 and left > 0.0: mined_out.append(source.id)
 			if job.load >= CAPACITY - 0.000001:
 				_haul(unit,job,forces,production)
+			elif not source.is_empty() and source.amount == 0.0:
+				job.erase("deposit")
+				job.erase("site")
+				if job.load > 0.0: _haul(unit,job,forces,production) # Take home what there was.
+				else: job.state = "idle"
 		"to_mine":
 			if _arrived(unit,job,forces,MINE_REACH):
 				_deliver(unit,job,production,economy,resource)
@@ -463,6 +491,7 @@ func assignment_error(unit: Dictionary, deposit: Dictionary, forces, production)
 	if deposit.get("resource","gold") != resource:
 		return "This Miner hauls %s" % RESOURCE_NAMES[resource]
 	if deposit.owner != _side_of(unit,forces): return "You do not own this deposit"
+	if remaining(deposit) <= 0.0: return "This deposit is mined out"
 	if resource != "gold" and production.buildings.values().all(func(b): return b.kind != mine_of(resource) or b.position.distance_to(deposit.position) > 1.0 or not production.operational(b.id)):
 		return "Build a %s on this deposit" % {"iron":"Iron Mine","rare_earth":"Rare Earth Mine"}[resource]
 	if nearest_sink(production,resource,unit.position).is_empty():
@@ -475,7 +504,7 @@ func assign_deposit(unit: Dictionary, deposit: Dictionary, forces, production) -
 	if error != "": return error
 	if not _move(unit,deposit.position,forces): return "Cannot reach the deposit"
 	var load_amount: float = unit.get("mining",{}).get("load",0.0)
-	unit["mining"] = {"state":"to_deposit","load":load_amount,"goal":deposit.position,"deposit":deposit.id}
+	unit["mining"] = {"state":"to_deposit","load":load_amount,"goal":deposit.position,"deposit":deposit.id,"site":deposit.id}
 	return ""
 
 # Explicit assignments persist over trips. Automatic gold uses the owned deposit nearest the sink;
@@ -486,15 +515,18 @@ func _go_to_deposit(unit: Dictionary, job: Dictionary, forces, production) -> vo
 	if mine.is_empty():
 		return
 	var deposit := {}
+	if job.has("deposit") and remaining(deposit_by_id(job.deposit)) <= 0.0:
+		job.erase("deposit") # Its assigned deposit ran out: back to automatic.
 	if job.has("deposit"):
 		deposit = deposit_by_id(job.deposit)
 		if assignment_error(unit,deposit,forces,production) != "": return
 	elif resource != "gold":
 		deposit = _worked_deposit(production,resource,mine.position,_side_of(unit,forces))
 	else:
-		deposit = nearest_deposit(mine.position,_side_of(unit,forces))
+		deposit = nearest_deposit(mine.position,_side_of(unit,forces),"gold",true)
 	if deposit.is_empty():
 		return
+	job["site"] = deposit.id
 	_dispatch(unit,job,forces,"to_deposit",deposit.position)
 
 # The `resource` deposit nearest `from` that `side` owns and that has its operational mine on it.
@@ -502,7 +534,7 @@ func _worked_deposit(production, resource: String, from: Vector2, side: String) 
 	var best := {}
 	var mine_kind := mine_of(resource)
 	for deposit: Dictionary in deposits:
-		if deposit.get("resource","gold") != resource or deposit.owner != side:
+		if deposit.get("resource","gold") != resource or deposit.owner != side or remaining(deposit) <= 0.0:
 			continue
 		if production.buildings.values().all(func(b): return b.kind != mine_kind or b.position.distance_to(deposit.position) > 1.0 or not production.operational(b.id)):
 			continue

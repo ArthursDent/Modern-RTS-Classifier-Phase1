@@ -25,7 +25,7 @@ func _initialize() -> void:
 	call_deferred("_world")
 
 func _rules() -> void:
-	check(Fuel.CRUDE_RATE == 0.5 and Fuel.CRUDE_PER_FUEL == 5.0 and Fuel.FUEL_SECONDS == 10.0 and Fuel.FUEL_PER_MIN == 1.0 and Fuel.FUEL_IDLE_PER_MIN == 0.1 and Fuel.EMPTY_SPEED == 0.5,"Fuel settings: 0.5 crude/s, 5 crude per Fuel, 10 s, 1/min moving, half speed when empty")
+	check(Fuel.CRUDE_RATE == 0.5 and Fuel.CRUDE_PER_FUEL == 5.0 and is_equal_approx(Fuel.FUEL_SECONDS,10.0/3.0) and Fuel.FUEL_PER_MIN == 1.0 and Fuel.FUEL_IDLE_PER_MIN == 0.1 and Fuel.EMPTY_SPEED == 0.5,"Fuel settings: 0.5 crude/s, 5 crude per Fuel, 3.3 s, 1/min moving, half speed when empty")
 	check(Data.BUILDINGS.oil_well.get("anywhere",false) and Data.BUILDINGS.refinery.requires == ["oil_well"],"Wells use discovered reservoirs without an outpost radius; a Refinery needs a Well")
 	var production := Production.new()
 	var economy := Economy.new()

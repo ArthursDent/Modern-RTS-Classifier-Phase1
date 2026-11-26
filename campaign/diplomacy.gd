@@ -116,7 +116,7 @@ static func production_inputs(kind: String, product := "") -> Dictionary:
 	var result := {}
 	if not Data.BUILDINGS.has(kind) or Data.NO_MATERIALS.has(product):
 		return result
-	for input: String in Data.BUILDINGS[kind].get("inputs",[]):
+	for input: String in Data.BUILDINGS[kind].get("inputs",[])+Data.PRODUCTS.get(product,{}).get("inputs",[]):
 		var supplier := supplier_for_resource(input)
 		if supplier != "":
 			result[supplier] = 1

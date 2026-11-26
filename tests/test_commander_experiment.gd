@@ -61,11 +61,11 @@ func _run() -> void:
 				and m.mining.deposits.filter(func(d): return d.get("resource","") == "rare_earth" and d.owner == "red").size() == 1,
 				"advanced: each Rare Earth Mine claims one deposit")
 
-	# Current start, five minutes: both scripted commanders build a base from the bare Construction Center, at the same cadence.
-	var m = make("current",300.0)
+	# Current start, three minutes (at today's building costs a base war can end it before five): both scripted commanders build a base from the bare Construction Center, at the same cadence.
+	var m = make("current",180.0)
 	var result: Dictionary = m.run()
-	check(result.result == "timeout","Five quiet minutes end in a timeout (%s)" % result.result)
-	check(m.decision == 31 and m.blue_decision == 31,"Fixed 10 s cadence for both sides: red %d, blue %d decisions" % [m.decision,m.blue_decision])
+	check(result.result == "timeout","Three quiet minutes end in a timeout (%s)" % result.result)
+	check(m.decision == 19 and m.blue_decision == 19,"Fixed 10 s cadence for both sides: red %d, blue %d decisions" % [m.decision,m.blue_decision])
 	for side: String in ["blue","red"]:
 		var kinds: Array = side_summary(m,side).buildings
 		check(kinds.has("barracks") and kinds.has("gold_mine"),"%s's Bulldozer built a Barracks and Gold Mine from the bare start: %s" % [side,kinds])

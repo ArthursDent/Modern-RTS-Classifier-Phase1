@@ -75,8 +75,13 @@ static func eligible_buildings(production) -> int:
 	for building: Dictionary in production.buildings.values():
 		if building.kind in EXCLUDED_BUILDINGS:
 			continue
-		if production.operational(building.id):
-			count += 1
+		if not production.operational(building.id):
+			continue
+		if building.kind == "rail_station":
+			var site_id: String = String(building.get("credited_site_id",production.home_site_id))
+			if site_id == "" or not Map.in_territory(site_id,building.position):
+				continue # Remote stations do not count towards capture rewards.
+		count += 1
 	return count
 
 func site_rates(site_id: String, production) -> Dictionary:

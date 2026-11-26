@@ -19,15 +19,16 @@ const BuildingDetails = preload("res://world/building_details.gd")
 const FactoryVisual = preload("res://world/factory_visual.gd")
 const Icons = preload("res://world/product_icons.gd")
 const Field = preload("res://campaign/battlefield.gd")
+const Rail = preload("res://campaign/rail.gd")
 const CELL_METRES := Field.CELL_SIZE*World.METRES_PER_UNIT # One engineer work fills one field cell.
 # Bulldozer build menu tabs (user, 2026-11-18): pick a category, then its buildings.
 const BUILD_CATEGORIES := {
 	"military":["barracks","vehicle_factory","helo_factory","air_factory","artillery_factory","uav_factory","training_complex"],
-	"economy":["gold_mine","iron_mine","steel_mill","rare_earth_mine","chip_factory","oil_well","refinery","munitions_foundry","embassy","construction_center","road","pipeline"],
+	"economy":["gold_mine","iron_mine","steel_mill","rare_earth_mine","chip_factory","oil_well","refinery","munitions_foundry","embassy","construction_center","road","pipeline","rail_station","rail_track"],
 	"defense":["antiair_battery","wall","trench","bunker","minefield"],
 }
 const CATEGORY_NAMES := {"military":"Military","economy":"Economy","defense":"Defense"}
-const BUILD_ORDER := ["barracks","vehicle_factory","helo_factory","air_factory","antiair_battery","artillery_factory","uav_factory","training_complex","gold_mine","iron_mine","steel_mill","rare_earth_mine","chip_factory","oil_well","refinery","munitions_foundry","embassy","construction_center"]
+const BUILD_ORDER := ["barracks","vehicle_factory","helo_factory","air_factory","antiair_battery","artillery_factory","uav_factory","training_complex","gold_mine","iron_mine","steel_mill","rare_earth_mine","chip_factory","oil_well","refinery","munitions_foundry","embassy","construction_center","rail_station"]
 const SELECT := Color("#f2d16b")
 const CARD := Vector2(68,112) # One card per building or product (eight fit beside the queue and the minimap).
 const SLOT := Vector2(44,44) # One queue slot.
@@ -38,9 +39,13 @@ var selection_roster
 var production := Production.new()
 var nodes := {} # building id -> {"root","body","label","ring"}
 var selected := ""
+var selected_rail := ""
 var placing := ""
 var pipe_anchor: Variant = null
 var pipe_preview: Array[Vector2i] = []
+var rail_anchor: Variant = null
+var rail_hover_snap := {}
+var rail_plan := {}
 var wall_anchor: Variant = null
 var work_facing := Vector2i.RIGHT # R turns a wall or trench between east-west and north-south.
 var wall_preview: Array[Vector2i] = []
@@ -277,6 +282,8 @@ func decommission_selected() -> void:
 	if world.registry != null:
 		world.registry.refresh_buildings()
 	world.forces.set_world_buildings(world.all_buildings())
+	if kind == "rail_station" and "rail_view" in world:
+		world.rail_view.sync()
 	world.notify("%s decommissioned · +%d workers" % [Data.BUILDINGS[kind].name,workers])
 	selected = ""
 	sync(0.0)
@@ -312,11 +319,18 @@ func reset() -> void:
 	work_nodes.clear()
 	selected = ""
 	selected_work = null
+	selected_rail = ""
 	placing = ""
 	ghost.visible = false
+	ghost.rotation.y = 0.0
 	wall_anchor = null
 	wall_preview.clear()
 	_wall_shape.clear()
+	rail_anchor = null
+	rail_hover_snap.clear()
+	rail_plan.clear()
+	if world != null and "rail_view" in world:
+		world.rail_view.reset()
 	_shape = ""
 
 # ---------------------------------------------------------------- building cards
@@ -372,11 +386,44 @@ func _group_signature() -> String:
 	parts.sort()
 	return "".join(parts)
 
+func _rail_builder(near := Vector2.INF) -> String:
+	var lead: Dictionary = world.player_units().get(world.selected_id,{})
+	if lead.get("builder",false):
+		return lead.id
+	var best := ""
+	var best_dist := INF
+	var origin: Vector2 = near if near.is_finite() else (rail_anchor if rail_anchor is Vector2 else (lead.position if not lead.is_empty() else Vector2.ZERO))
+	for unit: Dictionary in world.site_units().values():
+		if unit.get("builder",false):
+			var d: float = unit.position.distance_to(origin)
+			if d < best_dist:
+				best = unit.id
+				best_dist = d
+	if best != "":
+		return best
+	for unit: Dictionary in world.player_units().values():
+		if unit.get("builder",false):
+			return unit.id
+	return ""
+
+func _rail_anchor_error(point: Vector2) -> String:
+	if world == null or world.forces == null:
+		return "Rail unavailable"
+	var snap: Dictionary = world.forces.rail.snap_point(point)
+	return world.forces.rail._point_error(snap.point,world.height_at,world.all_buildings(),snap.kind != "free")
+
 func begin_placing(kind: String) -> void:
-	work_facing = Vector2i.RIGHT
+	work_facing = Vector2i.DOWN if kind == "rail_station" else Vector2i.RIGHT
 	wall_anchor = null
 	wall_preview.clear()
 	_wall_shape.clear()
+	rail_anchor = null
+	rail_hover_snap.clear()
+	rail_plan.clear()
+	if world != null and "rail_view" in world:
+		world.rail_view.sync_preview()
+	ghost.rotation.y = 0.0
+	ghost_body.position = Vector3.ZERO
 	ghost_footprint.position = Vector3(0,0.2,0)
 	if ghost_work != null:
 		ghost_work.queue_free()
@@ -384,10 +431,21 @@ func begin_placing(kind: String) -> void:
 	if kind == "pipeline":
 		placing = kind
 		selected = ""
+		selected_rail = ""
 		pipe_anchor = null
 		_pipe_target = Vector2i(-99999,-99999)
 		ghost_body.visible = false
 		(ghost_footprint.mesh as PlaneMesh).size = Vector2.ONE*Production.OilNetwork.SECTION*World.METRES_PER_UNIT
+		ghost_label.position.y = 10.0
+	elif kind == "rail_track":
+		if _rail_builder() == "":
+			world.notify("Needs a Bulldozer: produce one at the Construction Center")
+			return
+		placing = kind
+		selected = ""
+		selected_rail = ""
+		ghost_body.visible = false
+		(ghost_footprint.mesh as PlaneMesh).size = Vector2(6.0,6.0)
 		ghost_label.position.y = 10.0
 	elif Data.WORKS.has(kind):
 		if kind == "road" and not _lead().get("builder",false):
@@ -399,6 +457,7 @@ func begin_placing(kind: String) -> void:
 		var work: Dictionary = Data.WORKS[kind]
 		placing = kind
 		selected = ""
+		selected_rail = ""
 		ghost_body.visible = false
 		ghost_work = _work_model(kind)
 		_tint(ghost_work,GHOST_GREY)
@@ -419,11 +478,16 @@ func begin_placing(kind: String) -> void:
 			return
 		placing = kind
 		selected = ""
+		selected_rail = ""
 		var spec: Dictionary = Data.BUILDINGS[kind]
 		ghost_body.visible = true
 		(ghost_body.mesh as BoxMesh).size = spec.size
-		ghost_body.position.y = spec.size.y*0.5
+		var x_shift := 7.0 if kind == "rail_station" else 0.0
+		ghost_body.position = Vector3(x_shift,spec.size.y*0.5,0.0)
+		ghost_footprint.position = Vector3(x_shift,0.2,0.0)
 		(ghost_footprint.mesh as PlaneMesh).size = Vector2(spec.size.x+4.0,spec.size.z+4.0)
+		if kind == "rail_station":
+			ghost.rotation.y = PI*0.5 if work_facing == Vector2i.RIGHT else 0.0
 		ghost_label.text = "%s · %dg · %d workers" % [spec.name,spec.cost,Production.staff_required()]
 		ghost_label.position.y = spec.size.y+5.0
 	ghost.visible = false
@@ -432,12 +496,14 @@ func begin_placing(kind: String) -> void:
 	if world.is_inside_tree():
 		hover(world.get_viewport().get_mouse_position())
 
-# R while carrying a wall or trench: turn it a quarter, redraw the ghost at once.
+# R while carrying a wall, trench or rail station: turn it a quarter, redraw the ghost at once.
 func rotate_work() -> bool:
-	if placing != "wall" and placing != "trench":
+	if placing not in ["wall","trench","rail_station"]:
 		return false
 	work_facing = Vector2i.DOWN if work_facing == Vector2i.RIGHT else Vector2i.RIGHT
 	_wall_shape.clear()
+	if placing == "rail_station":
+		ghost.rotation.y = PI*0.5 if work_facing == Vector2i.RIGHT else 0.0
 	hover(world.get_viewport().get_mouse_position())
 	return true
 
@@ -449,6 +515,14 @@ func cancel_placing() -> void:
 	_wall_shape.clear()
 	pipe_anchor = null
 	pipe_preview.clear()
+	rail_anchor = null
+	rail_hover_snap.clear()
+	rail_plan.clear()
+	if world != null and "rail_view" in world:
+		world.rail_view.sync_preview()
+	ghost.rotation.y = 0.0
+	ghost_body.position.x = 0.0
+	ghost_footprint.position = Vector3(0,0.2,0)
 	ghost.visible = false
 	refresh()
 
@@ -467,7 +541,7 @@ func hover(screen: Vector2) -> void:
 			pipe_preview.assign([cell] if pipe_anchor == null else production.oil.route(pipe_anchor,cell))
 		target = Production.OilNetwork.centre(cell)
 		ok = not pipe_preview.is_empty() and production.oil.placement_error(cell) == "" and world.economy.gold >= production.oil.quote(pipe_preview)
-		ghost_label.text = "Pipe · %dg (%d new sections)\nClick to lay · Shift-click remove · Esc ends" % [ceili(production.oil.quote(pipe_preview)),roundi(production.oil.quote(pipe_preview)/maxf(0.01,Production.OilNetwork.section_cost()))]
+		ghost_label.text = "Pipe · %.1fg (%d new 5 m sections)\nClick to lay · Shift-click remove · Esc ends" % [production.oil.quote(pipe_preview),roundi(production.oil.quote(pipe_preview)/maxf(0.01,Production.OilNetwork.section_cost()))]
 	elif placing == "wall":
 		var cell := Field.fine_key(target)
 		wall_preview = world.forces.wall_cells(cell if wall_anchor == null else wall_anchor,cell)
@@ -504,18 +578,44 @@ func hover(screen: Vector2) -> void:
 		_wall_ghost(wall_preview,Vector2i.RIGHT,"minefield")
 		target = Field.key_center(wall_preview[0])
 		ghost_label.text = "Minefield · %d pieces (%d m) · %dg\n%s" % [wall_preview.size(),wall_preview.size()*5,ceili(world.forces.mine_line_cost(wall_preview)),"Release to lay" if ok else error]
+	elif placing == "rail_track":
+		var snap: Dictionary = world.forces.rail.snap_point(target)
+		rail_hover_snap = snap
+		target = snap.point
+		if rail_anchor == null:
+			rail_plan = {}
+			var point_err := _rail_anchor_error(target)
+			ok = point_err == ""
+			ghost_label.text = "Rail Track · %dg + %d Steel / 25m\n%s" % [int(Rail.section_cost_gold()),int(Rail.section_cost_steel()),("Click start (snapped)" if snap.kind != "free" else "Click start") if ok else point_err]
+		else:
+			rail_plan = world.forces.rail.plan_route(rail_anchor,target,world.height_at,world.all_buildings())
+			var err := str(rail_plan.get("error",""))
+			var builder_id := _rail_builder()
+			var pay_econ: Variant = world.economy if builder_id == "" or not world.player_units().has(builder_id) else world.forces.unit_economy(world.player_units()[builder_id],world.economy)
+			if err == "" and pay_econ.gold < float(rail_plan.get("gold",0.0)):
+				err = "Not enough Gold (%dg)" % ceili(float(rail_plan.get("gold",0.0)))
+			elif err == "" and int(pay_econ.stockpiles.get("steel",0)) < int(rail_plan.get("steel",0)):
+				err = "Needs %d Steel" % int(rail_plan.get("steel",0))
+			ok = err == ""
+			if ok:
+				ghost_label.text = "Rail Track · %d sections · %dg + %d Steel\nClick to build (Ctrl: chain)" % [int(rail_plan.sections),ceili(float(rail_plan.gold)),int(rail_plan.steel)]
+			else:
+				ghost_label.text = "Rail Track · %s" % (err if err != "" else "No legal route")
+		if "rail_view" in world:
+			world.rail_view.sync_preview()
 	elif Data.WORKS.has(placing):
 		target = world.forces.work_position(placing,target)
 		ok = _work_error(placing,target) == ""
 		if placing == "trench": ghost_work.rotation.y = PI*0.5 if work_facing == Vector2i.DOWN else 0.0
 	else:
-		ok = production.placement_error(placing,target,world.mining,world.economy.working_age_count()) == "" and _works_under(placing,target) == ""
+		ok = production.placement_error(placing,target,world.mining,world.economy.working_age_count(),work_facing,world.height_at) == "" and _works_under(placing,target) == ""
 		var site: Dictionary = world.mining.free_deposit(Data.BUILDINGS[placing].get("deposit",""),target) if Data.BUILDINGS[placing].get("deposit","") != "" else {}
 		if not site.is_empty():
 			target = site.position # A resource mine snaps to its deposit.
 		if placing == "oil_well":
 			var oil_site := production.oil.site_at(target,true)
 			if not oil_site.is_empty(): target = oil_site.position
+		ghost.rotation.y = (PI*0.5 if work_facing == Vector2i.RIGHT else 0.0) if placing == "rail_station" else 0.0
 	ghost.position = world.ground(target)
 	(ghost_footprint.material_override as StandardMaterial3D).albedo_color = GHOST_OK if ok else GHOST_BAD
 	ghost.visible = true
@@ -527,6 +627,38 @@ func try_place(screen: Vector2, queued := false, remove_pipe := false) -> bool:
 	var target: Variant = world.screen_to_theatre(screen)
 	if target == null:
 		return false
+	if placing == "rail_track":
+		var builder_id := _rail_builder()
+		if builder_id == "":
+			world.notify("Needs a Bulldozer: produce one at the Construction Center")
+			return false
+		var snap: Dictionary = world.forces.rail.snap_point(target)
+		if rail_anchor == null:
+			var point_err := _rail_anchor_error(snap.point)
+			if point_err != "":
+				world.notify(point_err)
+				return false
+			rail_anchor = snap.point
+			hover(screen)
+			refresh()
+			return false
+		var plan: Dictionary = world.forces.rail.plan_route(rail_anchor,snap.point,world.height_at,world.all_buildings())
+		if str(plan.get("error","")) != "":
+			world.notify(str(plan.error))
+			return false
+		var err: String = world.forces.order_rail_route(builder_id,plan,world.economy,queued)
+		if err != "":
+			world.notify(err)
+			return false
+		world.notify("Rail route queued (%d sections, %dg + %d Steel)" % [int(plan.sections),ceili(float(plan.gold)),int(plan.steel)])
+		if queued:
+			rail_anchor = plan.end_snap.point
+			hover(screen)
+		else:
+			cancel_placing()
+		world.rail_view.sync()
+		world._sync_units(0.0)
+		return true
 	if placing == "pipeline":
 		var cell := Production.OilNetwork.cell(target)
 		if remove_pipe:
@@ -569,19 +701,24 @@ func try_place(screen: Vector2, queued := false, remove_pipe := false) -> bool:
 		return true
 	if Data.WORKS.has(placing):
 		return _try_place_work(target,queued)
-	var error := production.placement_error(placing,target,world.mining,world.economy.working_age_count())
+	var error := production.placement_error(placing,target,world.mining,world.economy.working_age_count(),work_facing,world.height_at)
 	if error == "":
 		error = _works_under(placing,target)
 	if error != "":
 		world.notify(error)
 		return false
 	var kind := placing
-	var id := production.place(kind,target,world.economy,world.mining,world.player_side())
+	var axis := work_facing if kind == "rail_station" else Vector2i.DOWN
+	var id := production.place(kind,target,world.economy,world.mining,world.player_side(),axis,world.height_at)
 	if id != "" and (kind == "oil_well" or Data.BUILDINGS[kind].get("deposit","") != ""):
 		target = production.buildings[id].position # Builders drive to the deposit the mine claimed.
 	if id == "":
 		world.notify("Needs 1 Advanced Munition" if kind == "antiair_battery" and world.economy.stockpiles.get("advanced_munitions",0) < 1 else "Needs %dg" % ceili(Data.BUILDINGS[kind].cost))
 		return false
+	if kind == "rail_station":
+		world.forces.set_world_buildings(world.all_buildings())
+		if "rail_view" in world:
+			world.rail_view.sync()
 	# The selected Bulldozer drives to the site, else the nearest one; construction
 	# advances only while one is there.
 	var builder := ""
@@ -613,7 +750,7 @@ func try_place(screen: Vector2, queued := false, remove_pipe := false) -> bool:
 
 # ---------------------------------------------------------------- unit orders
 
-const ORDER_CARDS := [["move","Move","M"],["attack","Attack","T"],["suppress","Suppress","F"],["capture","Capture","C"],["call_fire","Call for\nFire","G"],["lay_guns","Lay\nGuns",""],["recover_guns","Recover\nGuns",""]]
+const ORDER_CARDS := [["move","Move","M"],["attack","Attack","T"],["suppress","Suppress","F"],["capture","Capture","C"],["call_fire","Call for\nFire","G"],["breach","Breach","B"],["lay_guns","Lay\nGuns",""],["recover_guns","Recover\nGuns",""]]
 var order_buttons := {} # order kind -> Button
 
 # Move / Attack / Suppress / Capture cards for the selected unit (Suppress only for direct-fire
@@ -628,7 +765,9 @@ func _order_cards() -> void:
 		armed = armed or (world.forces.FIRE_RANGE.has(unit.get("kind","")) and not unit.get("unarmed",false) and not unit.has("artillery"))
 		infantry = infantry or (unit.get("kind","") == "rifle" and unit.get("drone_role","") == "")
 		artillery = artillery or unit.has("artillery")
+	var breacher: bool = not world.Map.enabled and world.player_units().get(world.selected_id,{}).get("breacher",false)
 	for entry: Array in ORDER_CARDS:
+		if entry[0] == "breach" and not breacher: continue
 		if entry[0] in ["lay_guns","recover_guns"] and not artillery: continue
 		if entry[0] == "suppress" and not armed or entry[0] in ["capture","call_fire"] and not infantry:
 			continue
@@ -800,6 +939,9 @@ func cancel_site() -> void:
 	var kind: String = production.buildings[selected].kind
 	if not production.cancel_site(selected,world.economy):
 		return
+	world.forces.set_world_buildings(world.all_buildings())
+	if kind == "rail_station" and "rail_view" in world:
+		world.rail_view.sync()
 	world.notify("%s site cancelled and refunded" % Data.BUILDINGS[kind].name)
 	selected = ""
 	sync(0.0)
@@ -920,9 +1062,8 @@ func work_seconds(kind: String) -> float:
 func _price(kind: String) -> String:
 	return "%sg · %ss%s" % [String.num(work_cost(kind),1).trim_suffix(".0"),String.num(work_seconds(kind),1).trim_suffix(".0"),"\nper 5 m" if Field.is_fine_kind(kind) else ""]
 
-func _building_rect(kind: String, at: Vector2) -> Rect2:
-	var size: Vector3 = Data.BUILDINGS[kind].size/World.METRES_PER_UNIT
-	return Rect2(at-Vector2(size.x,size.z)*0.5,Vector2(size.x,size.z))
+func _building_rect(kind: String, at: Vector2, axis := Vector2i.DOWN) -> Rect2:
+	return Production.footprint_rect(kind,at,axis)
 
 # Empty when a new work site may go at `point` (simulation rules plus buildings).
 func _work_error(kind: String, point: Vector2) -> String:
@@ -933,13 +1074,13 @@ func _work_error(kind: String, point: Vector2) -> String:
 	if error != "":
 		return error
 	for building: Dictionary in world.all_buildings().values():
-		if _building_rect(building.kind,building.position).intersects(_cell_rect(point,kind)):
+		if _building_rect(building.kind,building.position,building.get("axis",Vector2i.DOWN)).intersects(_cell_rect(point,kind)):
 			return "Too close to the %s" % Data.BUILDINGS[building.kind].name
 	return ""
 
 # Empty when a building at `at` overlaps no engineer work or work site.
 func _works_under(kind: String, at: Vector2) -> String:
-	var rect := _building_rect(kind,at)
+	var rect := _building_rect(kind,at,work_facing if kind == placing else Vector2i.DOWN)
 	for cell: Vector2i in world.forces.field.structures.keys()+world.forces.work_sites.keys():
 		var span: float = Field.FINE if Field.is_fine(cell) else float(Field.CELL_SIZE)
 		if rect.intersects(Rect2(Field.key_center(cell)-Vector2.ONE*span*0.5,Vector2.ONE*span)):
@@ -1248,7 +1389,43 @@ func _bridge_east_west(cell: Vector2i, trenches: Dictionary) -> bool:
 func _bridge_mask(cell: Vector2i, trenches: Dictionary) -> int:
 	return (1 if _bridge_east_west(cell,trenches) else 0)+(2*(15 ^ _road_open_mask(cell,trenches)) if trenches.has(cell) else 0)
 
-# A plain plank deck with two kerbs, over the trench module when there is one. Placeholder art.
+const BRIDGE_DECK_SCENE = preload("res://assets/models/defenses/bridge_deck_5m.glb")
+const BRIDGE_RAMP_SCENE = preload("res://assets/models/defenses/bridge_ramp_5m.glb") # Falls toward its +X end.
+const BRIDGE_DECK_TOP := 0.65
+const BRIDGE_RAMP_FOOT := 0.07
+const BRIDGE_PIECE := 5.0 # Metres.
+
+# A river span runs straight from one bank's height to the other's; the bed below it can be metres lower.
+# Returns {} for a bridge over a trench, which sits on its own ground.
+func _bridge_span(cell: Vector2i) -> Dictionary:
+	var bridges: Dictionary = world.forces.field.bridge_cells
+	if world.forces.field.structures.get(cell,"") == "trench": return {}
+	var id: int = bridges[cell]
+	var step := Vector2i.RIGHT if bridges.get(cell+Vector2i.LEFT,0) == id or bridges.get(cell+Vector2i.RIGHT,0) == id else Vector2i.DOWN
+	var first := cell
+	var last := cell
+	while bridges.get(first-step,0) == id: first -= step
+	while bridges.get(last+step,0) == id: last += step
+	return _span_between(first,last,step)
+
+func _span_between(first: Vector2i, last: Vector2i, step: Vector2i) -> Dictionary:
+	var along := Vector2(step)
+	var a := World.to_metres(Field.key_center(first))-along*BRIDGE_PIECE*0.5
+	var b := World.to_metres(Field.key_center(last))+along*BRIDGE_PIECE*0.5
+	return {"first":first,"last":last,"start":a,"along":along,"length":a.distance_to(b),"from":world.height_at(a),"to":world.height_at(b)}
+
+# Height of the deck surface under a point (metres), or null where there is no bridge.
+func deck_height(point: Vector2) -> Variant:
+	var cell := Field.fine_key(World.from_metres(point))
+	if world.Map.enabled or not world.forces.field.bridge_cells.has(cell): return null
+	var span := _bridge_span(cell)
+	if span.is_empty(): return world.height_at(point)+BRIDGE_DECK_TOP
+	var d: float = clampf((point-span.start).dot(span.along),0.0,span.length)
+	var from_end: float = minf(d,span.length-d)
+	var top := lerpf(BRIDGE_RAMP_FOOT,BRIDGE_DECK_TOP,clampf(from_end/BRIDGE_PIECE,0.0,1.0))
+	return lerpf(span.from,span.to,d/span.length)+top
+
+# A deck module per piece with a ramp at each bank, or one deck over a trench module.
 func _bridge_model(cell: Vector2i, trenches: Dictionary) -> Node3D:
 	var root := Node3D.new()
 	root.name = "Bridge"
@@ -1257,14 +1434,67 @@ func _bridge_model(cell: Vector2i, trenches: Dictionary) -> Node3D:
 		var under := _work_model("trench",{"module":module[0]})
 		under.rotation.y = PI*0.5*module[1]
 		root.add_child(under)
-	var deck := Node3D.new()
-	deck.name = "Deck"
-	deck.rotation.y = 0.0 if _bridge_east_west(cell,trenches) else PI*0.5
-	root.add_child(deck)
-	_box(deck,Vector3(5.05,0.2,4.2),Vector3(0,0.55,0),Color("#7a6341"))
-	for side in [-1.0,1.0]:
-		_box(deck,Vector3(5.05,0.3,0.25),Vector3(0,0.8,side*2.0),Color("#4d4a40"))
+	root.add_child(_deck_model(cell,_bridge_span(cell),_bridge_east_west(cell,trenches)))
 	return root
+
+# One piece's deck or bank ramp, relative to the ground at its own centre.
+func _deck_model(cell: Vector2i, span: Dictionary, east_west: bool) -> Node3D:
+	var ramp: bool = not span.is_empty() and (cell == span.first or cell == span.last)
+	var deck: Node3D = (BRIDGE_RAMP_SCENE if ramp else BRIDGE_DECK_SCENE).instantiate()
+	deck.name = "Deck"
+	deck.rotation.y = 0.0 if east_west else -PI*0.5 # Local +X points east or south.
+	if not span.is_empty():
+		var at := World.to_metres(Field.key_center(cell))
+		var level := lerpf(span.from,span.to,(at-span.start).dot(span.along)/span.length)
+		deck.position.y = level-world.height_at(at)
+		var pitch := atan2(span.to-span.from,span.length)
+		if ramp and cell == span.first:
+			deck.rotation.y += PI # The ramp falls toward the near bank.
+			pitch = -pitch
+		deck.rotation.z = pitch
+	return deck
+
+# While the Breach order is armed: a grey bridge where a click at this point would build one.
+const Breaching = preload("res://campaign/breaching.gd")
+var breach_ghost: Node3D
+var breach_ghost_cells: Array = []
+
+func preview_breach(screen: Vector2) -> void:
+	var unit: Dictionary = world.player_units().get(world.selected_id,{})
+	var point: Variant = world.screen_to_theatre(screen)
+	var task: Dictionary = {} if point == null or not unit.get("breacher",false) else Breaching.plan(world.forces,unit,point)
+	if task.get("type","") not in ["river","trench"]:
+		clear_breach_ghost()
+		return
+	var cells: Array = task.cells
+	if cells == breach_ghost_cells: return
+	clear_breach_ghost()
+	breach_ghost_cells = cells.duplicate()
+	breach_ghost = Node3D.new()
+	breach_ghost.name = "BreachGhost"
+	world.add_child(breach_ghost)
+	var span := {}
+	var east_west: bool
+	if task.type == "river":
+		var step: Vector2i = task.heading.abs()
+		var forward: bool = task.heading == step
+		span = _span_between(cells.front() if forward else cells.back(),cells.back() if forward else cells.front(),step)
+		east_west = step == Vector2i.RIGHT
+	else:
+		var trenches: Dictionary = world.forces.field.structures
+		east_west = not (trenches.get(cells[0]+Vector2i.LEFT,"") == "trench" or trenches.get(cells[0]+Vector2i.RIGHT,"") == "trench")
+	for cell: Vector2i in cells:
+		var piece := Node3D.new()
+		piece.position = world.ground(Field.key_center(cell))
+		piece.add_child(_deck_model(cell,span,east_west))
+		_tint(piece,Color(0.72,0.74,0.72,0.55))
+		breach_ghost.add_child(piece)
+
+func clear_breach_ghost() -> void:
+	breach_ghost_cells = []
+	if breach_ghost != null:
+		breach_ghost.queue_free()
+		breach_ghost = null
 
 func _trench_axis(cell: Vector2i, site: bool) -> Vector2i:
 	if site: return world.forces.work_sites[cell].get("facing",Vector2i.RIGHT)
@@ -1371,6 +1601,47 @@ func _sync_work_selection() -> void:
 		torus.inner_radius = radius
 	work_ring.position = world.ground(work_nodes[selected_work].center,0.2)
 
+func rebuild_selected_rail() -> void:
+	if selected_rail == "":
+		return
+	var sec: Dictionary = world.forces.rail.sections.get(selected_rail,{})
+	var builder_id := _rail_builder(Rail.section_center(sec) if not sec.is_empty() else Vector2.INF)
+	if builder_id == "":
+		world.notify("Needs a Bulldozer to rebuild rail")
+		return
+	var err: String = world.forces.order_rebuild_rail(builder_id,selected_rail,world.economy)
+	if err != "":
+		world.notify(err)
+		return
+	world.notify("Bulldozer %s rebuilding rail section %s" % [builder_id,selected_rail])
+	world.rail_view.sync()
+	world._sync_units(0.0)
+
+func _update_rail() -> void:
+	var sec: Dictionary = world.forces.rail.sections.get(selected_rail,{})
+	if sec.is_empty():
+		return
+	title.text = "Rail Section (%s)" % selected_rail
+	var state := str(sec.get("state",""))
+	var hp := roundi(float(sec.get("hp",0.0)))
+	var max_hp := roundi(float(sec.get("max_hp",Rail.section_health())))
+	var len_m := roundi(float(sec.get("length_m",Rail.SECTION_LENGTH_M)))
+	match state:
+		"site":
+			detail.text = "Under construction · %dm\n%ds left" % [len_m,ceili(float(sec.get("remaining",0.0)))]
+		"destroyed":
+			detail.text = "Destroyed · %dm · 0/%d HP\nSend a Bulldozer to rebuild." % [len_m,max_hp]
+		_:
+			detail.text = "Operational · %dm\nHP %d / %d\nDamaged intact rail cannot be repaired." % [len_m,hp,max_hp]
+	if drone_buttons.has("rebuild"):
+		var builder_id := _rail_builder(Rail.section_center(sec))
+		var pay_econ: Variant = world.economy if builder_id == "" or not world.player_units().has(builder_id) else world.forces.unit_economy(world.player_units()[builder_id],world.economy)
+		var err: String = "Needs a Bulldozer" if builder_id == "" else str(world.forces.rail.rebuild_error(selected_rail,pay_econ))
+		var btn: Button = drone_buttons["rebuild"]
+		btn.text = "Rebuild\n%dg + %d Steel" % [roundi(Rail.section_cost_gold()),Rail.section_cost_steel()]
+		btn.disabled = err != ""
+		btn.tooltip_text = err if err != "" else "Send Bulldozer %s to rebuild this destroyed 25 m section (%ds). Surviving damaged sections cannot be repaired." % [builder_id,roundi(Rail.section_seconds())]
+
 func _update_work() -> void:
 	var view: Dictionary = work_nodes[selected_work]
 	title.text = work_name(view.kind)
@@ -1434,6 +1705,53 @@ func _cut_ground() -> bool:
 			changed = true
 	openings.apply(holes,trenches)
 	return changed
+
+# Grey concrete under each of our buildings, covering the ground too close for another one to be placed.
+var pad_nodes := {} # building key -> MeshInstance3D
+var pad_material: StandardMaterial3D
+const PAD_RINGS := 24
+const PAD_SEGMENTS := 64
+
+func _sync_pads() -> void:
+	var present := {}
+	for owner in [production]+production.neighbours:
+		for building: Dictionary in owner.buildings.values():
+			var key := str([building.id,building.position])
+			present[key] = true
+			if not pad_nodes.has(key): pad_nodes[key] = _pad(building.position)
+	for key: String in pad_nodes.keys():
+		if not present.has(key):
+			pad_nodes[key].queue_free()
+			pad_nodes.erase(key)
+
+func _pad(center: Vector2) -> MeshInstance3D:
+	if pad_material == null:
+		pad_material = StandardMaterial3D.new()
+		pad_material.albedo_color = Color("#6c6e6b")
+		pad_material.roughness = 1.0
+		pad_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var middle := World.to_metres(center)
+	var radius: float = Production.SPACING*World.METRES_PER_UNIT
+	var at := func(ring: int, segment: int) -> Vector3:
+		var m := middle+Vector2.from_angle(TAU*segment/PAD_SEGMENTS)*radius*ring/PAD_RINGS
+		return Vector3(m.x,world.height_at(m)+0.35,m.y)
+	for ring in PAD_RINGS:
+		for segment in PAD_SEGMENTS:
+			var quad: Array[Vector3] = [at.call(ring,segment),at.call(ring+1,segment),at.call(ring+1,segment+1),at.call(ring,segment+1)]
+			var mid := (quad[0]+quad[2])*0.5
+			if World.terrain_at(World.from_metres(Vector2(mid.x,mid.z))) in ["River","Mountain"]: continue
+			for i: int in ([0,1,2,0,2,3] if ring > 0 else [0,1,2]):
+				surface.set_normal(Vector3.UP)
+				surface.add_vertex(quad[i])
+	var node := MeshInstance3D.new()
+	node.name = "BuildingPad"
+	node.mesh = surface.commit()
+	node.material_override = pad_material
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	world.add_child(node)
+	return node
 
 func _sync_works() -> void:
 	var forces = world.forces
@@ -1578,9 +1896,15 @@ func pick(screen: Vector2) -> String:
 		var centre: Vector2 = world.camera.unproject_position(at)
 		var half: Vector3 = Data.BUILDINGS[building.kind].size*0.5
 		var reach: float = world.PICK_PIXELS
-		for x in [-half.x,half.x]:
-			for z in [-half.z,half.z]:
-				reach = maxf(reach,centre.distance_to(world.camera.unproject_position(at+Vector3(x,0,z))))
+		if building.kind == "rail_station":
+			var rect := Rail.station_rect(building.position,building.get("axis",Vector2i.DOWN))
+			for corner: Vector2 in [rect.position,Vector2(rect.end.x,rect.position.y),Vector2(rect.position.x,rect.end.y),rect.end]:
+				var corner_m := World.to_metres(corner)
+				reach = maxf(reach,centre.distance_to(world.camera.unproject_position(Vector3(corner_m.x,at.y,corner_m.y))))
+		else:
+			for x in [-half.x,half.x]:
+				for z in [-half.z,half.z]:
+					reach = maxf(reach,centre.distance_to(world.camera.unproject_position(at+Vector3(x,0,z))))
 		var distance := centre.distance_to(screen)
 		if distance <= reach and distance < best_distance:
 			best = id
@@ -1591,6 +1915,7 @@ func select(id: String) -> void:
 	if "spectator_mode" in world and world.spectator_mode: return
 	selected = id
 	if id != "":
+		selected_rail = ""
 		world.select_unit("")
 		world.follow_selection()
 	sync(0.0)
@@ -1708,22 +2033,33 @@ func sync(_delta: float) -> void:
 			state = " · %d queued" % building.queue.size()
 		view.label.text = spec.name+state
 		_sync_bay(view,building,spec)
+	_sync_pads()
 	_sync_works()
 	refresh()
 
 func _create(building: Dictionary) -> void:
 	var spec: Dictionary = Data.BUILDINGS[building.kind]
+	var axis: Vector2i = building.get("axis",Vector2i.DOWN)
 	var root := Node3D.new()
 	root.name = building.id
 	# Level pad: the box rests on the lowest ground under its footprint, deep enough to bury slopes.
 	var lowest := INF
 	var highest := -INF
-	var half: Vector3 = spec.size*0.5
-	for dx in [-1,0,1]:
-		for dz in [-1,0,1]:
-			var sample: Vector2 = World.to_metres(building.position)+Vector2(dx*half.x,dz*half.z)
-			lowest = minf(lowest,world.height_at(sample))
-			highest = maxf(highest,world.height_at(sample))
+	if building.kind == "rail_station":
+		var rect := Rail.station_rect(building.position,axis)
+		for ux in [rect.position.x,rect.get_center().x,rect.end.x]:
+			for uz in [rect.position.y,rect.get_center().y,rect.end.y]:
+				var h_u: float = world.height_at(World.to_metres(Vector2(ux,uz)))
+				lowest = minf(lowest,h_u)
+				highest = maxf(highest,h_u)
+		root.rotation.y = PI*0.5 if axis == Vector2i.RIGHT else 0.0
+	else:
+		var half: Vector3 = spec.size*0.5
+		for dx in [-1,0,1]:
+			for dz in [-1,0,1]:
+				var sample: Vector2 = World.to_metres(building.position)+Vector2(dx*half.x,dz*half.z)
+				lowest = minf(lowest,world.height_at(sample))
+				highest = maxf(highest,world.height_at(sample))
 	var m := World.to_metres(building.position)
 	root.position = Vector3(m.x,lowest-0.3,m.y)
 	world.add_child(root)
@@ -1731,6 +2067,8 @@ func _create(building: Dictionary) -> void:
 	var box := BoxMesh.new()
 	box.size = Vector3(spec.size.x,spec.size.y+(world.height_at(m)-lowest)+0.3,spec.size.z)
 	body.mesh = box
+	if building.kind == "rail_station":
+		body.position.x = 7.0
 	var material := StandardMaterial3D.new()
 	material.albedo_color = spec.color
 	material.roughness = 0.9
@@ -1749,6 +2087,8 @@ func _create(building: Dictionary) -> void:
 	torus.ring_segments = 6
 	ring.mesh = torus
 	ring.position.y = 0.45
+	if building.kind == "rail_station":
+		ring.position.x = 7.0
 	ring.material_override = world._flat(SELECT)
 	root.add_child(ring)
 	var label: Label3D = world._label(spec.name,Vector3(m.x,world.height_at(m)+spec.size.y+7.0,m.y),26,Color("#f6eed4"))
@@ -1794,6 +2134,9 @@ func set_rally_at_screen(screen: Vector2) -> bool:
 
 # ---------------------------------------------------------------- command bar
 
+func rail_selected() -> bool:
+	return selected_rail != "" and world.forces.rail.sections.has(selected_rail) and selected == "" and world.selected_id == ""
+
 # "building" while a building is selected, "dozer" while a Bulldozer leads the
 # unit selection, "engineer" while an engineer does, otherwise "" (bar hidden).
 func mode() -> String:
@@ -1804,6 +2147,8 @@ func mode() -> String:
 		return "building"
 	if work_selected():
 		return "work"
+	if rail_selected():
+		return "rail"
 	var lead := _lead()
 	if lead.get("builder",false):
 		return "dozer"
@@ -1828,12 +2173,16 @@ func _structure() -> String:
 			return "embassy|%s|%s" % [selected,production.operational(selected)]
 		"work":
 			return "work|%s" % selected_work
+		"rail":
+			var sec: Dictionary = world.forces.rail.sections.get(selected_rail,{})
+			return "rail|%s|%s" % [selected_rail,sec.get("state","")]
 		"dozer", "engineer", "drone_squad", "drone_unit", "miner", "orders":
 			return "%s|%s|%s" % [mode(),world.selected_id,_group_signature()]
 	return ""
 
 func refresh() -> void:
 	world.follow_selection()
+	if world.pending_order != "breach": clear_breach_ghost()
 	hint.position.y = 124.0 if world.commander_label.text == "" else 132.0+world.commander_label.get_minimum_size().y
 	var info_width := 184.0 if mode() == "orders" else 132.0
 	info.custom_minimum_size.x = info_width
@@ -1841,7 +2190,11 @@ func refresh() -> void:
 	detail.custom_minimum_size.x = info_width
 	hint.visible = placing != ""
 	if placing == "pipeline":
-		hint.text = "Pipeline: click start, then route endpoints · %dg per new section · Shift-click removes without refund · Esc ends" % Production.OilNetwork.section_cost()
+		hint.text = "Pipeline: click start, then route endpoints · %.1fg per new 5 m section · Shift-click removes without refund · Esc ends" % Production.OilNetwork.section_cost()
+	elif placing == "rail_track":
+		hint.text = "Rail Track: click %s · %dg + %d Steel per 25 m · Ctrl+click chains · Esc cancels" % ["start" if rail_anchor == null else "end",int(Rail.section_cost_gold()),int(Rail.section_cost_steel())]
+	elif placing == "rail_station":
+		hint.text = "Place Rail Station (%dg): R rotates track E-W / N-S · click flat passable ground · Esc cancels" % int(Data.BUILDINGS.rail_station.cost)
 	elif placing == "wall":
 		hint.text = "Wall: click %s · Ctrl+drag a line, Ctrl+click to queue more · R rotates a single piece · %sg per 5 m · Esc or right-click cancels" % ["start" if wall_anchor == null else "end",String.num(work_cost("wall"),1)]
 	elif placing == "trench":
@@ -1852,6 +2205,8 @@ func refresh() -> void:
 		hint.text = "Place %s (%dg): click open ground near the outpost · right-click or Esc cancels" % [Data.BUILDINGS[placing].name,Data.BUILDINGS[placing].cost]
 	if selected != "" and not production.buildings.has(selected):
 		selected = ""
+	if selected_rail != "" and not world.forces.rail.sections.has(selected_rail):
+		selected_rail = ""
 	var shape := _structure()
 	panel.visible = shape != ""
 	if shape != _shape:
@@ -1864,7 +2219,7 @@ func refresh() -> void:
 		repair_button.visible = false
 		subsidize_button.visible = false
 		decommission_button.visible = false
-	if active_mode in ["building","embassy","work"]:
+	if active_mode in ["building","embassy","work","rail"]:
 		demobilize_button.visible = false
 	if active_mode != "orders":
 		equip_box.visible = false
@@ -1893,8 +2248,10 @@ func refresh() -> void:
 			_update_miner()
 		"work":
 			_update_work()
+		"rail":
+			_update_rail()
 	leave_button.visible = panel.visible and _group().any(func(u): return u.has("commander"))
-	if active_mode not in ["","building","embassy","work"]:
+	if active_mode not in ["","building","embassy","work","rail"]:
 		_update_demobilize()
 	_sync_order_cards()
 	if training_controls != null:
@@ -1949,17 +2306,22 @@ func _rebuild_bar() -> void:
 	match mode():
 		"work":
 			drone_buttons["demolish"] = _card("Demolish",work_nodes[selected_work].kind,demolish_work)
+		"rail":
+			var sec: Dictionary = world.forces.rail.sections.get(selected_rail,{})
+			if sec.get("state","") == "destroyed":
+				drone_buttons["rebuild"] = _card("RebuildRail","rail_track",rebuild_selected_rail)
 		"dozer":
 			for kind: String in BUILD_ORDER:
 				build_buttons[kind] = _card("Build_"+kind,kind,choose_building.bind(kind))
 			work_buttons["road"] = _card("Work_road","road",begin_placing.bind("road"))
 			work_buttons["pipeline"] = _card("Work_pipeline","pipeline",begin_placing.bind("pipeline"))
+			work_buttons["rail_track"] = _card("Work_rail_track","rail_track",begin_placing.bind("rail_track"))
 			for kind: String in Data.WORK_ORDER: # Bulldozers build every engineer work too.
 				work_buttons[kind] = _card("Work_"+kind,kind,begin_placing.bind(kind))
-			work_buttons.pipeline.text = "Pipeline\n%dg / section" % Production.OilNetwork.section_cost()
-			_compact_cards("BuildGrid",6)
+			work_buttons.pipeline.text = "Pipeline\n%.1fg / 5 m" % Production.OilNetwork.section_cost()
+			_compact_cards("BuildGrid",7)
 			for card: Button in cards.get_child(0).get_children():
-				ConstructionCard.prepare(card)
+				ConstructionCard.prepare(card,Vector2(88,84))
 			_add_build_tabs()
 		"engineer":
 			_order_cards()
@@ -1989,7 +2351,7 @@ func _rebuild_bar() -> void:
 				cancel.text = "Cancel site\nrefund %dg" % Data.BUILDINGS[production.buildings[selected].kind].cost
 				drone_buttons["cancel_site"] = cancel
 				return
-			if production.buildings[selected].kind == "antiair_battery": return
+			if production.buildings[selected].kind in ["antiair_battery","rail_station"]: return
 			for product: String in Data.BUILDINGS[production.buildings[selected].kind].products:
 				product_buttons[product] = _card("Produce_"+product,product,queue_product.bind(product))
 			if production.buildings[selected].kind == "barracks":
@@ -2076,7 +2438,7 @@ func _compact_cards(grid_name: String, columns: int) -> void:
 	var grid := GridContainer.new()
 	grid.name = grid_name
 	grid.columns = columns
-	grid.add_theme_constant_override("h_separation",6 if grid_name == "BuildGrid" else 4)
+	grid.add_theme_constant_override("h_separation",4)
 	grid.add_theme_constant_override("v_separation",4)
 	for card: Node in cards.get_children():
 		cards.remove_child(card)
@@ -2557,6 +2919,10 @@ func _update_dozer() -> void:
 		detail.text = "Placing Road (5 m pieces): click a mountain piece beside open ground or another road, or Ctrl+drag a line · Esc cancels"
 	elif placing == "pipeline":
 		detail.text = "Click a well, then route to a refinery.\nShift-click removes a section without refund."
+	elif placing == "rail_track":
+		detail.text = "Click start, then end (Ctrl+click to chain).\nMax 4% slope, tightest curve 120 m · Esc cancels"
+	elif placing == "rail_station":
+		detail.text = "Placing Rail Station: press R to rotate track (E-W / N-S) · Esc cancels"
 	elif Data.WORKS.has(placing):
 		detail.text = "Placing %s: click ground in the Stonecross district · Esc cancels" % Data.WORKS[placing].name
 	elif placing != "":
@@ -2565,8 +2931,17 @@ func _update_dozer() -> void:
 		detail.text = "Choose a building.\nClick ground to place.\n\nCtrl: queue more\nEsc: cancel"
 	var gold: float = world.economy.gold
 	work_buttons.pipeline.disabled = false
-	work_buttons.pipeline.text = "Pipeline\n%dg / section" % Production.OilNetwork.section_cost()
+	work_buttons.pipeline.text = "Pipeline\n%.1fg / 5 m" % Production.OilNetwork.section_cost()
 	work_buttons.pipeline.modulate = SELECT if placing == "pipeline" else Color.WHITE
+	var rail_card: Button = work_buttons["rail_track"]
+	var rail_gold: float = Rail.section_cost_gold()
+	var rail_steel: int = Rail.section_cost_steel()
+	var steel_stock: float = world.economy.stockpiles.get("steel",0.0)
+	var short_rail := gold < rail_gold or steel_stock < float(rail_steel)
+	rail_card.text = "Rail Track\n%dg · %d Stl%s" % [roundi(rail_gold),rail_steel,"\nNeeds Steel" if steel_stock < float(rail_steel) else ("\nNeeds %dg" % ceili(rail_gold) if gold < rail_gold else "\nper 25 m")]
+	rail_card.disabled = short_rail
+	rail_card.modulate = SELECT if placing == "rail_track" else Color.WHITE
+	rail_card.tooltip_text = "Rail Track: %dg + %d Steel per started 25 m section (%ds build, %d HP).\nClick start then end (Ctrl+click to chain). Max 4%% slope, tightest curve 120 m." % [roundi(rail_gold),rail_steel,roundi(Rail.section_seconds()),roundi(Rail.section_health())]
 	var road_card: Button = work_buttons["road"]
 	var road: Dictionary = Data.WORKS.road
 	road_card.text = "Road\n%s" % _price("road")
@@ -2607,9 +2982,9 @@ func _update_dozer() -> void:
 		button.text = "%s\n%dg · %ds%s" % ["AA Battery" if kind == "antiair_battery" else ("Munitions Foundry" if kind == "munitions_foundry" else spec.name),spec.cost,spec.seconds,status_line]
 		button.disabled = short or no_workers or requirement != ""
 		button.modulate = SELECT if placing == kind else Color.WHITE
-		button.tooltip_text = "%s · %d HP · %d workers%s\nMakes: %s" % [spec.name,spec.get("health",0),staff_need,
+		button.tooltip_text = "%s · %d HP · %d workers%s\n%s" % [spec.name,spec.get("health",0),staff_need,
 			"\nRequires: "+", ".join(spec.get("requires",[]).map(func(id): return Data.BUILDINGS[id].name)) if not spec.get("requires",[]).is_empty() else "",
-			", ".join(spec.products.map(func(p): return Data.PRODUCTS[p].name)) if not spec.products.is_empty() else "Diplomacy and imports"]
+			"Makes: "+", ".join(spec.products.map(func(p): return Data.PRODUCTS[p].name)) if not spec.products.is_empty() else ("Rail hub and goods transfer (commissions empty)" if kind == "rail_station" else "Makes: Diplomacy and imports")]
 		if requirement != "": button.tooltip_text += "\n"+requirement
 		elif no_workers: button.tooltip_text += "\nNeeds %d working-age workers" % staff_need
 	for kind: String in build_buttons:
@@ -2852,8 +3227,13 @@ func _update_building() -> void:
 	detail.text = "Operational · HP %d/%d%s\n%s\nClick a card to recruit; click a queued unit to cancel it." % [building.hp,building.max_hp," · repairing" if building.get("repairing",false) else "",staff]
 	if building.kind == "antiair_battery":
 		detail.text = "HP %d/%d · %s\nAll UAV sizes\nLargest first\nRange %d · %ds reload" % [building.hp,building.max_hp,staff,Data.PRODUCTS.s300.sheet.range,1.0/float(Data.PRODUCTS.s300.sheet.shots_per_second)]
+	elif building.kind == "rail_station":
+		var inv: Dictionary = building.get("inventory",{})
+		detail.text = "HP %d/%d · %s\nTrack %s · empty yard (%dg, %d Stl, %d Chp, %d Fuel, %d Mun)" % [
+			building.hp,building.max_hp,staff,"E-W" if building.get("axis",Vector2i.DOWN) == Vector2i.RIGHT else "N-S",
+			int(inv.get("gold",0)),int(inv.get("steel",0)),int(inv.get("semiconductor_chips",0)),int(inv.get("fuel",0)),int(inv.get("advanced_munitions",0))]
 	_update_repair(building)
-	if building.kind == "antiair_battery": return
+	if building.kind in ["antiair_battery","rail_station"]: return
 	if building.kind == "training_complex":
 		var left := float(building.get("complex_upgrade_remaining",0.0))
 		var tier := int(building.get("complex_level",1))

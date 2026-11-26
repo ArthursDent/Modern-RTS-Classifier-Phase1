@@ -36,7 +36,7 @@ func _run() -> void:
 		site.capture = 0.0
 		game._sync_deposits()
 		var expected: String = {"blue":"yours","red":"enemy","":"neutral"}[owner]
-		check(game.deposit_labels[site.id].text.ends_with(expected),"Ownership label: "+expected)
+		check(game.deposit_labels[site.id].text.contains("· %s ·" % expected),"Ownership label: "+expected)
 	site.capture = game.mining.CAPTURE_SECONDS*0.5
 	game._sync_deposits()
 	check(game.deposit_labels[site.id].text.contains("50%"),"Capture progress remains readable")

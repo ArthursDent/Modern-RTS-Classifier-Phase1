@@ -45,10 +45,10 @@ func rules() -> void:
 	var incomplete := path.duplicate()
 	incomplete.erase(gap)
 	var gold: float = bank.gold
-	check(p.oil.build(incomplete,bank) == "" and bank.gold == gold-incomplete.size()*5,"Every new section costs exactly 5g")
+	check(p.oil.build(incomplete,bank) == "" and absf(bank.gold-(gold-incomplete.size()*Oil.section_cost())) < 0.001 and is_equal_approx(Oil.section_cost(),0.3),"Every new 5 m section costs 0.3g, the old price per metre")
 	check(not p.oil.connected(p,well),"A gap disconnects supply")
 	gold = bank.gold
-	check(p.oil.build(path,bank) == "" and bank.gold == gold-5,"Connecting the gap charges only the missing section")
+	check(p.oil.build(path,bank) == "" and absf(bank.gold-(gold-Oil.section_cost())) < 0.001,"Connecting the gap charges only the missing section")
 	gold = bank.gold
 	check(p.oil.build(path,bank) == "" and bank.gold == gold,"Existing sections are never charged twice")
 	for i in 600: fuel.step(0.1,p,bank,0.0)
@@ -62,9 +62,9 @@ func rules() -> void:
 	for i in 100: fuel.step(0.1,p,bank,0.0)
 	check(fuel.crude_pumped == pumped and Fuel.production_per_minute(p) == 0,"Removing a section stops replenishment")
 	var poor := Economy.new()
-	poor.gold = 4
+	poor.gold = 0.2
 	var count: int = p.oil.pipes.size()
-	check(p.oil.build([gap],poor) != "" and poor.gold == 4 and p.oil.pipes.size() == count,"Unaffordable route is atomic")
+	check(p.oil.build([gap],poor) != "" and poor.gold == 0.2 and p.oil.pipes.size() == count,"Unaffordable route is atomic")
 	var copy := Production.new()
 	copy.import_state(p.export_state())
 	check(copy.oil.export_state() == p.oil.export_state() and copy.buildings[refinery].get("crude",0) == p.buildings[refinery].get("crude",0),"Production state preserves seed, discovery, pipes and per-refinery crude")
@@ -90,9 +90,11 @@ func rules() -> void:
 	separate.oil.pipes.clear()
 	separate.oil.revision += 1
 	var origin := Oil.cell(site.position)
-	separate.buildings[r1].position = Oil.centre(origin+Vector2i(1,1))
 	separate.oil.build([origin,origin+Vector2i(1,1)],bank)
-	check(not separate.oil.connected(separate,w1),"Diagonal pipe sections do not connect")
+	check(separate.oil.components(separate).size() == 2,"Diagonal pipe sections do not connect")
+	# A pipe has to reach the building: one piece under it or beside it counts, a piece 20 m off does not.
+	check(Oil.tie_in(separate.buildings[w1],{origin:true}) == origin and Oil.tie_in(separate.buildings[w1],{origin+Vector2i(5,0):true}) == null,"A building connects to a pipe at its footprint only")
+	check(Oil.SECTION*World.METRES_PER_UNIT > 4.99 and Oil.SECTION*World.METRES_PER_UNIT < 5.01,"A pipe section is 5 m")
 	var water := Oil.cell(Vector2(300,440))
 	gold = bank.gold
 	check(separate.oil.placement_error(water) != "" and separate.oil.build([origin,water],bank) != "" and bank.gold == gold,"Water section invalidates a whole purchase without charge")
@@ -119,7 +121,7 @@ func _run() -> void:
 	game.forces._units[dozer].sight = 1.0
 	game._sync_units(0.0)
 	check(not site.known and not game.oil_view.markers[site.id].visible,"Unknown oil marker is hidden in the normal world")
-	game.forces._units[dozer].position = site.position+Vector2(1,0)
+	game.forces._units[dozer].position = site.position+Vector2(0.5,0)
 	game._sync_units(0.0)
 	check(site.known and game.oil_view.markers[site.id].visible,"Exploring reveals the reservoir marker")
 	game.forces._units[dozer].position += Vector2(100,0)
@@ -155,14 +157,15 @@ func _run() -> void:
 	view.hover(game.screen_position(at))
 	check(view.placing == "pipeline" and view.pipe_preview.size() > 1,"Pipe card provides a route preview")
 	mouse(game.screen_position(at),MOUSE_BUTTON_LEFT)
-	check(p.oil.connected(p,wells[0].id) and game.economy.gold == gold-p.oil.pipes.size()*5,"Normal clicks build a connected route and charge its sections")
+	check(p.oil.connected(p,wells[0].id) and absf(game.economy.gold-(gold-p.oil.pipes.size()*Oil.section_cost())) < 0.001,"Normal clicks build a connected route and charge its sections")
 	view.cancel_placing()
 	game._physics_process(0.1)
 	check(game.oil_view.pipe_nodes.size() == p.oil.pipes.size(),"Paid sections render in the world")
 	check(game.fuel.crude_pumped > 0,"World fuel entry point uses the player-built network")
 	await snap("world-oil-pipeline.png")
 	await press(view.work_buttons.pipeline)
-	var gap: Vector2i = p.oil.route(Oil.cell(site.position),Oil.cell(at))[2]
+	var laid: Array = p.oil.route(Oil.cell(site.position),Oil.cell(at))
+	var gap: Vector2i = laid[laid.size()/2]
 	gold = game.economy.gold
 	for pressed in [true,false]:
 		var click := InputEventMouseButton.new()
@@ -173,7 +176,7 @@ func _run() -> void:
 		root.push_input(click,true)
 	check(not p.oil.pipes.has(gap) and game.economy.gold == gold and not p.oil.connected(p,wells[0].id),"Shift-click removes the pipe without refund through normal input")
 	mouse(game.screen_position(Oil.centre(gap)),MOUSE_BUTTON_LEFT)
-	check(p.oil.connected(p,wells[0].id) and game.economy.gold == gold-5,"Click repairs the removed section for 5g")
+	check(p.oil.connected(p,wells[0].id) and absf(game.economy.gold-(gold-Oil.section_cost())) < 0.001,"Click repairs the removed section for one section's price")
 	view.cancel_placing()
 	var saved := Save.snapshot(game)
 	p.oil.pipes.clear()

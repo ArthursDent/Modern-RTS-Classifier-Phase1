@@ -119,7 +119,7 @@ func damage_and_repair() -> void:
 	b.hp = b.max_hp*0.5
 	var bank := {"gold":1000.0}
 	p.step(7.5,[AT],bank)
-	check(b.hp == 600.0 and is_equal_approx(bank.gold,950.0),"Half-strength building repair retains its 7.5 s / 50g cost and reaches doubled max HP")
+	check(b.hp == 600.0 and is_equal_approx(bank.gold,975.0),"Half-strength building repair retains its 7.5 s / 25g cost and reaches doubled max HP")
 
 func world() -> void:
 	Data.reset()
@@ -149,7 +149,7 @@ func world() -> void:
 	game.production_view.select(id)
 	game.production_view.refresh()
 	check(game.production_view.detail.text.contains("HP 300/600"),"Selected building displays current/doubled maximum health")
-	check(game.production_view.repair_button.text == "Repair · 50g · 8s","Normal repair control retains half-health cost/time")
+	check(game.production_view.repair_button.text == "Repair · 25g · 8s","Normal repair control retains half-health cost/time")
 	var unit: Dictionary = f._units["R-01"]
 	unit.hp = 150.0
 	check(game.alive_members(unit) == 6,"World casualty count remains percentage-based")

@@ -13,10 +13,10 @@ const DEFAULT_BUILDINGS := {
 		"color":Color("#8a7d5f"), "inputs":["Gold","Personnel","Steel"], "products":["artillery_105","artillery_155"]},
 	"munitions_foundry": {"name":"Advanced Munitions Foundry", "cost":400.0, "seconds":60.0, "health":800.0, "size":Vector3(26,12,20),
 		"color":Color("#786750"), "inputs":["Gold"], "products":[], "requires":["steel_mill","chip_factory","refinery"]},
-	"barracks": {"name":"Barracks", "cost":200.0, "seconds":30.0, "health":600.0, "size":Vector3(26,9,16),
+	"barracks": {"name":"Barracks", "cost":100.0, "seconds":30.0, "health":600.0, "size":Vector3(26,9,16),
 		"color":Color("#7b8a63"), "inputs":["Gold","Personnel"],
 		"products":["infantry","engineer","drone_infantry","commander"]},
-	"vehicle_factory": {"name":"Vehicle Factory", "cost":500.0, "seconds":60.0, "health":1000.0, "size":Vector3(32,10,20),
+	"vehicle_factory": {"name":"Vehicle Factory", "cost":400.0, "seconds":60.0, "health":1000.0, "size":Vector3(32,10,20),
 		"color":Color("#8a7d5f"), "inputs":["Gold","Personnel","Steel"],
 		"products":["technical","anti_armor","engineer_technical","bmp2","apc","bradley","abrams","ew_vehicle","s300"]},
 	# Manned aircraft (user, 2026-11-18; planning/air-units.md). Costs are placeholders. Each factory needs a Vehicle Factory,
@@ -50,9 +50,9 @@ const DEFAULT_BUILDINGS := {
 		"color":Color("#5d6f6a"), "inputs":["Gold"], "products":[], "requires":["rare_earth_mine"]},
 	# Fuel (user, 2026-11-15): Oil Wells go on any open ground ("anywhere": no outpost radius, no deposit)
 	# and require a discovered reservoir plus built pipeline to a Refinery.
-	"oil_well": {"name":"Oil Well", "cost":250.0, "seconds":30.0, "health":500.0, "size":Vector3(14,12,14),
+	"oil_well": {"name":"Oil Well", "cost":150.0, "seconds":30.0, "health":500.0, "size":Vector3(14,12,14),
 		"color":Color("#4d4a44"), "inputs":["Gold"], "products":[], "anywhere":true},
-	"refinery": {"name":"Oil Refinery", "cost":250.0, "seconds":45.0, "health":800.0, "size":Vector3(26,12,20),
+	"refinery": {"name":"Oil Refinery", "cost":350.0, "seconds":45.0, "health":800.0, "size":Vector3(26,12,20),
 		"color":Color("#6b6152"), "inputs":["Gold"], "products":[], "requires":["oil_well"]},
 	# Military Training Complex (user, 2026-11-22): a large open drill ground. 350g/45s, one upgrade of 350g/30s.
 	# Formation unlocks and player-trained formations use it; base stats and upgrade settings are in the workbook.
@@ -63,6 +63,8 @@ const DEFAULT_BUILDINGS := {
 	"construction_center": {"name":"Construction Center", "cost":500.0, "seconds":60.0, "health":2000.0, "size":Vector3(30,21,30),
 		"color":Color("#8a7a4a"), "inputs":["Gold"],
 		"products":["bulldozer","breacher"]},
+	"rail_station": {"name":"Rail Station", "cost":250.0, "seconds":30.0, "health":800.0, "size":Vector3(34,13.2,64),
+		"color":Color("#6b685c"), "inputs":["Gold"], "products":[], "anywhere":true},
 	"uav_factory": {"name":"UAV Factory", "cost":250.0, "seconds":30.0, "health":500.0, "size":Vector3(20,7,14),
 		"color":Color("#5f7f8a"), "inputs":["Gold","Rare Earth","Advanced Munitions"],
 		"products":["uas_team_medium","uas_team_large"]},
@@ -134,7 +136,7 @@ const DEFAULT_PRODUCTS := {
 		"sim":{"kind":"105mm","artillery":true,"blast_m":25.0}, "members":4, "health":200.0, "personnel":4,
 		"sheet":{"weapon":"105 mm cannon","damage":"Non-armor-piercing","attack":50,"rate":"0.15 per second","shots_per_second":0.15,"armor":"unarmored","range":800,"observation":500,"targets":"Infantry, soft","armor_pen":0,"movement":[100,100,10],"firing":"Must be stationary","second_weapon":"Smoke (terrain), range 800"}},
 	"artillery_155": {"name":"155 mm Artillery", "cost":150.0, "seconds":45.0, "building":"artillery_factory", "requires":[],
-		"sim":{"kind":"M777","artillery":true,"blast_m":35.0}, "members":4, "health":300.0, "personnel":8,
+		"sim":{"kind":"M777","artillery":true,"blast_m":35.0}, "inputs":["Advanced Munitions"], "members":4, "health":300.0, "personnel":8,
 		"sheet":{"weapon":"155 mm cannon","damage":"Explosive","attack":75,"rate":"0.2 per second","shots_per_second":0.2,"armor":"unarmored","range":1000,"observation":500,"targets":"Infantry, soft","armor_pen":20,"movement":[100,100,10],"firing":"Must be stationary","second_weapon":"Smoke (terrain), range 1000"}},
 	"ew_vehicle": {"name":"Electronic Warfare Vehicle", "cost":100.0, "seconds":30.0, "building":"vehicle_factory", "requires":[],
 		"sim":{"kind":"technical","electronic_warfare":true}, "members":4, "health":200.0, "personnel":4,
@@ -226,6 +228,9 @@ const DEFAULT_SETTINGS := {
 	"f18_bomb_ammo":6.0, "f18_bomb_blast_m":50.0, "f18_cannon_damage":8.0, "f18_cannon_rate":4.0, "f18_cannon_range":600.0,
 	"aircraft_repair_seconds":30.0, "aircraft_rearm_seconds":10.0, "chinook_capacity":24.0, "apc_capacity":12.0,
 	"pipeline_section_cost":5.0,
+	# Rail (user, 2026-11-26; planning/two-site-theatre.md slice 4): 25 m sections, 4% max slope, 120 m tightest curve.
+	"rail_section_cost":15.0, "rail_section_steel":1.0, "rail_section_seconds":5.0, "rail_section_health":200.0,
+	"rail_max_slope_pct":4.0, "rail_min_curve_m":120.0,
 	# Population (user, 2026-11-24; planning/population.md): Total/Working-Age starting pools, total growth per minute
 	# (50% enters Working-Age), building worker commitment and Subsidize Birthrate cost/duration.
 	"population_start":300.0, "population_working_start":150.0, "population_growth":20.0,
@@ -244,6 +249,7 @@ const DEFAULT_SETTINGS := {
 	"munitions_seconds":30.0, "munitions_steel":1.0, "munitions_chips":1.0, "munitions_fuel":1.0,
 	# Gold income halved again (user, 2026-11-15); ore loading stays 1.25 units/s.
 	# Miner capacity 50 for every resource; 5 Ore -> 1 Steel at up to 1 per 10 s.
+	"gold_deposit_amount":15000.0, "iron_deposit_amount":2500.0, "oil_reservoir_amount":2500.0, "rare_earth_deposit_amount":2500.0, # Finite (user, 2026-11-26).
 	"starting_gold":500.0, "gold_mine_income":0.25, "miner_load_rate":1.25, "miner_capacity":50.0,
 	"ore_load_rate":1.25, "ore_per_steel":5.0, "steel_seconds":10.0,
 	"ree_per_chip":5.0, "chip_seconds":10.0,
@@ -251,7 +257,7 @@ const DEFAULT_SETTINGS := {
 	"miner_full_rate_count":3, "miner_crowd_loss_pct":20.0, "month_seconds":60.0,
 	# Fuel matches Steel/Chip output at 6/min: 0.5 crude/s, 5 crude per Fuel, 10 s per Fuel.
 	# Vehicles burn 1/min moving or 0.1/min idle; start with 100 Fuel.
-	"crude_rate":0.5, "crude_per_fuel":5.0, "fuel_seconds":10.0, "fuel_per_min":1.0, "fuel_idle_per_min":0.1, "empty_fuel_speed":0.5, "starting_fuel":100.0,
+	"crude_rate":0.5, "crude_per_fuel":5.0, "fuel_seconds":10.0/3.0, "fuel_per_min":1.0, "fuel_idle_per_min":0.1, "empty_fuel_speed":0.5, "starting_fuel":100.0,
 	"export_agreement_cost":200.0, "export_low_price":6.0, "export_middle_price":7.0, "export_high_price":8.0, "munitions_export_price":25.0,
 	"isr_seconds":90.0, "isr_cost":30.0, "isr_speed":12.0,
 	"fpv_seconds":45.0, "fpv_cost":50.0, "fpv_speed":20.0,
@@ -270,6 +276,10 @@ static var SETTINGS: Dictionary = DEFAULT_SETTINGS.duplicate()
 # product data. Called after the workbook overlay; built-in defaults give the same numbers.
 # Products that share another's stats follow it, including workbook edits.
 static func apply_shared_stats() -> void:
+	# The Commander marches at infantry pace (user, 2026-11-26).
+	var march: Variant = PRODUCTS.infantry.sheet.get("movement")
+	if march == null: PRODUCTS.commander.sheet.erase("movement")
+	else: PRODUCTS.commander.sheet["movement"] = march.duplicate()
 	for id: String in PRODUCTS:
 		var source: String = PRODUCTS[id].get("stats_of","")
 		if source == "": continue

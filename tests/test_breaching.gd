@@ -150,6 +150,13 @@ func _run() -> void:
 	var piece: Vector2i = Field.bridge_cells.keys()[span/2]
 	view._sync_works()
 	check(view.work_nodes.has(piece) and view.work_nodes[piece].kind == "bridge" and view.work_nodes[piece].root.get_node_or_null("Deck") != null,"The bridge is drawn")
+	# The deck runs bank to bank above the bed, and a vehicle on it is drawn on the deck.
+	var middle := World.to_metres(Field.key_center(piece))
+	check(view.deck_height(middle) > game.height_at(middle)+1.0,"The deck stands above the riverbed")
+	place(id,Field.key_center(piece))
+	game._sync_units(0.0)
+	check(absf(game.unit_nodes[id].group.position.y-float(view.deck_height(middle))) < 0.01,"The vehicle rides on the deck")
+
 	place(id,near)
 	place(dozer,Field.key_center(piece))
 	check(f.demolish_error(piece) == "Something is on the bridge","An occupied bridge cannot be demolished")
@@ -172,7 +179,32 @@ func _run() -> void:
 	game._update_camera()
 	game._sync_units(0.0)
 	check(game.breach_at_screen(game.camera.unproject_position(game.ground(crossing))) and f._units[id].has("breach_task"),"Right-clicking the river orders the bridge")
+	# The Breach button and its B key, then a left-click.
+	f._units[id].erase("breach_task")
+	place(id,near)
+	game.select_unit(id)
+	view = game.production_view
+	view.refresh()
+	check(view.order_buttons.has("breach"),"The vehicle has a Breach button")
+	var key := InputEventKey.new()
+	key.keycode = KEY_B
+	key.pressed = true
+	game._unhandled_input(key)
+	check(game.pending_order == "breach","B arms the order")
+	var motion := InputEventMouseMotion.new()
+	motion.position = game.camera.unproject_position(game.ground(crossing))
+	game._unhandled_input(motion)
+	var planned: int = Breaching.plan(f,f._units[id],crossing).cells.size()
+	check(view.breach_ghost != null and view.breach_ghost.get_child_count() == planned and Field.bridge_cells.is_empty(),"A ghost shows the whole span before the click, and builds nothing")
+	game.cancel_order()
+	check(view.breach_ghost == null,"Cancelling removes the ghost")
+	game._unhandled_input(key)
+	game._unhandled_input(motion)
+	check(game.carry_out_order(game.camera.unproject_position(game.ground(crossing))) and f._units[id].has("breach_task") and game.pending_order == "","A left-click carries it out")
+	check(view.breach_ghost == null,"The ghost goes once the order is given")
 	game.select_unit(dozer)
+	view.refresh()
+	check(not view.order_buttons.has("breach") and not game.begin_order("breach"),"Other vehicles have no Breach order")
 	check(not game.breach_at_screen(game.camera.unproject_position(game.ground(crossing))),"A Bulldozer's click stays an ordinary order")
 	game.free()
 	if failures == 0: print("PASS: Breaching Vehicle bridges rivers and trenches, clears mine lanes; trenches stop vehicles")

@@ -8,9 +8,9 @@ extends RefCounted
 # left, vehicles drive at EMPTY_SPEED of their speed (Forces.fuel_empty). Infantry and drones use none.
 # Imports: the Embassy's Fuel Supplier at twice the normal unit price (campaign/diplomacy.gd).
 # All numbers are first-pass values (Game Placeholders settings, see production_data.gd).
-static var CRUDE_RATE := 0.5 # Crude per second; one Well keeps one Refinery busy at 6 Fuel/min.
+static var CRUDE_RATE := 0.5 # Crude per second per Well; one Well yields 6 Fuel/min.
 static var CRUDE_PER_FUEL := 5.0
-static var FUEL_SECONDS := 10.0
+static var FUEL_SECONDS := 10.0/3.0 # One Refinery keeps up with three Wells (user, 2026-11-26).
 static var FUEL_PER_MIN := 1.0
 static var FUEL_IDLE_PER_MIN := 0.1
 static var EMPTY_SPEED := 0.5
@@ -30,7 +30,7 @@ var burn_rate := 0.0 # Fuel per second, smoothed over RATE_WINDOW (for the HUD).
 static func apply_settings(settings: Dictionary) -> void:
 	CRUDE_RATE = settings.get("crude_rate",0.5)
 	CRUDE_PER_FUEL = settings.get("crude_per_fuel",5.0)
-	FUEL_SECONDS = settings.get("fuel_seconds",10.0)
+	FUEL_SECONDS = settings.get("fuel_seconds",10.0/3.0)
 	FUEL_PER_MIN = settings.get("fuel_per_min",1.0)
 	FUEL_IDLE_PER_MIN = settings.get("fuel_idle_per_min",0.1)
 	EMPTY_SPEED = settings.get("empty_fuel_speed",0.5)
@@ -59,7 +59,8 @@ static func production_per_minute(production) -> float:
 	var rate := 0.0
 	for group: Dictionary in production.oil.components(production):
 		var well_rate := 0.0
-		for well: Dictionary in group.wells: well_rate += CRUDE_RATE*_staff_speed(well)
+		for well: Dictionary in group.wells:
+			if production.oil.remaining(production.oil.site_at(well.position)) > 0.0: well_rate += CRUDE_RATE*_staff_speed(well)
 		var ref_rate := 0.0
 		for refinery: Dictionary in group.refineries: ref_rate += _staff_speed(refinery)/FUEL_SECONDS
 		rate += minf(well_rate/CRUDE_PER_FUEL,ref_rate)*60.0
@@ -75,9 +76,17 @@ func step(delta: float, production, economy, vehicle_seconds: float) -> bool:
 		var room := 0.0
 		for refinery: Dictionary in group.refineries: room += maxf(0.0,TANK_PER_REFINERY-float(refinery.get("crude",0.0)))
 		var well_supply := 0.0
-		for well: Dictionary in group.wells: well_supply += CRUDE_RATE*_staff_speed(well)*delta
+		var draws: Array = [] # [reservoir, crude this Well can lift this tick]
+		for well: Dictionary in group.wells:
+			var reservoir: Dictionary = production.oil.site_at(well.position)
+			var lift := minf(CRUDE_RATE*_staff_speed(well)*delta,production.oil.remaining(reservoir))
+			draws.append([reservoir,lift])
+			well_supply += lift
 		var pumped := minf(room,well_supply)
-		if room <= 0.0: continue
+		if room <= 0.0 or well_supply <= 0.0: continue
+		for draw: Array in draws:
+			var left: float = production.oil.remaining(draw[0])-draw[1]*pumped/well_supply
+			draw[0]["amount"] = left if left > 0.000001 else 0.0
 		for refinery: Dictionary in group.refineries:
 			var share := maxf(0.0,TANK_PER_REFINERY-float(refinery.get("crude",0.0)))/room
 			refinery["crude"] = float(refinery.get("crude",0.0))+pumped*share
@@ -91,7 +100,7 @@ func step(delta: float, production, economy, vehicle_seconds: float) -> bool:
 			continue
 		refinery["refining"] = refinery.get("refining",0.0)+delta*_staff_speed(refinery)
 		if refinery.refining >= FUEL_SECONDS - 0.000001:
-			refinery.refining = 0.0
+			refinery.refining = maxf(0.0,refinery.refining-FUEL_SECONDS) # Keep the part-tick so the rate holds.
 			stored -= CRUDE_PER_FUEL
 			economy.add_stock("fuel",1)
 			fuel_made += 1

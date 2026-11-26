@@ -28,7 +28,7 @@ func _run() -> void:
 	var gold: float = game.economy.gold
 	mouse(game.screen_position(spot),MOUSE_BUTTON_LEFT)
 	var sites: Array = production.buildings.values().filter(func(b): return b.kind == "vehicle_factory")
-	check(sites.size() == 1 and game.economy.gold == gold-500.0,"Normal placement charges the unchanged 500g once")
+	check(sites.size() == 1 and game.economy.gold == gold-400.0,"Normal placement charges 400g once")
 	if sites.is_empty():
 		game.free()
 		quit(1)

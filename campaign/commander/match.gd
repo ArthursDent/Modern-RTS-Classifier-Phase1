@@ -180,6 +180,7 @@ func _init(config: Dictionary) -> void:
 	forces.theatre = true
 	forces.set_drone_economy(blue_economy)
 	forces.combat_rng.seed = match_seed
+	if not human_mode: TerrainSeed.reset() # Oil is placed by terrain, so drop the last match's woods first.
 	production.oil.reseed(match_seed)
 	red_production.oil.reseed(match_seed)
 	# Woods and hills are global: every match sets them, so a seeded map never carries over.

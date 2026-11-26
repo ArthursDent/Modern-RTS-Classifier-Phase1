@@ -3,13 +3,15 @@ extends RefCounted
 const World = preload("res://shared/world.gd")
 const Map = preload("res://shared/two_site_map.gd")
 const Data = preload("res://campaign/production_data.gd")
-const SECTION := 20.0 # Existing field grid, about 83 metres.
+const SECTION := 5.0/(4000.0/960.0) # One pipe piece: 5 m (user, 2026-11-26).
+const PRICED_LENGTH := 20.0 # Map units (83 m) that the workbook's section cost buys.
+const SEED_GRID := 20.0 # Reservoir positions snap to this grid.
 const SNAP := 8.0
 const WELLS_PER_BASIN := 3 # Wells cluster in each area (user, 2026-11-22)...
 const MIN_SPACING := 50.0/(4000.0/960.0) # ...at least 50 m apart.
 const SIDES := [Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN]
-# Accessible lowland search areas, including one near each starting base.
-const BASINS := [Vector2(170,345),Vector2(860,365),Vector2(460,390),Vector2(140,-270),Vector2(160,780)]
+# Accessible lowland search areas. The two on the home sides sit about 500 m from their base (user, 2026-11-26).
+const BASINS := [Vector2(350,380),Vector2(750,385),Vector2(460,390),Vector2(140,-270),Vector2(160,780)]
 var map_seed := 0
 var reservoirs: Array[Dictionary] = []
 var pipes := {} # Paid grid sections. Buildings do not substitute for pipe.
@@ -35,7 +37,7 @@ func reseed(seed_value: int) -> void:
 		var candidates: Array[Vector2] = []
 		for y in range(-40,41,10):
 			for x in range(-40,41,10):
-				var at := centre(cell(basin+Vector2(x,y)))
+				var at := (((basin+Vector2(x,y))/SEED_GRID).floor()+Vector2.ONE*0.5)*SEED_GRID
 				if World.terrain_at(at) == "Open" and World.passable(at,"technical") and not World.on_hill(at):
 					if not candidates.has(at): candidates.append(at)
 		if not candidates.is_empty():
@@ -72,7 +74,7 @@ static func centre(at: Vector2i) -> Vector2:
 	return (Vector2(at)+Vector2.ONE*0.5)*SECTION
 
 static func section_cost() -> float:
-	return maxf(0.0,float(Data.SETTINGS.get("pipeline_section_cost",5.0)))
+	return maxf(0.0,float(Data.SETTINGS.get("pipeline_section_cost",5.0)))*SECTION/PRICED_LENGTH
 
 func export_state() -> Dictionary:
 	return {"seed":map_seed,"reservoirs":reservoirs.duplicate(true),"pipes":pipes.duplicate()}
@@ -100,6 +102,10 @@ func discover(revealers: Dictionary) -> void:
 				reservoir.known = true
 				break
 
+# Crude left under a reservoir (user, 2026-11-26: finite). One without an "amount" yet is untouched.
+static func remaining(reservoir: Dictionary) -> float:
+	return float(reservoir.get("amount",Data.SETTINGS.get("oil_reservoir_amount",2500.0)))
+
 func site_at(at: Vector2, known_only := false) -> Dictionary:
 	for reservoir: Dictionary in reservoirs:
 		if (not known_only or reservoir.known) and reservoir.position.distance_to(at) <= SNAP:
@@ -118,26 +124,37 @@ static func edge_clear(from: Vector2i, to: Vector2i) -> bool:
 		if not World.passable(centre(from).lerp(centre(to),fraction),"technical"): return false
 	return true
 
-# Shortest cardinal route, with a fixed neighbour order for deterministic replay.
+# Cardinal route of 5 m pieces: a dog-leg when it is clear, else a search in a window grown until a way round is found.
 func route(from: Vector2i, to: Vector2i) -> Array[Vector2i]:
 	if placement_error(from) != "" or placement_error(to) != "": return []
-	var frontier: Array[Vector2i] = [from]
-	var previous := {from:from}
-	var cursor := 0
-	while cursor < frontier.size():
-		var current := frontier[cursor]
-		cursor += 1
-		if current == to:
-			var result: Array[Vector2i] = [to]
-			while result.back() != from: result.append(previous[result.back()])
-			result.reverse()
+	for corner: Vector2i in [Vector2i(to.x,from.y),Vector2i(from.x,to.y)]:
+		var path := _dog_leg(from,corner,to)
+		if not path.is_empty(): return path
+	for margin: int in [24,96,320]:
+		var window := Rect2i(from,Vector2i.ONE).expand(to).expand(to+Vector2i.ONE).grow(margin)
+		var grid := AStarGrid2D.new()
+		grid.region = window
+		grid.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_NEVER
+		grid.update()
+		for y in range(window.position.y,window.end.y):
+			for x in range(window.position.x,window.end.x):
+				if placement_error(Vector2i(x,y)) != "": grid.set_point_solid(Vector2i(x,y))
+		var found := grid.get_id_path(from,to)
+		if not found.is_empty():
+			var result: Array[Vector2i] = []
+			result.assign(found)
 			return result
-		for direction: Vector2i in SIDES:
-			var next := current+direction
-			if not previous.has(next) and placement_error(next) == "" and edge_clear(current,next):
-				previous[next] = current
-				frontier.append(next)
 	return []
+
+# Straight to `corner`, then straight to `to`; empty when any piece on the way is blocked.
+func _dog_leg(from: Vector2i, corner: Vector2i, to: Vector2i) -> Array[Vector2i]:
+	var path: Array[Vector2i] = [from]
+	for stop: Vector2i in [corner,to]:
+		while path.back() != stop:
+			var next: Vector2i = path.back()+(stop-path.back()).sign()
+			if placement_error(next) != "": return []
+			path.append(next)
+	return path
 
 func quote(sections: Array) -> float:
 	var unique := {}
@@ -184,11 +201,26 @@ func components(production) -> Array:
 					queue.append(next)
 		var group := {"wells":[],"refineries":[]}
 		for building: Dictionary in active:
-			if not members.has(cell(building.position)): continue
+			if tie_in(building,members) == null: continue
 			if building.kind == "refinery": group.refineries.append(building)
 			elif not site_at(building.position).is_empty(): group.wells.append(building)
 		groups.append(group)
 	return groups
+
+# The piece in `pieces` that touches a building (under its footprint or beside it), nearest its centre, or null.
+static func tie_in(building: Dictionary, pieces: Dictionary) -> Variant:
+	var size: Vector3 = Data.BUILDINGS[building.kind].size
+	var half := Vector2(size.x,size.z)*0.5/World.METRES_PER_UNIT+Vector2.ONE*SECTION
+	var best: Variant = null
+	var best_distance := INF
+	for y in range(cell(building.position-half).y,cell(building.position+half).y+1):
+		for x in range(cell(building.position-half).x,cell(building.position+half).x+1):
+			var at := Vector2i(x,y)
+			var distance: float = centre(at).distance_squared_to(building.position)
+			if pieces.has(at) and distance < best_distance:
+				best = at
+				best_distance = distance
+	return best
 
 func connected(production, id: String) -> bool:
 	for group: Dictionary in components(production):

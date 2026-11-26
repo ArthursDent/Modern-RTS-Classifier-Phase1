@@ -44,7 +44,8 @@ const BUILDING_NAMES := {"barracks":"barracks", "vehiclefactory":"vehicle_factor
 	"ironmine":"iron_mine", "steelmill":"steel_mill", "rareearthmine":"rare_earth_mine", "chipfactory":"chip_factory",
 	"oilwell":"oil_well", "refinery":"refinery", "oilrefinery":"refinery",
 	"antiairbattery":"antiair_battery", "helofactory":"helo_factory", "airfactory":"air_factory",
-	"artilleryfacility":"artillery_factory", "advancedmunitionsfoundry":"munitions_foundry"}
+	"artilleryfacility":"artillery_factory", "advancedmunitionsfoundry":"munitions_foundry",
+	"railstation":"rail_station", "freightstation":"rail_station"}
 # Setting rows: label in column A, number in column B. Since 2026-11-19 they may sit on any sheet under the line item they
 # belong to (e.g. "Ore per Steel" under the Steel Mill); settings with no single item stay on the general tab
 # ("Global Settings", formerly "Game Placeholders"). Row label (normalised) -> setting id; each label may appear once.
@@ -59,6 +60,11 @@ const SETTING_LABELS := {
 	"exportmiddlepricegunit":"export_middle_price", "exporthighpricegunit":"export_high_price",
 	"munitionsexportpricegunit":"munitions_export_price",
 	"pipelinesectioncostg":"pipeline_section_cost",
+	"railsectioncostg":"rail_section_cost", "railsectionsteel":"rail_section_steel",
+	"railsectionbuildtimes":"rail_section_seconds", "railsectionhealthhp":"rail_section_health",
+	"railmaximumslope":"rail_max_slope_pct", "railminimumcurveradiusm":"rail_min_curve_m",
+	"golddepositamount":"gold_deposit_amount", "ironoredepositamount":"iron_deposit_amount",
+	"oilreservoiramount":"oil_reservoir_amount", "rareearthdepositamount":"rare_earth_deposit_amount",
 	"startinggold":"starting_gold", "goldminebaselineincomegs":"gold_mine_income",
 	"minerloadrategs":"miner_load_rate", "minercapacitygold":"miner_capacity",
 	"secondspergamemonth":"month_seconds", "fullrateminersperdeposit":"miner_full_rate_count", "extramineroutputloss":"miner_crowd_loss_pct",

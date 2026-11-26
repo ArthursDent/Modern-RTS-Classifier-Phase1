@@ -2,6 +2,7 @@ extends "res://simulation/model.gd"
 
 const Battlefield = preload("res://campaign/battlefield.gd")
 const Breaching = preload("res://campaign/breaching.gd")
+const Rail = preload("res://campaign/rail.gd")
 const Landforms = preload("res://shared/landforms.gd")
 const Atlas = preload("res://shared/campaign_atlas.gd")
 const World = preload("res://shared/world.gd")
@@ -76,6 +77,7 @@ const ASSEMBLY_POINTS := [Vector2(183, 260), Vector2(295, 310)]
 const MAX_SLICE := 0.125
 
 var field := Battlefield.new()
+var rail := Rail.new()
 var terrain_district := "central"
 # Theatre mode: positions are in the shared World frame spanning all three
 # districts. Encounters keep the default single-district local frame.
@@ -245,6 +247,7 @@ func set_world_buildings(buildings: Dictionary) -> void:
 		for building: Dictionary in buildings.values(): add_enemy_structure(building)
 	else:
 		_world_buildings = buildings
+	rail.sync_stations(buildings)
 	_update_observations()
 
 func add_unit(kind: String, at: Vector2, prefix := "") -> String:
@@ -695,6 +698,7 @@ func _aircraft_fire(unit: Dictionary, delta: float) -> void:
 			for victim: Dictionary in victims:
 				var falloff := 1.0-(1.0-HE_EDGE)*minf(1.0,victim.position.distance_to(at)/maxf(weapon.blast,0.001))
 				_strike_damage(victim,weapon.attack*falloff*armor_factor(armor_of(victim),weapon.pen)*type_factor(weapon.targets,victim)*strength,unit.id)
+			damage_rail_in_blast(at,weapon.blast,weapon.attack*strength)
 
 # The buildings an aircraft may land at: blue's world buildings, or red's own structures.
 func _own_buildings(unit: Dictionary) -> Dictionary:
@@ -1019,6 +1023,7 @@ func _strike(drone: Dictionary, target: Dictionary) -> void:
 			if other.id == target.id or distance > blast or other.kind == "large_drone":
 				continue
 			_strike_damage(other,base*(1.0-(1.0-HE_EDGE)*distance/blast)*armor_factor(armor_of(other),pen),operator)
+		damage_rail_in_blast(at,blast,base)
 	_land(drone)
 
 func _strike_damage(target: Dictionary, amount: float, source := "") -> void:
@@ -1806,6 +1811,8 @@ func submit_move(id: String, target: Vector2) -> bool:
 	unit.erase("work_queue")
 	unit.erase("work_queue_error")
 	unit.erase("work_cell")
+	unit.erase("rail_queue")
+	unit.erase("rail_site")
 	unit.erase("arrive_facing") # Any new move replaces an earlier right-drag facing.
 	if unit.destination != null:
 		unit.dug_in = false
@@ -1832,7 +1839,7 @@ func submit_stop(id: String) -> bool:
 	if unit.is_empty() or unit.get("aircraft",false): return false
 	unit.route = PackedVector2Array()
 	unit.destination = null
-	for key in ["focus","suppress_at","work_queue","work_queue_error","work_cell","arrive_facing","flank_leg","boarding","returning","breach_task"]:
+	for key in ["focus","suppress_at","work_queue","work_queue_error","work_cell","rail_queue","rail_site","arrive_facing","flank_leg","boarding","returning","breach_task"]:
 		unit.erase(key)
 	unit.breach_cell = null
 	unit.sabotage_cell = null
@@ -2523,6 +2530,104 @@ func _step_works(delta: float) -> void:
 		_update_cover()
 		_update_observations()
 	_advance_wall_queues()
+	_step_rail(delta)
+
+func _rail_builders() -> Array:
+	var out := []
+	for u: Dictionary in _units.values()+_enemies.values():
+		if u.get("builder",false) and float(u.get("hp",0.0)) > 0.0:
+			out.append(u)
+	return out
+
+func _send_to_rail_section(unit: Dictionary, sec_id: String) -> bool:
+	if not rail.sections.has(sec_id):
+		return false
+	var center := Rail.section_center(rail.sections[sec_id])
+	if unit.destination == null and unit.position.distance_to(center) <= Rail.WORK_REACH*0.85:
+		return true
+	if _assign_route(unit,center):
+		unit.erase("work_queue")
+		unit.erase("work_queue_error")
+		unit.erase("work_cell")
+		return true
+	for k in 12:
+		var spot := center+Vector2.from_angle(TAU*float(k)/12.0)*(Rail.WORK_REACH*0.6)
+		if _passable(spot,"technical") and _assign_route(unit,spot):
+			unit.erase("work_queue")
+			unit.erase("work_queue_error")
+			unit.erase("work_cell")
+			return true
+	return false
+
+func unit_economy(unit: Dictionary, fallback = null):
+	return site_economies.get(unit.get("home_site_id",""),fallback)
+
+func order_rail_route(id: String, plan: Dictionary, fallback_economy = null, queued := false) -> String:
+	var unit: Dictionary = controlled_units().get(id,{})
+	if unit.is_empty() or not unit.get("builder",false):
+		return "Select a Bulldozer to build rail"
+	var bank = unit_economy(unit,fallback_economy)
+	var res := rail.build_route(plan,bank,controlled_side,unit.get("home_site_id",""))
+	if res.error != "":
+		return res.error
+	var created: Array = res.sections
+	if created.is_empty():
+		return "No track sections planned"
+	var busy: bool = queued and (unit.has("rail_site") or not unit.get("rail_queue",[]).is_empty())
+	if not busy:
+		_send_to_rail_section(unit,created[0])
+		unit["rail_site"] = created[0]
+		unit["rail_queue"] = created.slice(1)
+	else:
+		unit["rail_queue"] = unit.get("rail_queue",[])+created
+	return ""
+
+func order_rebuild_rail(id: String, section_id: String, fallback_economy = null) -> String:
+	var unit: Dictionary = controlled_units().get(id,{})
+	if unit.is_empty() or not unit.get("builder",false):
+		return "Select a Bulldozer to rebuild track"
+	var bank = site_economies.get(unit.get("home_site_id",""),fallback_economy)
+	var err := rail.start_rebuild(section_id,bank,unit.get("home_site_id",""))
+	if err != "":
+		return err
+	_send_to_rail_section(unit,section_id)
+	unit["rail_site"] = section_id
+	unit["rail_queue"] = []
+	return ""
+
+func damage_rail_section(section_id: String, amount: float) -> bool:
+	return rail.damage_section(section_id,amount)
+
+func damage_rail_in_blast(at: Vector2, blast_radius: float, base_damage: float) -> void:
+	for sid: String in rail.sections.keys():
+		var sec: Dictionary = rail.sections[sid]
+		if sec.state != "operational" or sec.station_id != "":
+			continue
+		var d: float = Rail.distance_to_section(sec,at)
+		if d <= blast_radius:
+			var falloff := 1.0-(1.0-HE_EDGE)*minf(1.0,d/maxf(blast_radius,0.001))
+			rail.damage_section(sid,base_damage*falloff)
+
+func _step_rail(delta: float) -> void:
+	rail.sync_stations(route_buildings())
+	rail.step_construction(delta,_rail_builders())
+	for unit: Dictionary in _units.values()+_enemies.values():
+		if not unit.get("builder",false):
+			continue
+		var sid: String = unit.get("rail_site","")
+		if sid != "" and (not rail.sections.has(sid) or rail.sections[sid].state != "site"):
+			unit.erase("rail_site")
+		if not unit.has("rail_site"):
+			var q: Array = unit.get("rail_queue",[])
+			while not q.is_empty() and (not rail.sections.has(q[0]) or rail.sections[q[0]].state != "site"):
+				q.pop_front()
+			if q.is_empty():
+				unit.erase("rail_queue")
+			else:
+				var next_id: String = q.pop_front()
+				unit["rail_queue"] = q
+				if _send_to_rail_section(unit,next_id):
+					unit["rail_site"] = next_id
 
 
 func step(delta: float) -> void:
@@ -3131,6 +3236,7 @@ func _he_salvo(battery: Dictionary, target: Vector2, damage: Dictionary, credit:
 			if amount > 0.0:
 				credit[victim.id] = battery.id
 				blue_credit[victim.id] = _units.has(battery.id)
+	damage_rail_in_blast(target, blast, salvo)
 
 
 # Manual smoke mission (theatre mode). Empty string on success, otherwise why not.
@@ -3205,6 +3311,7 @@ func _remove_world_building(id: String) -> void:
 	_world_buildings.erase(id)
 	for site: Dictionary in linked_buildings: site.erase(id)
 	_visible_buildings.erase(id)
+	if building.get("kind","") == "rail_station": rail.sync_stations(route_buildings())
 
 
 # A Red player's buildings are enemy structures sharing its production records: remove them there too,
@@ -3218,6 +3325,7 @@ func _remove_controlled_building(id: String) -> void:
 		"workers":int(building.get("workers",ProductionData.SETTINGS.get("building_staff",20.0))),"home_site_id":building.get("home_site_id","")})
 	controlled_buildings.erase(id)
 	for site: Dictionary in linked_buildings: site.erase(id)
+	if building.get("kind","") == "rail_station": rail.sync_stations(route_buildings())
 
 static func demobilize_personnel(unit: Dictionary) -> int:
 	var spec: Dictionary = ProductionData.PRODUCTS.get(unit.get("variant",""),{})
@@ -3398,6 +3506,8 @@ func cover_of(unit: Dictionary) -> String:
 
 
 func _footprint(building: Dictionary) -> Rect2:
+	if building.get("kind","") == "rail_station":
+		return Rail.station_rect(building.position,building.get("axis",Vector2i.DOWN))
 	var size: Vector3 = ProductionData.BUILDINGS.get(building.get("kind",""),{}).get("size",Vector3(20,8,16))
 	var half := Vector2(size.x,size.z)*0.5/World.METRES_PER_UNIT
 	return Rect2(building.position-half,half*2.0)
@@ -3458,7 +3568,12 @@ func _combatant(id: String) -> Dictionary:
 		return _units[id]
 	if _neutrals.has(id):
 		return _neutrals[id]
-	return _world_buildings.get(id,{})
+	if _world_buildings.has(id):
+		return _world_buildings[id]
+	if rail.sections.has(id) and rail.sections[id].state == "operational" and rail.sections[id].station_id == "":
+		var sec: Dictionary = rail.sections[id]
+		return {"id":id,"position":Rail.section_center(sec),"hp":sec.hp,"max_hp":sec.max_hp,"structure":true,"kind":"rail_track","armor":0.0}
+	return {}
 
 # Either faction's recruited formations earn XP for opposing casualties.
 # The player's global kill count remains blue-only, including posthumous hits.
@@ -3613,6 +3728,9 @@ func _theatre_combat(delta: float) -> void:
 	_clear_target_grids()
 	_end_pass_footprints()
 	for id: String in damage:
+		if rail.sections.has(id):
+			rail.damage_section(id,float(damage[id]))
+			continue
 		var victim := _combatant(id)
 		if victim.is_empty():
 			continue

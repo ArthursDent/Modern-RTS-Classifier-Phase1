@@ -64,7 +64,7 @@ func _run() -> void:
 	check(mining.deposits.filter(func(d): return d.resource == "gold").all(func(d): return (d.owner == "blue") == (d.district == "central")),"Central deposits start owned, north and south neutral")
 	game._sync_deposits()
 	var north: Dictionary = mining.deposits.filter(func(d): return d.district == "north")[0]
-	check(game.deposit_labels[north.id].text.ends_with("neutral"),"A neutral deposit is labelled neutral: %s" % game.deposit_labels[north.id].text)
+	check(game.deposit_labels[north.id].text.contains("· neutral ·"),"A neutral deposit is labelled neutral: %s" % game.deposit_labels[north.id].text)
 
 	# Selecting the rifle squad shows the action cards.
 	var rifle: String = forces.snapshot_for("blue").filter(func(u): return u.kind == "rifle")[0].id
@@ -160,7 +160,7 @@ func _run() -> void:
 	check(game.deposit_labels[north.id].text.contains("capturing"),"The label shows capture progress: %s" % game.deposit_labels[north.id].text)
 	step(Mining.CAPTURE_SECONDS)
 	check(north.owner == "blue" and not squad.has("capture") and game.notice.contains("captured"),"After 20 s the deposit is captured: %s" % game.notice)
-	check(game.deposit_labels[north.id].text.ends_with("yours"),"The label shows it is yours")
+	check(game.deposit_labels[north.id].text.contains("· yours ·"),"The label shows it is yours")
 	check(mining.nearest_deposit(north.position,"blue").id == north.id,"Miners can now work it")
 	check(mining.order_capture(squad,north,forces) == "That deposit is already yours","An owned deposit cannot be captured again")
 	check(mining.order_capture(forces._units[technical],mining.deposits.filter(func(d): return d.owner == "")[0],forces) == "Only infantry can capture","Vehicles cannot capture")

@@ -10,9 +10,10 @@ const GLASS := Color("#1d2a33")
 const STEEL := Color("#3d403c")
 const YELLOW := Color("#d9a521")
 
-const VARIANTS := ["bulldozer","miner","bmp2","apc","bradley","abrams","ew_vehicle","s300"]
+const VARIANTS := ["bulldozer","breacher","miner","bmp2","apc","bradley","abrams","ew_vehicle","s300"]
 const SCENES := {
 	"bulldozer":preload("res://assets/models/vehicles/bulldozer.glb"),
+	"breacher":preload("res://assets/models/vehicles/breacher.glb"),
 	"miner":preload("res://assets/models/vehicles/miner.glb"),
 	"bmp2":preload("res://assets/models/vehicles/bmp2.glb"),
 	"apc":preload("res://assets/models/vehicles/apc.glb"),
@@ -23,7 +24,7 @@ const SCENES := {
 	"howitzer":preload("res://assets/models/vehicles/howitzer.glb"),
 	"heavy_howitzer":preload("res://assets/models/vehicles/heavy_howitzer.glb"),
 }
-const PREFIXES := {"bulldozer":"BD","miner":"MN","bmp2":"BM","apc":"AP","bradley":"BR","abrams":"AB","ew_vehicle":"EW","s300":"S3","howitzer":"HW","heavy_howitzer":"HH"}
+const PREFIXES := {"bulldozer":"BD","breacher":"BV","miner":"MN","bmp2":"BM","apc":"AP","bradley":"BR","abrams":"AB","ew_vehicle":"EW","s300":"S3","howitzer":"HW","heavy_howitzer":"HH"}
 static var team_paints := {}
 
 # `variant` is a product id, or "howitzer" / "heavy_howitzer" for the artillery guns.
@@ -88,14 +89,14 @@ static func _team_mark(v: Visual, key: String, hostile: bool) -> void:
 	box.size = Vector3(0.4,0.035,0.8)
 	mark.mesh = box
 	mark.material_override = team_paints[hostile]
-	mark.position = {"bulldozer":Vector3(0,3.21,0.8),"miner":Vector3(0,3.18,-2.6),"bmp2":Vector3(0,1.81,2.0),"apc":Vector3(0,2.53,0.5),"bradley":Vector3(0,2.10,2.0),"abrams":Vector3(0,1.93,2.7),"ew_vehicle":Vector3(0,2.48,-2.1),"s300":Vector3(0.8,2.98,-2.7),"howitzer":Vector3(0,1.18,1.0),"heavy_howitzer":Vector3(0,1.18,1.0)}[key]
+	mark.position = {"bulldozer":Vector3(0,3.21,0.8),"breacher":Vector3(0.9,3.17,0.8),"miner":Vector3(0,3.18,-2.6),"bmp2":Vector3(0,1.81,2.0),"apc":Vector3(0,2.53,0.5),"bradley":Vector3(0,2.10,2.0),"abrams":Vector3(0,1.93,2.7),"ew_vehicle":Vector3(0,2.48,-2.1),"s300":Vector3(0.8,2.98,-2.7),"howitzer":Vector3(0,1.18,1.0),"heavy_howitzer":Vector3(0,1.18,1.0)}[key]
 	v.hull.add_child(mark)
 
 # Art-comparison fallback; normal world and production previews use build().
 static func build_placeholder(variant: String, hostile := false) -> Node3D:
 	var v: Visual = Visual.new()
 	match variant:
-		"bulldozer":
+		"bulldozer","breacher":
 			_bulldozer(v)
 		"miner":
 			_miner(v)

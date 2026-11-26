@@ -45,6 +45,8 @@ var range_rings
 var ranges_held := false
 const OilView = preload("res://world/oil_view.gd")
 var oil_view := OilView.new()
+const RailView = preload("res://world/rail_view.gd")
+var rail_view := RailView.new()
 
 const MIN_ALTITUDE := 35.0
 const MAX_ALTITUDE := 9000.0
@@ -187,9 +189,9 @@ const STOCK_PANEL_WIDTH := 124.0 # The stockpile squares sit between the command
 const MINIMAP_RESERVE := 168.0+8.0+14.0+STOCK_PANEL_WIDTH # Minimap square + window margin + frame and gap, kept clear at the bottom right.
 var pending_order := "" # "move", "attack", "suppress" or "capture": the next left-click on the map carries it out.
 var deposit_labels := {} # deposit id -> Label3D
-const ORDER_KEYS := {KEY_M:"move", KEY_T:"attack", KEY_F:"suppress", KEY_C:"capture", KEY_G:"call_fire"} # A and S pan the camera.
+const ORDER_KEYS := {KEY_M:"move", KEY_T:"attack", KEY_F:"suppress", KEY_C:"capture", KEY_G:"call_fire", KEY_B:"breach"} # A and S pan the camera.
 const ORDER_HINTS := {"move":"Move: left-click ground","attack":"Attack: left-click an observed enemy",
-	"suppress":"Suppress: left-click a point to fire on, seen or not","capture":"Capture: left-click a gold deposit (infantry only)",
+	"suppress":"Suppress: left-click a point to fire on, seen or not","breach":"Breach: left-click a river, trench or minefield","capture":"Capture: left-click a gold deposit (infantry only)",
 	"call_fire":"Call for Fire: left-click an enemy your infantry can see; artillery must finish Lay Guns; artillery for infantry, jets for armor, both for mixed groups within 100 m"}
 var shell_nodes: Array[MeshInstance3D] = [] # Pool: one per live smoke cloud or HE burst.
 var load_button := Button.new()
@@ -333,6 +335,8 @@ func _ready() -> void:
 		production_view.production.oil.reseed(randi())
 	oil_view.world = self
 	add_child(oil_view)
+	rail_view.world = self
+	add_child(rail_view)
 	if map_site_id == "":
 		for spec: Array in STARTING_BUILDINGS:
 			production_view.production.add_building(spec[0],spec[1],true)
@@ -543,6 +547,13 @@ func ground(point: Vector2, lift := 0.0) -> Vector3:
 	var m := World.to_metres(point)
 	return Vector3(m.x,height_at(m)+lift,m.y)
 
+# Where a unit at a theatre point is drawn: on a bridge deck when there is one, else the ground.
+func _unit_ground(point: Vector2, lift := 0.0) -> Vector3:
+	var at := ground(point,lift)
+	var deck: Variant = production_view.deck_height(Vector2(at.x,at.z))
+	if deck != null: at.y = float(deck)+lift
+	return at
+
 # Terrain-following polyline through theatre points, one sample every few map units.
 func drape(points: Array, lift: float) -> PackedVector3Array:
 	var result := PackedVector3Array()
@@ -705,12 +716,16 @@ func _sync_deposits() -> void:
 			var mine_name: String = ProductionView.Data.BUILDINGS[Mining.mine_of(resource)].name
 			var free := "free: build a %s%s" % [mine_name," + a road in" if resource == "rare_earth" and not Map.enabled else ""]
 			var ownership := "your mine" if deposit.owner == player_side() else ("enemy mine" if deposit.owner != "" else free)
-			label.text = "◆ %s deposit · %s" % [Mining.RESOURCE_NAMES[resource].replace(" Ore",""),ownership]
+			label.text = "◆ %s deposit · %s · %s" % [Mining.RESOURCE_NAMES[resource].replace(" Ore",""),ownership,_left_text(deposit)]
 			label.modulate = DEPOSIT_LABEL_COLORS[resource] if deposit.owner in ["",player_side()] else Color("#c9c4b4")
 			continue
 		var state := "yours" if deposit.owner == player_side() else ("enemy" if deposit.owner != "" else ("capturing %d%%" % roundi(deposit.capture/Mining.CAPTURE_SECONDS*100.0) if deposit.capture > 0.0 else "neutral"))
-		label.text = "◆ Gold deposit · %s" % state
+		label.text = "◆ Gold deposit · %s · %s" % [state,_left_text(deposit)]
 		label.modulate = Color("#f2d16b") if deposit.owner == player_side() else Color("#c9c4b4")
+
+func _left_text(deposit: Dictionary) -> String:
+	var left := Mining.remaining(deposit)
+	return "mined out" if left <= 0.0 else "%d left" % ceili(left)
 
 func _build_hud() -> void:
 	add_child(hud)
@@ -1034,6 +1049,10 @@ func _update_hover() -> void:
 	if hover_id == "":
 		return
 	hover_label.text = hover_text(unit)
+	if unit.get("miner",false) and player_units().has(hover_id):
+		var crowd: Dictionary = mining.crowd_info(unit,player_units())
+		if crowd.factor < 1.0:
+			hover_label.text += "\nEarning less: %d Miners at this deposit · loads at %d%% (-%d%%)" % [crowd.count,roundi(crowd.factor*100.0),roundi((1.0-crowd.factor)*100.0)]
 	hover_panel.reset_size()
 	var screen := get_viewport().get_visible_rect().size
 	var at := mouse+Vector2(18,18)
@@ -1181,8 +1200,8 @@ func _make_member(kind: String, index: int, hostile := false, variant := "") -> 
 			visual.phase_offset = index*0.073
 			member.add_child(visual)
 		"technical", "armored_car":
-			if VehicleModels.VARIANTS.has("bulldozer" if variant == "breacher" else variant) or (hostile and kind == "armored_car"):
-				member.add_child(VehicleModels.build("bulldozer" if variant == "breacher" else variant,hostile)) # Own model to come.
+			if VehicleModels.VARIANTS.has(variant) or (hostile and kind == "armored_car"):
+				member.add_child(VehicleModels.build(variant,hostile))
 			else:
 				member.add_child(TechnicalVisual.new(variant if variant != "" else "technical",hostile))
 		"105mm", "M777":
@@ -1303,7 +1322,31 @@ func _create_view(unit: Dictionary, hostile := false, neutral := false) -> Dicti
 		unit_nodes[unit.id] = view
 	return view
 
+# A gold star above the Commander, on foot or riding in a unit, at a fixed screen size (user, 2026-11-26).
+const COMMANDER_BADGE_HEIGHT := 9.0
+var _badge_texture: ImageTexture
+
+func _sync_commander_badge(view: Dictionary, wanted: bool) -> void:
+	var badge: Sprite3D = view.get("badge")
+	if badge == null:
+		if not wanted: return
+		if _badge_texture == null: _badge_texture = ProductIcons.commander_badge()
+		badge = Sprite3D.new()
+		badge.name = "CommanderBadge"
+		badge.texture = _badge_texture
+		badge.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		badge.fixed_size = true
+		badge.no_depth_test = true
+		badge.pixel_size = 0.0009
+		badge.offset = Vector2(0,40) # Above the unit's name tag.
+		badge.position.y = COMMANDER_BADGE_HEIGHT
+		view.symbol.add_sibling(badge)
+		view["badge"] = badge
+	badge.visible = wanted
+	if wanted: badge.position = view.symbol.position
+
 func _free_view(view: Dictionary) -> void:
+	if view.has("badge"): view.badge.queue_free()
 	view.group.queue_free()
 	view.symbol.queue_free()
 
@@ -1359,8 +1402,9 @@ func _pose(view: Dictionary, unit: Dictionary, delta: float) -> void:
 	# Symbols and formation origins remain live at every zoom. Detailed meshes,
 	# terrain draping and manual animation only update while models can be seen.
 	var at := World.to_metres(unit.position)
-	var base := height_at(at)
 	var flying: bool = unit.kind == "large_drone" and not unit.get("landed",false)
+	var deck: Variant = null if flying else production_view.deck_height(at)
+	var base: float = height_at(at) if deck == null else float(deck)
 	var group_to := Vector3(at.x,base,at.y)
 	_place(view,group_to,Vector3(at.x,base+(DRONE_HEIGHT if flying else 6.0),at.y),delta)
 	if altitude >= MODEL_CUTOFF or (delta > 0.0 and _off_screen(group_to)):
@@ -1441,7 +1485,7 @@ func _pose(view: Dictionary, unit: Dictionary, delta: float) -> void:
 		if not settled:
 			offset = Vector2.ZERO if view.members.size() == 1 else _offset("heavy" if unit.kind == "armored_car" else unit.kind,i).rotated(-yaw)*UNIT_VISUAL_SCALE
 			member.visible = i < alive
-			member.position = Vector3(offset.x,height_at(at+offset)-base,offset.y)
+			member.position = Vector3(offset.x,height_at(at+offset)-base if deck == null else 0.0,offset.y) # On a bridge the whole group rides the deck.
 			member.rotation.y = yaw
 			if bunker != null: # Normal-size figures on the model's foot markers, facing the front slits.
 				var markers: Array = production_view.GARRISON_MARKERS
@@ -1641,6 +1685,7 @@ func _sync_units(delta: float) -> void:
 		if view.symbol.text != tag: view.symbol.text = tag
 		var tint := Color(SELECTED if chosen else ((RED if player_side() == "red" else BLUE).lerp(Color("#f2d16b"),0.4) if led else (RED if player_side() == "red" else BLUE)),view.symbol.modulate.a)
 		if view.symbol.modulate != tint: view.symbol.modulate = tint # A Label3D rebuilds on every write.
+		_sync_commander_badge(view,led or forces.is_commander(unit.id))
 	for id: String in unit_nodes.keys():
 		if not present.has(id):
 			_free_view(unit_nodes[id])
@@ -1665,7 +1710,9 @@ func _sync_units(delta: float) -> void:
 	var hud_due := delta <= 0.0 or hud_wait >= HUD_PERIOD
 	if hud_due or fog_enabled:
 		_sync_revealers = revealers()
-	if hud_due: oil_view.sync()
+	if hud_due:
+		oil_view.sync()
+		rail_view.sync()
 	if fog_enabled:
 		fog.sync(revealers())
 	_sync_revealers = null
@@ -1819,7 +1866,7 @@ func recall_control_group(number: int) -> bool:
 func box_select(rect: Rect2, additive := false) -> Array[String]:
 	var chosen: Array[String] = []
 	for unit: Dictionary in player_snapshot():
-		var world3 := ground(unit.position,DRONE_HEIGHT if unit.kind == "large_drone" else 0.0)
+		var world3 := _unit_ground(unit.position,DRONE_HEIGHT if unit.kind == "large_drone" else 0.0)
 		if not camera.is_position_behind(world3) and rect.has_point(camera.unproject_position(world3)):
 			chosen.append(unit.id)
 	if additive:
@@ -1849,7 +1896,7 @@ func _pick(screen: Vector2, roster: Array) -> String:
 	for unit: Dictionary in roster:
 		# UAVs can be picked at their airborne model or their ground underlay.
 		for lift: float in ([0.0,DRONE_HEIGHT] if unit.kind == "large_drone" else [0.0]):
-			var world3 := ground(unit.position,lift)
+			var world3 := _unit_ground(unit.position,lift)
 			if camera.is_position_behind(world3):
 				continue
 			var centre := camera.unproject_position(world3)
@@ -1889,6 +1936,9 @@ func _step_site(delta: float, first: bool) -> void:
 	mining.step(delta,forces,production_view.production,economy,player_side(),forces.home_site_id if registry != null else "",first)
 	for deposit_id: String in (mining.captured if first else []):
 		_notify("Gold deposit %s captured: Miners can work it" % deposit_id)
+	for deposit_id: String in (mining.mined_out if first else []):
+		var gone: Dictionary = mining.deposit_by_id(deposit_id)
+		if gone.owner == player_side(): _notify("%s deposit %s is mined out" % [Mining.RESOURCE_NAMES[gone.get("resource","gold")].replace(" Ore",""),deposit_id])
 	_sync_deposits()
 	for message: String in diplomacy.step(delta,forces,economy,production_view.production):
 		_notify(message)
@@ -2057,6 +2107,25 @@ func queue_build(builder: String, site: String) -> int:
 		send_builder(builder,all_buildings()[site].position)
 	return unit.build_queue.size()
 
+# Right-click an unfinished building with a Bulldozer selected: it goes (back) to work there. Ctrl queues it after
+# the sites already ordered (user, 2026-11-26).
+func build_at_screen(screen: Vector2, queued := false) -> bool:
+	var builders := selected_units().filter(func(id): return player_units().get(id,{}).get("builder",false))
+	if builders.is_empty(): return false
+	var site: String = production_view.pick(screen)
+	var building: Dictionary = all_buildings().get(site,{})
+	if pick_enemy(screen) not in ["",site]: return false # An enemy under the cursor is still an attack.
+	if building.is_empty() or building.build_remaining <= 0.00000001: return false
+	for id: String in builders:
+		var unit: Dictionary = player_units()[id]
+		var queue: Array = unit.get("build_queue",[]) if queued else []
+		unit["build_queue"] = queue
+		if not queue.has(site): queue_build(id,site)
+		if queue[0] == site: send_builder(id,building.position)
+	_notify("%s: Bulldozer %s building it" % [ProductionView.Data.BUILDINGS[building.kind].name,", ".join(builders)])
+	_sync_units(0.0)
+	return true
+
 # Drives a Bulldozer to a site, or, when the site itself cannot be reached (a Rare Earth Mine inside a
 # mountain), to the nearest reachable point within build reach of it. Returns false if neither works.
 func send_builder(builder: String, site: Vector2) -> bool:
@@ -2169,6 +2238,7 @@ func load_game(path := WorldSave.PATH) -> bool:
 # Rebuild every unit view from the restored simulation state.
 func refresh_after_load() -> void:
 	projectiles.reset()
+	rail_view.reset()
 	_rebuild_geography()
 	_rebuild_fog()
 	forces.set_world_buildings(all_buildings())
@@ -2178,6 +2248,7 @@ func refresh_after_load() -> void:
 		views.clear()
 	_update_camera()
 	_sync_units(0.0)
+	rail_view.sync()
 
 func scenario_state() -> Dictionary:
 	return {"id":"two_site_map_dev","revision":MapStart.REVISION,"map_revision":Map.REVISION,"site":map_site_id,"template":map_template} if map_site_id != "" else {"id":"legacy"}
@@ -2343,7 +2414,7 @@ func _refresh() -> void:
 		if unit.has("breach_task"):
 			selection += "  ·  %s %ds" % [{"river":"bridging river","trench":"bridging trench","mine":"clearing mines"}[unit.breach_task.type],ceili(unit.breach_task.remaining)]
 		elif unit.get("breacher",false):
-			selection += "  ·  right-click a river, trench or minefield"
+			selection += "  ·  Breach (B) or right-click a river, trench or minefield"
 		if unit.has("capture"):
 			var deposit: Dictionary = mining.deposit_by_id(unit.capture)
 			selection += "  ·  capturing deposit %s %d%%" % [unit.capture,roundi(deposit.get("capture",0.0)/Mining.CAPTURE_SECONDS*100.0)]
@@ -2354,6 +2425,8 @@ func _refresh() -> void:
 		selection = "%s selected" % production_view.selected
 	elif production_view.work_selected():
 		selection = "%s selected" % production_view.work_name(production_view.work_nodes[production_view.selected_work].kind)
+	elif production_view.rail_selected():
+		selection = "Rail section %s selected" % production_view.selected_rail
 	var carried := 0
 	for carrier: Dictionary in player_units().values(): carried += carrier.get("cargo",[]).size()
 	status.text = "%s  |  Camera %s  |  %d units%s%s" % [selection,scale_text,player_units().size(),"" if carried == 0 else " (+%d carried)" % carried,
@@ -2425,6 +2498,7 @@ func _click_select(screen: Vector2) -> void:
 	if building != "" and work != null and not _on_building_ground(building,screen): building = ""
 	production_view.selected = building
 	production_view.selected_work = work if selected_id == "" and building == "" else null
+	production_view.selected_rail = rail_view.pick_section(screen) if selected_id == "" and building == "" and work == null else ""
 
 # Screen distance from the cursor to the nearest drawn figure (unless hidden under a roof) or visible symbol.
 func _figure_distance(view: Dictionary, screen: Vector2, roofed: bool) -> float:
@@ -2442,6 +2516,8 @@ func _on_building_ground(id: String, screen: Vector2) -> bool:
 	var point: Variant = screen_to_theatre(screen)
 	if point == null: return false
 	var building: Dictionary = all_buildings()[id]
+	if building.kind == "rail_station":
+		return forces.rail.station_rect(building.position,building.get("axis",Vector2i.DOWN)).has_point(point)
 	var offset: Vector2 = (World.to_metres(point)-World.to_metres(building.position)).abs()
 	var half: Vector3 = ProductionView.Data.BUILDINGS[building.kind].size*0.5
 	return offset.x <= half.x and offset.y <= half.z
@@ -2518,6 +2594,8 @@ func _unhandled_input(event: InputEvent) -> void:
 					cancel_order()
 				elif targeting_smoke:
 					smoke_at_screen(event.position)
+				elif selected_id != "" and build_at_screen(event.position,event.ctrl_pressed):
+					pass
 				elif selected_id != "" and pick_enemy(event.position) != "":
 					attack_at_screen(event.position)
 				elif selected_id != "" and board_commander_at_screen(event.position):
@@ -2579,6 +2657,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		begin_order(ORDER_KEYS[event.keycode])
 	elif event is InputEventMouseMotion and production_view.placing != "" and not dragging:
 		production_view.hover(event.position)
+	elif event is InputEventMouseMotion and pending_order == "breach" and not dragging:
+		production_view.preview_breach(event.position)
 	elif event is InputEventMouseMotion and dragging and event.ctrl_pressed:
 		tilt_camera(-event.relative.y*0.25)
 	elif event is InputEventMouseMotion and dragging:
@@ -2634,6 +2714,8 @@ func begin_order(kind: String) -> bool:
 	if kind == "call_fire" and not units.any(func(id): return forces.can_call_fire(player_units().get(id,{}))):
 		_notify("Only infantry can call for fire")
 		return false
+	if kind == "breach" and (Map.enabled or not player_units().get(selected_id,{}).get("breacher",false)):
+		return false
 	if kind == "capture" and not units.any(func(id): return player_units().get(id,{}).get("kind","") == "rifle" and player_units()[id].drone_role == ""):
 		_notify("Only infantry can capture")
 		return false
@@ -2678,6 +2760,9 @@ func carry_out_order(screen: Vector2) -> bool:
 			done = suppress_at_screen(screen)
 		"capture":
 			done = capture_at_screen(screen)
+		"breach":
+			done = breach_at_screen(screen)
+			if not done: _notify("Click a river, trench or minefield")
 	if done:
 		cancel_order()
 	return done
