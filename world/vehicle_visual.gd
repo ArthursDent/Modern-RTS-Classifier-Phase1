@@ -12,6 +12,7 @@ var slide_rest: Array[Vector3] = []
 var muzzle: MeshInstance3D
 var wheels: Array[Node3D] = [] # Roll about x.
 var wheel_radius := 0.7
+var cargo_node: Node3D
 var traverse_speed := 3.0 # Radians per second.
 var recoil_distance := 0.5
 var previous_position: Variant = null
@@ -28,6 +29,10 @@ var gun_trails: Array[Node3D] = []
 # Recovering plays the same curves backwards because everything is a pure function of the deployment amount.
 var hull_rest_y := 0.0
 var hull_rest_known := false
+
+func set_cargo_visible(show_cargo: bool) -> void:
+	if cargo_node != null and cargo_node.visible != show_cargo:
+		cargo_node.visible = show_cargo
 
 func set_gun_deployment(amount: float) -> void:
 	var deployed := clampf(amount,0.0,1.0)

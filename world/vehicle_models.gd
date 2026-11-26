@@ -10,11 +10,12 @@ const GLASS := Color("#1d2a33")
 const STEEL := Color("#3d403c")
 const YELLOW := Color("#d9a521")
 
-const VARIANTS := ["bulldozer","breacher","miner","bmp2","apc","bradley","abrams","ew_vehicle","s300"]
+const VARIANTS := ["bulldozer","breacher","miner","cargo_truck","bmp2","apc","bradley","abrams","ew_vehicle","s300"]
 const SCENES := {
 	"bulldozer":preload("res://assets/models/vehicles/bulldozer.glb"),
 	"breacher":preload("res://assets/models/vehicles/breacher.glb"),
 	"miner":preload("res://assets/models/vehicles/miner.glb"),
+	"cargo_truck":preload("res://assets/models/vehicles/cargo_truck.glb"),
 	"bmp2":preload("res://assets/models/vehicles/bmp2.glb"),
 	"apc":preload("res://assets/models/vehicles/apc.glb"),
 	"bradley":preload("res://assets/models/vehicles/bradley.glb"),
@@ -24,7 +25,7 @@ const SCENES := {
 	"howitzer":preload("res://assets/models/vehicles/howitzer.glb"),
 	"heavy_howitzer":preload("res://assets/models/vehicles/heavy_howitzer.glb"),
 }
-const PREFIXES := {"bulldozer":"BD","breacher":"BV","miner":"MN","bmp2":"BM","apc":"AP","bradley":"BR","abrams":"AB","ew_vehicle":"EW","s300":"S3","howitzer":"HW","heavy_howitzer":"HH"}
+const PREFIXES := {"bulldozer":"BD","breacher":"BV","miner":"MN","cargo_truck":"CT","bmp2":"BM","apc":"AP","bradley":"BR","abrams":"AB","ew_vehicle":"EW","s300":"S3","howitzer":"HW","heavy_howitzer":"HH"}
 static var team_paints := {}
 
 # `variant` is a product id, or "howitzer" / "heavy_howitzer" for the artillery guns.
@@ -47,11 +48,15 @@ static func build(variant: String, hostile := false) -> Node3D:
 		v.recoil_distance = {"abrams":0.6,"bmp2":0.3,"bradley":0.3,"apc":0.15,"howitzer":0.5,"heavy_howitzer":0.7}[key]
 		var tip: Node3D = body.find_child(prefix+"_Muzzle",true,false)
 		v.make_muzzle(tip,Vector3.ZERO,{"abrams":0.352,"bmp2":0.198,"bradley":0.198,"apc":0.11,"howitzer":0.33,"heavy_howitzer":0.44}[key])
-	if key == "miner":
+	if key == "miner" or key == "cargo_truck":
 		for side: String in ["L","R"]:
 			for i in 3:
-				v.wheels.append(body.find_child("MN_Wheel"+side+str(i),true,false))
-		v.wheel_radius = 0.7
+				v.wheels.append(body.find_child(prefix+"_Wheel"+side+str(i),true,false))
+		v.wheel_radius = 0.7 if key == "miner" else 0.55
+	if key == "cargo_truck":
+		v.cargo_node = body.find_child("CT_Cargo",true,false)
+		if v.cargo_node != null:
+			v.cargo_node.visible = false
 	if key in ["howitzer","heavy_howitzer"]:
 		v.gun_elevation = body.find_child(prefix+"_Elevation",true,false)
 		v.gun_elevation_rest = v.gun_elevation.rotation.x
@@ -89,7 +94,7 @@ static func _team_mark(v: Visual, key: String, hostile: bool) -> void:
 	box.size = Vector3(0.4,0.035,0.8)
 	mark.mesh = box
 	mark.material_override = team_paints[hostile]
-	mark.position = {"bulldozer":Vector3(0,3.21,0.8),"breacher":Vector3(0.9,3.17,0.8),"miner":Vector3(0,3.18,-2.6),"bmp2":Vector3(0,1.81,2.0),"apc":Vector3(0,2.53,0.5),"bradley":Vector3(0,2.10,2.0),"abrams":Vector3(0,1.93,2.7),"ew_vehicle":Vector3(0,2.48,-2.1),"s300":Vector3(0.8,2.98,-2.7),"howitzer":Vector3(0,1.18,1.0),"heavy_howitzer":Vector3(0,1.18,1.0)}[key]
+	mark.position = {"bulldozer":Vector3(0,3.21,0.8),"breacher":Vector3(0.9,3.17,0.8),"miner":Vector3(0,3.18,-2.6),"cargo_truck":Vector3(0,2.85,-2.0),"bmp2":Vector3(0,1.81,2.0),"apc":Vector3(0,2.53,0.5),"bradley":Vector3(0,2.10,2.0),"abrams":Vector3(0,1.93,2.7),"ew_vehicle":Vector3(0,2.48,-2.1),"s300":Vector3(0.8,2.98,-2.7),"howitzer":Vector3(0,1.18,1.0),"heavy_howitzer":Vector3(0,1.18,1.0)}[key]
 	v.hull.add_child(mark)
 
 # Art-comparison fallback; normal world and production previews use build().

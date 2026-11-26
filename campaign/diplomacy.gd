@@ -119,7 +119,7 @@ static func production_inputs(kind: String, product := "") -> Dictionary:
 	for input: String in Data.BUILDINGS[kind].get("inputs",[])+Data.PRODUCTS.get(product,{}).get("inputs",[]):
 		var supplier := supplier_for_resource(input)
 		if supplier != "":
-			result[supplier] = 1
+			result[supplier] = int(Data.PRODUCTS.get(product,{}).get("steel",1)) if supplier == "steel" else 1
 	return result
 
 func export_state() -> Dictionary:

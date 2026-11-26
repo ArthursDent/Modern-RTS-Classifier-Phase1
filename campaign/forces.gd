@@ -386,7 +386,10 @@ func add_product(product: String, at: Vector2) -> String:
 		unit["miner"] = true
 	if sim.get("breacher",false):
 		unit["breacher"] = true
-	if sim.get("builder",false) or sim.get("miner",false) or sim.get("breacher",false):
+	if sim.get("cargo_truck",false):
+		unit["cargo_truck"] = true
+		unit["freight"] = {}
+	if sim.get("builder",false) or sim.get("miner",false) or sim.get("breacher",false) or sim.get("cargo_truck",false):
 		unit["unarmed"] = true
 	if sim.get("electronic_warfare",false):
 		unit["electronic_warfare"] = true
@@ -1554,6 +1557,7 @@ func commander_board_error(officer_id: String, host_id: String) -> String:
 	if host.is_empty() or host_id == officer_id or is_commander(host_id): return "Pick another of your units to board"
 	if host.has("commander"): return "%s already has a Commander" % host_id
 	if host.get("drone_role","") != "": return "A Commander cannot ride in a UAV"
+	if host.get("cargo_truck",false): return "A Commander cannot ride in a Cargo Truck"
 	return ""
 
 # Right-click a unit with a Commander selected: he walks to it and embeds on arrival (at once when in reach).
@@ -1813,6 +1817,7 @@ func submit_move(id: String, target: Vector2) -> bool:
 	unit.erase("work_cell")
 	unit.erase("rail_queue")
 	unit.erase("rail_site")
+	unit.erase("freight_order")
 	unit.erase("arrive_facing") # Any new move replaces an earlier right-drag facing.
 	if unit.destination != null:
 		unit.dug_in = false
@@ -1839,7 +1844,7 @@ func submit_stop(id: String) -> bool:
 	if unit.is_empty() or unit.get("aircraft",false): return false
 	unit.route = PackedVector2Array()
 	unit.destination = null
-	for key in ["focus","suppress_at","work_queue","work_queue_error","work_cell","rail_queue","rail_site","arrive_facing","flank_leg","boarding","returning","breach_task"]:
+	for key in ["focus","suppress_at","work_queue","work_queue_error","work_cell","rail_queue","rail_site","freight_order","arrive_facing","flank_leg","boarding","returning","breach_task"]:
 		unit.erase(key)
 	unit.breach_cell = null
 	unit.sabotage_cell = null
@@ -2628,6 +2633,365 @@ func _step_rail(delta: float) -> void:
 				unit["rail_queue"] = q
 				if _send_to_rail_section(unit,next_id):
 					unit["rail_site"] = next_id
+	_step_freight(delta)
+
+func _site_economy_ref(site_id: String, side := ""):
+	if site_id != "" and site_economies.has(site_id):
+		return site_economies[site_id]
+	var who := controlled_side if side == "" else side
+	return red_drone_economy if who == "red" else drone_economy
+
+func _endpoint_label(kind: String, id: String, site_id: String) -> String:
+	if kind == "station":
+		var prefix := "North" if site_id.ends_with("north") else ("South" if site_id.ends_with("south") else "Field")
+		return "%s Station (%s)" % [prefix, id]
+	if site_id.ends_with("north"):
+		return "North Base"
+	if site_id.ends_with("south"):
+		return "South Base"
+	return "Main Base" if site_id == "" else site_id.capitalize()
+
+func freight_endpoints(side := "") -> Array[Dictionary]:
+	var who := controlled_side if side == "" else side
+	var out: Array[Dictionary] = []
+	var buildings := route_buildings()
+	var site_ids: Array = []
+	for sid: String in site_economies:
+		if sid.begins_with(who+"_") or (not sid.begins_with("blue_") and not sid.begins_with("red_")):
+			site_ids.append(sid)
+	site_ids.sort()
+	if site_ids.is_empty():
+		site_ids.append(home_site_id)
+	for site_id: String in site_ids:
+		var econ = _site_economy_ref(site_id, who)
+		if econ == null:
+			continue
+		var center := {}
+		var bid_keys := buildings.keys()
+		bid_keys.sort()
+		for bid: String in bid_keys:
+			var b: Dictionary = buildings[bid]
+			if b.get("kind","") == "construction_center" and b.get("side","blue") == who \
+				and float(b.get("hp",0.0)) > 0.0 and float(b.get("build_remaining",0.0)) <= 0.000001 \
+				and (site_id == "" or b.get("home_site_id","") == site_id):
+				center = b
+				break
+		var pos := Vector2.ZERO
+		var rect := Rect2()
+		var operational_center := not center.is_empty()
+		if operational_center:
+			pos = center.position
+			rect = _footprint(center)
+		else:
+			var anchor: Vector2 = Rail.Map.site_anchor(site_id) if Rail.Map.enabled and site_id != "" else Vector2(INF, INF)
+			if not anchor.is_finite() or absf(anchor.x) > 1000000.0:
+				anchor = Vector2(240.0, 285.0) # Legacy OUTPOST center.
+			pos = anchor
+			rect = Rect2(pos, Vector2.ZERO)
+		out.append({
+			"id": "site:" + site_id,
+			"kind": "site",
+			"site_id": site_id,
+			"building_id": String(center.get("id", "")),
+			"has_center": operational_center,
+			"label": _endpoint_label("site", site_id, site_id) + ("" if operational_center else " (Anchor)"),
+			"position": pos,
+			"rect": rect,
+		})
+	var station_ids := rail.stations.keys()
+	station_ids.sort()
+	for bid: String in station_ids:
+		var st: Dictionary = rail.stations[bid]
+		var b: Dictionary = buildings.get(bid, {})
+		if b.is_empty() or b.get("side","blue") != who or float(b.get("hp",0.0)) <= 0.0 \
+			or float(b.get("build_remaining",0.0)) > 0.000001:
+			continue
+		var site_id := String(st.get("site_id", b.get("home_site_id", "")))
+		out.append({
+			"id": "station:" + bid,
+			"kind": "station",
+			"site_id": site_id,
+			"building_id": bid,
+			"has_center": true,
+			"label": _endpoint_label("station", bid, site_id),
+			"position": b.position,
+			"rect": _footprint(b),
+		})
+	return out
+
+func freight_endpoint(endpoint_id: String, side := "") -> Dictionary:
+	for ep: Dictionary in freight_endpoints(side):
+		if ep.id == endpoint_id:
+			return ep
+	return {}
+
+static func _rect_distance(rect: Rect2, at: Vector2) -> float:
+	if rect.size == Vector2.ZERO:
+		return rect.position.distance_to(at)
+	var clamped := Vector2(clampf(at.x, rect.position.x, rect.end.x), clampf(at.y, rect.position.y, rect.end.y))
+	return clamped.distance_to(at)
+
+func freight_endpoint_at(point: Vector2, radius := 12.0, side := "") -> Dictionary:
+	var best := {}
+	var best_d := radius
+	for ep: Dictionary in freight_endpoints(side):
+		var d := _rect_distance(ep.rect, point)
+		if d <= best_d:
+			best_d = d
+			best = ep
+	return best
+
+func endpoint_inventory(endpoint_id: String, side := "") -> Dictionary:
+	var inv := Rail.default_inventory()
+	var ep := freight_endpoint(endpoint_id, side)
+	if ep.is_empty():
+		return inv
+	if ep.kind == "station":
+		var st: Dictionary = rail.stations.get(ep.building_id, {})
+		var stored: Dictionary = st.get("inventory", {})
+		for good: String in Rail.CARGO_GOODS:
+			inv[good] = maxi(0, int(stored.get(good, 0)))
+		return inv
+	var econ = _site_economy_ref(ep.site_id, side)
+	if econ == null:
+		return inv
+	inv["gold"] = maxi(0, floori(econ.gold + 0.00001))
+	for good: String in Rail.CARGO_GOODS:
+		if good != "gold":
+			inv[good] = maxi(0, int(econ.stockpiles.get(good, 0)))
+	return inv
+
+func _take_from_endpoint(ep: Dictionary, side: String, good: String, amount: int) -> int:
+	if amount <= 0 or ep.is_empty():
+		return 0
+	if ep.kind == "station":
+		if not rail.stations.has(ep.building_id):
+			return 0
+		var st: Dictionary = rail.stations[ep.building_id]
+		if not st.has("inventory"):
+			st["inventory"] = Rail.default_inventory()
+		var have := maxi(0, int(st.inventory.get(good, 0)))
+		var take := mini(amount, have)
+		if take > 0:
+			st.inventory[good] = have - take
+			rail.revision += 1
+		return take
+	var econ = _site_economy_ref(ep.site_id, side)
+	if econ == null:
+		return 0
+	if good == "gold":
+		var have := maxi(0, floori(econ.gold + 0.00001))
+		var take := mini(amount, have)
+		if take > 0 and econ.spend(float(take)):
+			return take
+		return 0
+	var have_s := maxi(0, int(econ.stockpiles.get(good, 0)))
+	var take_s := mini(amount, have_s)
+	if take_s > 0 and econ.spend_stockpile({good: take_s}):
+		return take_s
+	return 0
+
+func _give_to_endpoint(ep: Dictionary, side: String, good: String, amount: int) -> void:
+	if amount <= 0 or ep.is_empty():
+		return
+	if ep.kind == "station":
+		if not rail.stations.has(ep.building_id):
+			return
+		var st: Dictionary = rail.stations[ep.building_id]
+		if not st.has("inventory"):
+			st["inventory"] = Rail.default_inventory()
+		st.inventory[good] = int(st.inventory.get(good, 0)) + amount
+		rail.revision += 1
+		return
+	var econ = _site_economy_ref(ep.site_id, side)
+	if econ == null:
+		return
+	if good == "gold":
+		econ.gold += float(amount)
+	else:
+		econ.stockpiles[good] = int(econ.stockpiles.get(good, 0)) + amount
+
+func _within_endpoint(unit: Dictionary, ep: Dictionary) -> bool:
+	return _rect_distance(ep.rect, unit.position) <= Rail.CARGO_HANDOFF_MARGIN
+
+func _send_to_freight_endpoint(unit: Dictionary, ep: Dictionary) -> bool:
+	if _within_endpoint(unit, ep):
+		unit.route = PackedVector2Array()
+		unit.destination = null
+		return true
+	var rect: Rect2 = ep.rect
+	var target: Vector2 = ep.position
+	if rect.size != Vector2.ZERO:
+		var pos: Vector2 = unit.position
+		var edge := Vector2(clampf(pos.x, rect.position.x, rect.end.x), clampf(pos.y, rect.position.y, rect.end.y))
+		var away: Vector2 = pos - edge
+		var dir: Vector2 = away.normalized() if away.length_squared() > 0.0001 else (pos - rect.get_center()).normalized()
+		if dir == Vector2.ZERO:
+			dir = Vector2.RIGHT
+		var candidate: Vector2 = edge + dir * 4.5
+		if _in_bounds(candidate) and _passable(candidate, "technical"):
+			target = candidate
+	if _assign_route(unit, target):
+		return true
+	for k in 12:
+		var candidate: Vector2 = ep.position + Vector2.from_angle(TAU * float(k) / 12.0) * (maxf(rect.size.x, rect.size.y) * 0.5 + 4.5)
+		if _in_bounds(candidate) and _passable(candidate, "technical") and _assign_route(unit, candidate):
+			return true
+	return _assign_route(unit, ep.position)
+
+func _begin_freight_order(unit: Dictionary, side: String, action: String, source_id: String, dest_id: String, manifest: Array) -> String:
+	if unit.is_empty() or not unit.get("cargo_truck",false):
+		return "Select a Cargo Truck"
+	var first_id := dest_id if action == "deliver" else source_id
+	var first_ep := freight_endpoint(first_id, side)
+	if first_ep.is_empty():
+		return "Target depot is not operational"
+	if action == "trip":
+		if source_id == dest_id:
+			return "Pick two different depots"
+		if freight_endpoint(dest_id, side).is_empty():
+			return "Destination depot is not operational"
+	if action == "deliver" and Rail.clean_freight(unit.get("freight", {})).is_empty():
+		return "Truck has no cargo to deliver"
+	unit.erase("arrive_facing")
+	unit.erase("focus")
+	unit.erase("suppress_at")
+	if not _send_to_freight_endpoint(unit, first_ep):
+		return "No route to %s" % first_ep.label
+	var arrived := _within_endpoint(unit, first_ep) and unit.destination == null
+	var phase := ("unload" if arrived else "move_unload") if action == "deliver" else ("load" if arrived else "move_load")
+	unit["freight_order"] = {
+		"action": action,
+		"phase": phase,
+		"source": source_id,
+		"dest": dest_id,
+		"manifest": Rail.normalize_manifest(manifest),
+		"timer": Rail.cargo_handling_seconds() if (phase == "load" or phase == "unload") else 0.0,
+	}
+	return ""
+
+func order_freight_pickup(id: String, source_id: String, manifest: Array = []) -> String:
+	var unit: Dictionary = controlled_units().get(id, {})
+	return _begin_freight_order(unit, controlled_side, "pickup", source_id, "", manifest)
+
+func order_freight_deliver(id: String, dest_id: String) -> String:
+	var unit: Dictionary = controlled_units().get(id, {})
+	return _begin_freight_order(unit, controlled_side, "deliver", "", dest_id, [])
+
+func order_freight_trip(id: String, source_id: String, dest_id: String, manifest: Array = []) -> String:
+	var unit: Dictionary = controlled_units().get(id, {})
+	return _begin_freight_order(unit, controlled_side, "trip", source_id, dest_id, manifest)
+
+func cancel_freight(id: String) -> bool:
+	return submit_stop(id)
+
+func _abort_freight(unit: Dictionary) -> void:
+	unit.erase("freight_order")
+	unit.route = PackedVector2Array()
+	unit.destination = null
+
+func _load_truck_from_endpoint(unit: Dictionary, ep: Dictionary, side: String, order: Dictionary) -> void:
+	var freight := Rail.clean_freight(unit.get("freight", {}))
+	var manifest := Rail.normalize_manifest(order.get("manifest", []))
+	var lines: Array = manifest
+	if lines.is_empty():
+		lines = []
+		for good: String in Rail.CARGO_GOODS:
+			lines.append({"good": good, "amount": 999999})
+	for item: Dictionary in lines:
+		var good: String = item.good
+		var want := int(item.amount)
+		var fit := Rail.max_addable(freight, good)
+		var take := _take_from_endpoint(ep, side, good, mini(want, fit))
+		if take > 0:
+			freight[good] = int(freight.get(good, 0)) + take
+	unit["freight"] = Rail.clean_freight(freight)
+
+func _unload_truck_to_endpoint(unit: Dictionary, ep: Dictionary, side: String) -> void:
+	var freight := Rail.clean_freight(unit.get("freight", {}))
+	for good: String in Rail.CARGO_GOODS:
+		var qty := int(freight.get(good, 0))
+		if qty > 0:
+			_give_to_endpoint(ep, side, good, qty)
+	unit["freight"] = {}
+
+func _step_freight(delta: float) -> void:
+	if delta <= 0.0:
+		return
+	for pair: Array in [["blue", _units], ["red", _enemies]]:
+		var side: String = pair[0]
+		var roster: Dictionary = pair[1]
+		for unit: Dictionary in roster.values():
+			if not unit.get("cargo_truck", false) or not unit.has("freight_order"):
+				continue
+			unit["freight"] = Rail.clean_freight(unit.get("freight", {}))
+			var order: Dictionary = unit.freight_order
+			var phase := String(order.get("phase", ""))
+			if phase == "move_load" or phase == "load":
+				var ep := freight_endpoint(String(order.get("source", "")), side)
+				if ep.is_empty():
+					_abort_freight(unit)
+					continue
+				if phase == "move_load":
+					if _within_endpoint(unit, ep):
+						if unit.destination == null:
+							order.phase = "load"
+							order.timer = Rail.cargo_handling_seconds()
+					elif unit.destination == null:
+						if not _send_to_freight_endpoint(unit, ep):
+							_abort_freight(unit)
+				else:
+					if unit.destination != null or not _within_endpoint(unit, ep):
+						order.phase = "move_load"
+						order.timer = 0.0
+						if unit.destination == null and not _send_to_freight_endpoint(unit, ep):
+							_abort_freight(unit)
+						continue
+					order.timer = maxf(0.0, float(order.get("timer", 0.0)) - delta)
+					if float(order.timer) <= 0.000001:
+						_load_truck_from_endpoint(unit, ep, side, order)
+						var dest_id := String(order.get("dest", ""))
+						if String(order.get("action", "")) == "trip" and dest_id != "":
+							var dest_ep := freight_endpoint(dest_id, side)
+							if dest_ep.is_empty() or not _send_to_freight_endpoint(unit, dest_ep):
+								_abort_freight(unit)
+							else:
+								order.phase = "move_unload"
+								order.timer = 0.0
+						else:
+							unit.erase("freight_order")
+			elif phase == "move_unload" or phase == "unload":
+				var dest_ep := freight_endpoint(String(order.get("dest", "")), side)
+				if dest_ep.is_empty():
+					_abort_freight(unit)
+					continue
+				if phase == "move_unload":
+					if _within_endpoint(unit, dest_ep):
+						if unit.destination == null:
+							if unit.freight.is_empty():
+								unit.erase("freight_order")
+							else:
+								order.phase = "unload"
+								order.timer = Rail.cargo_handling_seconds()
+					elif unit.destination == null:
+						if not _send_to_freight_endpoint(unit, dest_ep):
+							_abort_freight(unit)
+				else:
+					if unit.destination != null or not _within_endpoint(unit, dest_ep):
+						order.phase = "move_unload"
+						order.timer = 0.0
+						if unit.destination == null and not _send_to_freight_endpoint(unit, dest_ep):
+							_abort_freight(unit)
+						continue
+					if unit.freight.is_empty():
+						unit.erase("freight_order")
+						continue
+					order.timer = maxf(0.0, float(order.get("timer", 0.0)) - delta)
+					if float(order.timer) <= 0.000001:
+						_unload_truck_to_endpoint(unit, dest_ep, side)
+						unit.erase("freight_order")
+			else:
+				unit.erase("freight_order")
 
 
 func step(delta: float) -> void:

@@ -63,6 +63,78 @@ static func station_axis_dir(axis: Vector2i) -> Vector2:
 static func default_inventory() -> Dictionary:
 	return {"gold": 0, "steel": 0, "semiconductor_chips": 0, "fuel": 0, "advanced_munitions": 0}
 
+const CARGO_GOODS: Array[String] = ["gold", "fuel", "steel", "semiconductor_chips", "advanced_munitions"]
+const CARGO_LABELS := {
+	"gold": "Gold",
+	"fuel": "Fuel",
+	"steel": "Steel",
+	"semiconductor_chips": "Chips",
+	"advanced_munitions": "Munitions",
+}
+const CARGO_EPS := 0.00001
+const CARGO_HANDOFF_MARGIN := 12.0 # Map units outside a building footprint for Cargo Truck load/unload.
+
+static func cargo_truck_boxcars() -> float:
+	return maxf(0.1, float(Data.SETTINGS.get("cargo_truck_boxcars", 2.0)))
+
+static func cargo_handling_seconds() -> float:
+	return maxf(0.1, float(Data.SETTINGS.get("cargo_handling_seconds", 10.0)))
+
+static func boxcar_capacity(good: String) -> float:
+	match good:
+		"gold": return maxf(0.01, float(Data.SETTINGS.get("boxcar_gold", 50.0)))
+		"fuel": return maxf(0.01, float(Data.SETTINGS.get("boxcar_fuel", 5.0)))
+		"steel": return maxf(0.01, float(Data.SETTINGS.get("boxcar_steel", 2.0)))
+		"semiconductor_chips": return maxf(0.01, float(Data.SETTINGS.get("boxcar_chips", 10.0)))
+		"advanced_munitions": return maxf(0.01, float(Data.SETTINGS.get("boxcar_munitions", 5.0)))
+	return 0.0
+
+static func freight_boxcars(freight: Dictionary) -> float:
+	var total := 0.0
+	for good: String in CARGO_GOODS:
+		var qty := int(freight.get(good, 0))
+		if qty > 0:
+			total += float(qty) / boxcar_capacity(good)
+	return total
+
+static func max_addable(freight: Dictionary, good: String, max_boxcars: float = -1.0) -> int:
+	var cap := boxcar_capacity(good)
+	if cap <= 0.0:
+		return 0
+	var limit := cargo_truck_boxcars() if max_boxcars < 0.0 else max_boxcars
+	var free := limit - freight_boxcars(freight)
+	if free <= -CARGO_EPS:
+		return 0
+	return maxi(0, floori((free + CARGO_EPS) * cap))
+
+static func clean_freight(raw: Variant) -> Dictionary:
+	var out := {}
+	if raw is Dictionary:
+		for good: String in CARGO_GOODS:
+			var qty := int(raw.get(good, 0))
+			if qty > 0:
+				out[good] = qty
+	return out
+
+static func normalize_manifest(raw: Variant) -> Array:
+	var out := []
+	if raw is Array:
+		for item: Variant in raw:
+			if item is Dictionary:
+				var good := String(item.get("good", ""))
+				var qty := int(item.get("amount", item.get("qty", 0)))
+				if CARGO_GOODS.has(good) and qty > 0:
+					out.append({"good": good, "amount": qty})
+	return out
+
+static func freight_summary(freight: Dictionary) -> String:
+	var parts: Array[String] = []
+	for good: String in CARGO_GOODS:
+		var qty := int(freight.get(good, 0))
+		if qty > 0:
+			parts.append("%d %s" % [qty, CARGO_LABELS.get(good, good)])
+	return ", ".join(parts) if not parts.is_empty() else "Empty"
+
 func clear() -> void:
 	nodes.clear()
 	sections.clear()

@@ -147,6 +147,13 @@ static func _draw(product: String) -> Image:
 				_rect(image,Rect2i(2,10,3,3),Color("#d9573e"))
 			else:
 				_rect(image,Rect2i(4,13,9,2),Color("#d8d2c0"))
+		"cargo_truck":
+			_rect(image,Rect2i(4,22,32,6),Color("#5f6457"))
+			_rect(image,Rect2i(4,12,21,11),Color("#b88d4e"))
+			_rect(image,Rect2i(26,14,10,9),Color("#7b856b"))
+			_rect(image,Rect2i(30,16,5,4),Color("#69b2c0"))
+			for cx in [10,18,30]:
+				_circle(image,Vector2(cx,29),3.5,Color("#15181a"))
 		"bmp2":
 			_tracked(image,Color("#6f7a5a"),Rect2i(14,12,12,6),Rect2i(2,14,14,2))
 		"chinook":

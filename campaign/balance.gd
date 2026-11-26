@@ -35,6 +35,7 @@ const UNIT_TITLES := {
 	"miner":"miner", "minervehicle":"miner", "miningunit1":"miner",
 	"electronicwarfareewvehicle":"ew_vehicle", "ewvehicle":"ew_vehicle",
 	"antiairvehicles300":"s300", "s300":"s300",
+	"cargotruck":"cargo_truck",
 	"105mmartillery":"artillery_105", "155mmartillery":"artillery_155",
 }
 const TEAM_PARTS := {"mediumreconuavteam":["uas_team_medium","recon"], "mediumattackuavteam":["uas_team_medium","attack"],
@@ -63,6 +64,9 @@ const SETTING_LABELS := {
 	"railsectioncostg":"rail_section_cost", "railsectionsteel":"rail_section_steel",
 	"railsectionbuildtimes":"rail_section_seconds", "railsectionhealthhp":"rail_section_health",
 	"railmaximumslope":"rail_max_slope_pct", "railminimumcurveradiusm":"rail_min_curve_m",
+	"cargotruckcapacityboxcars":"cargo_truck_boxcars", "cargohandlingtimes":"cargo_handling_seconds",
+	"boxcargoldcapacity":"boxcar_gold", "boxcarfuelcapacity":"boxcar_fuel", "boxcarsteelcapacity":"boxcar_steel",
+	"boxcarchipscapacity":"boxcar_chips", "boxcarmunitionscapacity":"boxcar_munitions",
 	"golddepositamount":"gold_deposit_amount", "ironoredepositamount":"iron_deposit_amount",
 	"oilreservoiramount":"oil_reservoir_amount", "rareearthdepositamount":"rare_earth_deposit_amount",
 	"startinggold":"starting_gold", "goldminebaselineincomegs":"gold_mine_income",

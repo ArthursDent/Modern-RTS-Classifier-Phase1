@@ -107,6 +107,11 @@ var cargo_box := HBoxContainer.new() # One card per carried company.
 var cargo_signature := ""
 var leave_button := Button.new() # Any unit carrying a Commander: let him step out.
 var unload_button := Button.new() # Armored Personnel Carrier: drop all passengers.
+var cargo_priority: Array[String] = ["steel","semiconductor_chips","advanced_munitions","fuel","gold"]
+var cargo_manifest_qty := {"gold":0,"fuel":0,"steel":0,"semiconductor_chips":0,"advanced_munitions":0}
+var cargo_source_id := ""
+var cargo_dest_id := ""
+var cargo_controls := {}
 var _shape := ""
 const BAY_GAP := Production.BAY_GAP_M # Metres between a building front and its production bay.
 const RALLY_COLOR := Color("#f2d16b")
@@ -2156,6 +2161,8 @@ func mode() -> String:
 		return "engineer"
 	if lead.get("miner",false):
 		return "miner"
+	if lead.get("cargo_truck",false):
+		return "cargo_truck"
 	if lead.get("drone_role","") != "":
 		return "drone_unit"
 	if lead.get("has_drone",false) or (not lead.is_empty() and _group().any(_is_squad)): # Drone Infantry and the UAS Teams, also inside a mixed selection.
@@ -2176,7 +2183,7 @@ func _structure() -> String:
 		"rail":
 			var sec: Dictionary = world.forces.rail.sections.get(selected_rail,{})
 			return "rail|%s|%s" % [selected_rail,sec.get("state","")]
-		"dozer", "engineer", "drone_squad", "drone_unit", "miner", "orders":
+		"dozer", "engineer", "drone_squad", "drone_unit", "miner", "cargo_truck", "orders":
 			return "%s|%s|%s" % [mode(),world.selected_id,_group_signature()]
 	return ""
 
@@ -2184,7 +2191,7 @@ func refresh() -> void:
 	world.follow_selection()
 	if world.pending_order != "breach": clear_breach_ghost()
 	hint.position.y = 124.0 if world.commander_label.text == "" else 132.0+world.commander_label.get_minimum_size().y
-	var info_width := 184.0 if mode() == "orders" else 132.0
+	var info_width := 164.0 if mode() == "cargo_truck" else (184.0 if mode() == "orders" else 132.0)
 	info.custom_minimum_size.x = info_width
 	title.custom_minimum_size.x = info_width
 	detail.custom_minimum_size.x = info_width
@@ -2246,6 +2253,8 @@ func refresh() -> void:
 			_update_orders()
 		"miner":
 			_update_miner()
+		"cargo_truck":
+			_update_cargo_truck()
 		"work":
 			_update_work()
 		"rail":
@@ -2290,6 +2299,7 @@ func _rebuild_bar() -> void:
 	advisor_button = null
 	work_buttons.clear()
 	drone_buttons.clear()
+	cargo_controls.clear()
 	uav_stock_cards.clear()
 	uav_allocation_controls.clear()
 	uav_capacity_labels.clear()
@@ -2345,6 +2355,8 @@ func _rebuild_bar() -> void:
 			drone_buttons["return"] = _card("Return","drone_infantry",recall_drone)
 		"miner":
 			drone_buttons["deliver"] = _card("Deliver","miner",deliver_gold)
+		"cargo_truck":
+			_build_cargo_truck()
 		"building":
 			if not production.operational(selected):
 				var cancel := _card("CancelSite",production.buildings[selected].kind,cancel_site)
@@ -2498,7 +2510,7 @@ func set_build_category(category: String) -> void:
 			category_tabs[tab_category].add_theme_stylebox_override("pressed",ConstructionCard.surface(Color("#423e2b"),SELECT))
 			category_tabs[tab_category].modulate = SELECT if active else Color.WHITE
 
-const PRODUCT_CAPTIONS := {"apc":"APC","bradley":"Bradley","ew_vehicle":"EW Vehicle","anti_armor":"Anti-Armor\nTechnical",
+const PRODUCT_CAPTIONS := {"apc":"APC","bradley":"Bradley","ew_vehicle":"EW Vehicle","anti_armor":"Anti-Armor\nTechnical","cargo_truck":"Cargo\nTruck",
 	"infantry_javelin":"Infantry\n+ Javelin","infantry_sa7":"Infantry\n+ SA-7","uas_team_medium":"Medium\nUAS Team","uas_team_large":"Long Range\nUAS Team"}
 
 func _build_recruitment() -> void:
@@ -3120,6 +3132,286 @@ func _update_miner() -> void:
 	button.disabled = job.load < 1.0 or mine.is_empty() or job.state == "to_mine"
 	button.tooltip_text = "Haul what it carries to the %s now instead of waiting for a full load." % sink
 
+const CARGO_STEPS := {"gold":25,"fuel":1,"steel":1,"semiconductor_chips":5,"advanced_munitions":1}
+
+func cargo_manifest() -> Array:
+	var explicit := []
+	for good: String in cargo_priority:
+		var qty := int(cargo_manifest_qty.get(good,0))
+		if qty > 0:
+			explicit.append({"good":good,"amount":qty})
+	if not explicit.is_empty():
+		return explicit
+	var auto := []
+	for good: String in cargo_priority:
+		auto.append({"good":good,"amount":999999})
+	return auto
+
+func _cargo_step(slot: int, direction: int) -> void:
+	var good: String = cargo_priority[slot]
+	var step: int = int(CARGO_STEPS.get(good,1))*direction
+	var next_qty := maxi(0,int(cargo_manifest_qty.get(good,0))+step)
+	if direction > 0:
+		var without := cargo_manifest_qty.duplicate()
+		without[good] = 0
+		next_qty = mini(next_qty,Rail.max_addable(without,good))
+	cargo_manifest_qty[good] = next_qty
+	refresh()
+
+func _cargo_max(slot: int) -> void:
+	var good: String = cargo_priority[slot]
+	var current := int(cargo_manifest_qty.get(good,0))
+	var addable := Rail.max_addable(cargo_manifest_qty,good)
+	cargo_manifest_qty[good] = current+addable
+	refresh()
+
+func _cargo_promote(slot: int) -> void:
+	if slot <= 0 or slot >= cargo_priority.size():
+		return
+	var g: String = cargo_priority[slot]
+	cargo_priority[slot] = cargo_priority[slot-1]
+	cargo_priority[slot-1] = g
+	refresh()
+
+func _cargo_clear_manifest() -> void:
+	for good: String in cargo_manifest_qty.keys():
+		cargo_manifest_qty[good] = 0
+	refresh()
+
+func _cargo_source_selected(index: int) -> void:
+	var picker: OptionButton = cargo_controls.get("source")
+	if picker != null and index >= 0 and index < picker.item_count:
+		cargo_source_id = String(picker.get_item_metadata(index))
+	refresh()
+
+func _cargo_dest_selected(index: int) -> void:
+	var picker: OptionButton = cargo_controls.get("dest")
+	if picker != null and index >= 0 and index < picker.item_count:
+		cargo_dest_id = String(picker.get_item_metadata(index))
+	refresh()
+
+func _cargo_send_trip() -> void:
+	var trucks: Array = world.selected_units().filter(func(id): return world.player_units().get(id,{}).get("cargo_truck",false))
+	if trucks.is_empty():
+		return
+	var sent := 0
+	var error := ""
+	var manifest := cargo_manifest()
+	for id: String in trucks:
+		var err: String = world.forces.order_freight_trip(id,cargo_source_id,cargo_dest_id,manifest)
+		if err == "":
+			sent += 1
+		elif error == "":
+			error = err
+	world.notify("Dispatched %d Cargo Truck(s)" % sent if sent > 0 else error)
+	refresh()
+
+func _cargo_cancel() -> void:
+	for id: String in world.selected_units():
+		if world.player_units().get(id,{}).get("cargo_truck",false):
+			world.forces.cancel_freight(id)
+	world.cancel_order()
+	refresh()
+
+func _build_cargo_truck() -> void:
+	var grid := GridContainer.new()
+	grid.name = "CargoOrders"
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation",4)
+	grid.add_theme_constant_override("v_separation",4)
+	cards.add_child(grid)
+	var specs := [
+		["move","Move","order_move",world.begin_order.bind("move")],
+		["freight_pickup","Pick up","cargo_truck",world.begin_order.bind("freight_pickup")],
+		["freight_deliver","Deliver","rail_station",world.begin_order.bind("freight_deliver")],
+		["cancel_freight","Cancel","",_cargo_cancel],
+	]
+	for spec: Array in specs:
+		var btn := Button.new()
+		btn.name = "Cargo_"+spec[0]
+		if spec[2] != "":
+			btn.icon = Icons.icon(spec[2])
+		btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		btn.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+		btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		btn.custom_minimum_size = Vector2(66,68)
+		btn.add_theme_font_size_override("font_size",11)
+		btn.focus_mode = Control.FOCUS_NONE
+		btn.text = spec[1]
+		btn.add_theme_stylebox_override("normal",SteelTheme.inset(Color("#252c2c"),Color("#626c68")))
+		btn.add_theme_stylebox_override("hover",SteelTheme.inset(Color("#35413e"),SELECT))
+		btn.add_theme_stylebox_override("pressed",SteelTheme.inset(Color("#423e2b"),SELECT))
+		btn.pressed.connect(spec[3])
+		grid.add_child(btn)
+		if spec[0] in ["move","freight_pickup","freight_deliver"]:
+			order_buttons[spec[0]] = btn
+		else:
+			drone_buttons[spec[0]] = btn
+	var box := VBoxContainer.new()
+	box.name = "CargoManifest"
+	box.add_theme_constant_override("separation",3)
+	cards.add_child(box)
+	var trip_row := HBoxContainer.new()
+	trip_row.add_theme_constant_override("separation",4)
+	box.add_child(trip_row)
+	var from_lbl := Label.new()
+	from_lbl.text = "From"
+	from_lbl.add_theme_font_size_override("font_size",11)
+	trip_row.add_child(from_lbl)
+	var source := OptionButton.new()
+	source.name = "CargoSource"
+	source.clip_text = true
+	source.fit_to_longest_item = false
+	source.custom_minimum_size = Vector2(106,24)
+	source.focus_mode = Control.FOCUS_NONE
+	source.add_theme_font_size_override("font_size",11)
+	source.item_selected.connect(_cargo_source_selected)
+	trip_row.add_child(source)
+	var to_lbl := Label.new()
+	to_lbl.text = "To"
+	to_lbl.add_theme_font_size_override("font_size",11)
+	trip_row.add_child(to_lbl)
+	var dest := OptionButton.new()
+	dest.name = "CargoDest"
+	dest.clip_text = true
+	dest.fit_to_longest_item = false
+	dest.custom_minimum_size = Vector2(106,24)
+	dest.focus_mode = Control.FOCUS_NONE
+	dest.add_theme_font_size_override("font_size",11)
+	dest.item_selected.connect(_cargo_dest_selected)
+	trip_row.add_child(dest)
+	var send_btn := Button.new()
+	send_btn.name = "SendCargoTrip"
+	send_btn.text = "Send Trip"
+	send_btn.custom_minimum_size = Vector2(70,24)
+	send_btn.focus_mode = Control.FOCUS_NONE
+	send_btn.add_theme_font_size_override("font_size",11)
+	send_btn.pressed.connect(_cargo_send_trip)
+	trip_row.add_child(send_btn)
+	var auto_btn := Button.new()
+	auto_btn.name = "CargoAuto"
+	auto_btn.text = "Auto"
+	auto_btn.tooltip_text = "Reset amounts to Auto (load available goods in priority order)"
+	auto_btn.custom_minimum_size = Vector2(40,24)
+	auto_btn.focus_mode = Control.FOCUS_NONE
+	auto_btn.add_theme_font_size_override("font_size",11)
+	auto_btn.pressed.connect(_cargo_clear_manifest)
+	trip_row.add_child(auto_btn)
+	var rows := []
+	for slot in cargo_priority.size():
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation",3)
+		box.add_child(row)
+		var up := Button.new()
+		up.text = "↑"
+		up.tooltip_text = "Raise loading priority"
+		up.custom_minimum_size = Vector2(22,22)
+		up.focus_mode = Control.FOCUS_NONE
+		up.add_theme_font_size_override("font_size",11)
+		up.disabled = slot == 0
+		up.pressed.connect(_cargo_promote.bind(slot))
+		row.add_child(up)
+		var name_lbl := Label.new()
+		name_lbl.custom_minimum_size = Vector2(104,22)
+		name_lbl.add_theme_font_size_override("font_size",11)
+		row.add_child(name_lbl)
+		var minus := Button.new()
+		minus.text = "−"
+		minus.custom_minimum_size = Vector2(24,22)
+		minus.focus_mode = Control.FOCUS_NONE
+		minus.add_theme_font_size_override("font_size",11)
+		minus.pressed.connect(_cargo_step.bind(slot,-1))
+		row.add_child(minus)
+		var qty_lbl := Label.new()
+		qty_lbl.custom_minimum_size = Vector2(78,22)
+		qty_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		qty_lbl.add_theme_font_size_override("font_size",11)
+		row.add_child(qty_lbl)
+		var plus := Button.new()
+		plus.text = "+"
+		plus.custom_minimum_size = Vector2(24,22)
+		plus.focus_mode = Control.FOCUS_NONE
+		plus.add_theme_font_size_override("font_size",11)
+		plus.pressed.connect(_cargo_step.bind(slot,1))
+		row.add_child(plus)
+		var max_btn := Button.new()
+		max_btn.text = "Max"
+		max_btn.custom_minimum_size = Vector2(36,22)
+		max_btn.focus_mode = Control.FOCUS_NONE
+		max_btn.add_theme_font_size_override("font_size",11)
+		max_btn.pressed.connect(_cargo_max.bind(slot))
+		row.add_child(max_btn)
+		rows.append({"name":name_lbl,"qty":qty_lbl,"plus":plus,"minus":minus,"max":max_btn})
+	cargo_controls = {"source":source,"dest":dest,"send":send_btn,"auto":auto_btn,"rows":rows}
+
+func _update_cargo_truck() -> void:
+	var lead := _lead()
+	title.text = "Cargo Truck  (%s)" % lead.id
+	var freight: Dictionary = Rail.clean_freight(lead.get("freight",{}))
+	var cars: float = Rail.freight_boxcars(freight)
+	var cap: float = Rail.cargo_truck_boxcars()
+	var task := "Idle"
+	if lead.has("freight_order"):
+		var fo: Dictionary = lead.freight_order
+		var ph := String(fo.get("phase",""))
+		if ph == "load": task = "Loading %ds" % ceili(float(fo.get("timer",0.0)))
+		elif ph == "unload": task = "Unloading %ds" % ceili(float(fo.get("timer",0.0)))
+		elif ph == "move_load": task = "Heading to pickup"
+		elif ph == "move_unload": task = "Hauling to dropoff"
+	detail.text = "Load: %.2f / %.0f cars\n%s\nTask: %s\nRight-click Base/Station: %s" % [
+		cars,cap,Rail.freight_summary(freight),task,"deliver" if not freight.is_empty() else "pick up"]
+	detail.tooltip_text = "1 boxcar = %dg / %d Fuel / %d Stl / %d Chp / %d Mun. Truck holds %.0f cars; %ds load/unload." % [
+		int(Rail.boxcar_capacity("gold")),int(Rail.boxcar_capacity("fuel")),int(Rail.boxcar_capacity("steel")),
+		int(Rail.boxcar_capacity("semiconductor_chips")),int(Rail.boxcar_capacity("advanced_munitions")),
+		cap,roundi(Rail.cargo_handling_seconds())]
+	if cargo_controls.is_empty():
+		return
+	var endpoints: Array[Dictionary] = world.forces.freight_endpoints()
+	var source: OptionButton = cargo_controls.source
+	var dest: OptionButton = cargo_controls.dest
+	var sig: String = "|".join(endpoints.map(func(e): return e.id+":"+e.label))
+	if String(source.get_meta("sig","")) != sig:
+		source.clear()
+		dest.clear()
+		for i in endpoints.size():
+			var ep: Dictionary = endpoints[i]
+			source.add_item(ep.label,i)
+			source.set_item_metadata(i,ep.id)
+			dest.add_item(ep.label,i)
+			dest.set_item_metadata(i,ep.id)
+		source.set_meta("sig",sig)
+	var ids: Array = endpoints.map(func(e): return e.id)
+	if cargo_source_id == "" or not ids.has(cargo_source_id):
+		cargo_source_id = ids[0] if not ids.is_empty() else ""
+	if cargo_dest_id == "" or not ids.has(cargo_dest_id) or (cargo_dest_id == cargo_source_id and ids.size() > 1):
+		cargo_dest_id = ids[1] if ids.size() > 1 and ids[0] == cargo_source_id else (ids[0] if not ids.is_empty() else "")
+	for i in source.item_count:
+		if String(source.get_item_metadata(i)) == cargo_source_id:
+			source.select(i)
+	for i in dest.item_count:
+		if String(dest.get_item_metadata(i)) == cargo_dest_id:
+			dest.select(i)
+	var src_inv: Dictionary = world.forces.endpoint_inventory(cargo_source_id) if cargo_source_id != "" else {}
+	var manifest_cars: float = Rail.freight_boxcars(cargo_manifest_qty)
+	var auto_mode := manifest_cars <= 0.00001
+	var send_btn: Button = cargo_controls.send
+	send_btn.disabled = cargo_source_id == "" or cargo_dest_id == "" or cargo_source_id == cargo_dest_id
+	send_btn.text = "Trip Auto" if auto_mode else "Trip %.2fc" % manifest_cars
+	cargo_controls.auto.disabled = auto_mode
+	drone_buttons["cancel_freight"].disabled = not lead.has("freight_order") and lead.destination == null
+	var rows: Array = cargo_controls.rows
+	for slot in mini(rows.size(),cargo_priority.size()):
+		var good: String = cargo_priority[slot]
+		var r: Dictionary = rows[slot]
+		var avail := int(src_inv.get(good,0))
+		var qty := int(cargo_manifest_qty.get(good,0))
+		r.name.text = "%d. %s (%d)" % [slot+1,Rail.CARGO_LABELS.get(good,good),avail]
+		r.qty.text = "Auto" if qty == 0 else "%d (%.2fc)" % [qty,float(qty)/Rail.boxcar_capacity(good)]
+		r.minus.disabled = qty <= 0
+		var fit := Rail.max_addable(cargo_manifest_qty,good)
+		r.plus.disabled = fit <= 0
+		r.max.disabled = fit <= 0
+
 func _update_drone_unit() -> void:
 	var lead := _lead()
 	var spec: Dictionary = world.forces.drone_spec(lead.drone_role,lead.get("drone_size","small"))
@@ -3228,10 +3520,12 @@ func _update_building() -> void:
 	if building.kind == "antiair_battery":
 		detail.text = "HP %d/%d · %s\nAll UAV sizes\nLargest first\nRange %d · %ds reload" % [building.hp,building.max_hp,staff,Data.PRODUCTS.s300.sheet.range,1.0/float(Data.PRODUCTS.s300.sheet.shots_per_second)]
 	elif building.kind == "rail_station":
-		var inv: Dictionary = building.get("inventory",{})
-		detail.text = "HP %d/%d · %s\nTrack %s · empty yard (%dg, %d Stl, %d Chp, %d Fuel, %d Mun)" % [
+		var st: Dictionary = world.forces.rail.stations.get(selected,{})
+		var inv: Dictionary = st.get("inventory",{})
+		detail.text = "HP %d/%d · %s\nTrack %s · Cargo: %s (%dg, %d Stl, %d Chp, %d Fuel, %d Mun)" % [
 			building.hp,building.max_hp,staff,"E-W" if building.get("axis",Vector2i.DOWN) == Vector2i.RIGHT else "N-S",
-			int(inv.get("gold",0)),int(inv.get("steel",0)),int(inv.get("semiconductor_chips",0)),int(inv.get("fuel",0)),int(inv.get("advanced_munitions",0))]
+			Rail.freight_summary(inv),int(inv.get("gold",0)),int(inv.get("steel",0)),
+			int(inv.get("semiconductor_chips",0)),int(inv.get("fuel",0)),int(inv.get("advanced_munitions",0))]
 	_update_repair(building)
 	if building.kind in ["antiair_battery","rail_station"]: return
 	if building.kind == "training_complex":
@@ -3324,8 +3618,10 @@ func _update_building() -> void:
 		var error := production.queue_error(selected,product,world.economy.gold,world.economy.stockpiles,avail_pop)
 		button.text = "%s\n%dg · %ds%s" % [item.name,item.cost,production.training_profile(selected,product).duration,"" if error == "" else "\n"+error]
 		button.disabled = error != ""
-		button.tooltip_text = "%s\n%d members · %d personnel · %d HP · range %d · observation %d · armor-pen %d%%\nTargets: %s\nInputs: %s (one imported unit per production order)" % [
-			item.name,item.members,int(item.get("personnel",0)),item.health,item.sheet.range,item.sheet.observation,item.sheet.armor_pen,item.sheet.targets,", ".join(spec.inputs)]
+		var steel_need := int(item.get("steel",1))
+		var need_note := " (%d Steel per order)" % steel_need if steel_need > 1 else " (one imported unit per production order)"
+		button.tooltip_text = "%s\n%d members · %d personnel · %d HP · range %d · observation %d · armor-pen %d%%\nTargets: %s\nInputs: %s%s" % [
+			item.name,item.members,int(item.get("personnel",0)),item.health,item.sheet.range,item.sheet.observation,item.sheet.armor_pen,item.sheet.targets,", ".join(spec.inputs),need_note]
 		if item.sim.get("aircraft",false) or item.sim.kind in world.forces.FUEL_KINDS:
 			var fuel_scale := float(item.get("fuel_scale",1.0))
 			button.tooltip_text += "\nFuel: %.2f/min moving · %.2f/min stationary" % [world.forces.Fuel.FUEL_PER_MIN*fuel_scale,world.forces.Fuel.FUEL_IDLE_PER_MIN*fuel_scale]

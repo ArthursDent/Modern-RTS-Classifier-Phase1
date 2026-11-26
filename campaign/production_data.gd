@@ -18,7 +18,7 @@ const DEFAULT_BUILDINGS := {
 		"products":["infantry","engineer","drone_infantry","commander"]},
 	"vehicle_factory": {"name":"Vehicle Factory", "cost":400.0, "seconds":60.0, "health":1000.0, "size":Vector3(32,10,20),
 		"color":Color("#8a7d5f"), "inputs":["Gold","Personnel","Steel"],
-		"products":["technical","anti_armor","engineer_technical","bmp2","apc","bradley","abrams","ew_vehicle","s300"]},
+		"products":["technical","anti_armor","engineer_technical","bmp2","apc","bradley","abrams","ew_vehicle","s300","cargo_truck"]},
 	# Manned aircraft (user, 2026-11-18; planning/air-units.md). Costs are placeholders. Each factory needs a Vehicle Factory,
 	# Refinery and Steel Mill; its products take one Steel like other heavy vehicles.
 	"helo_factory": {"name":"Helo Factory", "cost":600.0, "seconds":60.0, "health":1000.0, "size":Vector3(34,10,26),
@@ -169,6 +169,9 @@ const DEFAULT_PRODUCTS := {
 	"breacher": {"name":"Breaching Vehicle", "cost":150.0, "seconds":30.0, "building":"construction_center", "requires":[], "stats_of":"bulldozer",
 		"sim":{"kind":"technical","breacher":true}, "members":1, "health":500.0, "personnel":2,
 		"sheet":{"weapon":"None","damage":"None","attack":0,"rate":"none","shots_per_second":0.0,"armor":"heavy armor","range":0,"observation":600,"targets":"None (breaches)","armor_pen":0,"movement":[150,150,10]}},
+	"cargo_truck": {"name":"Cargo Truck", "cost":100.0, "seconds":30.0, "building":"vehicle_factory", "requires":[], "steel":2,
+		"sim":{"kind":"technical","cargo_truck":true}, "members":1, "health":200.0, "personnel":2,
+		"sheet":{"weapon":"None","damage":"None","attack":0,"rate":"none","shots_per_second":0.0,"armor":"unarmored","range":0,"observation":500,"suppression":0,"targets":"None","armor_pen":0,"movement":[200,180,10],"firing":"None"}},
 	"miner": {"name":"Miner Vehicle", "cost":100.0, "seconds":30.0, "building":"gold_mine", "buildings":["gold_mine","iron_mine","rare_earth_mine"], "requires":[],
 		"sim":{"kind":"technical","miner":true}, "members":1, "health":300.0, "personnel":2,
 		"sheet":{"weapon":"None","damage":"None","attack":0,"rate":"none","shots_per_second":0.0,"armor":"heavy armor","range":0,"observation":600,"targets":"None (mines)","armor_pen":0,"movement":[150,150,10],"mining":"2.5 per second"}},
@@ -231,6 +234,9 @@ const DEFAULT_SETTINGS := {
 	# Rail (user, 2026-11-26; planning/two-site-theatre.md slice 4): 25 m sections, 4% max slope, 120 m tightest curve.
 	"rail_section_cost":15.0, "rail_section_steel":1.0, "rail_section_seconds":5.0, "rail_section_health":200.0,
 	"rail_max_slope_pct":4.0, "rail_min_curve_m":120.0,
+	# Cargo logistics (user, 2026-11-25; planning/M1-history-20261125.md): 2 boxcars/truck, 10s handling, boxcar capacities.
+	"cargo_truck_boxcars":2.0, "cargo_handling_seconds":10.0,
+	"boxcar_gold":50.0, "boxcar_fuel":5.0, "boxcar_steel":2.0, "boxcar_chips":10.0, "boxcar_munitions":5.0,
 	# Population (user, 2026-11-24; planning/population.md): Total/Working-Age starting pools, total growth per minute
 	# (50% enters Working-Age), building worker commitment and Subsidize Birthrate cost/duration.
 	"population_start":300.0, "population_working_start":150.0, "population_growth":20.0,

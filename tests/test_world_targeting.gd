@@ -204,10 +204,12 @@ func _world() -> void:
 	check(not forces._units[tank].has("focus") and forces._units[tank].destination != null,"Right-click on ground moves and clears the target")
 	check(game.target_marks.is_empty(),"The TARGET tag disappears when the order is replaced")
 	barracks = game.production_view.production.buildings[barracks.id]
-	check(game.pick_enemy(game.screen_position(barracks.position)) == barracks.id
-		and game.attack_at_screen(game.screen_position(barracks.position))
-		and forces._units[tank].get("focus","") == barracks.id,
-		"An observed building can be picked and targeted in the world")
+	check(game.pick_enemy(game.screen_position(barracks.position)) == ""
+		and not game.attack_at_screen(game.screen_position(barracks.position))
+		and not forces._units[tank].has("focus"),
+		"The player's own building is not an attack target")
+	check(forces.submit_attack(tank,barracks.id) == "","The rules still accept a building target")
+	game._sync_units(0.0)
 	check(game.target_marks.keys() == [barracks.id],"Targeted buildings get the TARGET tag")
 	barracks.hp = 1.0
 	for i in 120: # The tank's rounds land after their flight.

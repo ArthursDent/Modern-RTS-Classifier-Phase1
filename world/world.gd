@@ -192,7 +192,9 @@ var deposit_labels := {} # deposit id -> Label3D
 const ORDER_KEYS := {KEY_M:"move", KEY_T:"attack", KEY_F:"suppress", KEY_C:"capture", KEY_G:"call_fire", KEY_B:"breach"} # A and S pan the camera.
 const ORDER_HINTS := {"move":"Move: left-click ground","attack":"Attack: left-click an observed enemy",
 	"suppress":"Suppress: left-click a point to fire on, seen or not","breach":"Breach: left-click a river, trench or minefield","capture":"Capture: left-click a gold deposit (infantry only)",
-	"call_fire":"Call for Fire: left-click an enemy your infantry can see; artillery must finish Lay Guns; artillery for infantry, jets for armor, both for mixed groups within 100 m"}
+	"call_fire":"Call for Fire: left-click an enemy your infantry can see; artillery must finish Lay Guns; artillery for infantry, jets for armor, both for mixed groups within 100 m",
+	"freight_pickup":"Pick up: left-click a friendly Construction Center or Rail Station",
+	"freight_deliver":"Deliver: left-click a friendly Construction Center or Rail Station"}
 var shell_nodes: Array[MeshInstance3D] = [] # Pool: one per live smoke cloud or HE burst.
 var load_button := Button.new()
 var status := Label.new()
@@ -1516,6 +1518,7 @@ func _pose(view: Dictionary, unit: Dictionary, delta: float) -> void:
 			visual.update_motion(at+offset,member.visible,volleys,aim,delta)
 		elif visual is VehicleVisual:
 			if unit.has("artillery"): visual.set_gun_deployment(float(unit.get("gun_deployment",0.0)))
+			if unit.get("cargo_truck",false): visual.set_cargo_visible(not unit.get("freight",{}).is_empty())
 			visual.update_motion(at+offset,member.visible,volleys,aim,delta)
 		elif visual is DroneVisual:
 			member.position.y += DRONE_HEIGHT
@@ -1886,9 +1889,9 @@ func box_select(rect: Rect2, additive := false) -> Array[String]:
 func pick_unit(screen: Vector2) -> String:
 	return _pick(screen,player_units().values()) # _pick only reads, so no deep snapshot copy.
 
-# Observed enemy under a screen point, or "".
+# Observed enemy under a screen point, or "". visible_targets also lists blue's own buildings (tagged "owner").
 func pick_enemy(screen: Vector2) -> String:
-	return _pick(screen,forces.visible_targets())
+	return _pick(screen,forces.visible_targets().filter(func(t): return t.get("owner","") != "blue"))
 
 func _pick(screen: Vector2, roster: Array) -> String:
 	var best := ""
@@ -2418,6 +2421,17 @@ func _refresh() -> void:
 		if unit.has("capture"):
 			var deposit: Dictionary = mining.deposit_by_id(unit.capture)
 			selection += "  ·  capturing deposit %s %d%%" % [unit.capture,roundi(deposit.get("capture",0.0)/Mining.CAPTURE_SECONDS*100.0)]
+		if unit.get("cargo_truck",false):
+			var freight: Dictionary = unit.get("freight",{})
+			var cars: float = Forces.Rail.freight_boxcars(freight)
+			selection += "  ·  cargo %.2f/%.0f cars (%s)" % [cars,Forces.Rail.cargo_truck_boxcars(),Forces.Rail.freight_summary(freight)]
+			if unit.has("freight_order"):
+				var fo: Dictionary = unit.freight_order
+				var phase := String(fo.get("phase",""))
+				if phase == "load": selection += " · loading %ds" % ceili(float(fo.get("timer",0.0)))
+				elif phase == "unload": selection += " · unloading %ds" % ceili(float(fo.get("timer",0.0)))
+				elif phase == "move_load": selection += " · to pickup"
+				elif phase == "move_unload": selection += " · to deliver"
 		var count := selected_units().size()
 		if count > 1:
 			selection = "%d units selected  ·  lead %s" % [count,selection]
@@ -2606,6 +2620,8 @@ func _unhandled_input(event: InputEvent) -> void:
 					pass
 				elif selected_id != "" and breach_at_screen(event.position):
 					pass
+				elif selected_id != "" and freight_at_screen(event.position):
+					pass
 				elif selected_id == "" and production_view.selected != "":
 					production_view.set_rally_at_screen(event.position)
 				else:
@@ -2719,6 +2735,9 @@ func begin_order(kind: String) -> bool:
 	if kind == "capture" and not units.any(func(id): return player_units().get(id,{}).get("kind","") == "rifle" and player_units()[id].drone_role == ""):
 		_notify("Only infantry can capture")
 		return false
+	if kind in ["freight_pickup","freight_deliver"] and not units.any(func(id): return player_units().get(id,{}).get("cargo_truck",false)):
+		_notify("Select a Cargo Truck")
+		return false
 	production_view.cancel_placing()
 	targeting_smoke = false
 	pending_order = kind
@@ -2763,9 +2782,44 @@ func carry_out_order(screen: Vector2) -> bool:
 		"breach":
 			done = breach_at_screen(screen)
 			if not done: _notify("Click a river, trench or minefield")
+		"freight_pickup":
+			done = freight_at_screen(screen,"pickup")
+			if not done: _notify("Click a friendly Construction Center or Rail Station")
+		"freight_deliver":
+			done = freight_at_screen(screen,"deliver")
+			if not done: _notify("Click a friendly Construction Center or Rail Station")
 	if done:
 		cancel_order()
 	return done
+
+func freight_at_screen(screen: Vector2, forced_action := "") -> bool:
+	var trucks: Array = selected_units().filter(func(id): return player_units().get(id,{}).get("cargo_truck",false))
+	if trucks.is_empty():
+		return false
+	var point: Variant = screen_to_theatre(screen)
+	if point == null:
+		return false
+	var ep: Dictionary = forces.freight_endpoint_at(point,12.0)
+	if ep.is_empty():
+		return false
+	var sent := 0
+	var error := ""
+	var manifest: Array = production_view.cargo_manifest()
+	for id: String in trucks:
+		var u: Dictionary = player_units()[id]
+		var action := forced_action if forced_action != "" else ("deliver" if not Forces.Rail.clean_freight(u.get("freight",{})).is_empty() else "pickup")
+		var err: String = forces.order_freight_deliver(id,ep.id) if action == "deliver" else forces.order_freight_pickup(id,ep.id,manifest)
+		if err == "":
+			sent += 1
+		elif error == "":
+			error = err
+	if sent > 0:
+		var verb := "Delivering to" if (forced_action == "deliver" or (forced_action == "" and not Forces.Rail.clean_freight(player_units()[trucks[0]].get("freight",{})).is_empty())) else "Picking up at"
+		_notify("%s %s" % [verb,ep.label])
+	elif error != "":
+		_notify(error)
+	_sync_units(0.0)
+	return sent > 0 or error != ""
 
 func suppress_at_screen(screen: Vector2) -> bool:
 	var point: Variant = screen_to_theatre(screen)
