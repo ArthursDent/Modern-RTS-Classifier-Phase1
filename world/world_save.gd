@@ -7,7 +7,7 @@ extends RefCounted
 # Saves from older versions are rejected, never migrated (development build).
 const PATH := "user://world_save.dat"
 const Registry = preload("res://world/site_registry.gd")
-const VERSION := 61 # Per-site Total/Working-Age population, building staffing and Subsidize Birthrate. No migration.
+const VERSION := 62 # Bridged river and trench pieces (Breaching Vehicle). No migration.
 
 static func snapshot(game) -> Dictionary:
 	var forces = game.forces
@@ -37,6 +37,7 @@ static func snapshot(game) -> Dictionary:
 		"combat_rng": forces.combat_rng.state,
 		"work_sites": forces.work_sites.duplicate(true),
 		"road_cells": forces.field.road_cells.duplicate(true),
+		"bridge_cells": forces.field.bridge_cells.duplicate(true),
 		"hostile_buildings": forces.hostile_buildings.duplicate(true),
 		"next_number": forces._next_number,
 		"raiding": forces.raiding,
@@ -60,7 +61,7 @@ static func restore(game, data: Variant) -> String:
 		return "Save version %s is not supported" % data.get("version","?")
 	var scenario_error: String = game.scenario_error(data.get("scenario"))
 	if scenario_error != "": return scenario_error
-	for key: String in ["units","enemies","neutrals","remembered","structures","structure_positions","wall_axes","shell_effects","rounds","combat_clock","combat_rng","work_sites","road_cells","hostile_buildings","next_number","economy","production","diplomacy","mining","fuel","camera","player_kills","capture_points"]:
+	for key: String in ["units","enemies","neutrals","remembered","structures","structure_positions","wall_axes","shell_effects","rounds","combat_clock","combat_rng","work_sites","road_cells","bridge_cells","hostile_buildings","next_number","economy","production","diplomacy","mining","fuel","camera","player_kills","capture_points"]:
 		if not data.has(key):
 			return "Save is missing %s" % key
 	if not data.capture_points is Array:
@@ -99,6 +100,8 @@ static func restore(game, data: Variant) -> String:
 	forces.wall_axes = data.wall_axes.duplicate(true)
 	forces.field.road_cells.clear()
 	forces.field.road_cells.merge(data.road_cells)
+	forces.field.bridge_cells.clear()
+	forces.field.bridge_cells.merge(data.bridge_cells)
 	forces.hostile_buildings = data.hostile_buildings.duplicate(true)
 	forces._next_number = data.next_number
 	forces.raiding = data.get("raiding",false)

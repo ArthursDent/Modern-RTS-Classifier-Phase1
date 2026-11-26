@@ -1,6 +1,7 @@
 extends "res://simulation/model.gd"
 
 const Battlefield = preload("res://campaign/battlefield.gd")
+const Breaching = preload("res://campaign/breaching.gd")
 const Landforms = preload("res://shared/landforms.gd")
 const Atlas = preload("res://shared/campaign_atlas.gd")
 const World = preload("res://shared/world.gd")
@@ -175,6 +176,7 @@ static func type_factor(targets: Array, victim: Dictionary) -> float:
 
 func _init() -> void:
 	Battlefield.road_cells.clear() # Built roads belong to one game.
+	Battlefield.bridge_cells.clear()
 	super(false)
 	combat_rng.seed = 20261114
 
@@ -379,7 +381,9 @@ func add_product(product: String, at: Vector2) -> String:
 		unit["builder"] = true
 	if sim.get("miner",false):
 		unit["miner"] = true
-	if sim.get("builder",false) or sim.get("miner",false):
+	if sim.get("breacher",false):
+		unit["breacher"] = true
+	if sim.get("builder",false) or sim.get("miner",false) or sim.get("breacher",false):
 		unit["unarmed"] = true
 	if sim.get("electronic_warfare",false):
 		unit["electronic_warfare"] = true
@@ -1828,7 +1832,7 @@ func submit_stop(id: String) -> bool:
 	if unit.is_empty() or unit.get("aircraft",false): return false
 	unit.route = PackedVector2Array()
 	unit.destination = null
-	for key in ["focus","suppress_at","work_queue","work_queue_error","work_cell","arrive_facing","flank_leg","boarding","returning"]:
+	for key in ["focus","suppress_at","work_queue","work_queue_error","work_cell","arrive_facing","flank_leg","boarding","returning","breach_task"]:
 		unit.erase(key)
 	unit.breach_cell = null
 	unit.sabotage_cell = null
@@ -2065,6 +2069,51 @@ func wall_line_error(cells: Array[Vector2i], axis: Vector2i) -> String:
 	var sealed: bool = RAID_SPAWNS.any(func(origin): return field.route(origin,RAID_GOAL).is_empty())
 	for cell in added: field.remove_structure(cell)
 	return "This wall line would seal the outpost" if sealed else ""
+
+# Demolishing a defensive work or its unfinished site (user, 2026-11-25) takes a friendly engineer or Bulldozer
+# standing within work reach. It is immediate and refunds nothing.
+const DEMOLISHABLE := ["wall","trench","bunker","minefield","bridge"]
+
+func demolish_error(cell: Vector2i) -> String:
+	var site: Dictionary = work_sites.get(cell,{})
+	var kind: String = site.get("kind",field.structures.get(cell,""))
+	if Battlefield.bridge_cells.has(cell): kind = "bridge"
+	if kind not in DEMOLISHABLE: return "Nothing to demolish here"
+	var center: Vector2 = site.get("position",Battlefield.key_center(cell)) if not site.is_empty() else field.structure_position(cell)
+	var reachable: Array[Vector2] = [center]
+	if kind == "bridge": # A builder at either bank is beside the whole span, whichever piece was clicked.
+		for piece: Vector2i in Battlefield.bridge_cells:
+			if Battlefield.bridge_cells[piece] == Battlefield.bridge_cells[cell]: reachable.append(Battlefield.key_center(piece))
+	if not controlled_units().values().any(func(u): return builds_works(u) and u.destination == null and reachable.any(func(at: Vector2) -> bool: return u.position.distance_to(at) <= WORK_REACH)):
+		return "Needs an engineer or Bulldozer beside it"
+	if kind == "bridge":
+		var span: int = Battlefield.bridge_cells[cell]
+		if (_units.values()+_enemies.values()).any(func(u): return not u.get("aircraft",false) and u.get("drone_role","") == "" and Battlefield.bridge_cells.get(Battlefield.fine_key(u.position),0) == span):
+			return "Something is on the bridge"
+	var opposing: Dictionary = _units if controlled_side == "red" else _enemies
+	if kind == "bunker" and site.is_empty() and opposing.values().any(func(u): return Battlefield.cell_at(u.position) == cell and cover_of(u) == "Bunker"):
+		return "Enemy infantry holds this bunker"
+	return ""
+
+func demolish(cell: Vector2i) -> String:
+	var error := demolish_error(cell)
+	if error != "": return error
+	if Battlefield.bridge_cells.has(cell): # The whole span goes; a trench under it stays.
+		var span: int = Battlefield.bridge_cells[cell]
+		for piece: Vector2i in Battlefield.bridge_cells.keys():
+			if Battlefield.bridge_cells[piece] == span: Battlefield.bridge_cells.erase(piece)
+		replan_vehicles()
+	elif work_sites.erase(cell):
+		for unit: Dictionary in _units.values()+_enemies.values():
+			if unit.get("work_cell") == cell: unit.erase("work_cell")
+			if unit.has("work_queue"): unit.work_queue.erase(cell)
+	else:
+		field.remove_structure(cell)
+		wall_axes.erase(cell)
+		hostile_buildings.erase(cell)
+	_update_cover()
+	_update_observations()
+	return ""
 
 # Engineers and Bulldozers (user, 2026-11-18) build every engineer work; only Bulldozers build roads.
 static func builds_works(unit: Dictionary) -> bool:
@@ -2436,6 +2485,16 @@ func _engineers_at(cell: Vector2i, side := "blue", kind := "", assigned := false
 	return (_enemies if side == "red" else _units).values().any(func(u): return builds_works(u) and (not assigned or u.get("work_cell") == cell) and u.destination == null and u.position.distance_to(center) <= WORK_REACH)
 
 
+# Re-route ground formations on the move after something that blocks or opens a way changes. A new trench or bridge only
+# matters to vehicles; a new wall to everyone.
+func replan_vehicles(everyone := false) -> void:
+	for unit: Dictionary in _units.values()+_enemies.values():
+		if unit.destination == null or unit.get("aircraft",false) or unit.get("drone_role","") != "" or (unit.kind == "rifle" and not everyone):
+			continue
+		if not _assign_route(unit, unit.destination):
+			unit.destination = null
+			unit.route = PackedVector2Array()
+
 func _step_works(delta: float) -> void:
 	for cell: Vector2i in work_sites.keys():
 		var site: Dictionary = work_sites[cell]
@@ -2459,11 +2518,8 @@ func _step_works(delta: float) -> void:
 		for unit: Dictionary in _units.values()+_enemies.values():
 			if unit.get("work_cell") == cell:
 				unit.erase("work_cell")
-		if site.kind == "wall":
-			for unit: Dictionary in _units.values()+_enemies.values():
-				if unit.destination != null and not _assign_route(unit, unit.destination):
-					unit.destination = null
-					unit.route = PackedVector2Array()
+		if site.kind in ["wall","trench"]:
+			replan_vehicles(site.kind == "wall")
 		_update_cover()
 		_update_observations()
 	_advance_wall_queues()
@@ -2536,6 +2592,7 @@ func _step_once(delta: float) -> void:
 		unit.reload = maxf(0.0,unit.reload-delta)
 		_work_obstacle(unit,delta)
 		_advance_with_fuel(unit,delta,false)
+		Breaching.step(self,unit,delta)
 		if unit.special_forces:
 			_infiltrate(unit,delta)
 		if unit.dig_remaining > 0.0:

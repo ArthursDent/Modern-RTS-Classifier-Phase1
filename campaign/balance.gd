@@ -156,7 +156,7 @@ static func load_workbook(path := PATH) -> bool:
 		else:
 			_read_units(tab,rows,seen)
 	for id: String in Data.PRODUCTS:
-		if not Data.PRODUCTS[id].get("pending",false) and not seen.has(id):
+		if not Data.PRODUCTS[id].get("pending",false) and not Data.PRODUCTS[id].has("stats_of") and not seen.has(id):
 			warnings.append("%s is not in the workbook: built-in values kept" % Data.PRODUCTS[id].name)
 	for id: String in Data.BUILDINGS:
 		if not seen.has(id):
@@ -164,6 +164,7 @@ static func load_workbook(path := PATH) -> bool:
 	for id: String in Data.WORKS:
 		if not seen.has(id):
 			warnings.append("%s is not in the workbook: built-in values kept" % Data.WORKS[id].name)
+	Data.apply_shared_stats()
 	Data.apply_aircraft_settings() # After the Vehicle sheet and the Game Placeholders rows.
 	Mining.apply_settings(Data.SETTINGS)
 	Forces.apply_settings(Data.SETTINGS)

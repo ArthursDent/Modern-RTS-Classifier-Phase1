@@ -2,6 +2,8 @@
 
 Fresh Blender file after model_kit.py; __file__ set here. Ground Z=0, floor
 Z=-1.2, normal-sized occupants (user decision), 2.4 m interior, open sky.
+Set TRENCH_VARIANT='caps' for the second set (user, 2026-11-25): the four-way
+hallway crossing and the sandbag-closed line end and single piece.
 """
 import math,bpy
 
@@ -17,6 +19,8 @@ FIRE=-.65
 cuts=(-2.5,-1.2,1.2,2.5)
 definitions=[('straight',('W','E'),(0,0,0)),('corner',('W','N'),(7,0,0)),
              ('t_junction',('W','E','N'),(0,7,0)),('access',('W','E'),(7,7,0))]
+if globals().get('TRENCH_VARIANT')=='caps':
+    definitions=[('cross',('W','E','N','S'),(0,0,0)),('end',('W',),(7,0,0)),('single',(),(0,7,0))]
 
 def sandbag(name,along,normal,z,length,parent,alternate):
     # Octagonal footprint and tapered top soften the bag without a high-poly bevel.
@@ -102,6 +106,13 @@ for kind,ports,location in definitions:
         if port in ports:
             height=0.0 if kind=='access' and port=='E' else FLOOR
             empty('TR_'+kind+'_Port'+port,(at[0],at[1],height),parent=tile)
+    # Sandbag wall from floor to parapet across a closed end of the channel.
+    for side in {'end':(1,),'single':(1,-1)}.get(kind,()):
+        for course in range(10):
+            spans=[(-.8,.8),(0,.8),(.8,.8)] if course%2==0 else [(-1.0,.4),(-.4,.8),(.4,.8),(1.0,.4)]
+            for i,(y,length) in enumerate(spans):
+                sandbag(f'TR_{kind}_Cap{side}_{course}_{i}',Vector((0,1,0)),Vector((side*.92,y,0)),
+                        FLOOR+course*.17,length-.012,tile,(i+course)%3==0)
     empty('TR_'+kind+'_WalkCentre',(-1.2 if kind=='access' else 0,0,FLOOR),parent=tile,rot=(0,0,math.pi/2))
     if kind=='access':
         for i in range(6):

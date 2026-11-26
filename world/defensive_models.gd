@@ -9,12 +9,38 @@ const MINE_STAKE_SCENE = preload("res://assets/models/defenses/minefield_marker_
 const MINE_GROUND_SCENE = preload("res://assets/models/defenses/minefield_ground_detail.glb")
 const SIDE_NORMALS := [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]
 
+# Dug trench tiles. Port bits follow SIDE_NORMALS: W=1, E=2, N=4, S=8. Ends and lone pieces are closed with
+# sandbags; the four-way crossing is open like a hallway (user, 2026-11-25).
+const TRENCH_SCENES := {
+	"straight":preload("res://assets/models/defenses/trench_straight_5m.glb"),
+	"corner":preload("res://assets/models/defenses/trench_corner_5m.glb"),
+	"t_junction":preload("res://assets/models/defenses/trench_t_junction_5m.glb"),
+	"cross":preload("res://assets/models/defenses/trench_cross_5m.glb"),
+	"end":preload("res://assets/models/defenses/trench_end_5m.glb"),
+	"single":preload("res://assets/models/defenses/trench_single_5m.glb"),
+}
+const TRENCH_PORTS := {"straight":3, "corner":5, "t_junction":7, "cross":15, "end":1}
+
+# Module and quarter turns about +Y for the sides that connect to other trench pieces.
+static func trench_module(ports: int, axis: Vector2i) -> Array:
+	if ports == 0: return ["single",1 if axis == Vector2i.DOWN else 0]
+	for kind: String in TRENCH_PORTS:
+		var turned: int = TRENCH_PORTS[kind]
+		for quarters in 4:
+			if turned == ports: return [kind,quarters]
+			# One quarter turn takes W to S, E to N, N to W and S to E.
+			turned = (8 if turned & 1 else 0) | (4 if turned & 2 else 0) | (1 if turned & 4 else 0) | (2 if turned & 8 else 0)
+	return ["single",0]
+
 static func make(kind: String, cell_metres: float, options := {}) -> Node3D:
 	var root := Node3D.new()
 	root.name = "Defense_" + kind
 	match kind:
 		"wall": _wall(root, cell_metres, int(options.get("post_mask", 3)))
-		"trench", "dug_in": _trench(root, cell_metres)
+		"trench", "dug_in":
+			var module: String = options.get("module","single")
+			if kind == "trench" and cell_metres <= 5.5 and module != "": root.add_child(TRENCH_SCENES[module].instantiate())
+			else: _trench(root, cell_metres) # A company's own scrape, and the dev map, which has no openings.
 		"minefield": _minefield(root, cell_metres, int(options.get("open_mask", 15)), options.get("cell", Vector2i.ZERO))
 		"road": _road(root, cell_metres)
 	return root

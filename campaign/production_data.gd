@@ -62,7 +62,7 @@ const DEFAULT_BUILDINGS := {
 		"color":Color("#827b67"), "inputs":["Gold"], "products":[], "requires":["gold_mine"]},
 	"construction_center": {"name":"Construction Center", "cost":500.0, "seconds":60.0, "health":2000.0, "size":Vector3(30,21,30),
 		"color":Color("#8a7a4a"), "inputs":["Gold"],
-		"products":["bulldozer"]},
+		"products":["bulldozer","breacher"]},
 	"uav_factory": {"name":"UAV Factory", "cost":250.0, "seconds":30.0, "health":500.0, "size":Vector3(20,7,14),
 		"color":Color("#5f7f8a"), "inputs":["Gold","Rare Earth","Advanced Munitions"],
 		"products":["uas_team_medium","uas_team_large"]},
@@ -70,7 +70,7 @@ const DEFAULT_BUILDINGS := {
 
 # Products that consume no imported materials even when their building lists some
 # (user, 2026-11-14: technicals, the Bulldozer and the Miner Vehicle need no Steel).
-const NO_MATERIALS := ["technical","anti_armor","engineer_technical","bulldozer","miner"]
+const NO_MATERIALS := ["technical","anti_armor","engineer_technical","bulldozer","breacher","miner"]
 
 # "sim" maps a product onto simulation kinds: kind, optional flags.
 # members are the sheet's formation size; health the sheet's formation health.
@@ -162,6 +162,11 @@ const DEFAULT_PRODUCTS := {
 	"bulldozer": {"name":"Construction Bulldozer", "cost":150.0, "seconds":30.0, "building":"construction_center", "requires":[],
 		"sim":{"kind":"technical","builder":true}, "members":1, "health":500.0, "personnel":2,
 		"sheet":{"weapon":"None","damage":"None","attack":0,"rate":"none","shots_per_second":0.0,"armor":"heavy armor","range":0,"observation":600,"targets":"None (builds)","armor_pen":0,"movement":[150,150,10]}},
+	# Breaching Vehicle (user, 2026-11-26): one vehicle with the Bulldozer's stats, price and build time, copied from the
+	# Bulldozer after the workbook loads. It bridges rivers and trenches and clears minefields (campaign/breaching.gd).
+	"breacher": {"name":"Breaching Vehicle", "cost":150.0, "seconds":30.0, "building":"construction_center", "requires":[], "stats_of":"bulldozer",
+		"sim":{"kind":"technical","breacher":true}, "members":1, "health":500.0, "personnel":2,
+		"sheet":{"weapon":"None","damage":"None","attack":0,"rate":"none","shots_per_second":0.0,"armor":"heavy armor","range":0,"observation":600,"targets":"None (breaches)","armor_pen":0,"movement":[150,150,10]}},
 	"miner": {"name":"Miner Vehicle", "cost":100.0, "seconds":30.0, "building":"gold_mine", "buildings":["gold_mine","iron_mine","rare_earth_mine"], "requires":[],
 		"sim":{"kind":"technical","miner":true}, "members":1, "health":300.0, "personnel":2,
 		"sheet":{"weapon":"None","damage":"None","attack":0,"rate":"none","shots_per_second":0.0,"armor":"heavy armor","range":0,"observation":600,"targets":"None (mines)","armor_pen":0,"movement":[150,150,10],"mining":"2.5 per second"}},
@@ -263,6 +268,17 @@ static var SETTINGS: Dictionary = DEFAULT_SETTINGS.duplicate()
 # Back to the values written in this file.
 # Copy the aircraft and transport settings (and the Vehicle sheet's Apache chain gun / F-18 bomb rows) into the live
 # product data. Called after the workbook overlay; built-in defaults give the same numbers.
+# Products that share another's stats follow it, including workbook edits.
+static func apply_shared_stats() -> void:
+	for id: String in PRODUCTS:
+		var source: String = PRODUCTS[id].get("stats_of","")
+		if source == "": continue
+		for key: String in ["cost","seconds","members","health","personnel"]:
+			PRODUCTS[id][key] = PRODUCTS[source][key]
+		var targets: String = PRODUCTS[id].sheet.targets # Its own wording; every number is shared.
+		PRODUCTS[id].sheet = PRODUCTS[source].sheet.duplicate(true)
+		PRODUCTS[id].sheet.targets = targets
+
 static func apply_aircraft_settings() -> void:
 	var s := SETTINGS
 	apply_ground_fuel_settings()

@@ -80,7 +80,7 @@ func _run() -> void:
 		view.sync(0.0)
 	# The road is cut into the slope: across the line the ground is level on a piece, though it was not before.
 	var cut = view.road_cut
-	check(cut != null and cut.pieces.size() == f.field.road_cells.size(),"Every finished piece is cut into the terrain")
+	check(cut != null and f.field.road_cells.keys().all(func(k): return cut.has_piece(k)),"Every finished piece is cut into the terrain")
 	var lateral := Vector2(-inward.y,inward.x)
 	var level_pieces := 0
 	var steep_pieces := 0

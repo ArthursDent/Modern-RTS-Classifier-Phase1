@@ -3,7 +3,8 @@ from pathlib import Path
 import bpy
 
 project=Path(__file__).resolve().parents[2]
-source=project/'art_source/defenses/trench_kit.blend'
+caps=globals().get('TRENCH_VARIANT')=='caps'
+source=project/('art_source/defenses/trench_caps.blend' if caps else 'art_source/defenses/trench_kit.blend')
 if Path(bpy.data.filepath)!=source: bpy.ops.wm.open_mainfile(filepath=str(source))
 bpy.ops.wm.save_mainfile()
 window=bpy.context.window_manager.windows[0]
@@ -12,7 +13,7 @@ region=next(r for r in area.regions if r.type=='WINDOW')
 outdir=project/'assets/models/defenses'
 outdir.mkdir(parents=True,exist_ok=True)
 outputs=[]
-for kind in ('straight','corner','t_junction','access'):
+for kind in (('cross','end','single') if caps else ('straight','corner','t_junction','access')):
     root=bpy.data.objects['Trench_'+kind+'_Root']
     parts=[obj for obj in root.children_recursive if obj.type=='MESH']
     bpy.ops.object.select_all(action='DESELECT')

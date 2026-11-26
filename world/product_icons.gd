@@ -172,7 +172,7 @@ static func _draw(product: String) -> Image:
 			_rect(image,Rect2i(4,22,22,5),Color("#4f5a43"))
 			_rect(image,Rect2i(22,26,14,3),Color("#4f5a43")) # Trail.
 			_circle(image,Vector2(12,29),5,Color("#15181a"))
-		"bulldozer":
+		"bulldozer","breacher":
 			_rect(image,Rect2i(10,14,22,10),Color("#d1a33a"))
 			_rect(image,Rect2i(18,8,9,7),Color("#b98c2c"))
 			_rect(image,Rect2i(3,12,4,16),Color("#8e8e86")) # Blade.

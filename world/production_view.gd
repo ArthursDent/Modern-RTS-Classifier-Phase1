@@ -311,6 +311,7 @@ func reset() -> void:
 		work_nodes[cell].label.queue_free()
 	work_nodes.clear()
 	selected = ""
+	selected_work = null
 	placing = ""
 	ghost.visible = false
 	wall_anchor = null
@@ -855,6 +856,13 @@ func _wall_ghost(cells: Array[Vector2i], axis: Vector2i, kind := "wall") -> void
 				planned[c] = true
 		for c: Vector2i in cells:
 			planned[c] = true
+	elif kind == "trench":
+		for c: Vector2i in world.forces.field.structures:
+			if world.forces.field.structures[c] == "trench": planned[c] = true
+		for c: Vector2i in world.forces.work_sites:
+			if world.forces.work_sites[c].kind == "trench": planned[c] = true
+		for c: Vector2i in cells:
+			planned[c] = true
 	var ghost_wall_masks := {}
 	if kind == "wall":
 		var existing := {}
@@ -876,6 +884,12 @@ func _wall_ghost(cells: Array[Vector2i], axis: Vector2i, kind := "wall") -> void
 		var model := _road_model(Field.key_center(cell),cell,_road_open_mask(cell,planned)) if kind == "road" else _work_model(kind,opts)
 		model.position = world.ground(Field.key_center(cell))-origin
 		model.rotation.y = 0.0 if kind == "road" else (PI*0.5 if axis == Vector2i.DOWN else 0.0)
+		if kind == "trench" and not world.Map.enabled:
+			var module: Array = DefensiveModels.trench_module(15 ^ _road_open_mask(cell,planned),axis)
+			model.free()
+			model = _work_model(kind,{"module":module[0]})
+			model.position = world.ground(Field.key_center(cell))-origin
+			model.rotation.y = PI*0.5*module[1]
 		_tint(model,GHOST_GREY)
 		ghost_work.add_child(model)
 	_fit_work_footprint()
@@ -1143,30 +1157,12 @@ func _road_model(center: Vector2, cell := Vector2i.ZERO, open_mask := 15) -> Nod
 # Work models use a cell-centred origin; defensive models live in one shared helper.
 func _work_model(kind: String, options := {}) -> Node3D:
 	if kind in ["wall","minefield","trench","dug_in","road"]:
-		return preload("res://world/defensive_models.gd").make(kind,5.0 if Field.is_fine_kind(kind) else (24.0 if kind == "dug_in" else CELL_METRES),options)
+		return DefensiveModels.make(kind,5.0 if Field.is_fine_kind(kind) else (24.0 if kind == "dug_in" else CELL_METRES),options)
 	var root := Node3D.new()
 	var half := CELL_METRES*0.5
 	match kind:
-		"bunker": # Concrete box under an earth cover, sandbag front, slits and an entrance.
-			_box(root,Vector3(15,0.5,15),Vector3(0,0.25,0),Color("#5a4f37")) # Compact scraped earth.
-			_box(root,Vector3(13,3.2,13),Vector3(0,1.8,0),Color("#77776f"))
-			var cover := PrismMesh.new()
-			cover.size = Vector3(14,2.2,14)
-			BuildingDetails._add(root,cover,Vector3(0,4.5,0),Color("#5f5438")) # Earth-covered roof.
-			for course in 2: # Sandbag courses across the front and down the sides.
-				for i in 9:
-					var x := -7.2+i*1.8
-					if absf(x) > 1.4:
-						_box(root,Vector3(1.6,0.7,0.9),Vector3(x+course*0.4,0.35+course*0.7,7.4),Color("#a3946d"))
-				for j in 6:
-					var z := -4.5+j*1.8
-					for side in [-1.0,1.0]:
-						_box(root,Vector3(0.9,0.7,1.6),Vector3(side*7.4,0.35+course*0.7,z+course*0.4),Color("#a3946d"))
-			_box(root,Vector3(2.4,2.2,0.4),Vector3(0,1.4,6.6),Color("#1d1f1c")) # Entrance.
-			for x in [-4.0,4.0]:
-				_box(root,Vector3(2.6,0.5,0.3),Vector3(x,2.8,6.55),Color("#1d1f1c")) # Firing slits.
-			for side in [-1.0,1.0]:
-				_box(root,Vector3(0.3,0.5,2.6),Vector3(side*6.55,2.8,0),Color("#1d1f1c"))
+		"bunker": # Dug-in model: front slits face -Z, no PI turn.
+			root.add_child(BUNKER_SCENE.instantiate())
 		"road": # A graded gravel bed with a kerb of stones along both sides.
 			_box(root,Vector3(8.0,0.3,CELL_METRES),Vector3(0,0.1,0),Color("#8f8672"))
 			for side in [-1.0,1.0]:
@@ -1186,31 +1182,263 @@ func _tint(model: Node3D, color: Color) -> void:
 const RoadCut = preload("res://world/road_cut.gd")
 var road_cut: RoadCut
 
+const TerrainOpenings = preload("res://world/terrain_openings.gd")
+const DefensiveModels = preload("res://world/defensive_models.gd")
+const BUNKER_SCENE = preload("res://assets/models/defenses/dug_in_bunker.glb")
+const BUNKER_HALF := 7.5 # Metres: the model's 15 m earth apron fills this opening.
+var openings: TerrainOpenings
+
+# Defensive works are selectable (user, 2026-11-25). The AA battery is a building and already was.
+const SELECTABLE_WORKS := ["wall","trench","bunker","minefield","bridge"]
+const GARRISON_MARKERS := ["BK_FireLeft","BK_FireRight","BK_WalkCentre"] # Three figures stand for the company inside.
+var selected_work: Variant = null # Field cell of the selected defensive work.
+var work_ring: MeshInstance3D
+
+func work_selected() -> bool:
+	return selected_work != null and work_nodes.has(selected_work) and selected == "" and world.selected_id == ""
+
+# Field cell of the defensive work whose ground footprint is under the cursor, or null.
+func pick_work(screen: Vector2) -> Variant:
+	var point: Variant = world.screen_to_theatre(screen)
+	if point == null: return null
+	var best: Variant = null
+	var best_distance := INF
+	for cell: Vector2i in work_nodes:
+		var kind: String = work_nodes[cell].kind
+		if kind not in SELECTABLE_WORKS: continue
+		var offset: Vector2 = (World.to_metres(point)-World.to_metres(work_nodes[cell].center)).abs()
+		var half := BUNKER_HALF if kind == "bunker" else 2.5
+		var distance := maxf(offset.x,offset.y)
+		if distance > half:
+			# A tall wall's face, or a piece only a few pixels wide: match it on screen, behind any direct hit.
+			var top: Vector3 = world.ground(work_nodes[cell].center,2.0 if kind == "wall" else 0.2)
+			if world.camera.is_position_behind(top) or world.camera.unproject_position(top).distance_to(screen) > 14.0: continue
+			distance = half
+		if distance < best_distance:
+			best = cell
+			best_distance = distance
+	return best
+
+# Cell of the finished bunker this company is drawn inside, or null. The rules cover a wider field cell; only a
+# company standing on the pad is moved into the model. The dev map has no openings, so it keeps the field display.
+func bunker_of(unit: Dictionary) -> Variant:
+	if world.Map.enabled or unit.get("kind","") != "rifle" or unit.get("destination") != null: return null
+	var cell: Vector2i = Field.cell_at(unit.position)
+	if not work_nodes.has(cell) or work_nodes[cell].kind != "bunker" or work_nodes[cell].site: return null
+	var offset: Vector2 = (World.to_metres(unit.position)-World.to_metres(work_nodes[cell].center)).abs()
+	if maxf(offset.x,offset.y) > BUNKER_HALF or world.forces.cover_of(unit) != "Bunker": return null
+	return cell
+
+func demolish_work() -> void:
+	if not work_selected(): return
+	var kind: String = work_nodes[selected_work].kind
+	var error: String = world.forces.demolish(selected_work)
+	world.notify(error if error != "" else "%s demolished" % work_name(kind))
+	world._sync_units(0.0)
+
+func work_name(kind: String) -> String:
+	return "Bridge" if kind == "bridge" else String(Data.WORKS[kind].name)
+
+# Which way a bridge runs: along its own span, or across the trench it covers.
+func _bridge_east_west(cell: Vector2i, trenches: Dictionary) -> bool:
+	var bridges: Dictionary = world.forces.field.bridge_cells
+	if trenches.has(cell): return not (trenches.has(cell+Vector2i.LEFT) or trenches.has(cell+Vector2i.RIGHT))
+	return bridges.get(cell+Vector2i.LEFT,0) == bridges[cell] or bridges.get(cell+Vector2i.RIGHT,0) == bridges[cell]
+
+func _bridge_mask(cell: Vector2i, trenches: Dictionary) -> int:
+	return (1 if _bridge_east_west(cell,trenches) else 0)+(2*(15 ^ _road_open_mask(cell,trenches)) if trenches.has(cell) else 0)
+
+# A plain plank deck with two kerbs, over the trench module when there is one. Placeholder art.
+func _bridge_model(cell: Vector2i, trenches: Dictionary) -> Node3D:
+	var root := Node3D.new()
+	root.name = "Bridge"
+	if trenches.has(cell):
+		var module: Array = DefensiveModels.trench_module(15 ^ _road_open_mask(cell,trenches),_trench_axis(cell,false))
+		var under := _work_model("trench",{"module":module[0]})
+		under.rotation.y = PI*0.5*module[1]
+		root.add_child(under)
+	var deck := Node3D.new()
+	deck.name = "Deck"
+	deck.rotation.y = 0.0 if _bridge_east_west(cell,trenches) else PI*0.5
+	root.add_child(deck)
+	_box(deck,Vector3(5.05,0.2,4.2),Vector3(0,0.55,0),Color("#7a6341"))
+	for side in [-1.0,1.0]:
+		_box(deck,Vector3(5.05,0.3,0.25),Vector3(0,0.8,side*2.0),Color("#4d4a40"))
+	return root
+
+func _trench_axis(cell: Vector2i, site: bool) -> Vector2i:
+	if site: return world.forces.work_sites[cell].get("facing",Vector2i.RIGHT)
+	return world.forces.wall_axes.get(cell,Vector2i.RIGHT)
+
+# Trench infantry stand down in the channel at normal size: two places to a 5 m piece, spreading along connected
+# pieces. Places are claimed company by company, so friend and foe in one network do not overlap.
+const TRENCH_FLOOR := -1.2
+const TRENCH_SPREAD := 5 # Pieces walked from the company's own piece.
+var trench_slots := {} # unit id -> Array of {"at": metres, "ports": connected sides}
+
+func plan_trenches() -> void:
+	trench_slots.clear()
+	if world.Map.enabled: return
+	var forces = world.forces
+	var structures: Dictionary = forces.field.structures
+	var companies: Array = (forces._units.values()+forces._enemies.values()).filter(func(u: Dictionary) -> bool:
+		return u.get("kind","") == "rifle" and u.get("destination") == null and structures.get(Field.fine_key(u.position),"") == "trench")
+	companies.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.id < b.id)
+	var used := {}
+	for unit: Dictionary in companies:
+		var need: int = world.alive_members(unit)
+		var slots := []
+		var queue: Array = [[Field.fine_key(unit.position),0]]
+		var seen := {queue[0][0]:true}
+		while not queue.is_empty() and slots.size() < need:
+			var entry: Array = queue.pop_front()
+			var cell: Vector2i = entry[0]
+			var ports := 0
+			for side in DefensiveModels.SIDE_NORMALS.size():
+				var next: Vector2i = cell+DefensiveModels.SIDE_NORMALS[side]
+				if structures.get(next,"") != "trench": continue
+				ports |= 1 << side
+				if not seen.has(next) and entry[1] < TRENCH_SPREAD:
+					seen[next] = true
+					queue.append([next,entry[1]+1])
+			if used.has(cell): continue
+			used[cell] = true
+			var places: Array[Vector2] = []
+			for side in DefensiveModels.SIDE_NORMALS.size():
+				if ports & (1 << side): places.append(Vector2(DefensiveModels.SIDE_NORMALS[side])*1.3)
+			if ports == 0:
+				var along := Vector2(_trench_axis(cell,false))*0.45
+				places.assign([-along,along])
+			places.append(Vector2.ZERO)
+			var centre := World.to_metres(Field.key_center(cell))
+			for i in 2:
+				if slots.size() < need: slots.append({"at":centre+places[i],"centre":centre,"ports":ports})
+		if not slots.is_empty(): trench_slots[unit.id] = slots
+
+# Who holds each bunker, by the cover rules: cell -> {"id","hostile"}. An enemy shows only while observed.
+func bunker_occupants() -> Dictionary:
+	var forces = world.forces
+	var found := {}
+	var friendly: Dictionary = world.player_units()
+	for roster: Dictionary in [friendly,{} if world.player_side() == "red" else forces._enemies]:
+		for id: String in roster:
+			var unit: Dictionary = roster[id]
+			if unit.get("kind","") != "rifle" or unit.get("destination") != null: continue
+			var cell: Vector2i = Field.cell_at(unit.position)
+			if found.has(cell) or forces.field.structures.get(cell,"") != "bunker" or forces.cover_of(unit) != "Bunker": continue
+			var hostile: bool = not friendly.has(id)
+			if hostile and not world.spectator_mode and not forces._visible.has(id): continue
+			found[cell] = {"id":id,"hostile":hostile}
+	return found
+
+func trench_or_bunker_drawn(id: String) -> bool:
+	var unit: Dictionary = world.player_units().get(id,{})
+	return trench_slots.has(id) or (not unit.is_empty() and bunker_of(unit) != null)
+
+# A tag over every occupied bunker, readable at any zoom.
+func _sync_occupancy_tags() -> void:
+	var held := bunker_occupants()
+	for cell: Vector2i in work_nodes:
+		var view: Dictionary = work_nodes[cell]
+		if view.kind != "bunker" or view.site: continue
+		var label: Label3D = view.label
+		label.visible = held.has(cell)
+		if not label.visible: continue
+		var hostile: bool = held[cell].hostile
+		var text: String = "✕ ENEMY IN BUNKER" if hostile else "▮ %s IN BUNKER" % held[cell].id
+		var color: Color = (world.RED if hostile or world.player_side() == "red" else world.BLUE).lightened(0.45)
+		if label.text != text: label.text = text
+		if label.font_size != 32: label.font_size = 32
+		if label.modulate != color: label.modulate = color
+
+func _sync_work_selection() -> void:
+	if selected_work != null and not work_selected(): selected_work = null
+	for cell: Vector2i in work_nodes:
+		if work_nodes[cell].kind == "bunker" and not work_nodes[cell].site:
+			var roof: Node3D = work_nodes[cell].root.find_child("BK_Roof",true,false)
+			if roof != null: roof.visible = cell != selected_work
+	if work_ring == null:
+		work_ring = MeshInstance3D.new()
+		work_ring.mesh = TorusMesh.new()
+		work_ring.material_override = world._flat(world.SELECTED)
+		world.add_child(work_ring)
+	work_ring.visible = selected_work != null
+	if selected_work == null: return
+	var radius: float = 11.0 if work_nodes[selected_work].kind == "bunker" else 3.6
+	var torus: TorusMesh = work_ring.mesh
+	if torus.inner_radius != radius:
+		torus.outer_radius = radius+0.35
+		torus.inner_radius = radius
+	work_ring.position = world.ground(work_nodes[selected_work].center,0.2)
+
+func _update_work() -> void:
+	var view: Dictionary = work_nodes[selected_work]
+	title.text = work_name(view.kind)
+	var error: String = world.forces.demolish_error(selected_work)
+	var button: Button = drone_buttons["demolish"]
+	button.text = "Demolish site\nno refund" if view.site else "Demolish\nno refund"
+	button.disabled = error != ""
+	button.tooltip_text = error if error != "" else "Remove this at once. Nothing is refunded."
+	if view.site:
+		var site: Dictionary = world.forces.work_sites.get(selected_work,{})
+		detail.text = "Under construction · %ds left%s" % [ceili(site.get("remaining",0.0)),"" if site.get("attended",false) else " - waiting for an engineer"]
+		return
+	detail.text = "Finished" if error == "" else error
+	if view.kind == "bunker" and not error.begins_with("Enemy"):
+		var held: Dictionary = bunker_occupants().get(selected_work,{})
+		if held.is_empty() or held.hostile:
+			detail.text = "No friendly company inside"
+		else:
+			detail.text = "Occupied by %s" % held.id
+			if trench_or_bunker_drawn(held.id): detail.text += "\nClick a soldier to select it"
+		if error != "": detail.text += "\n"+error
+
+
 func _exit_tree() -> void:
 	if road_cut != null and is_instance_valid(road_cut.terrain): road_cut.restore_all() # The terrain resource outlives this world.
+	if openings != null and is_instance_valid(openings.terrain): openings.apply(PackedVector4Array())
 
-# Finished road pieces are cut into the slope; pieces that no longer exist give their ground back. Returns true when
-# the terrain changed, so the road surfaces can be rebuilt on it.
-func _cut_roads() -> bool:
+# Finished road pieces and bunker pads are cut into the slope; ones that no longer exist give their ground back.
+# Finished bunkers also open the surface over their footprint. Returns true when the heights changed, so the road
+# surfaces can be rebuilt on them.
+func _cut_ground() -> bool:
 	if world.Map.enabled: return false # Development terrain uses the shared analytic surface.
 	if world.terrain == null: return false
-	if road_cut == null: road_cut = RoadCut.new(world.terrain)
-	var roads: Dictionary = world.forces.field.road_cells
+	if road_cut == null:
+		road_cut = RoadCut.new(world.terrain)
+		openings = TerrainOpenings.new(world.terrain)
+	var field = world.forces.field
+	var wanted := {} # key -> [centre in metres, half side]
+	var holes := PackedVector4Array()
+	var trenches: Array[Vector2i] = []
+	for key: Vector2i in field.road_cells:
+		wanted[key] = [World.to_metres(Field.key_center(key)),RoadCut.HALF]
+	for key: Vector2i in field.structures:
+		if field.structures[key] == "trench":
+			var piece := World.to_metres(Field.key_center(key))
+			wanted[key] = [piece,2.5+world.terrain.vertex_spacing]
+			trenches.append(Vector2i((piece/5.0).floor()))
+		if field.structures[key] != "bunker": continue
+		var at := World.to_metres(field.structure_position(key))
+		# One vertex wider than the pad, so the ground is level right up to the opening's edge.
+		wanted[key] = [at,BUNKER_HALF+world.terrain.vertex_spacing]
+		holes.append(Vector4(at.x,at.y,BUNKER_HALF,0.0))
 	var changed := false
 	for key: Vector2i in road_cut.pieces.keys():
-		if not roads.has(key):
+		if not wanted.has(key) or road_cut.pieces[key] != wanted[key][0]:
 			road_cut.remove(key)
 			changed = true
-	for key: Vector2i in roads:
+	for key: Vector2i in wanted:
 		if not road_cut.has_piece(key):
-			road_cut.cut(key,World.to_metres(Field.key_center(key)))
+			road_cut.cut(key,wanted[key][0],wanted[key][1])
 			changed = true
+	openings.apply(holes,trenches)
 	return changed
 
 func _sync_works() -> void:
 	var forces = world.forces
 	var present := {}
-	var regrade := _cut_roads()
+	var regrade := _cut_ground()
 	if regrade: # New cuts change the ground under neighbouring road surfaces: rebuild those.
 		for cell: Vector2i in work_nodes.keys():
 			if work_nodes[cell].kind == "road":
@@ -1221,6 +1449,8 @@ func _sync_works() -> void:
 		present[cell] = {"kind":forces.field.structures[cell],"site":false}
 	for cell: Vector2i in forces.field.road_cells:
 		present[cell] = {"kind":"road","site":false}
+	for cell: Vector2i in forces.field.bridge_cells:
+		present[cell] = {"kind":"bridge","site":false}
 	for cell: Vector2i in forces.work_sites:
 		present[cell] = {"kind":forces.work_sites[cell].kind,"site":true}
 	var finished_roads: Dictionary = forces.field.road_cells
@@ -1228,12 +1458,18 @@ func _sync_works() -> void:
 	var finished_walls := {}
 	var site_walls := {}
 	var visible_mines := {}
+	var finished_trenches := {}
 	for cell: Vector2i in forces.field.structures:
 		var k: String = forces.field.structures[cell]
 		if k == "wall":
 			finished_walls[cell] = forces.wall_axes.get(cell,Vector2i.RIGHT)
 		elif k == "minefield":
 			visible_mines[cell] = true
+		elif k == "trench":
+			finished_trenches[cell] = true
+	var site_trenches: Dictionary = finished_trenches.duplicate()
+	for cell: Vector2i in forces.work_sites:
+		if forces.work_sites[cell].kind == "trench": site_trenches[cell] = true
 	for cell: Vector2i in forces.work_sites:
 		var site: Dictionary = forces.work_sites[cell]
 		if site.kind == "road":
@@ -1262,7 +1498,11 @@ func _sync_works() -> void:
 				desired_mask = int((site_wall_masks if p.site else finished_wall_masks).get(cell,3))
 			elif p.kind == "minefield":
 				desired_mask = _road_open_mask(cell,visible_mines)
-		var mask_changed: bool = p.get("kind","") in ["road","wall","minefield"] and (int(view.get("work_mask",-1)) != desired_mask or (view.kind == "wall" and view.get("work_axis",Vector2i.RIGHT) != desired_axis))
+			elif p.kind == "trench":
+				desired_axis = _trench_axis(cell,p.site)
+				desired_mask = 15 ^ _road_open_mask(cell,site_trenches if p.site else finished_trenches)
+		if p.get("kind","") == "bridge": desired_mask = _bridge_mask(cell,finished_trenches)
+		var mask_changed: bool = p.get("kind","") in ["road","wall","minefield","trench","bridge"] and (int(view.get("work_mask",-1)) != desired_mask or (view.kind in ["wall","trench"] and view.get("work_axis",Vector2i.RIGHT) != desired_axis))
 		if p.is_empty() or p.kind != view.kind or p.site != view.site or mask_changed:
 			view.root.queue_free()
 			view.label.queue_free()
@@ -1273,6 +1513,7 @@ func _sync_works() -> void:
 			var kind: String = present[cell].kind
 			var work_mask := 0
 			var work_axis := Vector2i.RIGHT
+			var turns := 0
 			var root: Node3D
 			if kind == "road":
 				work_mask = _road_open_mask(cell,site_roads if present[cell].site else finished_roads)
@@ -1284,6 +1525,17 @@ func _sync_works() -> void:
 			elif kind == "minefield":
 				work_mask = _road_open_mask(cell,visible_mines)
 				root = _work_model(kind,{"open_mask":work_mask,"cell":cell})
+			elif kind == "trench":
+				work_axis = _trench_axis(cell,present[cell].site)
+				work_mask = 15 ^ _road_open_mask(cell,site_trenches if present[cell].site else finished_trenches)
+				var module: Array = DefensiveModels.trench_module(work_mask,work_axis)
+				if world.Map.enabled:
+					module = ["",1 if work_axis == Vector2i.DOWN else 0]
+				turns = module[1]
+				root = _work_model(kind,{"module":module[0]})
+			elif kind == "bridge":
+				work_mask = _bridge_mask(cell,finished_trenches)
+				root = _bridge_model(cell,finished_trenches)
 			else:
 				root = _work_model(kind)
 			root.name = "Work_%d_%d" % [cell.x,cell.y]
@@ -1292,14 +1544,13 @@ func _sync_works() -> void:
 				_tint(root,Color(0.62,0.63,0.6,0.8))
 			world.add_child(root)
 			var label: Label3D = world._label("",world.ground(center,12.0),22,Color("#f6eed4"))
-			work_nodes[cell] = {"root":root,"kind":kind,"site":present[cell].site,"label":label,"work_mask":work_mask,"work_axis":work_axis}
+			work_nodes[cell] = {"root":root,"kind":kind,"site":present[cell].site,"label":label,"work_mask":work_mask,"work_axis":work_axis,"center":center,"turns":turns}
 		var view: Dictionary = work_nodes[cell]
 		if view.kind == "wall":
 			var axis: Vector2i = forces.work_sites[cell].get("axis",Vector2i.RIGHT) if view.site else forces.wall_axes.get(cell,Vector2i.RIGHT)
 			view.root.rotation.y = PI*0.5 if axis == Vector2i.DOWN else 0.0
 		elif view.kind == "trench":
-			var facing: Vector2i = forces.work_sites[cell].get("facing",Vector2i.RIGHT) if view.site else forces.wall_axes.get(cell,Vector2i.RIGHT)
-			view.root.rotation.y = PI*0.5 if facing == Vector2i.DOWN else 0.0
+			view.root.rotation.y = PI*0.5*view.turns
 		view.label.visible = view.site and not Field.is_fine(cell)
 		if view.site:
 			var site: Dictionary = forces.work_sites[cell]
@@ -1310,6 +1561,8 @@ func _sync_works() -> void:
 			if site.get("blocked",false):
 				state = "clear the ground to finish"
 			view.label.text = "%s · %s" % [work.name,state]
+	_sync_occupancy_tags()
+	_sync_work_selection()
 
 # ---------------------------------------------------------------- selection
 
@@ -1549,6 +1802,8 @@ func mode() -> String:
 		if production.buildings[selected].kind == "embassy":
 			return "embassy"
 		return "building"
+	if work_selected():
+		return "work"
 	var lead := _lead()
 	if lead.get("builder",false):
 		return "dozer"
@@ -1571,6 +1826,8 @@ func _structure() -> String:
 			return "building|%s|%s|%s" % [selected,production.operational(selected),building.queue.size() > 0]
 		"embassy":
 			return "embassy|%s|%s" % [selected,production.operational(selected)]
+		"work":
+			return "work|%s" % selected_work
 		"dozer", "engineer", "drone_squad", "drone_unit", "miner", "orders":
 			return "%s|%s|%s" % [mode(),world.selected_id,_group_signature()]
 	return ""
@@ -1607,7 +1864,7 @@ func refresh() -> void:
 		repair_button.visible = false
 		subsidize_button.visible = false
 		decommission_button.visible = false
-	if active_mode in ["building","embassy"]:
+	if active_mode in ["building","embassy","work"]:
 		demobilize_button.visible = false
 	if active_mode != "orders":
 		equip_box.visible = false
@@ -1634,8 +1891,10 @@ func refresh() -> void:
 			_update_orders()
 		"miner":
 			_update_miner()
+		"work":
+			_update_work()
 	leave_button.visible = panel.visible and _group().any(func(u): return u.has("commander"))
-	if active_mode not in ["","building","embassy"]:
+	if active_mode not in ["","building","embassy","work"]:
 		_update_demobilize()
 	_sync_order_cards()
 	if training_controls != null:
@@ -1688,6 +1947,8 @@ func _rebuild_bar() -> void:
 	return_button.visible = false
 	unload_button.visible = false
 	match mode():
+		"work":
+			drone_buttons["demolish"] = _card("Demolish",work_nodes[selected_work].kind,demolish_work)
 		"dozer":
 			for kind: String in BUILD_ORDER:
 				build_buttons[kind] = _card("Build_"+kind,kind,choose_building.bind(kind))
