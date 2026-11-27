@@ -65,7 +65,11 @@ brief added to the prompt). `--backend mock` answers without a model (tests).
 Files: `helper.py` (server, prompt, backends), `primer.md` (the rules the model reads).
 The model also gets its own notes and its last five decisions at every call.
 
-## Standard commander prompt v2
+## Standard commander prompt v3
+
+The isolated two-site review adds site-local resources, hauled-material limits,
+construction/queue progress, changing map coordinates and execution-status
+interpretation. It does not prescribe a strategy or introduce new order types.
 
 Every backend uses `helper.build_system()` and `helper.build_user()`: mission,
 scenario rules, the shared `primer.md`, optional style, then recent decisions,

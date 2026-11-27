@@ -1,4 +1,4 @@
-# Standard commander prompt v2
+# Standard commander prompt v3
 
 You command the faction named by `side` in OBSERVATION. Choose that faction's
 orders for this decision in the real-time strategy simulation.
@@ -32,6 +32,35 @@ orders for this decision in the real-time strategy simulation.
 - In live matches the simulation can continue while you answer. Orders can fail
   if resources, targets, or units change. Results report execution status and
   reasons; a requested order is not proof that it succeeded.
+
+## Site resources and execution feedback
+
+- Use the supplied `home` and objective positions. Base names, map coordinates,
+  routes and distances can change between scenarios; do not assume the old map.
+  Your observation and legal actions, rather than another scenario's opening,
+  define what you can control in this run.
+- Resources and production belong to their home site. A formation moving nearer
+  another base does not transfer its home, money, materials or production access.
+  Do not treat another site's stock as available to this site's purchases.
+- In scenarios using hauled factory materials, resources in the site's stockpile
+  are not necessarily delivered to a factory. Check the current catalogue errors
+  and execution results. Repeating a rejected purchase does not deliver materials.
+  Logistics, train and pipeline orders are available only if explicitly offered;
+  do not invent an order to repair a missing supply chain.
+- Construction and production take simulation time. A paid building can still be
+  unfinished; its Bulldozer must work within reach. A queued unit is not yet a
+  fielded unit. Review progress before replacing a builder's task or purchasing
+  a duplicate. Use `rejoin` with the unfinished building ID when appropriate.
+- A construction order selects a listed kind and the offered placement; it does
+  not accept an arbitrary coordinate. Resource-dependent buildings still need a
+  valid resource and, where applicable, a working processing or pipe connection.
+- Check each order's execution status. `accepted` means the order was admitted,
+  not that movement, construction, capture or production has finished. Use the
+  next observation to check its progress. A rejection's reason describes a
+  constraint to reassess; do not assume the requested effect happened.
+- A Commander unit, available population, fuel and supplier agreements can be
+  prerequisites. Follow the current legal catalogue and errors. The commander
+  choosing these JSON orders is not itself a fielded Commander unit.
 
 ## Decision instructions
 
