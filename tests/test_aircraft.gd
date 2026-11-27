@@ -141,6 +141,35 @@ func _run() -> void:
 	check(crossing.route.size() == 1,"Aircraft routes are one straight line over any terrain or building")
 	fly(forces,chinook,crossing.position)
 
+	# Four jets to an Air Factory, each with its own slot; queued jets count; a lost factory moves them.
+	var p4 = production
+	p4.homed_aircraft = forces.homed_aircraft
+	var jets: Array = [jet]
+	for i in 3: jets.append(forces.add_product("f18",Vector2(330+i*3,200)))
+	for id: String in jets: check(forces.landing_site(forces._units[id]) == air,"Jet %s is homed at the Air Factory" % id)
+	var slots: Array = jets.map(func(id): return forces._units[id].home_slot)
+	slots.sort()
+	check(slots == [0,1,2,3] and forces.homed_aircraft(air) == 4,"Each of four jets owns a slot: %s" % [slots])
+	check(p4.queue_error(air,"f18",100000.0,{"steel":9}).begins_with("Airfield full"),"A fifth jet cannot be queued: "+p4.queue_error(air,"f18",100000.0,{"steel":9}))
+	var extra: String = forces.add_product("f18",Vector2(340,200))
+	check(forces.landing_site(forces._units[extra]) == "" and forces.return_to_base(extra).contains("free slot"),"A fifth jet has nowhere to land")
+	for id: String in jets: check(forces.return_to_base(id) == "","Jet returns")
+	fstep(forces,60.0)
+	var spots: Array = jets.map(func(id): return forces._units[id].position)
+	check(jets.all(func(id): return forces._units[id].landed and forces.on_pad(forces._units[id])),"All four land at once")
+	check(range(4).all(func(i): return range(i+1,4).all(func(j): return spots[i].distance_to(spots[j]) > 2.5)),"Parked apart: %s" % [spots])
+	var second: String = p4.add_building("air_factory",p4.buildings[air].position+Vector2(0,60),true)
+	forces.set_world_buildings(p4.buildings)
+	p4.buildings[air].hp = 0.0
+	fstep(forces,60.0)
+	check(jets.all(func(id): return forces._units[id].home_pad == second or forces._units[id].home_pad == "") and forces.homed_aircraft(second) == 4,
+		"Jets move to the other factory when theirs is lost (%d)" % forces.homed_aircraft(second))
+	p4.buildings[air].hp = p4.buildings[air].max_hp
+	for id: String in jets.slice(1)+[extra]: forces._units.erase(id)
+	p4.buildings.erase(second)
+	forces.set_world_buildings(p4.buildings)
+	forces._units[jet].erase("home_pad")
+
 	# Zero Fuel grounds aircraft.
 	var a: Dictionary = forces._units[apache]
 	a.position = Vector2(300,150)

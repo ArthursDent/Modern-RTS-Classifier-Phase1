@@ -126,7 +126,11 @@ func _run() -> void:
 	saved = Save.snapshot(game)
 	f.wall_axes.clear()
 	check(Save.restore(game,saved) == "" and f.wall_axes.get(cells[1]) == Vector2i.RIGHT,"Finished wall orientation restores")
-	check(Forces.wall_cells(Vector2i(2,3),Vector2i(3,6)) == [Vector2i(2,3),Vector2i(2,4),Vector2i(2,5),Vector2i(2,6)],"Dominant north-south axis stays straight")
+	var north_south: Array[Vector2i] = Forces.wall_cells(Vector2i(2,3),Vector2i(3,12))
+	check(north_south.size() == 10 and north_south.all(func(c): return c.x == 2),"A near north-south drag snaps straight: %s" % [north_south])
+	var slant: Array[Vector2i] = Forces.wall_cells(Vector2i(2,3),Vector2i(6,6))
+	check(slant.size() == 8 and slant[0] == Vector2i(2,3) and slant[-1] == Vector2i(6,6) and range(1,8).all(func(i): return (slant[i]-slant[i-1]).length_squared() == 1),"An angled drag is an edge-connected chain: %s" % [slant])
+	check(Forces.line_poses(slant).size() == 8 and Forces.line_poses(north_south).is_empty(),"Only angled lines are posed")
 	var vertical: Array[Vector2i] = Forces.wall_cells(cells[0]+Vector2i(5,0),cells[0]+Vector2i(5,2))
 	if f.wall_line_error(vertical,Vector2i.DOWN) == "":
 		check(f.order_wall_line(id,vertical[0],vertical[-1],game.economy) == "","Vertical line accepted")

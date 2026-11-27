@@ -143,6 +143,7 @@ func run() -> void:
 	await step(0.5)
 	await step(0.5)
 	check(_trucks("blue_north").size() == 2 and _trucks("blue_south").size() == 2, "Each Center arrives with two Cargo Trucks, once (%d, %d)" % [_trucks("blue_north").size(), _trucks("blue_south").size()])
+	check((_trucks("blue_north")+_trucks("blue_south")).all(func(t): return t.get("haul",true)),"Free Cargo Trucks start on automatic hauling")
 
 	var f = game.forces
 	var view = game.production_view
@@ -168,6 +169,7 @@ func run() -> void:
 		if _trucks("blue_north").size() == 3:
 			break
 	check(_trucks("blue_north").size() == 3, "The bought truck rolls out")
+	check(_trucks("blue_north").filter(func(t): return t.get("haul",true)).size() == 1,"The bought truck starts on automatic hauling (the two driven by hand above stay off)")
 	for bought: Dictionary in _trucks("blue_north"):
 		check(bought.id != "", "Truck has an id")
 		f.set_hauling(bought.id, false)

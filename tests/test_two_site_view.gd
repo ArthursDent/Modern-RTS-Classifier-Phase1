@@ -55,6 +55,13 @@ func _run() -> void:
 		check(view.has_node(str(point.id)+"Flag"),"Neutral flag marker")
 		for vertex in ring.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]:
 			check(absf(vertex.y-Map.height_at(Vector2(vertex.x,vertex.z))-0.7) < 0.001,"Exclusion line follows terrain")
+	for hub in Map.definition().placement.map_edit_20261126.export_hubs:
+		var link: Node3D = view.get_node(str(hub.site)+"EdgeLink")
+		var road: MeshInstance3D = link.get_node("Road")
+		var reach := road.mesh.get_aabb()
+		var edge: float = link.get_meta("edge_x")
+		check(absf((reach.position.x if edge == 0.0 else reach.end.x)-edge) < 0.01 and link.get_child_count() > 20,
+			"Road and rail run from the Export Hub to the map edge: "+str(hub.site))
 	check(view.find_children("*","CollisionObject3D",true,false).is_empty(),"Reference overlays and scenery never add collisions")
 	check(view.tree_positions.size() > 1000,"Repeated woodland patches have visible trees")
 	var tree_ok := true
@@ -67,10 +74,16 @@ func _run() -> void:
 				var delta: Vector2 = (tree-at)/Vector2(patch.radii[0],patch.radii[1])
 				if delta.length_squared() <= 1: patches[str(patch.center)] = true
 	check(tree_ok and patches.size() == 16,"Trees stay inside every wood, all 16 round patches planted")
+	var rocks_ok := true
+	for rock in view.rock_positions:
+		rocks_ok = rocks_ok and Map.terrain_at(rock/Map.METRES_PER_UNIT) == "Mountain"
+	check(view.rock_positions.size() > 600 and rocks_ok,"Boulders and cliffs stand on mountain ground: %d" % view.rock_positions.size())
+	var first_rocks := view.rock_positions.duplicate()
 	var first_trees := view.tree_positions.duplicate()
 	var child_count := view.get_child_count()
 	fixture.map_site_id = "red_north"
 	view.setup(fixture)
+	check(first_rocks == view.rock_positions,"Mountain rocks are deterministic")
 	check(first_trees == view.tree_positions,"Tree placement is deterministic across scenario setup")
 	check(child_count == view.get_child_count(),"Setup replaces old view without duplicated markers")
 	check(view.get_node("red_northLabel").text.contains("ACTIVE"),"Setup refreshes selected-site label")

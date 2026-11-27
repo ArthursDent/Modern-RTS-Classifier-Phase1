@@ -1110,6 +1110,7 @@ func _wall_ghost(cells: Array[Vector2i], axis: Vector2i, kind := "wall") -> void
 		for c: Vector2i in cells:
 			ghost_walls[c] = axis
 		ghost_wall_masks = _wall_post_masks(ghost_walls,_wall_vertices(existing))
+	var poses: Dictionary = world.forces.line_poses(cells)
 	var origin: Vector3 = world.ground(Field.key_center(cells[0]))
 	for cell in cells:
 		var opts := {}
@@ -1125,6 +1126,7 @@ func _wall_ghost(cells: Array[Vector2i], axis: Vector2i, kind := "wall") -> void
 			model.position = world.ground(Field.key_center(cell))-origin
 			model.rotation.y = PI*0.5*module[1]
 		_tint(model,GHOST_GREY)
+		if poses.has(cell): model = _posed_model(kind,cell,poses[cell],model,origin)
 		ghost_work.add_child(model)
 	_fit_work_footprint()
 
@@ -1338,7 +1340,7 @@ func _add_road_prop(scene: PackedScene, at_m: Vector2, outward: Vector2, height_
 
 # A mountain road piece that follows the slope: a graded gravel bed over a darker soil shoulder,
 # using continuous world-space UVs (5 m period) plus open-edge gabions, kerbs, and alternate posts.
-func _road_model(center: Vector2, cell := Vector2i.ZERO, open_mask := 15) -> Node3D:
+func _road_model(center: Vector2, cell := Vector2i.ZERO, open_mask := 15, heading := Vector2.RIGHT, length := 5.0) -> Node3D:
 	var root := Node3D.new()
 	root.name = "Defense_road"
 	var origin: Vector3 = world.ground(center)
@@ -1350,7 +1352,10 @@ func _road_model(center: Vector2, cell := Vector2i.ZERO, open_mask := 15) -> Nod
 		var steps := 4
 		for iz in steps+1:
 			for ix in steps+1:
-				var at := Vector3((float(ix)/steps-0.5)*size,0.0,(float(iz)/steps-0.5)*size)
+				# A turned piece overlaps its neighbours a little so the joints stay closed.
+				var run := size if heading == Vector2.RIGHT else length+0.4
+				var flat := heading*(float(ix)/steps-0.5)*run-heading.orthogonal()*(float(iz)/steps-0.5)*size
+				var at := Vector3(flat.x,0.0,flat.y)
 				var point := center+Vector2(at.x,at.z)/World.METRES_PER_UNIT
 				at.y = world.ground(point).y-origin.y+layer[1]
 				tool.set_uv((origin_xz+Vector2(at.x,at.z))/5.0)
@@ -1386,6 +1391,28 @@ func _road_model(center: Vector2, cell := Vector2i.ZERO, open_mask := 15) -> Nod
 			var post_at := edge+n*0.9
 			_add_road_prop(ROAD_POST_SCENE,post_at,n,_road_ground_m(post_at),origin,root,"post")
 	return root
+
+# A piece of an angled line in the placement ghost: `flat` is the model built for the cell, replaced here; the
+# result sits relative to `origin`.
+func _posed_model(kind: String, cell: Vector2i, pose: Dictionary, flat: Node3D, origin: Vector3) -> Node3D:
+	flat.free()
+	var model := _pose_work(kind,cell,pose)
+	model.position = world.ground(pose.at)-origin
+	_tint(model,GHOST_GREY)
+	return model
+
+# The straight module turned and stretched onto the dragged line.
+func _pose_work(kind: String, cell: Vector2i, pose: Dictionary) -> Node3D:
+	if kind == "road": # Draped on the ground, so it is built already turned.
+		return _road_model(pose.at,cell,0,Vector2.from_angle(pose.angle),pose.length)
+	var options := {}
+	if kind == "wall": options = {"post_mask":3 if pose.end else 1}
+	elif kind == "minefield": options = {"open_mask":_road_open_mask(Vector2i.ZERO,{Vector2i.LEFT:true,Vector2i.RIGHT:true}),"cell":cell}
+	elif kind == "trench": options = {"module":"straight"}
+	var model := _work_model(kind,options)
+	model.rotation.y = -float(pose.angle)
+	model.scale.x = float(pose.length)/5.0
+	return model
 
 # Work models use a cell-centred origin; defensive models live in one shared helper.
 func _work_model(kind: String, options := {}) -> Node3D:
@@ -1635,6 +1662,11 @@ func plan_trenches() -> void:
 				places.assign([-along,along])
 			places.append(Vector2.ZERO)
 			var centre := World.to_metres(Field.key_center(cell))
+			var pose: Dictionary = forces.piece_poses.get(cell,{})
+			if not pose.is_empty():
+				centre = World.to_metres(pose.at)
+				var along := Vector2.from_angle(pose.angle)*1.3
+				places.assign([-along,along,Vector2.ZERO])
 			for i in 2:
 				if slots.size() < need: slots.append({"at":centre+places[i],"centre":centre,"ports":ports})
 		if not slots.is_empty(): trench_slots[unit.id] = slots
@@ -1813,20 +1845,22 @@ func _cut_ground() -> bool:
 	var wanted := {} # key -> [centre in metres, half side]
 	var holes := PackedVector4Array()
 	var trenches: Array[Vector2i] = []
+	var angled := {} # Angled trench pieces, cell -> pose.
 	for key: Vector2i in field.road_cells:
 		wanted[key] = [World.to_metres(Field.key_center(key)),RoadCut.HALF]
 	for key: Vector2i in field.structures:
 		if field.structures[key] == "trench":
 			var piece := World.to_metres(Field.key_center(key))
 			wanted[key] = [piece,2.5+world.terrain.vertex_spacing]
-			trenches.append(Vector2i((piece/5.0).floor()))
+			if world.forces.piece_poses.has(key): angled[key] = world.forces.piece_poses[key]
+			else: trenches.append(Vector2i((piece/5.0).floor()))
 		if field.structures[key] != "bunker": continue
 		var at := World.to_metres(field.structure_position(key))
 		# One vertex wider than the pad, so the ground is level right up to the opening's edge.
 		wanted[key] = [at,BUNKER_HALF+world.terrain.vertex_spacing]
 		holes.append(Vector4(at.x,at.y,BUNKER_HALF,0.0))
 	if world.Map.enabled:
-		openings.apply(holes,trenches)
+		openings.apply(holes,trenches,_angled_runs(angled))
 		return false
 	var changed := false
 	for key: Vector2i in road_cut.pieces.keys():
@@ -1837,8 +1871,30 @@ func _cut_ground() -> bool:
 		if not road_cut.has_piece(key):
 			road_cut.cut(key,wanted[key][0],wanted[key][1])
 			changed = true
-	openings.apply(holes,trenches)
+	openings.apply(holes,trenches,_angled_runs(angled))
 	return changed
+
+# Finished angled trench pieces joined end to end, so one opening covers a whole run:
+# (centre x, centre z, half length, angle) in metres.
+static func _angled_runs(angled: Dictionary) -> PackedVector4Array:
+	var lines := {} # [angle, offset across] -> pieces as [position along, length, centre]
+	for pose: Dictionary in angled.values():
+		var at: Vector2 = World.to_metres(pose.at)
+		var along := Vector2.from_angle(pose.angle)
+		var key := [snappedf(pose.angle,0.001),roundi(at.dot(along.orthogonal()))]
+		if not lines.has(key): lines[key] = []
+		lines[key].append([at.dot(along),float(pose.length),at])
+	var runs := PackedVector4Array()
+	for key: Array in lines:
+		var pieces: Array = lines[key]
+		pieces.sort_custom(func(a,b): return a[0] < b[0])
+		var first := 0
+		for i in pieces.size():
+			if i+1 < pieces.size() and pieces[i+1][0]-pieces[i][0] <= pieces[i][1]*1.2: continue
+			var middle: Vector2 = (pieces[first][2]+pieces[i][2])*0.5
+			runs.append(Vector4(middle.x,middle.y,(pieces[i][0]-pieces[first][0]+pieces[i][1])*0.5,key[0]))
+			first = i+1
+	return runs
 
 # Grey concrete under each of our buildings, covering the ground too close for another one to be placed.
 var pad_nodes := {} # building key -> MeshInstance3D
@@ -1865,7 +1921,11 @@ func pad_rect_m(building: Dictionary) -> Rect2:
 		return Rect2(World.to_metres(station.position),World.to_metres(station.size)).grow(PAD_MARGIN_M*0.5)
 	var size: Vector3 = Data.BUILDINGS[building.kind].size
 	var side := maxf(size.x,size.z)+PAD_MARGIN_M*2.0
-	return Rect2(World.to_metres(building.position)-Vector2.ONE*side*0.5,Vector2.ONE*side)
+	var pad := Rect2(World.to_metres(building.position)-Vector2.ONE*side*0.5,Vector2.ONE*side)
+	if building.kind == "air_factory": # The airfield apron is part of the pad.
+		var field := Data.airfield_rect(building.position)
+		pad = pad.merge(Rect2(World.to_metres(field.position),World.to_metres(field.size)))
+	return pad
 
 func _pad(building: Dictionary) -> MeshInstance3D:
 	if pad_material == null:
@@ -1964,7 +2024,7 @@ func _sync_works() -> void:
 				desired_axis = _trench_axis(cell,p.site)
 				desired_mask = 15 ^ _road_open_mask(cell,site_trenches if p.site else finished_trenches)
 		if p.get("kind","") == "bridge": desired_mask = _bridge_mask(cell,finished_trenches)
-		var mask_changed: bool = p.get("kind","") in ["road","wall","minefield","trench","bridge"] and (int(view.get("work_mask",-1)) != desired_mask or (view.kind in ["wall","trench"] and view.get("work_axis",Vector2i.RIGHT) != desired_axis))
+		var mask_changed: bool = not (forces.piece_poses.has(cell) and p.get("kind","") != "bridge") and p.get("kind","") in ["road","wall","minefield","trench","bridge"] and (int(view.get("work_mask",-1)) != desired_mask or (view.kind in ["wall","trench"] and view.get("work_axis",Vector2i.RIGHT) != desired_axis))
 		if p.is_empty() or p.kind != view.kind or p.site != view.site or mask_changed:
 			view.root.queue_free()
 			view.label.queue_free()
@@ -1998,6 +2058,12 @@ func _sync_works() -> void:
 				root = _bridge_model(cell,finished_trenches)
 			else:
 				root = _work_model(kind)
+			var pose: Dictionary = forces.piece_poses.get(cell,{})
+			if not pose.is_empty() and kind in Field.FINE_KINDS:
+				root.free()
+				root = _pose_work(kind,cell,pose)
+				center = pose.at
+				turns = 0
 			root.name = "Work_%d_%d" % [cell.x,cell.y]
 			root.position = world.ground(center)
 			if present[cell].site:
@@ -2011,6 +2077,7 @@ func _sync_works() -> void:
 			view.root.rotation.y = PI*0.5 if axis == Vector2i.DOWN else 0.0
 		elif view.kind == "trench":
 			view.root.rotation.y = PI*0.5*view.turns
+		if view.kind in ["wall","trench"] and forces.piece_poses.has(cell): view.root.rotation.y = -float(forces.piece_poses[cell].angle)
 		view.label.visible = view.site and not Field.is_fine(cell)
 		if view.site:
 			var site: Dictionary = forces.work_sites[cell]
@@ -2223,6 +2290,9 @@ func _create(building: Dictionary) -> void:
 		model = FactoryVisual.create(root,spec.size,highest-root.position.y,building.kind)
 	else:
 		BuildingDetails.decorate(body,building.kind,spec.size,box.size.y)
+	if building.kind == "air_factory":
+		var base: float = root.position.y
+		BuildingDetails.airfield(root,func(offset: Vector2) -> float: return world.height_at(m+offset)+0.35-base)
 	var ring := MeshInstance3D.new()
 	var torus := TorusMesh.new()
 	torus.inner_radius = spec.size.x*0.62
@@ -2527,6 +2597,7 @@ func _rebuild_bar() -> void:
 			if _lead().get("drone_role","") == "isr":
 				drone_buttons["search"] = _card("SearchArea","order_search",world.begin_order.bind("search"))
 				drone_buttons["resume_search"] = _card("ResumeSearch","order_search",resume_search)
+				drone_buttons["auto_search"] = _card("AutoSearch","order_search",toggle_auto_search)
 		"miner":
 			drone_buttons["deliver"] = _card("Deliver","miner",deliver_gold)
 		"cargo_truck":
@@ -3228,6 +3299,7 @@ func launch_drone(role: String, size := "small") -> void:
 	if lead.get("drones",{}).has(role):
 		var recalled: Array[String] = []
 		for squad: Dictionary in squads:
+			if squad.drones.has(role): _stop_auto_search(squad.drones[role])
 			if squad.drones.has(role) and world.forces.recall_drone(squad.drones[role]):
 				recalled.append(squad.drones[role])
 		if not recalled.is_empty():
@@ -3260,6 +3332,7 @@ func launch_drone(role: String, size := "small") -> void:
 func recall_drone() -> void:
 	var recalled := 0
 	for id: String in world.selected_units():
+		_stop_auto_search(id)
 		if world.forces.recall_drone(id): recalled += 1
 	if recalled > 0:
 		world.notify("%s returning" % world.selected_id if recalled == 1 else "%d drones returning" % recalled)
@@ -3278,6 +3351,7 @@ func _add_drone_cards(sizes: Array) -> void:
 	for role: String in ["isr","fpv"]:
 		drone_buttons["goto"+role] = _card("GoTo_"+role,"drone_infantry",go_to_drone.bind(role))
 	drone_buttons["resume_search"] = _card("ResumeSearch","order_search",resume_search)
+	drone_buttons["auto_search"] = _card("AutoSearch","order_search",toggle_auto_search)
 
 func _update_drone_squad() -> void:
 	var lead := _drone_lead()
@@ -3291,6 +3365,9 @@ func _update_drone_squad() -> void:
 func _update_drone_cards() -> void:
 	var first := _drone_lead()
 	for key: String in drone_buttons:
+		if key == "auto_search":
+			_update_auto_search()
+			continue
 		if key == "resume_search":
 			var squads := _search_squads()
 			drone_buttons[key].visible = squads.any(func(u): return not _searching(u))
@@ -3325,6 +3402,47 @@ func _update_drone_cards() -> void:
 			button.text = "%s %s\nStock %d%s" % [size.capitalize(),"ISR" if role == "isr" else "FPV",stock," · L%d" % required_level if locked else ""]
 			button.disabled = locked or stock < 1 or lead.destination != null
 		button.tooltip_text = "%s · %ds · stock %d" % [spec.name,spec.seconds,int(world.economy.stockpiles.get(spec.stock,0))]
+
+# Squads behind the selection (a selected drone stands for its squad).
+func _selected_squads() -> Array:
+	var units: Dictionary = world.player_units()
+	var squads: Array = []
+	for id: String in world.selected_units():
+		var unit: Dictionary = units.get(id,{})
+		if unit.get("drone_role","") != "": unit = units.get(unit.get("operator",""),{})
+		if unit.get("has_drone",false) and not squads.has(unit): squads.append(unit)
+	return squads
+
+func _update_auto_search() -> void:
+	var squads := _selected_squads()
+	var on: bool = not squads.is_empty() and squads.all(func(u): return u.get("isr_auto",false))
+	var button: Button = drone_buttons.auto_search
+	button.text = "Auto search
+%s" % ("on" if on else "off")
+	button.tooltip_text = "Launch an ISR drone whenever one is ready and sweep the last search area, or the whole operating range. The squad cannot move while its drone is up; recalling the drone turns this off."
+	button.modulate = SELECT if on else Color.WHITE
+
+# Turns auto search on for the selected squads, or off when every one already has it.
+func toggle_auto_search() -> void:
+	var squads := _selected_squads()
+	var on: bool = not squads.all(func(u): return u.get("isr_auto",false))
+	var count := 0
+	var error := "No drones"
+	for squad: Dictionary in squads:
+		var needed: int = world.forces.drone_spec("isr",squad.get("drone_size","small")).get("level",4)
+		if on and production.uav_level() < needed:
+			error = "Needs UAV Factory level %d" % needed
+			continue
+		var failure: String = world.forces.set_auto_search(squad.id,on)
+		if failure == "": count += 1
+		else: error = failure
+	world.notify("Auto search %s" % ("on" if on else "off") if count > 0 else error)
+	refresh()
+
+# A recall by hand ends auto search, or the squad would launch again at once.
+func _stop_auto_search(drone_id: String) -> void:
+	var drone: Dictionary = world.player_units().get(drone_id,{})
+	if drone.get("drone_role","") == "isr": world.forces.set_auto_search(drone.get("operator",""),false)
 
 # Squads behind the selection (a selected drone stands for its squad) that remember a search area.
 func _search_squads() -> Array:
@@ -4075,6 +4193,7 @@ func _update_drone_unit() -> void:
 		drone_buttons.resume_search.text = "Resume search"
 		drone_buttons.resume_search.tooltip_text = "Return to the last search area." if float(lead.time_left) > 0.0 else "Battery out: resume from the squad after it lands."
 		drone_buttons.resume_search.disabled = float(lead.time_left) <= 0.0
+		_update_auto_search()
 	detail.tooltip_text = "Right-click ground to fly, an enemy to %s. Return lands it at its squad." % ("strike it" if lead.drone_role == "fpv" else "watch it")
 	drone_buttons["return"].text = "Return"
 	drone_buttons["return"].disabled = lead.mode == "returning"

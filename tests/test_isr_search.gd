@@ -141,6 +141,42 @@ func _run() -> void:
 	var again: String = f._units[squad].drones.get("isr","")
 	check(again != "" and f._units[again].search.area == area and game.economy.stockpiles[stock_key] == stock-1,"Resume launches a fresh drone from stock into the same rectangle: "+game.notice)
 	check(f.start_search(again,Rect2(home+Vector2(900,0),Vector2(50,50))) != "","An area beyond the drone's range is refused")
+
+	# Auto search: the card launches, a landed drone is replaced, and a recall by hand switches it off.
+	f.recall_drone(again)
+	check(fly(func(): return not f._units.has(again),60.0),"The searching drone is back")
+	game.economy.stockpiles[stock_key] = 2
+	game.select_unit(squad)
+	view.refresh()
+	check(view.drone_buttons.auto_search.text.contains("off"),"Auto search starts off")
+	await press(view.drone_buttons.auto_search)
+	check(f._units[squad].get("isr_auto",false) and view.drone_buttons.auto_search.text.contains("on"),"The card turns auto search on: "+game.notice)
+	check(fly(func(): return f._units[squad].drones.has("isr"),5.0),"An ISR drone launches by itself")
+	var auto_id: String = f._units[squad].drones.get("isr","")
+	check(auto_id != "" and f._units[auto_id].has("search") and f._units[auto_id].search.area == area,"It sweeps the last search rectangle")
+	f._units[auto_id].time_left = 0.5
+	check(fly(func(): return f._units[squad].drones.get("isr",auto_id) != auto_id,60.0),"A fresh drone replaces the one that landed")
+	var kept := Save.snapshot(game)
+	f._units[squad].erase("isr_auto")
+	check(Save.restore(game,kept) == "" and f._units[squad].get("isr_auto",false),"A save keeps auto search")
+	game.select_unit(squad)
+	view.refresh()
+	view.recall_drone()
+	game.select_unit(f._units[squad].drones.isr)
+	view.refresh()
+	await press(view.drone_buttons["return"])
+	check(not f._units[squad].get("isr_auto",false),"Recalling by hand turns auto search off")
+	check(fly(func(): return f._units[squad].drones.is_empty(),60.0),"The drone lands")
+	game._physics_process(0.5)
+	check(f._units[squad].drones.is_empty(),"Nothing relaunches")
+
+	# With no rectangle in memory it sweeps the whole operating range, and does not remember that square.
+	f._units[squad].erase("search_area")
+	game.economy.stockpiles[stock_key] = 1
+	check(f.set_auto_search(squad,true) == "","Auto search on again")
+	game._physics_process(0.5)
+	var wide: String = f._units[squad].drones.get("isr","")
+	check(wide != "" and f._units[wide].has("search") and f._units[wide].search.area.size.x > f._units[wide].mission_range and not f._units[squad].has("search_area"),"It sweeps the operating range")
 	game.free()
 	if failures == 0: print("PASS: ISR area search by card, key and drag; sweep, recall, resume, relaunch and save")
 	quit(1 if failures else 0)

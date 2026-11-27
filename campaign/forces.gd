@@ -767,6 +767,7 @@ func _own_buildings(unit: Dictionary) -> Dictionary:
 	return out
 
 func landing_site(unit: Dictionary) -> String:
+	if needs_slot(unit): return _home_of(unit)
 	var best := ""
 	var best_distance := INF
 	var buildings := _own_buildings(unit)
@@ -780,12 +781,52 @@ func landing_site(unit: Dictionary) -> String:
 			best_distance = distance
 	return best
 
-# Where aircraft park: the painted pad beside the hangar (a circled H south of a Helo Factory, the runway strip east of
-# an Air Factory). Matches world/building_details.gd `_landing_pad`.
-func pad_position(building: Dictionary) -> Vector2:
+# Where aircraft park: the painted pad beside the hangar (a circled H south of a Helo Factory, one of four slots on the
+# apron east of an Air Factory). Matches world/building_details.gd `_landing_pad`.
+func pad_position(building: Dictionary, slot := 0) -> Vector2:
+	if building.kind == "air_factory": return ProductionData.air_slot(building.position,slot)
 	var size: Vector3 = ProductionData.BUILDINGS[building.kind].size
-	var offset := Vector2(0,size.z*0.5+6.0) if building.kind == "helo_factory" else Vector2(size.x*0.5+6.0,0)
-	return building.position+offset/World.METRES_PER_UNIT
+	return building.position+Vector2(0,size.z*0.5+6.0)/World.METRES_PER_UNIT
+
+# The spot on `site`'s pad that is this aircraft's own.
+func unit_pad(unit: Dictionary, site: Dictionary) -> Vector2:
+	return pad_position(site,int(unit.get("home_slot",0)))
+
+# Jets own a parking slot (user, 2026-11-27): {"home_pad": factory id, "home_slot": 0..3}.
+static func needs_slot(unit: Dictionary) -> bool:
+	return unit.get("aircraft",false) and unit.get("landing","") == "air_factory"
+
+func homed_aircraft(factory: String) -> int:
+	return (_units.values()+_enemies.values()).filter(func(u): return u.get("home_pad","") == factory).size()
+
+# Gives the jet a slot at `factory`; false when that apron is full.
+func assign_home(id: String, factory: String) -> bool:
+	var unit: Dictionary = _roster_of(id).get(id,{})
+	if unit.is_empty() or not needs_slot(unit): return false
+	var taken := {}
+	for other: Dictionary in _units.values()+_enemies.values():
+		if other.id != id and other.get("home_pad","") == factory: taken[other.get("home_slot",0)] = true
+	for slot in ProductionData.AIR_SLOTS:
+		if not taken.has(slot):
+			unit["home_pad"] = factory
+			unit["home_slot"] = slot
+			return true
+	return false
+
+func _usable_factory(building: Dictionary) -> bool:
+	return not building.is_empty() and float(building.hp) > 0.0 and float(building.get("build_remaining",0.0)) <= 0.000001
+
+# The jet's home factory, moving it to the nearest one with a free slot when its own is lost. "" when all are full.
+func _home_of(unit: Dictionary) -> String:
+	var buildings := _own_buildings(unit)
+	var home: String = unit.get("home_pad","")
+	if home != "" and _usable_factory(buildings.get(home,{})): return home
+	var others := buildings.keys().filter(func(id): return buildings[id].kind == "air_factory" and _usable_factory(buildings[id]))
+	others.sort_custom(func(a,b): return unit.position.distance_squared_to(buildings[a].position) < unit.position.distance_squared_to(buildings[b].position))
+	for id: String in others:
+		if assign_home(unit.id,id): return id
+	unit.erase("home_pad")
+	return ""
 
 # Helicopters may set down anywhere: stops flying (and Fuel burn); only a factory pad repairs and rearms. Any move order lifts off.
 func land_here(id: String) -> String:
@@ -803,7 +844,7 @@ func land_here(id: String) -> String:
 
 func on_pad(unit: Dictionary) -> bool:
 	var site := landing_site(unit)
-	return site != "" and unit.position.distance_to(pad_position(_own_buildings(unit)[site])) <= LAND_REACH+0.5
+	return site != "" and unit.position.distance_to(unit_pad(unit,_own_buildings(unit)[site])) <= LAND_REACH+0.5
 
 func return_to_base(id: String) -> String:
 	var unit: Dictionary = _roster_of(id).get(id,{})
@@ -811,8 +852,8 @@ func return_to_base(id: String) -> String:
 		return "Not an aircraft"
 	var site := landing_site(unit)
 	if site == "":
-		return "No operational %s" % ProductionData.BUILDINGS.get(unit.landing,{}).get("name","landing site")
-	var pad: Vector2 = pad_position(_own_buildings(unit)[site])
+		return "No %s with a free slot" % ProductionData.BUILDINGS.air_factory.name if needs_slot(unit) else "No operational %s" % ProductionData.BUILDINGS.get(unit.landing,{}).get("name","landing site")
+	var pad: Vector2 = unit_pad(unit,_own_buildings(unit)[site])
 	if unit.position.distance_to(pad) > LAND_REACH and not _assign_route(unit,pad):
 		return "No route to the landing site"
 	unit.erase("boarding")
@@ -824,13 +865,19 @@ func _step_aircraft(delta: float) -> void:
 		for unit: Dictionary in roster.values():
 			if not unit.get("aircraft",false):
 				continue
+			if needs_slot(unit):
+				var home: String = unit.get("home_pad","")
+				var moved := home != "" and not _usable_factory(_own_buildings(unit).get(home,{}))
+				var next := _home_of(unit)
+				# A jet parked at, or heading for, a lost factory flies on to its new slot.
+				if moved and next != "" and (unit.get("landed",false) or unit.has("returning")): return_to_base(unit.id)
 			if unit.has("returning"):
 				var site: Dictionary = _own_buildings(unit).get(unit.returning,{})
 				if site.is_empty() or float(site.hp) <= 0.0:
 					unit.erase("returning")
-				elif unit.position.distance_to(pad_position(site)) <= LAND_REACH and unit.destination == null:
+				elif unit.position.distance_to(unit_pad(unit,site)) <= LAND_REACH and unit.destination == null:
 					unit.erase("returning")
-					unit.position = pad_position(site)
+					unit.position = unit_pad(unit,site)
 					unit["landed"] = true
 					unit["rearm"] = 0.0
 			if not unit.get("landed",false) or not on_pad(unit):
@@ -1020,7 +1067,7 @@ static func search_points(area: Rect2, sight: float, from: Vector2, reach: float
 			if points.is_empty() or points[-1].distance_to(point) > 0.5: points.append(point)
 	return points
 
-func start_search(drone_id: String, area: Rect2) -> String:
+func start_search(drone_id: String, area: Rect2, remember := true) -> String:
 	var drone: Dictionary = _units.get(drone_id,_enemies.get(drone_id,{}))
 	if drone.get("drone_role","") != "isr":
 		return "Select an ISR drone"
@@ -1036,7 +1083,7 @@ func start_search(drone_id: String, area: Rect2) -> String:
 	drone.mode = "out"
 	drone.erase("target")
 	drone["search"] = {"area":area,"points":points,"next":0,"step":1}
-	squad["search_area"] = {"area":area,"size":drone.get("drone_size","small")}
+	if remember: squad["search_area"] = {"area":area,"size":drone.get("drone_size","small")}
 	_assign_route(drone,points[0])
 	return ""
 
@@ -1059,6 +1106,34 @@ func resume_search(squad_id: String) -> String:
 		if drone_id == "":
 			return "No %s in stock" % spec.name
 	return start_search(drone_id,area)
+
+# Auto search (user, 2026-11-27): the squad launches its ISR drone whenever one is ready and sweeps the last
+# search rectangle, or its whole operating range if there is none in range. Recalling the drone by hand turns it off.
+func set_auto_search(squad_id: String, on: bool) -> String:
+	var squad: Dictionary = _units.get(squad_id,_enemies.get(squad_id,{}))
+	if not squad.get("has_drone",false):
+		return "No drones"
+	if not on:
+		squad.erase("isr_auto")
+		return ""
+	squad["isr_auto"] = true
+	var drone: Dictionary = _units.get(squad.drones.get("isr",""),_enemies.get(squad.drones.get("isr",""),{}))
+	if not drone.is_empty() and not drone.has("search") and drone.mode == "out":
+		_auto_sweep(squad,drone.id,float(drone.mission_range))
+	return ""
+
+func _auto_sweep(squad: Dictionary, drone_id: String, reach: float) -> void:
+	if squad.has("search_area") and start_search(drone_id,squad.search_area.area) == "":
+		return
+	start_search(drone_id,Rect2(squad.position-Vector2.ONE*reach,Vector2.ONE*reach*2.0).intersection(World.BOUNDS),false)
+
+func _step_auto_search() -> void:
+	for squad: Dictionary in _units.values()+_enemies.values():
+		if not squad.get("isr_auto",false) or squad.drones.has("isr"):
+			continue
+		var drone_id := launch_drone(squad.id,"isr",squad.get("drone_size","small")) # "" while moving or out of stock.
+		if drone_id != "":
+			_auto_sweep(squad,drone_id,float((_units if _units.has(drone_id) else _enemies)[drone_id].mission_range))
 
 # Next waypoint once the drone has arrived: to the far end and back again.
 func _step_search(drone: Dictionary) -> void:
@@ -2332,13 +2407,51 @@ func work_position(kind: String, point: Vector2) -> Vector2:
 	var offset := (point-center).snapped(Vector2.ONE*step).clamp(Vector2.ONE*-limit,Vector2.ONE*limit)
 	return center+offset
 
-# A straight cardinal line, snapped to the cursor's dominant axis. Includes both ends.
+# A line of 5 m cells from start to finish, including both. Within SNAP_DEGREES of a compass axis it snaps straight;
+# otherwise it follows the dragged angle (user, 2026-11-27) as an edge-connected chain, so nothing slips through a
+# diagonal wall.
+const SNAP_DEGREES := 10.0
 static func wall_cells(start: Vector2i, finish: Vector2i) -> Array[Vector2i]:
 	var offset := finish-start
-	var axis := Vector2i(signi(offset.x),0) if absi(offset.x) >= absi(offset.y) else Vector2i(0,signi(offset.y))
-	var result: Array[Vector2i] = []
-	for i in maxi(absi(offset.x),absi(offset.y))+1: result.append(start+axis*i)
+	var wide := absi(offset.x)
+	var tall := absi(offset.y)
+	if mini(wide,tall) <= maxi(wide,tall)*tan(deg_to_rad(SNAP_DEGREES)):
+		if wide >= tall: tall = 0
+		else: wide = 0
+	var result: Array[Vector2i] = [start]
+	var at := start
+	var x := 0
+	var y := 0
+	while x < wide or y < tall:
+		if y >= tall or (x < wide and (x+0.5)*tall < (y+0.5)*wide):
+			at.x += signi(offset.x)
+			x += 1
+		else:
+			at.y += signi(offset.y)
+			y += 1
+		result.append(at)
 	return result
+
+# Where the pieces of an angled line are drawn: evenly along the true line, turned to it. Cells keep deciding
+# movement and cover. Straight lines have no poses.
+var piece_poses := {} # Vector2i cell -> {"at": map point, "angle": radians, "length": metres, "end": bool}
+static func line_poses(cells: Array[Vector2i]) -> Dictionary:
+	var poses := {}
+	if cells.size() < 2 or cells[0].x == cells[-1].x or cells[0].y == cells[-1].y:
+		return poses
+	var from := Battlefield.key_center(cells[0])
+	var to := Battlefield.key_center(cells[-1])
+	var along := from.direction_to(to)
+	var step := (from.distance_to(to)+Battlefield.FINE)/cells.size()
+	var first := from-along*Battlefield.FINE*0.5
+	for i in cells.size():
+		poses[cells[i]] = {"at":first+along*step*(i+0.5),"angle":along.angle(),"length":step*World.METRES_PER_UNIT,"end":i == cells.size()-1}
+	return poses
+
+func _pose_pieces(cells: Array[Vector2i], placed: Array[Vector2i]) -> void:
+	var poses := line_poses(cells)
+	for cell in placed:
+		if poses.has(cell): piece_poses[cell] = poses[cell]
 
 func wall_line_cost(cells: Array[Vector2i]) -> float:
 	var count := 0
@@ -2422,6 +2535,7 @@ func _work_busy(id: String) -> bool:
 	return unit.has("work_cell") or not unit.get("work_queue",[]).is_empty()
 
 func _new_site(kind: String, cell: Vector2i, center: Vector2, team := "blue", facing := Vector2i.RIGHT) -> Dictionary:
+	piece_poses.erase(cell) # A new piece here forgets any earlier angle; line orders set theirs afterwards.
 	var site := {"kind":kind,"remaining":float(ProductionData.WORKS[kind].seconds)*(Battlefield.PIECE_FRACTION if Battlefield.is_fine(cell) else 1.0),"attended":false,"blocked":false,"side":team}
 	if kind == "road": site.remaining *= road_time_scale(Battlefield.key_center(cell))
 	if kind == "bunker": site["position"] = center
@@ -2452,6 +2566,7 @@ func order_wall_line(id: String, start: Vector2i, finish: Vector2i, bank, facing
 		if not work_sites.has(cell):
 			work_sites[cell] = _new_site("wall",cell,Battlefield.key_center(cell))
 		work_sites[cell]["axis"] = axis
+	_pose_pieces(cells,pending)
 	bank.spend(cost)
 	if behind: controlled_units()[id]["work_queue"] = controlled_units()[id].get("work_queue",[]) + pending
 	else: controlled_units()[id]["work_queue"] = pending.slice(1)
@@ -2493,6 +2608,7 @@ func order_trench_line(id: String, start: Vector2i, finish: Vector2i, bank, queu
 		if not work_sites.has(cell):
 			work_sites[cell] = _new_site("trench",cell,Battlefield.key_center(cell),controlled_side,facing)
 		if facing == Vector2i.DOWN: work_sites[cell]["facing"] = facing
+	_pose_pieces(cells,pending)
 	bank.spend(cost)
 	if behind: controlled_units()[id]["work_queue"] = controlled_units()[id].get("work_queue",[]) + pending
 	else: controlled_units()[id]["work_queue"] = pending.slice(1)
@@ -2531,6 +2647,7 @@ func order_mine_line(id: String, start: Vector2i, finish: Vector2i, bank, queued
 	for cell in pending:
 		if not work_sites.has(cell):
 			work_sites[cell] = _new_site("minefield",cell,Battlefield.key_center(cell))
+	_pose_pieces(cells,pending)
 	bank.spend(cost)
 	if behind: controlled_units()[id]["work_queue"] = controlled_units()[id].get("work_queue",[]) + pending
 	else: controlled_units()[id]["work_queue"] = pending.slice(1)
@@ -2766,6 +2883,7 @@ func order_road_line(id: String, start: Vector2i, finish: Vector2i, bank, queued
 	for cell in pending:
 		if not work_sites.has(cell):
 			work_sites[cell] = _new_site("road",cell,Battlefield.key_center(cell))
+	_pose_pieces(cells,pending)
 	bank.spend(cost)
 	if behind: controlled_units()[id]["work_queue"] = controlled_units()[id].get("work_queue",[]) + pending
 	else: controlled_units()[id]["work_queue"] = pending.slice(1)
@@ -4054,6 +4172,7 @@ func _step_once(delta: float) -> void:
 		if shell_effects[i].remaining <= 0:
 			shell_effects.remove_at(i)
 	_step_drones(delta)
+	_step_auto_search()
 	_cohort_max_rem.clear()
 	for u: Dictionary in _units.values():
 		if u.destination != null and u.has("move_cohort"):

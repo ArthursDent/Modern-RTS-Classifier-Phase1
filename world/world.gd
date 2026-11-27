@@ -2076,6 +2076,8 @@ func _step_site(delta: float, first: bool) -> void:
 	for done: Dictionary in production_view.production.step(delta,builder_workers(),economy):
 		var bay: Vector2 = done.at if World.passable(done.at,"technical") else _free_spawn(done.at)
 		var id := forces.add_controlled_product(done.product,bay)
+		if id != "" and Forces.needs_slot(player_units()[id]) and forces.assign_home(id,done.building):
+			player_units()[id].position = forces.pad_position(production_view.production.buildings[done.building],player_units()[id].home_slot)
 		if id != "" and done.product == "miner":
 			player_units()[id]["resource"] = Mining.resource_of_mine(done.get("kind","gold_mine")) # Mined by its Mine's resource.
 		if id != "" and done.get("upgrade","") == "sa7" and not forces.equip_sa7(id):
@@ -2133,6 +2135,7 @@ func _apply_player_limits() -> void:
 	var production: ProductionView.Production = production_view.production
 	var site := forces.home_site_id
 	production.commander_check = Callable() if spectator_mode else func(): return forces.commander_in_service(site)
+	production.homed_aircraft = forces.homed_aircraft
 	production.uav_import_locked = not spectator_mode and not diplomacy.agreements.get("uas",false)
 
 func _physics_process(delta: float) -> void:

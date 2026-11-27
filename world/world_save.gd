@@ -7,7 +7,7 @@ extends RefCounted
 # Saves from older versions are rejected, never migrated (development build).
 const PATH := "user://world_save.dat"
 const Registry = preload("res://world/site_registry.gd")
-const VERSION := 77 # Bounded commander fire missions. 76: Export Hubs and hauled exports. 75: ISR area search. 74: Pipeline sections built by Bulldozers. 73: Woods lane map terrain change. 72: Embassy and UAV Factory holds, UAV freight, station ferrying. 71: Factory stores, producer output and automatic hauling. 70: Overhead cover in woods, trench/bunker air rules, and suppression rates. 69: Logistics Center, 5-boxcar Cargo Trucks. 68: Shuttle routes and shared-track reservations (slice 7). 67: Trains, rolling stock and rail shipment (slice 6); playtest batch (new western wood, Rare Earth at mountain edges). 66: Cargo Truck goods transport (slice 5). 65: Finite deposits. 64: 5 m pipe pieces. 63: rail stations and track graph (slice 4). No migration.
+const VERSION := 80 # Air Factory parking slots. 79: Angled linear works. 78: ISR auto search. 77: Bounded commander fire missions. 76: Export Hubs and hauled exports. 75: ISR area search. 74: Pipeline sections built by Bulldozers. 73: Woods lane map terrain change. 72: Embassy and UAV Factory holds, UAV freight, station ferrying. 71: Factory stores, producer output and automatic hauling. 70: Overhead cover in woods, trench/bunker air rules, and suppression rates. 69: Logistics Center, 5-boxcar Cargo Trucks. 68: Shuttle routes and shared-track reservations (slice 7). 67: Trains, rolling stock and rail shipment (slice 6); playtest batch (new western wood, Rare Earth at mountain edges). 66: Cargo Truck goods transport (slice 5). 65: Finite deposits. 64: 5 m pipe pieces. 63: rail stations and track graph (slice 4). No migration.
 
 static func snapshot(game) -> Dictionary:
 	var forces = game.forces
@@ -27,6 +27,7 @@ static func snapshot(game) -> Dictionary:
 		"structures": forces.field.structures.duplicate(true),
 		"structure_positions": forces.field.structure_positions.duplicate(true),
 		"wall_axes": forces.wall_axes.duplicate(true),
+		"piece_poses": forces.piece_poses.duplicate(true),
 		"shell_effects": forces.shell_effects.duplicate(true),
 		"rounds": forces.rounds.duplicate(true),
 		"combat_clock": forces.combat_clock,
@@ -62,7 +63,7 @@ static func restore(game, data: Variant) -> String:
 		return "Save version %s is not supported" % data.get("version","?")
 	var scenario_error: String = game.scenario_error(data.get("scenario"))
 	if scenario_error != "": return scenario_error
-	for key: String in ["units","enemies","neutrals","remembered","structures","structure_positions","wall_axes","shell_effects","rounds","combat_clock","combat_rng","work_sites","road_cells","bridge_cells","rail","hostile_buildings","next_number","economy","production","diplomacy","mining","fuel","camera","player_kills","capture_points"]:
+	for key: String in ["units","enemies","neutrals","remembered","structures","structure_positions","wall_axes","piece_poses","shell_effects","rounds","combat_clock","combat_rng","work_sites","road_cells","bridge_cells","rail","hostile_buildings","next_number","economy","production","diplomacy","mining","fuel","camera","player_kills","capture_points"]:
 		if not data.has(key):
 			return "Save is missing %s" % key
 	if not data.capture_points is Array:
@@ -99,6 +100,7 @@ static func restore(game, data: Variant) -> String:
 	forces.combat_rng.state = data.combat_rng
 	forces.work_sites = data.work_sites.duplicate(true)
 	forces.wall_axes = data.wall_axes.duplicate(true)
+	forces.piece_poses = data.piece_poses.duplicate(true)
 	forces.field.road_cells.clear()
 	forces.field.road_cells.merge(data.road_cells)
 	forces.field.bridge_cells.clear()

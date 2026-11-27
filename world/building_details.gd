@@ -61,6 +61,19 @@ static func _landing_pad(body: MeshInstance3D, size: Vector3, top: float, helico
 		for z in range(-int(size.z*0.5),int(size.z*0.5)+1,6):
 			_box(body,Vector3(0.5,0.1,2.5),Vector3(size.x*0.5+6.0,top+0.22,z),paint)
 
+# The Air Factory's airfield (playtest item 13): an apron with four marked parking slots, matching
+# ProductionData.airfield_rect and air_slot. The concrete is the building pad; these are the painted slot lines.
+# `ground` maps a local offset in metres to the local height of the pad there.
+static func airfield(parent: Node3D, ground: Callable) -> void:
+	const Data = preload("res://campaign/production_data.gd")
+	var m := 4000.0/960.0
+	for slot in Data.AIR_SLOTS:
+		var at := Data.air_slot(Vector2.ZERO,slot)*m
+		var half := Data.AIR_SLOT_M*0.5-1.0
+		for side in [-half,half]:
+			_box(parent,Vector3(0.4,0.1,Data.AIR_SLOT_M-2.0),Vector3(at.x+side,ground.call(at+Vector2(side,0))+0.1,at.y),Color("#d8d2c0"))
+		_box(parent,Vector3(5.0,0.1,0.4),Vector3(at.x,ground.call(at+Vector2(0,half))+0.1,at.y+half),Color("#d8d2c0"))
+
 # Shared architectural finish. Both factions use this helper. These details are
 # children of the rising body, so the existing construction ghost can hide them.
 static func _shell(body: MeshInstance3D, size: Vector3, top: float) -> void:

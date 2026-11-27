@@ -355,6 +355,18 @@ static func uav_stock_key(size: String, role: String) -> String:
 	return "uas_%s_%s" % [size,role]
 
 const MAX_QUEUE := 5
+
+# Four jets to an Air Factory, each with its own slot on the apron east of the hangar (user, 2026-11-27). Map units.
+const AIR_SLOTS := 4
+const _MPU := 4000.0/960.0
+const AIR_SLOT_M := 22.0 # Slot pitch: a parked F/A-18 with room round it.
+static func airfield_rect(at: Vector2) -> Rect2:
+	var size: Vector3 = BUILDINGS.air_factory.size
+	return Rect2(at+Vector2(size.x*0.5,-AIR_SLOT_M-1.0)/_MPU,Vector2(AIR_SLOT_M*2.0+2.0,AIR_SLOT_M*2.0+2.0)/_MPU)
+
+static func air_slot(at: Vector2, slot: int) -> Vector2:
+	var size: Vector3 = BUILDINGS.air_factory.size
+	return at+Vector2(size.x*0.5+1.0+AIR_SLOT_M*(0.5+slot%2),AIR_SLOT_M*(slot/2-0.5))/_MPU
 # Sheet range/observation figures are ~4x map units (infantry 400 -> 100).
 const SHEET_UNITS_PER_MAP_UNIT := 4.0
 const JAVELIN_UPGRADE := {

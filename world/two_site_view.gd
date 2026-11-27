@@ -4,6 +4,10 @@ extends Node3D
 # the same definition as picking and movement; these nodes add no collision.
 const Map = preload("res://shared/two_site_map.gd")
 const Assets = preload("res://world/scenery_assets.gd")
+const Scenery = preload("res://world/scenery.gd")
+const Ridge = preload("res://world/ridge_outcrops.gd")
+const Rail = preload("res://campaign/rail.gd")
+const TRACK_SCENE = preload("res://assets/models/rail/rail_track_5m.glb")
 const Openings = preload("res://world/terrain_openings.gd")
 # Vertex-coloured ground that can be cut open over trenches and bunkers.
 const GROUND_SHADER := """shader_type spatial;
@@ -22,6 +26,7 @@ const SHIFT := Vector2(1585,1250)
 const GRID_M := 20.0
 const GROUND_COLORS := {"Open": Color(0.32,0.39,0.22), "Woods": Color(0.18,0.29,0.14), "Hills": Color(0.43,0.44,0.27), "Mountain": Color(0.43,0.41,0.36)}
 var tree_positions := PackedVector2Array()
+var rock_positions := PackedVector2Array() # Metres, like tree_positions.
 var terrain_vertices := PackedVector3Array()
 var active_site := ""
 var capture_visuals := {}
@@ -32,6 +37,7 @@ func setup(game) -> void:
 		remove_child(child)
 		child.queue_free()
 	tree_positions.clear()
+	rock_positions.clear()
 	capture_visuals.clear()
 	active_site = str(game.map_site_id)
 	var definition: Dictionary = Map.definition()
@@ -39,6 +45,8 @@ func setup(game) -> void:
 	_build_ground(layout,definition.placement)
 	_build_references(layout)
 	_build_trees(layout)
+	_build_rocks()
+	_build_hub_links()
 
 func _position(m: Vector2, lift := 0.0) -> Vector3:
 	return Vector3(m.x,Map.height_at(m)+lift,m.y)
@@ -244,6 +252,99 @@ func sync_capture_points(points: Array) -> void:
 			label.text = text
 		if label.modulate != label_color:
 			label.modulate = label_color
+
+# Road and rail leading from each Export Hub off the map (user, 2026-11-27). Scenery only: no speed bonus,
+# no trains and nothing to damage.
+const HUB_ROAD_OFFSET := 16.0 # Metres south of the track, clear of the station.
+const HUB_ROAD_WIDTH := 8.0
+func _build_hub_links() -> void:
+	for hub: Dictionary in Map.definition().placement.map_edit_20261126.export_hubs:
+		var middle := (Map.point([hub.extent_m[0],hub.extent_m[1]])+Map.point([hub.extent_m[2],hub.extent_m[3]]))*0.5*METRES_PER_UNIT
+		var edge_x := 0.0 if middle.x < 3000.0 else 6000.0
+		var out := signf(edge_x-middle.x)
+		var link := Node3D.new()
+		link.name = str(hub.site)+"EdgeLink"
+		add_child(link)
+		var start := middle.x+out*Rail.STATION_TRACK_HALF_M
+		var length := absf(edge_x-start)
+		var count := ceili(length/Rail.MODULE_LENGTH_M)
+		for i in count:
+			var at := Vector2(start+out*length*(i+0.5)/count,middle.y)
+			var module: Node3D = TRACK_SCENE.instantiate()
+			module.position = _position(at,0.04)
+			module.rotation.y = PI*0.5
+			module.scale.z = length/count/Rail.MODULE_LENGTH_M
+			link.add_child(module)
+		# The road starts level with the station's middle, so trucks have somewhere to be heading.
+		var road_length := absf(edge_x-middle.x)
+		var surface := SurfaceTool.new()
+		surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+		surface.set_normal(Vector3.UP)
+		var steps := ceili(road_length/10.0)
+		for i in steps:
+			var a := middle.x+out*road_length*i/steps
+			var b := middle.x+out*road_length*(i+1)/steps
+			var low := minf(a,b)
+			var high := maxf(a,b)
+			var near := middle.y+HUB_ROAD_OFFSET-HUB_ROAD_WIDTH*0.5
+			var far := near+HUB_ROAD_WIDTH
+			for corner: Vector2 in [Vector2(low,near),Vector2(high,near),Vector2(low,far),Vector2(high,near),Vector2(high,far),Vector2(low,far)]:
+				surface.add_vertex(_position(corner,0.15))
+		var road := MeshInstance3D.new()
+		road.name = "Road"
+		road.mesh = surface.commit()
+		road.material_override = _material(Color(0.24,0.22,0.2))
+		road.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		link.set_meta("edge_x",edge_x)
+		link.set_meta("rail_length_m",length)
+		link.add_child(road)
+
+# The legacy map's boulders, ridge outcrops and cliffs on the six large central mountains (user, 2026-11-27).
+# Render-only: movement, cover and picking still come from the map definition.
+const ROCK_SPACING := 30.0 # Metres between candidates.
+const ROCK_CLEAR := 45.0 # Metres kept bare around a resource spot.
+func _build_rocks() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 8251127
+	var placement: Dictionary = Map.definition().placement
+	var minerals: Array = placement.neutral_nodes.duplicate()
+	for pair: Array in placement.starting_rare_earth_relocation_option.edge_outcrops_by_site.values(): minerals.append_array(pair)
+	var clear: Array = minerals.map(func(node): return Map.point(node.position_m)*METRES_PER_UNIT)
+	var infos: Array = []
+	for i in Scenery.ROCKS.size(): infos.append(Scenery.rock_meshes(Scenery.ROCKS[i]))
+	for i in Ridge.VARIANTS: infos.append(Ridge.meshes(i))
+	for i in Ridge.VARIANTS: infos.append(Assets.pair("cliff_%02d" % (i+1)))
+	var chunks := {} # [chunk, model] -> transforms, so each chunk can swap to the light mesh at distance.
+	for outline: Array in Map.mountains():
+		var box := Rect2(outline[0]*METRES_PER_UNIT,(outline[2]-outline[0])*METRES_PER_UNIT)
+		if box.size.x < 500.0: continue # The small Rare Earth outcrops stay bare.
+		var inner := box.grow(-24.0) # No silhouette reaches over drivable ground.
+		for row in int(inner.size.y/ROCK_SPACING):
+			for column in int(inner.size.x/ROCK_SPACING):
+				var m := inner.position+(Vector2(column,row)+Vector2(rng.randf(),rng.randf()))*ROCK_SPACING
+				var roll := rng.randf()
+				if roll > 0.55 or clear.any(func(at): return at.distance_to(m) < ROCK_CLEAR): continue
+				var shape := rng.randi()%4
+				var yaw := rng.randf()*TAU
+				var size := rng.randf_range(8.0,22.0)
+				var index: int = shape # Mostly boulders, some ridge outcrops, a few cliffs.
+				if roll < 0.08: index = Scenery.ROCKS.size()+Ridge.VARIANTS+shape
+				elif roll < 0.22: index = Scenery.ROCKS.size()+shape
+				var placed := Ridge.transform(m,size*1.9,yaw,infos[index].extent,Map.height_at)
+				if index < Scenery.ROCKS.size():
+					placed = Transform3D(Basis(Vector3.UP,yaw).scaled(Vector3.ONE*size/infos[index].extent),_position(m,-size*0.08))
+				var key := [Vector2i((m/Scenery.COVER_CHUNK).floor()),index]
+				if not chunks.has(key): chunks[key] = []
+				chunks[key].append(placed)
+				rock_positions.append(m)
+	for key: Array in chunks:
+		var name_ := "MountainRocks_%d_%d_%d" % [key[0].x,key[0].y,key[1]]
+		var near := Scenery.layer(self,name_+"_near",infos[key[1]].near,chunks[key],Scenery.ROCK_NEAR_RANGE)
+		near.visibility_range_end_margin = 60.0
+		var far := Scenery.layer(self,name_+"_far",infos[key[1]].far,chunks[key],Scenery.ROCK_RANGE)
+		far.visibility_range_begin = Scenery.ROCK_NEAR_RANGE
+		far.visibility_range_begin_margin = 60.0
+		far.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 func _build_trees(layout: Dictionary) -> void:
 	var rng := RandomNumberGenerator.new()

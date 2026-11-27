@@ -34,6 +34,7 @@ var hauled := false
 var free_trucks_granted := false # Only the site's first Logistics Center brings free Cargo Trucks.
 # Player sites only (the world sets both each step; rule tests and the enemy commander keep the defaults).
 var commander_check := Callable() # True while this site has a Commander on the map. Unset: no limit.
+var homed_aircraft := Callable() # (factory id) -> aircraft parked there or away from it. Unset: none.
 var uav_import_locked := false # Until the UAS Supplier is met, no Small ISR output.
 
 # Whether this building's materials come out of its own store.
@@ -193,6 +194,11 @@ static func footprint_rect(kind: String, at: Vector2, axis := Vector2i.DOWN) -> 
 	var half := Vector2(size.x,size.z)*0.5/World.METRES_PER_UNIT
 	return Rect2(at-half,half*2.0)
 
+# Four jets to an Air Factory, each with its own slot on the apron east of the hangar (user, 2026-11-27).
+const AIR_SLOTS := Data.AIR_SLOTS
+static func airfield_rect(at: Vector2) -> Rect2:
+	return Data.airfield_rect(at)
+
 # Empty string when `kind` may be placed at `at`, otherwise the reason. A resource mine (a building with
 # a "deposit") goes on a free deposit of its resource anywhere a Bulldozer can reach, so it needs `mining`.
 func placement_error(kind: String, at: Vector2, mining = null, working_age: float = INF, axis := Vector2i.DOWN, height_fn := Callable()) -> String:
@@ -239,10 +245,19 @@ func placement_error(kind: String, at: Vector2, mining = null, working_age: floa
 		var max_s := Rail.max_slope()+0.002
 		if Rail.local_slope(World.to_metres(at),height_fn) > max_s or Rail.local_slope(start_m,height_fn) > max_s or Rail.local_slope(end_m,height_fn) > max_s:
 			return "Slope exceeds 4% maximum"
+	var field := airfield_rect(at) if kind == "air_factory" else Rect2()
+	if kind == "air_factory":
+		for corner: Vector2 in [field.position,Vector2(field.end.x,field.position.y),field.end,Vector2(field.position.x,field.end.y)]:
+			if World.terrain_at(corner) not in ["Open","Hills"] or (Map.enabled and Map.excluded_rect(field)):
+				return "Needs open ground for the airfield"
 	for production in [self]+neighbours:
 		for other: Dictionary in production.buildings.values():
 			if other.position.distance_to(at) < SPACING:
 				return "Too close to another building"
+			if kind == "air_factory" and field.intersects(footprint_rect(other.kind,other.position,other.get("axis",Vector2i.DOWN))):
+				return "The airfield would cover another building"
+			if other.kind == "air_factory" and rect.intersects(airfield_rect(other.position)):
+				return "The Air Factory's airfield is there"
 			if (kind == "rail_station" or other.kind == "rail_station") and rect.intersects(footprint_rect(other.kind,other.position,other.get("axis",Vector2i.DOWN))):
 				return "Too close to another building"
 	return ""
@@ -433,6 +448,8 @@ func queue_error(id: String, product: String, gold: float, stockpiles: Dictionar
 	if spec.get("sim",{}).get("commander",false) and commander_check.is_valid() \
 			and (commander_check.call() or buildings.values().any(func(b): return b.queue.any(func(item): return item.product == product))):
 		return "One Commander per site"
+	if building.kind == "air_factory" and (homed_aircraft.call(id) if homed_aircraft.is_valid() else 0)+building.queue.size() >= AIR_SLOTS:
+		return "Airfield full: %d aircraft" % AIR_SLOTS
 	if building.queue.size() >= Data.MAX_QUEUE:
 		return "Queue full"
 	if gold < spec.cost:

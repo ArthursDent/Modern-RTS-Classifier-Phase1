@@ -12,6 +12,8 @@ const CODE := """uniform vec4 opening_squares[64];
 uniform int opening_count = 0;
 uniform sampler2D opening_mask : filter_nearest, repeat_disable;
 uniform vec4 opening_mask_rect = vec4(0.0);
+uniform vec4 opening_slots[64]; // Angled trench runs: centre x, centre z, half length, angle.
+uniform int slot_count = 0;
 void fragment() {
 	vec2 mask_uv = (v_vertex.xz - opening_mask_rect.xy) / max(opening_mask_rect.zw, vec2(1.0));
 	if (opening_mask_rect.z > 0.0 && all(greaterThanEqual(mask_uv, vec2(0.0))) && all(lessThan(mask_uv, vec2(1.0)))
@@ -19,27 +21,38 @@ void fragment() {
 	for (int i = 0; i < opening_count; i++) {
 		if (all(lessThan(abs(v_vertex.xz - opening_squares[i].xy), vec2(opening_squares[i].z)))) discard;
 	}
+	for (int i = 0; i < slot_count; i++) {
+		vec2 along = vec2(cos(opening_slots[i].w), sin(opening_slots[i].w));
+		vec2 from = v_vertex.xz - opening_slots[i].xy;
+		if (abs(dot(from, along)) < opening_slots[i].z && abs(dot(from, vec2(-along.y, along.x))) < 2.5) discard;
+	}
 """
 
 var terrain # Terrain3D, or the two-site ground's ShaderMaterial.
 var squares := PackedVector4Array() # (centre x, centre z, half side, unused), metres
 var pieces: Array[Vector2i] = [] # Opened 5 m cells: floor(metres / 5).
+var slots := PackedVector4Array() # Opened angled runs: (centre x, centre z, half length, angle).
 
 func _init(target) -> void:
 	terrain = target
 
-func apply(wanted: PackedVector4Array, cells: Array[Vector2i] = []) -> void:
+func apply(wanted: PackedVector4Array, cells: Array[Vector2i] = [], angled := PackedVector4Array()) -> void:
 	if wanted.size() > MAX:
 		push_warning("Only %d terrain openings are drawn" % MAX)
 		wanted = wanted.slice(0,MAX)
-	if wanted == squares and cells == pieces: return
+	if angled.size() > MAX:
+		push_warning("Only %d angled trench runs are opened" % MAX)
+		angled = angled.slice(0,MAX)
+	if wanted == squares and cells == pieces and angled == slots: return
+	slots = angled
 	squares = wanted
 	pieces = cells.duplicate()
 	var own: bool = terrain is ShaderMaterial
 	var material = terrain if own else terrain.material
-	if squares.is_empty() and pieces.is_empty():
+	if squares.is_empty() and pieces.is_empty() and slots.is_empty():
 		if own:
 			material.set_shader_parameter("opening_count",0)
+			material.set_shader_parameter("slot_count",0)
 			material.set_shader_parameter("opening_mask_rect",Vector4.ZERO)
 		else:
 			material.shader_override_enabled = false
@@ -58,6 +71,10 @@ func apply(wanted: PackedVector4Array, cells: Array[Vector2i] = []) -> void:
 	padded.resize(MAX)
 	material.call(setter,"opening_squares",padded)
 	material.call(setter,"opening_count",squares.size())
+	var runs := slots.duplicate()
+	runs.resize(MAX)
+	material.call(setter,"opening_slots",runs)
+	material.call(setter,"slot_count",slots.size())
 	var origin := (World.to_metres(World.BOUNDS.position)/PIECE).floor()
 	var size := Vector2i((World.to_metres(World.BOUNDS.size)/PIECE).ceil())+Vector2i.ONE
 	var image := Image.create_empty(size.x,size.y,false,Image.FORMAT_R8)
