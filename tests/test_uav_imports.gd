@@ -27,7 +27,7 @@ func _run() -> void:
 	check(control.quantity.min_value == 10 and control.quantity.step == 10,"Embassy UAV quantity starts at 10 and steps by 10")
 	check(view.diplomacy_controls.steel.quantity.step == 1,"Commodity quantity step is unchanged")
 	await press(control.button)
-	check(game.diplomacy.agreements.get("uas",false) and game.economy.gold == 4500,"Meeting opens the UAS agreement for 500g")
+	check(game.diplomacy.agreements.get("uas",false) and game.economy.gold == 4900,"Meeting opens the UAS agreement for 100g")
 	view.refresh()
 	control.type.select(0) # Small ISR, 20g each.
 	control.quantity.value = 10
@@ -38,16 +38,16 @@ func _run() -> void:
 	control.quantity.value = 10
 	var stock_before: int = game.economy.stockpiles.uas_small_isr
 	await press(control.button)
-	check(game.economy.gold == 4300 and game.diplomacy.orders.size() == 1 and game.diplomacy.orders[0].quantity == 10,"Import charges 10 x 20g and queues one shipment")
+	check(game.economy.gold == 4700 and game.diplomacy.orders.size() == 1 and game.diplomacy.orders[0].quantity == 10,"Import charges 10 x 20g and queues one shipment")
 	check(game.economy.stockpiles.uas_small_isr == stock_before,"Stock is unchanged until the truck arrives")
 	for bad: int in [5,15]:
-		check(game.diplomacy.order_import("uas",bad,game.economy,game.forces,"uas_small_isr",production) != "" and game.economy.gold == 4300,"Direct quantity %d rejected without charge" % bad)
+		check(game.diplomacy.order_import("uas",bad,game.economy,game.forces,"uas_small_isr",production) != "" and game.economy.gold == 4700,"Direct quantity %d rejected without charge" % bad)
 	# Save mid-delivery, restore, then finish through the normal world tick.
 	game._physics_process(0.1)
 	var saved := Save.snapshot(game)
 	game.diplomacy.orders.clear()
 	game.economy.gold = 0
-	check(Save.restore(game,saved) == "" and game.diplomacy.orders.size() == 1 and game.diplomacy.orders[0].quantity == 10 and absf(game.economy.gold-4300.0) < 1.0,"Save/load restores the paid shipment and gold")
+	check(Save.restore(game,saved) == "" and game.diplomacy.orders.size() == 1 and game.diplomacy.orders[0].quantity == 10 and absf(game.economy.gold-4700.0) < 1.0,"Save/load restores the paid shipment and gold")
 	var ticks := 0
 	while not game.diplomacy.orders.is_empty() and ticks < 20000:
 		game._physics_process(1.0/30.0)

@@ -189,7 +189,7 @@ func _world() -> void:
 		check(false,"Works bar: Wall, Trench, Bunker, Minefield (got %s); later world checks skipped" % [view.work_buttons.keys()])
 		return
 	check(view.work_buttons.values().all(func(b): return b.icon != null),"Works bar cards have icons")
-	check(view.work_buttons.wall.text == "Wall\n1.5g · 0.6s\nper 5 m" and view.work_buttons.bunker.text == "Bunker\n75g · 20s" and view.work_buttons.minefield.text == "Minefield\n3g · 0.9s\nper 5 m","Cards show placeholder costs and times")
+	check(view.work_buttons.wall.text == "Wall\n1.5g · 0.6s\nper 5 m" and view.work_buttons.bunker.text == "Bunker\n100g · 20s" and view.work_buttons.minefield.text == "Minefield\n3g · 0.9s\nper 5 m","Cards show placeholder costs and times")
 
 	# Carry a grey bunker, with fine placement inside its reserved cell.
 	view.begin_placing("bunker")
@@ -202,7 +202,7 @@ func _world() -> void:
 	var gold: float = game.economy.gold
 	mouse(game.screen_position(off_centre),MOUSE_BUTTON_LEFT)
 	var cell := Field.cell_at(spot)
-	check(forces.work_sites.has(cell) and is_equal_approx(game.economy.gold,gold-75.0) and view.placing == "" and game.selected_id == et,"Click places the site, charges 75g once, and keeps the engineers selected")
+	check(forces.work_sites.has(cell) and is_equal_approx(game.economy.gold,gold-100.0) and view.placing == "" and game.selected_id == et,"Click places the site, charges 100g once, and keeps the engineers selected")
 	game._sync_units(0.0)
 	check(view.work_nodes.has(cell) and view.work_nodes[cell].site and view.work_nodes[cell].root.scale.y < 0.3,"Site is drawn low and grey")
 	check(view._works_under("barracks",spot) != "","Buildings cannot go over engineer works")

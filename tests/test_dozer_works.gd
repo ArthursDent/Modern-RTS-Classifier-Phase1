@@ -27,7 +27,7 @@ func _run() -> void:
 	view.category_tabs.defense.pressed.emit()
 	check(view.work_buttons.trench.visible and view.work_buttons.wall.visible and view.work_buttons.bunker.visible and view.work_buttons.minefield.visible and view.build_buttons.antiair_battery.visible and not view.work_buttons.road.visible,"Defense tab shows Anti-Air Battery and the four works")
 	view.refresh()
-	check(view.work_buttons.trench.text.begins_with("Trench\n1.5g") and view.work_buttons.bunker.text.begins_with("Bunker\n75g"),"Work cards show the engineer prices")
+	check(view.work_buttons.trench.text.begins_with("Trench\n1.5g") and view.work_buttons.bunker.text.begins_with("Bunker\n100g"),"Work cards show the engineer prices")
 
 	# Trench by card and map click.
 	game.economy.gold = 1000.0

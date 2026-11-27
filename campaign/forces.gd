@@ -1661,6 +1661,19 @@ static func formation_weight(unit: Dictionary) -> int:
 func is_commander(id: String) -> bool:
 	return bool(_units.get(id,{}).get("commander_officer",false))
 
+# A Commander on the map for `site`: walking, riding in a unit, or carried in a transport or train.
+func commander_in_service(site: String) -> bool:
+	var side := controlled_side
+	var pending: Array = controlled_units().values()
+	for tr: Dictionary in rail.trains.values():
+		if String(tr.get("side","blue")) == side: pending.append_array(tr.get("passengers",[]))
+	while not pending.is_empty():
+		var unit: Dictionary = pending.pop_back()
+		if unit.get("commander_officer",false) and unit.get("home_site_id","") == site: return true
+		if unit.has("commander") and unit.commander.get("site",unit.get("home_site_id","")) == site: return true
+		pending.append_array(unit.get("cargo",[]))
+	return false
+
 func bind_commander(group: Array) -> String:
 	var members: Array[String] = []
 	for id in group:
@@ -1683,7 +1696,7 @@ func bind_commander(group: Array) -> String:
 
 func _embed_commander(officer_id: String, host_id: String, group: Array) -> void:
 	var unit: Dictionary = _units[officer_id]
-	_units[host_id]["commander"] = {"id":officer_id,"hp":unit.hp,"max_hp":unit.max_hp,"kills":int(unit.get("cdr_kills",0)),"group":group.duplicate()}
+	_units[host_id]["commander"] = {"id":officer_id,"hp":unit.hp,"max_hp":unit.max_hp,"kills":int(unit.get("cdr_kills",0)),"group":group.duplicate(),"site":unit.get("home_site_id","")}
 	_units.erase(officer_id)
 
 func commander_board_error(officer_id: String, host_id: String) -> String:
@@ -1729,10 +1742,15 @@ func leave_commander(host_id: String) -> String:
 	if record.is_empty(): return "No Commander aboard"
 	var out := add_product("commander",host.position+Vector2(BOARD_REACH*0.5,0))
 	if out == "": return "No room to step out"
-	_units[out].hp = record.hp
-	_units[out]["cdr_kills"] = int(record.kills)
+	_restore_commander(out,record)
 	host.erase("commander")
 	return ""
+
+# A Commander who steps out keeps his hp, kills and home site (not whichever site is stepping).
+func _restore_commander(id: String, record: Dictionary) -> void:
+	_units[id].hp = record.hp
+	_units[id]["cdr_kills"] = int(record.kills)
+	if record.get("site","") != "": _units[id]["home_site_id"] = record.site
 
 func _credit_commanders(source: String) -> void:
 	if source == "": return
@@ -1750,8 +1768,7 @@ func _remove_unit(id: String) -> void:
 	if record.is_empty(): return
 	var out := add_product("commander",unit.position)
 	if out == "": return
-	_units[out].hp = record.hp
-	_units[out]["cdr_kills"] = int(record.kills)
+	_restore_commander(out,record)
 
 # Group scripts (user, 2026-11-22): a Commander-led group that holds a scripted formation runs its behaviour about once
 # a second. Set by a right-drag in that formation, ended by any other formation or a plain click-move.

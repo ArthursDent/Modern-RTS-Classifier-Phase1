@@ -20,8 +20,9 @@ const SLOPE_SAMPLE_M := 5.0
 const DUBINS_STEP_M := 5.0
 const HYBRID_STEP_M := 25.0
 const HYBRID_HEADINGS := 32 # 11.25 deg/step -> 25 m / (TAU/32) = 127.32 m radius >= 120 m.
-const HYBRID_MAX_POPS := 2000
-const HYBRID_BUDGET_USEC := 50000
+# A fixed search cap, never a clock: a time limit gave different routes on slower or busier machines.
+# 300 covers short hill detours (about 70) and holds a hopeless search to roughly 0.1 s.
+const HYBRID_MAX_POPS := 300
 const WORK_REACH := 16.0 # Map units (~67 m) for a Bulldozer to build/rebuild a section.
 
 var nodes := {} # id -> {"id", "position": Vector2, "station_id": String}
@@ -505,6 +506,9 @@ func snap_point(at: Vector2) -> Dictionary:
 static func _terrain_error(at: Vector2) -> String:
 	if not at.is_finite() or not World.BOUNDS.has_point(at):
 		return "Outside the theatre"
+	# Route searches call this thousands of times: off the mountains, nothing on the two-site map blocks track.
+	if Map.enabled and Map.kind_at(at) == "":
+		return ""
 	var terrain := World.terrain_at(at)
 	if terrain == "River":
 		return "Track cannot cross water"
@@ -755,7 +759,6 @@ static func _heap_pop(heap: Array) -> Array:
 
 # Hybrid A* around hills > 4%, water, mountains, and buildings.
 func _hybrid_route_m(start_m: Vector2, dir_a: Vector2, end_m: Vector2, dir_b: Vector2, height_fn: Callable, buildings: Dictionary) -> PackedVector2Array:
-	var started_us := Time.get_ticks_usec()
 	var r := min_curve_m() + 2.0
 	var init_headings: Array[int] = []
 	if dir_a != Vector2.ZERO:
@@ -775,8 +778,6 @@ func _hybrid_route_m(start_m: Vector2, dir_a: Vector2, end_m: Vector2, dir_b: Ve
 	var step_ang := TAU / float(HYBRID_HEADINGS)
 	var arc_r := HYBRID_STEP_M / step_ang # 127.32 m >= 120 m
 	while not open.is_empty() and pops < HYBRID_MAX_POPS:
-		if Time.get_ticks_usec() - started_us >= HYBRID_BUDGET_USEC:
-			return PackedVector2Array()
 		var current := _heap_pop(open)
 		var idx: int = current[2]
 		var st: Dictionary = states[idx]
@@ -1239,6 +1240,38 @@ func step_construction(delta: float, builders: Array) -> void:
 			changed = true
 	if changed:
 		revision += 1
+
+# Built or destroyed open track can be pulled up at once, with no refund. Station track goes with its station.
+func demolish_error(section_id: String, side := "blue") -> String:
+	if not sections.has(section_id):
+		return "Unknown track section"
+	var sec: Dictionary = sections[section_id]
+	if sec.station_id != "":
+		return "Station track belongs to its station"
+	if String(sec.get("side", "blue")) != side:
+		return "Enemy track"
+	if sec.state == "site":
+		return "Track is still under construction"
+	if train_claiming([section_id]) != "":
+		return "A train is using this track"
+	for tr: Dictionary in trains.values():
+		var order: Dictionary = tr.get("order", {})
+		if not String(order.get("phase", "")).begins_with("move"):
+			continue
+		var segs: Array = order.get("segments", [])
+		for i in range(int(order.get("seg_idx", 0)), segs.size()):
+			if segs[i].section_id == section_id:
+				return "A train is routed over this track"
+	return ""
+
+func demolish(section_id: String, side := "blue") -> String:
+	var err := demolish_error(section_id, side)
+	if err != "":
+		return err
+	sections.erase(section_id)
+	_prune_orphan_nodes()
+	revision += 1
+	return ""
 
 func damage_section(section_id: String, amount: float) -> bool:
 	if amount <= 0.0 or not sections.has(section_id):

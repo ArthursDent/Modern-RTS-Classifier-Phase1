@@ -61,6 +61,9 @@ func run() -> void:
 	_haul(false)
 	var key := "uas_small_isr"
 	var stock: int = game.economy.stockpiles[key]
+	game.diplomacy.agreements["uas"] = true # Small ISR waits for UAV imports.
+	await step(0.1)
+	production.set_uav_allocation(uavs.id, "isr", {"small": 10})
 	check(await _until(func(): return Hauling.held(uavs, key) == Hauling.uav_cap(), 90.0), "The factory fills to ten")
 	await step(15.0)
 	check(Hauling.held(uavs, key) == 10 and game.economy.stockpiles[key] == stock, "A full type pauses and adds nothing to stock")

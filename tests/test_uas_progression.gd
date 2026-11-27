@@ -26,8 +26,8 @@ func _run() -> void:
 	var production := Production.new()
 	var factory := production.add_building("uav_factory",Vector2(300,300),true)
 	production.step(60.0,null,economy)
-	check(economy.stockpiles.uas_small_isr == 10 and economy.stockpiles.uas_small_attack == 10,
-		"Default independent ISR and Attack pools each produce 10 Small UAVs per minute")
+	check(economy.stockpiles.uas_small_isr == 5 and economy.stockpiles.uas_small_attack == 10,
+		"Default pools produce 5 Small ISR and 10 Small Attack UAVs per minute")
 
 	check(production.upgrade_error(factory,economy.gold) == "" and production.upgrade(factory,economy),
 		"A level-1 factory can start the Medium unlock")
@@ -54,10 +54,10 @@ func _run() -> void:
 		"Medium UAV imports remain locked before the first factory upgrade")
 	for bad: int in [1,3,9,15,0,-10]:
 		check(diplomacy.order_import("uas",bad,logistics_economy,forces,"uas_small_isr",logistics_production) != ""
-			and logistics_economy.gold == 9500.0 and diplomacy.orders.is_empty(),"UAV import quantity %d is rejected without charge" % bad)
+			and logistics_economy.gold == 9900.0 and diplomacy.orders.is_empty(),"UAV import quantity %d is rejected without charge" % bad)
 	check(diplomacy.order_import("uas",10,logistics_economy,forces,"uas_small_isr",logistics_production) == "",
 		"Small ISR UAVs can be imported in a group of ten")
-	check(logistics_economy.gold == 9300.0 and diplomacy.orders[0].resource == "uas_small_isr",
+	check(logistics_economy.gold == 9700.0 and diplomacy.orders[0].resource == "uas_small_isr",
 		"Imports charge the provisional unit price and credit the matching UAS stock")
 	diplomacy.step(0.1,forces,logistics_economy,logistics_production)
 	diplomacy.step(100.0,forces,logistics_economy,logistics_production)

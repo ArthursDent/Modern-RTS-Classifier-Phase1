@@ -124,9 +124,10 @@ static func in_woods(point: Vector2) -> bool:
 
 
 static func _landform_at(point: Vector2) -> String:
+	# kind_at tests mountains only (the two-site map has no rivers). terrain_at also walks every wood and
+	# hill, which made route searches several times slower.
 	if Map.enabled:
-		var k := Map.terrain_at(point)
-		return k if k in ["Mountain","River"] else ""
+		return Map.kind_at(point)
 	return Landforms.kind_at(point)
 
 

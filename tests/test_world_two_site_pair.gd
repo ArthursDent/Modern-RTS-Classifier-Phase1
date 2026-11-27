@@ -148,6 +148,8 @@ func pair_case(faction: String) -> void:
 	# Per-site drone stock: UAV Factory output, launch spend and landing refund stay per home site.
 	var north_uav := building(north,"uav_factory")
 	var south_uav := building(south,"uav_factory")
+	records()[north].diplomacy.agreements["uas"] = true # Team-wide. Small ISR (5/min) waits for UAV imports.
+	await step(0.1)
 	check(records()[south].production.set_uav_allocation(south_uav.id,"isr",{}) == "",faction+" south ISR UAV production paused")
 	check(records()[south].production.set_uav_allocation(south_uav.id,"attack",{}) == "",faction+" south Attack UAV production paused")
 	records()[north].economy.stockpiles.uas_small_isr = 0
@@ -156,7 +158,7 @@ func pair_case(faction: String) -> void:
 	records()[south].economy.stockpiles.uas_small_attack = 0
 	north_uav["uas_small_isr_progress"] = 0.0
 	north_uav["uas_small_attack_progress"] = 0.0
-	await step(8.0)
+	await step(13.0)
 	check(records()[north].economy.stockpiles.uas_small_isr >= 1 and records()[north].economy.stockpiles.uas_small_attack >= 1,faction+" north UAV factory adds to north stock while south is viewed")
 	check(records()[south].economy.stockpiles.uas_small_isr == 0 and records()[south].economy.stockpiles.uas_small_attack == 0,faction+" north UAV factory leaves south stock at zero")
 	check(records()[north].production.set_uav_allocation(north_uav.id,"isr",{}) == "",faction+" north ISR UAV production paused")

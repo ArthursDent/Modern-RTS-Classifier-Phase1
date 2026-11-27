@@ -2033,6 +2033,7 @@ func _step_site(delta: float, first: bool) -> void:
 	# The player's sites haul their materials; spectator games, like the enemy commander, stay instant.
 	production_view.production.hauled = auto_haul and not spectator_mode
 	forces.hauling = auto_haul and not spectator_mode
+	_apply_player_limits()
 	for vehicle in economy.advance_imports(delta,forces.raiding):
 		forces.add_unit("armored_car",_free_spawn(Forces.ASSEMBLY_POINTS[1]))
 		_notify("Armored car ready at the workshop")
@@ -2101,6 +2102,14 @@ func _settle_site(delta: float) -> void:
 	forces.empty_fuel_speed = Fuel.EMPTY_SPEED
 	if had_fuel and empty:
 		_notify("Out of Fuel: vehicles move at half speed")
+
+# One Commander per site and no Small ISR before UAV imports, for the player only. Not saved, so it is set
+# before production steps: a loaded game then matches one that kept running.
+func _apply_player_limits() -> void:
+	var production: ProductionView.Production = production_view.production
+	var site := forces.home_site_id
+	production.commander_check = Callable() if spectator_mode else func(): return forces.commander_in_service(site)
+	production.uav_import_locked = not spectator_mode and not diplomacy.agreements.get("uas",false)
 
 func _physics_process(delta: float) -> void:
 	# Camera remains responsive while paused and never scales with battle speed.
@@ -2481,7 +2490,8 @@ func _refresh() -> void:
 	var income: float = economy.income_per_minute+mining.baseline_rate(production_view.production)*60.0+_capture_rates().gold_per_min
 	treasury.text = "[color=#f2d16b]Gold %d[/color]    Steel %d    [color=%s]Fuel %d%s[/color]\n[font_size=11][color=#aeb8b0]Gold +%.1f/min    ·    Fuel +%.0f / −%.1f per min[/color][/font_size]" % [
 		floori(economy.gold),economy.stockpiles.get("steel",0),"#ff8270" if site_out_of_fuel() else "#e5e8df",
-		economy.stockpiles.get("fuel",0)," EMPTY" if site_out_of_fuel() else "",income,Fuel.production_per_minute(production_view.production),fuel.burn_rate*60.0]
+		economy.stockpiles.get("fuel",0)," EMPTY" if site_out_of_fuel() else "",income,Fuel.production_per_minute(production_view.production),
+		fuel.burn_rate*60.0+diplomacy.standing_quantity("export","fuel")*60.0/Diplomacy.MONTH_SECONDS] # Burn plus standing exports.
 	_update_population()
 	var stock: Dictionary = economy.stockpiles
 	var drones := 0

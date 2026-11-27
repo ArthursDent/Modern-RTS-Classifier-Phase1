@@ -11,7 +11,7 @@ const DEFAULT_SUPPLIERS := {
 	"advanced_munitions": {"name":"Munitions Supplier","resource":"Advanced Munitions","unit":"munition","meeting_fee":100.0,"unit_price":30.0},
 	"semiconductor_chips": {"name":"Chip Supplier","resource":"Semiconductor Chips","unit":"chip","meeting_fee":100.0,"unit_price":10.0},
 	"fuel": {"name":"Fuel Supplier","resource":"Fuel","unit":"unit","meeting_fee":100.0,"unit_price":10.0},
-	"uas": {"name":"UAS Supplier","resource":"UAS","unit":"drone","meeting_fee":500.0,"unit_price":1.0},
+	"uas": {"name":"UAS Supplier","resource":"UAS","unit":"drone","meeting_fee":100.0,"unit_price":1.0},
 }
 const UAS_IMPORT_PRICES := {
 	"uas_small_isr":20.0,"uas_small_attack":15.0,

@@ -56,8 +56,9 @@ func _rules() -> void:
 	var truck: Dictionary = f._units[truck_id]
 	var tech: Dictionary = f._units[tech_id]
 	check(truck.get("cargo_truck", false) and truck.get("unarmed", false) and is_equal_approx(truck.hp, 200.0), "Cargo Truck initialized as unarmed truck with 200 HP")
-	check(is_equal_approx(truck.terrain_speed.Road, 50.0) and is_equal_approx(truck.speed, 45.0) and is_equal_approx(truck.terrain_speed.Woods, 2.5),
-		"Cargo Truck movement speeds match [200, 180, 10] sheet -> [50, 45, 2.5]")
+	var miner: Dictionary = f._units[f.add_product("miner", Vector2(50, 70))]
+	check(truck.speed == miner.speed and truck.terrain_speed == miner.terrain_speed,
+		"Cargo Truck moves like the Miner (%s vs %s)" % [truck.terrain_speed, miner.terrain_speed])
 	check(f.burns_fuel(truck) and is_equal_approx(float(truck.fuel_scale), 1.0) and f.burns_fuel(tech), "Cargo Truck uses 1x Technical fuel rules")
 	check(f.transport_capacity(truck) == 0, "Cargo Truck has zero unit transport capacity")
 	var inf_id := f.add_product("infantry", Vector2(52, 50))
@@ -373,7 +374,7 @@ func _world_slice5() -> void:
 	await process_frame
 	check(view.detail.text.contains("Shuttle") and root.get_visible_rect().encloses(view.panel.get_global_rect()),
 		"Truck HUD names the shuttle and fits the viewport (%s)" % view.panel.get_global_rect())
-	for i in 900:
+	for i in 2700: # Trucks crawl at the Miner's pace.
 		await step(0.5)
 		if int(st_inv.fuel) == 0 and truck.freight.is_empty():
 			break
@@ -391,7 +392,7 @@ func _world_slice5() -> void:
 
 	# Destruction of loaded truck mid-transit loses cargo permanently without duplication.
 	check(f.order_freight_pickup(truck_id, "station:" + st_id, [{"good": "semiconductor_chips", "amount": 8}]) == "", "Ordered pickup of remaining 8 Chips")
-	for i in 200:
+	for i in 900:
 		await step(0.5)
 		if not truck.has("freight_order"):
 			break

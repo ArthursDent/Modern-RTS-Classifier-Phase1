@@ -1683,6 +1683,16 @@ func rebuild_selected_rail() -> void:
 	world.rail_view.sync()
 	world._sync_units(0.0)
 
+func demolish_selected_rail() -> void:
+	var error: String = world.forces.rail.demolish(selected_rail,world.player_side())
+	if error != "":
+		world.notify(error)
+		return
+	world.notify("Track section %s demolished" % selected_rail)
+	selected_rail = ""
+	world.rail_view.sync()
+	refresh()
+
 func _update_rail() -> void:
 	var sec: Dictionary = world.forces.rail.sections.get(selected_rail,{})
 	if sec.is_empty():
@@ -1707,6 +1717,12 @@ func _update_rail() -> void:
 		btn.text = "Rebuild\n%dg + %d Steel" % [roundi(Rail.section_cost_gold()),Rail.section_cost_steel()]
 		btn.disabled = err != ""
 		btn.tooltip_text = err if err != "" else "Send Bulldozer %s to rebuild this destroyed 25 m section (%ds). Surviving damaged sections cannot be repaired." % [builder_id,roundi(Rail.section_seconds())]
+	if drone_buttons.has("demolish_track"):
+		var error: String = world.forces.rail.demolish_error(selected_rail,world.player_side())
+		var button: Button = drone_buttons["demolish_track"]
+		button.text = "Demolish\nno refund"
+		button.disabled = error != ""
+		button.tooltip_text = error if error != "" else "Pull up this track section at once. Nothing is refunded."
 
 func _update_work() -> void:
 	var view: Dictionary = work_nodes[selected_work]
@@ -2429,6 +2445,8 @@ func _rebuild_bar() -> void:
 			var sec: Dictionary = world.forces.rail.sections.get(selected_rail,{})
 			if sec.get("state","") == "destroyed":
 				drone_buttons["rebuild"] = _card("RebuildRail","rail_track",rebuild_selected_rail)
+			if sec.get("station_id","") == "" and sec.get("state","") != "site":
+				drone_buttons["demolish_track"] = _card("DemolishTrack","rail_track",demolish_selected_rail)
 		"dozer":
 			for kind: String in BUILD_ORDER:
 				build_buttons[kind] = _card("Build_"+kind,kind,choose_building.bind(kind))
@@ -4131,6 +4149,9 @@ func _update_building() -> void:
 			controls.rate.text = "%d/min" % allocation[size] if needed <= level else "Locked"
 			controls.plus.tooltip_text = "Needs Level %d" % needed if needed > level else "Increase output by 1 UAV/min. A full pool takes the capacity from smaller sizes automatically."
 			controls.minus.tooltip_text = "Reduce output by 1 UAV/min. Partial progress stays with this size."
+			if production.uav_import_locked and size == "small" and role == "isr":
+				controls.plus.disabled = true
+				controls.plus.tooltip_text = "Meet the UAS Supplier at an Embassy to build Small ISR."
 			controls.progress.value = float(building.get(key+"_progress",0.0))*100.0
 			var effective: float = production.uav_rates(selected,role)[size]
 			controls.progress.tooltip_text = "Next UAV: %d%% · %.2f/min%s" % [floori(controls.progress.value),effective," · paused" if effective <= 0.0 else ""]

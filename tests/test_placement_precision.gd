@@ -43,7 +43,7 @@ func _run() -> void:
 		quit(1)
 		return
 	check(f.work_sites[cell].position.is_equal_approx(expected) and expected != spot,"Site retains fine position rather than old cell centre")
-	check(is_equal_approx(game.economy.gold,3925.0),"Bunker cost unchanged")
+	check(is_equal_approx(game.economy.gold,3900.0),"Bunker charges 100g")
 	var saved := Save.snapshot(game)
 	check(Save.restore(game,saved) == "" and f.work_sites[cell].position == expected,"Active offset site round-trips save/load")
 	var old := saved.duplicate(true)

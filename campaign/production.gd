@@ -17,6 +17,7 @@ const SPACING := 14.0 # Minimum distance between buildings, in map units.
 const OUTPOST := Vector2(240,285) # Centre of the build area.
 const BUILD_RADIUS := 220.0
 const BUILD_REACH := 30.0 # A builder this close (map units) to a site advances its construction.
+const UAV_ISR_START := 5 # Small ISR per minute once UAV imports are unlocked (user, 2026-11-26).
 const BAY_GAP_M := 5.0 # Metres between a building's front and its production bay (the bay pad's centre is 4 m further).
 const RALLY_DISTANCE := 16.0 # Map units from the bay to the automatic rally point.
 const JAVELIN_RADIUS := 100.0 # Infantry can rearm within this distance of an operational Barracks.
@@ -31,6 +32,9 @@ var oil := OilNetwork.new()
 # their output for Cargo Trucks. False (the enemy commander, spectator games, rule tests) keeps instant site stock.
 var hauled := false
 var free_trucks_granted := false # Only the site's first Logistics Center brings free Cargo Trucks.
+# Player sites only (the world sets both each step; rule tests and the enemy commander keep the defaults).
+var commander_check := Callable() # True while this site has a Commander on the map. Unset: no limit.
+var uav_import_locked := false # Until the UAS Supplier is met, no Small ISR output.
 
 # Whether this building's materials come out of its own store.
 func uses_store(building: Dictionary) -> bool:
@@ -155,7 +159,8 @@ func add_building(kind: String, at: Vector2, built := false, axis := Vector2i.DO
 	if kind == "uav_factory":
 		buildings[id]["uav_allocation"] = {}
 		for role: String in Data.UAV_ROLES:
-			buildings[id].uav_allocation[role] = {"small":floori(uav_capacity("small")),"medium":0,"large":0}
+			var small := floori(uav_capacity("small"))
+			buildings[id].uav_allocation[role] = {"small":mini(UAV_ISR_START,small) if role == "isr" else small,"medium":0,"large":0}
 	return id
 
 # Where a finished unit appears: the production bay in front of the door (fronts face +y).
@@ -418,6 +423,9 @@ func queue_error(id: String, product: String, gold: float, stockpiles: Dictionar
 			return "Needs %s" % Data.BUILDINGS[needed].name
 	if int(building.get("uav_level",1)) < int(spec.get("uav_level",0)):
 		return "Needs Level %d" % spec.uav_level # UAS teams need this UAV Factory upgraded.
+	if spec.get("sim",{}).get("commander",false) and commander_check.is_valid() \
+			and (commander_check.call() or buildings.values().any(func(b): return b.queue.any(func(item): return item.product == product))):
+		return "One Commander per site"
 	if building.queue.size() >= Data.MAX_QUEUE:
 		return "Queue full"
 	if gold < spec.cost:
@@ -832,7 +840,9 @@ static func uav_capacity(size: String) -> float:
 
 # Rates are desired whole UAVs/minute for one independent role pool at this factory.
 func uav_allocation(id: String, role: String) -> Dictionary:
-	return buildings.get(id,{}).get("uav_allocation",{}).get(role,{"small":0,"medium":0,"large":0}).duplicate()
+	var rates: Dictionary = buildings.get(id,{}).get("uav_allocation",{}).get(role,{"small":0,"medium":0,"large":0}).duplicate()
+	if uav_import_locked and role == "isr": rates["small"] = 0
+	return rates
 
 static func uav_capacity_used(allocation: Dictionary) -> float:
 	var used := 0.0
@@ -862,6 +872,8 @@ func set_uav_allocation(id: String, role: String, allocation: Dictionary) -> Str
 	if not buildings.has(id) or buildings[id].kind != "uav_factory": return "Not a UAV Factory"
 	if not operational(id): return "Under construction"
 	if role not in Data.UAV_ROLES: return "Unknown UAV role"
+	var locked := uav_import_locked and role == "isr"
+	if locked and float(allocation.get("small",0)) > 0.0: return "Meet the UAS Supplier first"
 	var previous := uav_allocation(id,role)
 	var rates := {"small":0,"medium":0,"large":0}
 	for size in allocation:
@@ -874,6 +886,9 @@ func set_uav_allocation(id: String, role: String, allocation: Dictionary) -> Str
 		rates[size] = int(rate)
 	var used := uav_capacity_used(rates)
 	if used > 1.0+EPSILON and used >= uav_capacity_used(previous)-EPSILON: return "Not enough %s manufacturing capacity" % ("ISR" if role == "isr" else "Attack")
+	if locked: # Keep the waiting Small ISR rate for the unlock, as far as capacity still allows.
+		var waiting := int(buildings[id].uav_allocation.get(role,{}).get("small",0))
+		rates["small"] = mini(waiting,maxi(0,floori((1.0-used)*uav_capacity("small")+EPSILON)))
 	buildings[id].uav_allocation[role] = rates
 	return ""
 

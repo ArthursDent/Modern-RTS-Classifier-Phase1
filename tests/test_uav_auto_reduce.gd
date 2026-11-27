@@ -11,11 +11,12 @@ func _run() -> void:
 	var p = view.production
 	var id: String = p.add_building("uav_factory",Vector2(300,300),true)
 	p.buildings[id].uav_level = 3
+	p.set_uav_allocation(id,"isr",{"small":10}) # Start from a full pool.
 	view.sync(0)
 	view.select(id)
 	view.refresh()
 	var c: Dictionary = view.uav_allocation_controls
-	check(p.uav_allocation(id,"isr") == {"small":10,"medium":0,"large":0},"Factory starts with a full Small pool")
+	check(p.uav_allocation(id,"isr") == {"small":10,"medium":0,"large":0},"The Small pool starts full")
 	check(not c.uas_medium_isr.plus.disabled,"Medium plus is available on a full Small pool")
 	await press(c.uas_medium_isr.plus)
 	check(p.uav_allocation(id,"isr") == {"small":6,"medium":1,"large":0},"One Medium click lowers Small just enough: %s" % [p.uav_allocation(id,"isr")])

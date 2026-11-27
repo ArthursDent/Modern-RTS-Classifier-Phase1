@@ -28,7 +28,8 @@ func allocation_rules() -> void:
 	p.step(30.0,null,e)
 	check(e.stockpiles.uas_medium_isr == 2 and e.stockpiles.uas_small_isr == 7,"Resuming completes retained partial progress without transferring Small progress")
 	var second := p.add_building("uav_factory",Vector2(340,300),true)
-	check(p.uav_allocation(second,"isr").small == 10,"Second factory has an independent default allocation")
+	check(p.uav_allocation(second,"isr").small == 5,"Second factory has an independent default allocation")
+	p.set_uav_allocation(second,"isr",{"small":10}) # Full, so the capacity cut below leaves it over.
 	p.buildings[second].build_remaining = 30
 	var stock: Dictionary = e.stockpiles.duplicate()
 	p.step(0.0,null,e)
@@ -49,7 +50,7 @@ func allocation_rules() -> void:
 	for side: Production in [match_state.production,match_state.red_production]:
 		var factory := side.add_building("uav_factory",Vector2(280,300),true)
 		var fingerprint := match_state.state_hash()
-		side.set_uav_allocation(factory,"isr",{"small":5})
+		side.set_uav_allocation(factory,"isr",{"small":4})
 		check(match_state.state_hash() != fingerprint,"Replay fingerprint notices changed manufacturing allocation")
 		fingerprint = match_state.state_hash()
 		side.buildings[factory].uas_small_isr_progress = 0.25
@@ -66,6 +67,8 @@ func _run() -> void:
 	var view = game.production_view
 	var p: Production = view.production
 	var id := p.add_building("uav_factory",Vector2(300,320),true)
+	game.diplomacy.agreements["uas"] = true # UAV imports unlocked, with a full Small ISR pool to share out.
+	p.set_uav_allocation(id,"isr",{"small":10})
 	look_at_outpost(500)
 	game._sync_units(0)
 	mouse(game.screen_position(p.buildings[id].position),MOUSE_BUTTON_LEFT)
