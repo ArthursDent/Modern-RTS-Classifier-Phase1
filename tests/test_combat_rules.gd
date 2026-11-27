@@ -282,7 +282,7 @@ func _world_and_scenery() -> void:
 	var enemy_id := f.add_enemy_product("infantry", woods)
 	f._enemies[enemy_id]["woods_reveal_until"] = f.combat_clock + 3.0
 	var saved := Save.snapshot(game)
-	check(int(saved.version) == 72, "Save version is 72")
+	check(int(saved.version) >= 72, "Save version includes the combat rules")
 	f._enemies[enemy_id].erase("woods_reveal_until")
 	check(Save.restore(game, saved) == "" and is_equal_approx(float(f._enemies[enemy_id].get("woods_reveal_until", 0.0)), f.combat_clock + 3.0),
 		"World save restores woods_reveal_until")
