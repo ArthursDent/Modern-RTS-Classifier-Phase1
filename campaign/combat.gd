@@ -18,8 +18,10 @@ extends RefCounted
 #   (town garrisons, raiders) use the sheet's general infantry baseline.
 #   Infantry and unarmored ground vehicles can be suppressed; armor protects vehicle crews.
 # - Cover cuts both hit chance and suppression received. Engineer works (bunker,
-#   dug-in, wall) are always used; woods, mountains and buildings are used with a
+#   dug-in, wall) are always used; mountains, hills and buildings are used with a
 #   chance that grows with experience. Buildings also hard-block sight and fire.
+#   Woods (user, 2026-11-27): only infantry get woods cover. None while moving; once
+#   still for WOODS_SETTLE_SECONDS (by level, workbook) they always use it.
 
 static var NEAR_MISS_M := 5.0
 static var MISS_SCATTER_M := 15.0
@@ -39,6 +41,8 @@ static var INFANTRY_CAP := 50.0
 static var INFANTRY_RECOVER := 5.0
 static var WOODS_EDGE_SIGHT_M := 25.0
 static var WOODS_FIRE_REVEAL_SECONDS := 3.0
+static var FULL_ACCURACY_RANGE := 0.25 # Share of weapon range with full accuracy.
+static var MAX_RANGE_ACCURACY := 0.5 # Accuracy multiplier at maximum weapon range.
 static var FORTIFIED_DRONE_HIT := 0.8
 static var FORTIFIED_APACHE_GUN_HIT := 0.4
 static var FORTIFIED_APACHE_MISSILE_HIT := 0.8
@@ -56,7 +60,9 @@ const PROFILES := [
 ]
 # Share of hit chance and suppression removed when the cover is used.
 static var COVER := {"Hills":0.2, "Woods":0.3, "Mountain":0.4, "Building":0.5, "Wall":0.5, "Dug in":0.5, "Trench":0.5, "Bunker":0.75}
-const BUILT_COVER := ["Wall", "Dug in", "Trench", "Bunker"] # Always used.
+const ALWAYS_USED := ["Wall", "Dug in", "Trench", "Bunker", "Woods"] # No chance roll.
+static var WOODS_SETTLE_SECONDS := [3.0, 2.0, 1.0] # Seconds still before infantry get woods cover: Level 1 (no rank), 2, 3.
+const SETTLE_DRIFT := 2.0 # Map units a squad may shift and still count as stationary.
 const BUILDING_COVER_REACH := 6.0 # map units (25 m) from a building's footprint.
 const KILL_XP := {"infantry":10.0, "unarmored":20.0, "armored":30.0, "building":20.0}
 
@@ -88,6 +94,10 @@ static func apply_settings(settings: Dictionary) -> void:
 	FORTIFIED_APACHE_MISSILE_HIT = clampf(settings.get("fortified_apache_missile_hit",0.8),0.0,1.0)
 	FORTIFIED_AIR_DAMAGE_SCALE = clampf(settings.get("fortified_air_damage_scale",0.5),0.0,1.0)
 	AIR_SUPPRESSION_WEIGHT = maxf(0.0,settings.get("air_suppression_weight",6.0))
+	WOODS_SETTLE_SECONDS = [maxf(0.0,settings.get("woods_settle_seconds",3.0)),
+		maxf(0.0,settings.get("woods_settle_l2_seconds",2.0)),maxf(0.0,settings.get("woods_settle_l3_seconds",1.0))]
+	FULL_ACCURACY_RANGE = clampf(settings.get("full_accuracy_range",0.25),0.0,1.0)
+	MAX_RANGE_ACCURACY = clampf(settings.get("max_range_accuracy",0.5),0.0,1.0)
 
 
 static func level(xp: float) -> int:
@@ -140,6 +150,15 @@ static func penalty(unit: Dictionary) -> float:
 
 static func cover_use(unit: Dictionary) -> float:
 	return COVER_USE_BY_LEVEL[unit_level(unit)-1]
+
+
+# Direct fire from infantry and vehicles (user, 2026-11-27): full accuracy to FULL_ACCURACY_RANGE of the weapon's
+# range, then falling in a straight line to MAX_RANGE_ACCURACY at maximum range.
+static func range_accuracy(distance: float, reach: float) -> float:
+	var near := reach*FULL_ACCURACY_RANGE
+	if distance <= near:
+		return 1.0
+	return lerpf(1.0,MAX_RANGE_ACCURACY,clampf((distance-near)/maxf(reach-near,0.001),0.0,1.0))
 
 
 static func hit_chance(shooter: Dictionary, moving_target: bool, cover: float, terrain := 1.0) -> float:

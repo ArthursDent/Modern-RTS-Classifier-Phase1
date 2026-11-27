@@ -97,7 +97,7 @@ func _simulation() -> void:
 	f.add_garrison("G",STONE,68.0)
 	var technical := f.add_product("technical",STONE+Vector2(-36,0))
 	var volleys := 0
-	while f._enemies.has("G") and volleys < 60:
+	while f._enemies.has("G") and volleys < 120: # Long-range fire is about half as accurate.
 		ticks(f,VOLLEY_TICKS)
 		volleys += 1
 	check(not f._enemies.has("G"),"Technical destroys the bunkered garrison (%d volleys)" % volleys)
@@ -178,7 +178,7 @@ func _world() -> void:
 	var drawn := false
 	var shot_frame := false
 	var seconds := 0.0
-	while f._enemies.has("Stonecross garrison") and seconds < 300.0: # Doubled target health and 80% weapon damage.
+	while f._enemies.has("Stonecross garrison") and seconds < 600.0: # Doubled target health, 80% damage, long-range accuracy.
 		game._physics_process(TICK)
 		seconds += TICK
 		var observed: bool = f._visible.has("Stonecross garrison")

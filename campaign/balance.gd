@@ -101,6 +101,8 @@ const SETTING_LABELS := {
 	"infantrysuppressionrecoverys":"infantry_suppression_recover", "generalsuppressioncap":"general_suppression_cap",
 	"generalsuppressionbuilds":"general_suppression_build", "generalsuppressionrecoverys":"general_suppression_recover",
 	"woodsedgesightdepthm":"woods_edge_sight_m", "woodsfirerevealdurations":"woods_fire_reveal_seconds",
+	"woodscoversettletimenoranks":"woods_settle_seconds", "woodscoversettletimerank1s":"woods_settle_l2_seconds",
+	"woodscoversettletimerank2s":"woods_settle_l3_seconds",
 	"fortifieddronehitchance":"fortified_drone_hit", "fortifiedapachegunhitchance":"fortified_apache_gun_hit",
 	"fortifiedapachemissilehitchance":"fortified_apache_missile_hit",
 	"fortifiedairanddronedamagescale":"fortified_air_damage_scale", "airanddronesuppressionweight":"air_suppression_weight",
@@ -125,6 +127,7 @@ const SETTING_LABELS := {
 	"infantryjammerradiusmapunits":"jammer_radius",
 	"flanksidedamagemultiplier":"flank_side_damage", "flankreardamagemultiplier":"flank_rear_damage",
 	"suppressedturnratedegs":"flank_turn_rate", "fallbackboundm":"retro_bound_m", "smokeperunit":"unit_smoke",
+	"fullaccuracyshareofweaponrange":"full_accuracy_range", "accuracyatmaximumrangemultiplier":"max_range_accuracy",
 	"ewpairbaselinedistance":"ew_pair_baseline", "eworiginreportradius":"ew_origin_radius",
 	"eworiginreportlifetimes":"ew_report_seconds",
 }

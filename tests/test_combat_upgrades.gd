@@ -25,6 +25,7 @@ func rules() -> void:
 	check(f.cover_of(rifle) == "Hills" and is_equal_approx(f.terrain_accuracy(rifle,enemy),1.15),"Hill cover and downhill accuracy apply")
 	check(f.terrain_accuracy(enemy,rifle) == 1.0,"Uphill shooter receives no downhill bonus")
 	var hits := 0
+	Forces.Combat.MAX_RANGE_ACCURACY = 1.0 # This measures the hill bonus; distance has test_distance_accuracy.
 	for i in 400:
 		f._fire(rifle,enemy,"blue",1.0)
 		hits += f.shots.back().rounds.filter(func(r): return r.hit).size()

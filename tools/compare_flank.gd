@@ -5,8 +5,10 @@ extends SceneTree
 # round outside the defenders' reach and attacks from the side. "area" pins with Suppress instead of aimed fire.
 # "built-in" is the in-game Right Flank formation script with a Commander aboard the first squad.
 # An argument like 3v1 or 6v2 changes the squad counts; "flank quarter" then sends the same share as the formation.
+# "woods" puts the whole fight in woods.
 # Run: <godot console> --headless --path . --script tools/compare_flank.gd [-- 3v1 frontal built-in ...]
 const Formations = preload("res://campaign/formations.gd")
+const World = preload("res://campaign/battlefield.gd")
 const AT := Vector2(300,333)
 const SEEDS := 32
 const STEP := 0.05
@@ -17,6 +19,7 @@ const FLANK_END := 1.75 # Radians round from the attack's bearing.
 var f
 var attackers := 4
 var defenders := 4
+var woods := false
 
 func _initialize() -> void:
 	create_timer(580.0).timeout.connect(func(): quit(2))
@@ -39,17 +42,26 @@ func _run() -> void:
 	var modes: Array = []
 	for arg: String in OS.get_cmdline_user_args():
 		var counts := arg.split("v")
-		if counts.size() == 2 and counts[0].is_valid_int() and counts[1].is_valid_int():
+		if arg == "woods": woods = true
+		elif counts.size() == 2 and counts[0].is_valid_int() and counts[1].is_valid_int():
 			attackers = int(counts[0])
 			defenders = int(counts[1])
 		else: modes.append(arg)
 	if modes.is_empty(): modes = ["frontal","frontal focused","flank","flank area","flank one","flank one area","built-in","built-in no flank"]
+	if woods:
+		World.GROVES.clear()
+		for x in range(-5,6):
+			for y in range(-5,6): World.GROVES.append(AT+Vector2(x,y)*50.0)
+		var wooded := 0
+		for x in range(-15,16):
+			for y in range(-15,16): wooded += 1 if f._terrain(AT+Vector2(x,y)*10.0) == "Woods" else 0
+		print("WOODS covers %d of 961 sample points within 150 map units" % wooded)
 	for mode: String in modes:
 		var totals := {"lost":0.0,"dead":0,"enemy_lost":0.0,"enemy_dead":0,"wins":0,"losses":0,"seconds":0.0}
 		for seed_number in SEEDS:
 			fight(game,mode,seed_number,totals)
-		print("RESULT %dv%d %s: own health lost %.0f, own squads lost %.1f, enemy health lost %.0f, enemy squads lost %.1f, wins %d, losses %d, %.0f s" % [
-			attackers,defenders,mode,totals.lost/SEEDS,float(totals.dead)/SEEDS,totals.enemy_lost/SEEDS,float(totals.enemy_dead)/SEEDS,totals.wins,totals.losses,totals.seconds/SEEDS])
+		print("RESULT %dv%d %s%s: own health lost %.0f, own squads lost %.1f, enemy health lost %.0f, enemy squads lost %.1f, wins %d, losses %d, %.0f s" % [
+			attackers,defenders,mode," in woods" if woods else "",totals.lost/SEEDS,float(totals.dead)/SEEDS,totals.enemy_lost/SEEDS,float(totals.enemy_dead)/SEEDS,totals.wins,totals.losses,totals.seconds/SEEDS])
 	quit(0)
 
 func fight(game, mode: String, seed_number: int, totals: Dictionary) -> void:
@@ -85,6 +97,8 @@ func fight(game, mode: String, seed_number: int, totals: Dictionary) -> void:
 		f._units[ids[0]]["commander"] = {"id":"CDR","hp":200.0,"max_hp":200.0,"kills":0,"group":ids.duplicate(),"site":""}
 		f.set_group_script(ids,"right_flank",{"side":1,"flankers":ids.filter(func(id): return halves[ids.find(id)]),"point":line,"waypoints":{},"go":false})
 	f._update_observations()
+	f._update_cover() # Starts everyone's stationary clock.
+	for id: String in foes: f._enemies[id]["still_since"] = f.combat_clock-10.0 # The defenders have been holding: settled.
 	var paths := {}
 	var going := false
 	var seconds := 0.0

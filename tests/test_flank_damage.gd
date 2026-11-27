@@ -89,7 +89,7 @@ func _run() -> void:
 	f.field.structures.clear()
 	game.production_view.production.buildings.clear()
 	f.set_world_buildings({})
-	var shooter: Dictionary = f._units[f.add_product("infantry",AT+Vector2(-20,0))]
+	var shooter: Dictionary = f._units[f.add_product("infantry",AT+Vector2(-7,0))] # Close enough to pin at full accuracy.
 	var target: Dictionary = f._enemies[f.add_enemy_product("infantry",AT)]
 	target.unarmed = true
 	target.hp = 10000.0

@@ -2845,6 +2845,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		right_from = null
 		_update_drag_preview(Vector2.ZERO)
 		cancel_order()
+		forces.end_flank(selected_units())
 		for id in selected_units(): forces.submit_stop(id)
 	elif event is InputEventKey and event.pressed and event.keycode == KEY_HOME:
 		tilt_camera(-tilt)
@@ -3138,6 +3139,7 @@ func suppress_at_screen(screen: Vector2) -> bool:
 		return false
 	var firing := 0
 	var error := ""
+	forces.end_flank(selected_units())
 	for id in selected_units():
 		var result: String = forces.submit_suppress(id,point)
 		if result == "":
@@ -3286,6 +3288,7 @@ func attack_at_screen(screen: Vector2) -> bool:
 		return false
 	var armed := 0
 	var error := ""
+	forces.end_flank(units)
 	for id in units:
 		var result: String = forces.submit_attack(id,enemy)
 		if result == "":
@@ -3469,6 +3472,7 @@ func form_up(units: Array) -> void:
 	var facing: Vector2 = lead.get("watch_direction",Vector2.LEFT)
 	if facing.length() < 0.001: facing = Vector2.LEFT
 	var shape := active_formation(units)
+	forces.end_flank(units)
 	var moved := _place_group(units,centre/count,facing.normalized(),shape,"",Vector2i.ZERO)
 	_notify("%s: %d units forming up" % [formation_name(shape),moved] if moved > 0 else "Right-drag forms a %s" % formation_name(formation))
 	_sync_units(0.0)
@@ -3550,6 +3554,7 @@ func order_to_point(target: Vector2, facing := Vector2.ZERO) -> bool:
 					occupant = id
 					break
 	forces.set_group_script(units,"") # A plain click-move ends any formation script.
+	forces.end_flank(units)
 	var shape := "line"
 	if facing != Vector2.ZERO:
 		shape = active_formation(units)

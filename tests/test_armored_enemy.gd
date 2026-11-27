@@ -49,7 +49,7 @@ func _run() -> void:
 	var g := Forces.new()
 	g.theatre = true
 	var gt := _tank(g)
-	var victim := g.add_product("technical",gt.position+Vector2(-20,0))
+	var victim := g.add_product("technical",gt.position+Vector2(-7,0)) # Within a quarter of its range: full accuracy.
 	var before: float = g._units[victim].hp
 	g.step(0.85)
 	var lost: float = before-g._units[victim].hp if g._units.has(victim) else before

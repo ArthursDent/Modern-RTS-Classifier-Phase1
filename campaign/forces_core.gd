@@ -1975,6 +1975,19 @@ func set_group_script(group: Array, script: String, plan := {}) -> void:
 			record["script"] = script
 			if not plan.is_empty(): record["flank"] = plan.duplicate(true)
 
+# A player's Stop, move, attack, suppress or Fall Back to any member ends the group's flank order, whether or not
+# the squad holding it is selected.
+func end_flank(ids: Array) -> void:
+	for host: Dictionary in _units.values():
+		var record: Dictionary = host.get("commander",host.get("orphan_script",{}))
+		if record.get("script","") not in ["left_flank","right_flank"]: continue
+		var members: Array = [host.id]+record.group
+		if not ids.any(func(id): return members.has(id)): continue
+		record.erase("script")
+		record.erase("flank")
+		for id in members:
+			if _units.has(id): _units[id].erase("flank_leg")
+
 func _step_group_scripts(delta: float) -> void:
 	_script_clock += delta
 	if _script_clock < SCRIPT_PERIOD: return
@@ -2083,6 +2096,7 @@ func start_fall_back(ids: Array, point: Vector2) -> String:
 	var half := ceili(members.size()/2.0)
 	var drill := {"number":number,"halves":[members.slice(0,half),members.slice(half)],"mover":1,"leg":0,"longest":0.0,"starts":{},"goals":{}}
 	set_group_script(members,"")
+	end_flank(members)
 	for id: String in members:
 		var unit: Dictionary = _units[id]
 		submit_stop(id)
@@ -3346,6 +3360,7 @@ func _mine_stepped_on(unit: Dictionary) -> Vector2i:
 # One infantry company per bunker, either side. Red sheet formations (enemy commander)
 # occupy bunkers by the same rule; older raiders do not.
 func _update_cover() -> void:
+	_mark_stationary()
 	var bunker_candidates := {}
 	for unit: Dictionary in _units.values()+_enemies.values().filter(func(e): return e.has("dps") and e.kind == "rifle"):
 		unit.cover = "Dug in" if unit.dug_in else "Open"
@@ -3658,6 +3673,7 @@ func _fire_area(shooter: Dictionary, point: Vector2) -> void:
 	var inside: Array = _enemies.values().filter(func(e): return e.position.distance_to(point) <= radius and _line_of_fire(shooter.position,e.position,e.id))
 	var base: float = shooter.get("dps",FIRE_DAMAGE.get(shooter.kind,0.0)*ground_weapon_damage_scale())
 	var per_hit := Combat.damage_per_hit(shooter,base,FIRE_INTERVAL)
+	var ranged := Combat.range_accuracy(shooter.position.distance_to(point),direct_reach(shooter))
 	var weight: float = shooter.get("suppress_weight",1.0)
 	var flight: float = shooter.position.distance_to(point)*World.METRES_PER_UNIT/Combat.PROJECTILE_SPEED_M
 	var landed := []
@@ -3668,9 +3684,9 @@ func _fire_area(shooter: Dictionary, point: Vector2) -> void:
 			var target: Dictionary = inside[combat_rng.randi()%inside.size()]
 			var cover := cover_of(target)
 			var strength: float = Combat.COVER.get(cover,0.0)
-			var covered := strength if cover in Combat.BUILT_COVER or combat_rng.randf() < Combat.cover_use(target) else 0.0
+			var covered := strength if cover in Combat.ALWAYS_USED or combat_rng.randf() < Combat.cover_use(target) else 0.0
 			var suppress_rate := 1.0 if (cover == "Trench" and _same_trench(shooter,target)) else 1.0-covered
-			hit = combat_rng.randf() < Combat.hit_chance(shooter,target.get("destination") != null,covered,terrain_accuracy(shooter,target))*AREA_HIT_SHARE
+			hit = combat_rng.randf() < Combat.hit_chance(shooter,target.get("destination") != null,covered,terrain_accuracy(shooter,target)*ranged)*AREA_HIT_SHARE
 			var multiplier: float = armor_factor(armor_of(target),shooter.get("armor_pen",0.0))*type_factor(shooter.get("targets",[]),target) \
 				*flank_multiplier(shooter.position,target)
 			rounds.append({"shooter":shooter.id,"blue_credit":true,"target":target.id,"remaining":flight,"per_hit":per_hit*multiplier,
@@ -4054,10 +4070,17 @@ func _volley(shooter: Dictionary, target: Dictionary, side: String, landed: Arra
 		"rounds":landed,"flight":flight,"weapon":"heavy" if shooter.kind == "armored_car" else "light"})
 
 
+# Distance accuracy uses the range of whichever weapon does most of this volley's damage: a Javelin's against armor,
+# the squad's rifles against infantry.
+static func _volley_reach(primary: float, second: Dictionary, primary_rate: float, second_rate: float) -> float:
+	return second.range if second_rate > primary_rate else primary
+
+
 # One direct-fire volley: a projectile per living member, each rolled against the
 # shooter's hit chance (`campaign/combat.gd`). Damage and suppression land when the
-# projectile arrives. Buildings are big enough that every round hits them.
-func _fire(shooter: Dictionary, target: Dictionary, side: String, per_hit: float) -> void:
+# projectile arrives. Buildings are big enough that every round hits them. `reach` is the range accuracy falls
+# off over (`_volley_reach`); 0 means the shooter's primary weapon range.
+func _fire(shooter: Dictionary, target: Dictionary, side: String, per_hit: float, reach := 0.0) -> void:
 	_mark_woods_fire(shooter)
 	var building := _world_buildings.has(target.id)
 	if building:
@@ -4067,16 +4090,17 @@ func _fire(shooter: Dictionary, target: Dictionary, side: String, per_hit: float
 	var moving: bool = target.get("destination") != null
 	var cover := "" if building else cover_of(target)
 	var strength: float = Combat.COVER.get(cover,0.0)
-	var built: bool = cover in Combat.BUILT_COVER
+	var always: bool = cover in Combat.ALWAYS_USED
 	var use := Combat.cover_use(target)
 	var same_trench := cover == "Trench" and _same_trench(shooter,target)
+	var ranged := Combat.range_accuracy(shooter.position.distance_to(target.position),reach if reach > 0.0 else direct_reach(shooter))
 	var weight: float = shooter.get("suppress_weight",1.0)
 	var flight: float = shooter.position.distance_to(target.position)*World.METRES_PER_UNIT/Combat.PROJECTILE_SPEED_M
 	var landed := []
 	for i in Combat.alive_members(shooter):
-		var covered := strength if built or combat_rng.randf() < use else 0.0
+		var covered := strength if always or combat_rng.randf() < use else 0.0
 		var suppress_rate := 1.0 if same_trench else 1.0-covered
-		var hit := building or combat_rng.randf() < Combat.hit_chance(shooter,moving,covered,terrain_accuracy(shooter,target))
+		var hit := building or combat_rng.randf() < Combat.hit_chance(shooter,moving,covered,terrain_accuracy(shooter,target)*ranged)
 		var miss_m := 0.0 if hit else combat_rng.randf_range(0.0,Combat.MISS_SCATTER_M)
 		var spread_m := combat_rng.randf_range(0.0,Combat.HIT_SPREAD_M) if hit else miss_m
 		var near := not hit and miss_m <= Combat.NEAR_MISS_M
@@ -4133,7 +4157,7 @@ func cover_of(unit: Dictionary) -> String:
 			candidates.append("Wall")
 			break
 	var ground := _terrain(unit.position)
-	if ground in ["Hills","Woods","Mountain"]:
+	if ground in ["Hills","Mountain"] or (ground == "Woods" and unit.get("kind","") == "rifle" and _woods_settled(unit)):
 		candidates.append(ground)
 	for building: Dictionary in route_buildings().values():
 		var rect := _footprint(building)
@@ -4145,6 +4169,22 @@ func cover_of(unit: Dictionary) -> String:
 		if best == "" or Combat.COVER[name] > Combat.COVER[best]:
 			best = name
 	return best
+
+
+func _woods_settled(unit: Dictionary) -> bool:
+	return unit.get("destination") == null and unit.has("still_since") 		and combat_clock-float(unit.still_since) >= Combat.WOODS_SETTLE_SECONDS[Combat.unit_level(unit)-1]-0.001
+
+
+# How long each infantry formation has stood still (`still_since`, cleared by moving), for woods cover.
+func _mark_stationary() -> void:
+	for roster: Dictionary in [_units,_enemies,_neutrals]:
+		for unit: Dictionary in roster.values():
+			if unit.get("kind","") != "rifle": continue
+			if unit.get("destination") != null:
+				unit.erase("still_since")
+			elif not unit.has("still_since") or unit.position.distance_to(unit.still_at) > Combat.SETTLE_DRIFT:
+				unit["still_since"] = combat_clock
+				unit["still_at"] = unit.position
 
 
 func _footprint(building: Dictionary) -> Rect2:
@@ -4333,12 +4373,14 @@ func _theatre_combat(delta: float) -> void:
 			var second: Dictionary = enemy.get("secondary",{})
 			var rate: float = enemy.dps*type_factor(enemy.get("targets",[]),target) if distance <= enemy.fire_range+bunker_range_bonus(enemy) else 0.0
 			rate *= armor_factor(armor_of(target,1.0 if target.kind == "armored_car" and not target.has("armor") else 0.0),enemy.get("armor_pen",0.0))
+			var first_rate := rate
 			if not second.is_empty() and distance <= second.range:
 				rate += second.dps*type_factor(second.targets,target)*armor_factor(
 					armor_of(target,1.0 if target.kind == "armored_car" and not target.has("armor") else 0.0),
 					second.get("armor_pen",enemy.get("armor_pen",0.0)))
 			if rate > 0.0:
-				_fire(enemy, target, "red", Combat.damage_per_hit(enemy, rate, FIRE_INTERVAL))
+				_fire(enemy, target, "red", Combat.damage_per_hit(enemy, rate, FIRE_INTERVAL),
+					_volley_reach(enemy.fire_range+bunker_range_bonus(enemy),second,first_rate,rate-first_rate))
 		elif enemy.reload <= 0.000001:
 			# Enemy rifles have no armor penetration. Imported armored cars keep their old immunity.
 			var multiplier: float = armor_factor(armor_of(target,1.0 if target.kind == "armored_car" else 0.0),enemy.get("armor_pen",0.0)) * type_factor(ENEMY_TARGETS,target) * enemy.get("damage_scale",1.0)
@@ -4346,7 +4388,7 @@ func _theatre_combat(delta: float) -> void:
 				multiplier = 0.5
 			# Bunkers and dug-in positions now act through cover (Combat.COVER) on each round.
 			if multiplier > 0.0: # Immune targets draw no fire (the minefield check below still runs).
-				_fire(enemy, target, "red", Combat.damage_per_hit(enemy, ENEMY_DAMAGE * multiplier * ground_weapon_damage_scale(), FIRE_INTERVAL))
+				_fire(enemy, target, "red", Combat.damage_per_hit(enemy, ENEMY_DAMAGE * multiplier * ground_weapon_damage_scale(), FIRE_INTERVAL), reach)
 		var mine := _mine_stepped_on(enemy)
 		if mine != Vector2i(-1,-1):
 			field.remove_structure(mine)
@@ -4372,15 +4414,18 @@ func _theatre_combat(delta: float) -> void:
 		if target.is_empty():
 			continue
 		var rate: float = FIRE_DAMAGE[unit.kind]*ground_weapon_damage_scale()
+		var ranged := primary
 		if unit.has("dps"):
 			var distance: float = unit.position.distance_to(target.position)
 			rate = (unit.dps * type_factor(unit.get("targets",[]),target) if distance <= primary else 0.0)
 			rate *= armor_factor(armor_of(target),unit.get("armor_pen",0.0))
 			if not second.is_empty() and distance <= second.range:
-				rate += second.dps*type_factor(second.targets,target)*armor_factor(
+				var extra: float = second.dps*type_factor(second.targets,target)*armor_factor(
 					armor_of(target),second.get("armor_pen",unit.get("armor_pen",0.0)))
+				ranged = _volley_reach(primary,second,rate,extra)
+				rate += extra
 		# Casualties thin the volley: one round per living member. A garrison bunker is cover.
-		_fire(unit, target, "blue", Combat.damage_per_hit(unit, rate, FIRE_INTERVAL))
+		_fire(unit, target, "blue", Combat.damage_per_hit(unit, rate, FIRE_INTERVAL), ranged)
 	for unit: Dictionary in _units.values():
 		if unit.has("artillery") and unit.has("fire_mission"):
 			_advance_fire_mission(unit,damage,credit,blue_credit)

@@ -61,6 +61,36 @@ func _run() -> void:
 	right_drag(from,from+Vector2(0,-90))
 	var record: Dictionary = f._units[host].commander
 	check(record.get("script","") == "right_flank" and not record.flank.flankers.is_empty(),"Right-drag starts the flank script with a flanking half")
+	# Any of these orders ends the flank order, even when the squad holding it is not selected.
+	var plan: Dictionary = record.flank.duplicate(true)
+	var others: Array = ids.filter(func(id): return id != host and f._units.has(id))
+	for id: String in others: f._units[id].sight = 400.0 # The attack click needs a seen enemy.
+	f._update_observations()
+	game._sync_units(0.0)
+	for order: String in ["stop","move","attack","suppress","fall_back","form_up"]:
+		f.set_group_script(ids,"right_flank",plan)
+		game.select_unit(others[0])
+		game.toggle_unit(others[1])
+		match order:
+			"stop":
+				var key := InputEventKey.new()
+				key.keycode = KEY_BACKSPACE
+				key.pressed = true
+				root.push_input(key,true)
+			"move": game.order_to_point(open_point(at+Vector2(-40,20)))
+			"attack": game.attack_at_screen(game.screen_position(f._enemies[foe].position))
+			"suppress": game.suppress_at_screen(game.screen_position(f._enemies[foe].position))
+			"fall_back": f.start_fall_back(others.slice(0,2),open_point(at+Vector2(-120,0)))
+			"form_up": game.set_formation("line")
+		check(not f._units[host].commander.has("script"),"%s to other squads ends the flank order" % order)
+		f.retro_drills.clear()
+		for id: String in ids:
+			if f._units.has(id): f.submit_stop(id)
+	game.set_formation("right_flank")
+	f.set_group_script(ids,"right_flank",plan)
+	game.select_unit(ids.filter(func(id): return f._units.has(id))[0])
+	for id: String in ids.filter(func(id): return f._units.has(id)).slice(1): game.toggle_unit(id)
+	record = f._units[host].commander
 	for id in ids:
 		if f._units.has(id):
 			f._units[id].destination = null

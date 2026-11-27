@@ -68,10 +68,12 @@ func _accuracy() -> void:
 	f.add_garrison("Wood",woods,1.0e6)
 	var target: Dictionary = f._enemies.Open
 	var in_wood: Dictionary = f._enemies.Wood
+	f._update_cover()
+	f.combat_clock += Combat.WOODS_SETTLE_SECONDS[0] # The garrison has been standing in the wood.
 	check(f.cover_of(target) == "" and f.cover_of(in_wood) == "Woods","Cover comes from position: open %s, woods %s" % [f.cover_of(target),f.cover_of(in_wood)])
 	near(hit_rate(f,recruit,target),0.5,"Recruit, stationary target in the open")
-	# Woods cut hit chance by 30% when used; a formation without experience uses cover 60% of the time.
-	near(hit_rate(f,recruit,in_wood),0.5*(1.0-0.3*0.6),"Recruit, target in forest")
+	# Woods cut hit chance by 30%; a stationary infantry formation always uses it.
+	near(hit_rate(f,recruit,in_wood),0.5*(1.0-0.3),"Recruit, target in forest")
 	target.destination = open+Vector2(10,0)
 	near(hit_rate(f,recruit,target),0.5*Combat.MOVING_TARGET,"Recruit, moving target in the open")
 	target.destination = null
@@ -249,6 +251,7 @@ func _world() -> void:
 	await process_frame
 
 func _run() -> void:
+	Combat.MAX_RANGE_ACCURACY = 1.0 # These measure the other factors; distance has test_distance_accuracy.
 	_accuracy()
 	_suppression()
 	_visuals()

@@ -16,8 +16,9 @@ const COMBAT_KEYS := ["hill_accuracy","hill_cover","vehicle_suppression_weight",
 	"moving_target_accuracy","max_hit_chance","near_miss_m","miss_scatter_m","suppression_window",
 	"infantry_suppression_cap","infantry_suppression_build","infantry_l2_suppression_build","infantry_l3_suppression_build","infantry_suppression_recover",
 	"general_suppression_cap","general_suppression_build","general_suppression_recover",
-	"woods_edge_sight_m","woods_fire_reveal_seconds","fortified_drone_hit","fortified_apache_gun_hit",
-	"fortified_apache_missile_hit","fortified_air_damage_scale","air_suppression_weight"]
+	"woods_edge_sight_m","woods_fire_reveal_seconds","woods_settle_seconds","woods_settle_l2_seconds","woods_settle_l3_seconds","fortified_drone_hit","fortified_apache_gun_hit",
+	"fortified_apache_missile_hit","fortified_air_damage_scale","air_suppression_weight",
+	"full_accuracy_range","max_range_accuracy"]
 var failures := 0
 
 func live_combat_settings() -> Dictionary:
@@ -35,9 +36,12 @@ func live_combat_settings() -> Dictionary:
 		"infantry_suppression_recover":infantry.recover,
 		"general_suppression_cap":general.cap,"general_suppression_build":general.build,"general_suppression_recover":general.recover,
 		"woods_edge_sight_m":combat.WOODS_EDGE_SIGHT_M,"woods_fire_reveal_seconds":combat.WOODS_FIRE_REVEAL_SECONDS,
+		"woods_settle_seconds":combat.WOODS_SETTLE_SECONDS[0],"woods_settle_l2_seconds":combat.WOODS_SETTLE_SECONDS[1],
+		"woods_settle_l3_seconds":combat.WOODS_SETTLE_SECONDS[2],
 		"fortified_drone_hit":combat.FORTIFIED_DRONE_HIT,"fortified_apache_gun_hit":combat.FORTIFIED_APACHE_GUN_HIT,
 		"fortified_apache_missile_hit":combat.FORTIFIED_APACHE_MISSILE_HIT,"fortified_air_damage_scale":combat.FORTIFIED_AIR_DAMAGE_SCALE,
-		"air_suppression_weight":combat.AIR_SUPPRESSION_WEIGHT}
+		"air_suppression_weight":combat.AIR_SUPPRESSION_WEIGHT,
+		"full_accuracy_range":combat.FULL_ACCURACY_RANGE,"max_range_accuracy":combat.MAX_RANGE_ACCURACY}
 
 func check_combat_settings(expected: Dictionary, context: String) -> void:
 	var live := live_combat_settings()
