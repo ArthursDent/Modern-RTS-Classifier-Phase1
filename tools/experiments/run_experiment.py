@@ -14,7 +14,7 @@ and recordings land in data/matches/<match_id>/; finished match ids are skipped,
 OPENROUTER_API_KEY, runs the read-only preflight (key and pricing), and caps each model's helper with the plan's
 max cost and call count. Nothing is charged without --paid.
 """
-import argparse, hashlib, json, os, shutil, subprocess, sys, time, urllib.request
+import argparse, hashlib, json, os, shutil, socket, subprocess, sys, time, urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -120,7 +120,33 @@ def start_helpers(plan, folder, paid):
         pricing_file = folder / "preflight.json"
         pricing_file.write_text(json.dumps(verified, indent=2), encoding="utf-8")
         print("preflight ok; key limit remaining:", verified.get("key_limit_remaining"))
+    try:
+        launch(plan, folder, paid, pricing_file, helpers, processes)
+    except BaseException:
+        for process in processes:
+            process.terminate()
+        raise
+    return helpers, processes
+
+
+def check_helper(info, model, paid, max_cost):
+    """Refuse a helper that is not the one just started: its replies would be recorded under the wrong model."""
+    expected = ("openrouter", model) if paid else ("mock", "mock-" + short(model))
+    if (info.get("backend"), info.get("model")) != expected:
+        raise SystemExit("unexpected helper for %s: %s" % (model, info))
+    if paid and info.get("budget", {}).get("limit") != float(max_cost):
+        raise SystemExit("helper budget limit for %s does not match the plan: %s" % (model, info.get("budget")))
+
+
+def launch(plan, folder, paid, pricing_file, helpers, processes):
     budget = plan.get("budget", {})
+    ports = [int(plan.get("helper_port_base", 8771)) + i for i in range(len(plan["models"]))]
+    for port in ports:  # Fail before starting anything if another process already owns a port.
+        with socket.socket() as probe:
+            try:
+                probe.bind(("127.0.0.1", port))
+            except OSError:
+                raise SystemExit("port %d is already in use (a leftover helper?)" % port)
     for i, model in enumerate(plan["models"]):
         port = int(plan.get("helper_port_base", 8771)) + i
         if paid:
@@ -139,16 +165,14 @@ def start_helpers(plan, folder, paid):
         log = open(folder / ("helper-%s.log" % short(model)), "a", encoding="utf-8")
         processes.append(subprocess.Popen(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT))
         helpers[model] = {"port": port, "info": wait_for(port)}
+        check_helper(helpers[model]["info"], model, paid, budget["per_model_max_cost_usd"][model] if paid else None)
         if paid:
             # One real call per model before any match: catches a host refusing the request (the Nemo 404s) for ~$0.0001.
             with urllib.request.urlopen("http://127.0.0.1:%d/probe" % port, timeout=200) as response:
                 probe = json.load(response)
             print("probe %s: %s" % (model, probe), flush=True)
             if not probe.get("ok"):
-                for process in processes:
-                    process.terminate()
                 raise SystemExit("probe failed for %s: %s" % (model, probe.get("error")))
-    return helpers, processes
 
 
 def main():
@@ -165,6 +189,10 @@ def main():
     args = parser.parse_args()
     if args.rerun_errors_over is not None and not 0 <= args.rerun_errors_over <= 1:
         parser.error("--rerun-errors-over must be between 0 and 1")
+    if args.paid and args.time_limit is not None:
+        parser.error("--time-limit would record short matches as finished paid results; use --pilot or --dry-run")
+    if args.limit is not None and args.limit < 1:
+        parser.error("--limit must be at least 1")
     plan_path = Path(args.plan).resolve()
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
     folder = plan_path.parent
@@ -184,8 +212,15 @@ def main():
     done = set()
     latest = {}
     if results_path.exists():
-        for line in results_path.read_text(encoding="utf-8").splitlines():
-            row = json.loads(line)
+        text = results_path.read_text(encoding="utf-8")
+        if text and not text.endswith("\n"):
+            with open(results_path, "a", encoding="utf-8") as out:
+                out.write("\n")  # Keep the next row off a half-written one.
+        for line in text.splitlines():
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError:
+                continue  # A run killed mid-write: that match has no result and runs again.
             if row.get("result") and not row.get("error"):
                 done.add(row["match_id"])
                 latest[row["match_id"]] = row
@@ -199,7 +234,7 @@ def main():
             if count and row.get("model_errors", 0) / count > args.rerun_errors_over:
                 reruns.add(prefix + run["match_id"])
         done -= reruns
-    todo = [r for r in runs if prefix + r["match_id"] not in done][: args.limit or None]
+    todo = [r for r in runs if prefix + r["match_id"] not in done][: args.limit]
     if not todo:
         print("nothing to run: every match in the plan has a result in", results_path.name)
         return

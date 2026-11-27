@@ -86,6 +86,7 @@ func _run() -> void:
 	check(not WorldSave.write({"version":0},PATH) and FileAccess.get_file_as_bytes(PATH) == kept,"A failed write keeps the previous save")
 	DirAccess.remove_absolute(PATH+".tmp")
 	check(WorldSave.write({"version":0},PATH) and FileAccess.get_file_as_bytes(PATH) != kept and not FileAccess.file_exists(PATH+".tmp"),"A good write replaces the save and leaves no temporary file")
+	game.forces._units[tech]["move_cohort"] = 7
 	check(game.save_game(PATH),"Saving over an existing save works")
 	var saved := state()
 	var roster_ids: Array = game.forces.snapshot_for("blue").map(func(u): return u.id)
@@ -96,7 +97,9 @@ func _run() -> void:
 	check(future != saved,"Play changes the state")
 
 	# Rewind to the save and compare, view by view.
+	game.forces._next_cohort = 1 # As in a freshly started game.
 	check(game.load_game(PATH),"Loading succeeds")
+	check(game.forces.alloc_move_cohort() == 8,"A new group move cannot join a saved group")
 	check(state() == saved,"Loaded state equals the saved state")
 	check(game.focus == Vector2(1000,2000) and is_equal_approx(game.altitude,640.0) and is_equal_approx(game.tilt,20.0) and game.selected_id == tech,"Camera and selection restored")
 	check(game.unit_nodes.keys().size() == roster_ids.size() and roster_ids.all(func(id): return game.unit_nodes.has(id)),"Every unit has a rebuilt view")

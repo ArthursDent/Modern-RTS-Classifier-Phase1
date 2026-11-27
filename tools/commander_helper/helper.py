@@ -189,7 +189,7 @@ class OpenRouter:
     def quote(self, system, user):
         size = len(self.payload(system, user))
         if size > self.limits.get("max_prompt_bytes", 60000):
-            raise ProviderError("budget limit: request exceeds prompt byte limit")
+            raise ProviderError("prompt too large: request exceeds prompt byte limit")
         prices = self.limits.get("prices")
         if not prices:
             raise ProviderError("Capped OpenRouter requests require verified pricing")

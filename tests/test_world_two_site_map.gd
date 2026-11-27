@@ -240,6 +240,7 @@ func run() -> void:
 	current_scene = null
 	await process_frame
 	Map.configure(false)
+	DirAccess.make_dir_recursive_absolute("res://outputs/two-site-map")
 	var file := FileAccess.open("res://outputs/two-site-map/world-map-evidence.json",FileAccess.WRITE)
 	file.store_string(JSON.stringify({"failures":failures,"drives":evidence},"  "))
 	file.close()

@@ -88,6 +88,10 @@ static func restore(game, data: Variant) -> String:
 	forces._enemies = data.enemies.duplicate(true)
 	forces._neutrals = data.neutrals.duplicate(true)
 	forces._remembered = data.remembered.duplicate(true)
+	# New group moves must not reuse a saved group's number, or the two would keep pace with each other.
+	forces._next_cohort = 1
+	for unit: Dictionary in forces._units.values()+forces._enemies.values():
+		forces._next_cohort = maxi(forces._next_cohort,int(unit.get("move_cohort",0))+1)
 	forces.field.structures = data.structures.duplicate(true)
 	forces.field.structure_positions = data.structure_positions.duplicate(true)
 	forces.shell_effects.assign(data.shell_effects.duplicate(true))

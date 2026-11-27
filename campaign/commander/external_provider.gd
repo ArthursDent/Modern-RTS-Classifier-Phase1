@@ -13,7 +13,8 @@ extends RefCounted
 const Recorder = preload("res://campaign/commander/recorder.gd")
 const ID := "external-commander"
 const VERSION := "0.1"
-const TIMEOUT_MS := 240000
+# The helper's worst case for one decision at its default 180 s request timeout: two requests plus rate-limit waits.
+const TIMEOUT_MS := 395000
 
 # Optional style briefs; "free" leaves the strategy to the model.
 const BRIEFS := {
@@ -173,7 +174,7 @@ func request(method: String, path: String, body: Variant = null) -> Dictionary:
 	var client := HTTPClient.new()
 	if client.connect_to_host(host,port) != OK:
 		return {"error":"cannot connect to the commander helper at %s:%d" % [host,port]}
-	var deadline := Time.get_ticks_msec()+TIMEOUT_MS
+	var deadline := Time.get_ticks_msec()+timeout_ms
 	while client.get_status() in [HTTPClient.STATUS_CONNECTING,HTTPClient.STATUS_RESOLVING]:
 		client.poll()
 		OS.delay_msec(2)

@@ -697,6 +697,11 @@ func _structure(id: String, order: Dictionary, observation: Dictionary, side: Di
 				item = candidate
 		if production.requirement_error(order.kind) != "":
 			return production.requirement_error(order.kind)
+		# The observation predates this reply: an earlier order in it may have built this kind or taken the site.
+		if production.buildings.values().any(func(b): return b.kind == order.kind):
+			return "Already built"
+		if production.buildings.values().any(func(b): return b.position.distance_to(item.position) < 1.0):
+			return "Site taken; order it again at the next decision"
 		if side.economy.working_age_count() < production.staff_required():
 			return "Needs %d workers" % production.staff_required()
 		if not side.economy.spend(Data.BUILDINGS[order.kind].cost):

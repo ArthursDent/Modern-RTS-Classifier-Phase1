@@ -39,6 +39,7 @@ func snap(file: String) -> void:
 		game._refresh()
 		await process_frame
 	await RenderingServer.frame_post_draw
+	DirAccess.make_dir_recursive_absolute("res://outputs/overnight")
 	check(root.get_texture().get_image().save_png("res://outputs/overnight/"+file) == OK,"Rendered "+file)
 
 func run() -> void:

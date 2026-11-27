@@ -25,7 +25,7 @@ func _run() -> void:
 		_finish({"error":"cannot read config "+args[index+1]},2)
 		return
 	var model := External.new({"port":int(config.port),"mission":str(config.mission),"rules":str(config.rules),
-		"personality":"free","timeout_ms":int(config.get("timeout_ms",240000))})
+		"personality":"free","timeout_ms":int(config.get("timeout_ms",External.TIMEOUT_MS))})
 	if model.helper.is_empty() or model.helper.has("error"):
 		_finish({"error":"helper unavailable on port %d: %s" % [int(config.port),str(model.helper)]},3)
 		return

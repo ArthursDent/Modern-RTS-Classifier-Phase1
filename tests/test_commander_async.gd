@@ -62,6 +62,14 @@ func run() -> void:
 	check(not reply.is_empty() and reply.get("meta",{}).has("error") and reply.orders.is_empty(),"Async helper-down returns an error, never a scripted substitute")
 	print("DOWN: reply=",reply," status=",down._client.get_status() if down._client != null else -1)
 	down.cancel_pending()
+	# A helper that accepts and never replies: the blocking request of headless matches obeys timeout_ms.
+	var silent := TCPServer.new()
+	check(silent.listen(8803,"127.0.0.1") == OK,"Silent helper listens")
+	var waited := Time.get_ticks_msec()
+	var slow := External.new({"port":8803,"timeout_ms":500})
+	waited = Time.get_ticks_msec()-waited
+	check(str(slow.helper.get("error","")).contains("timed out") and waited < 5000,"Blocking request stops at timeout_ms (%s after %d ms)" % [slow.helper,waited])
+	silent.stop()
 	game.free()
 	current_scene = null
 	await process_frame

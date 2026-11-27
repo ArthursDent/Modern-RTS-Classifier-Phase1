@@ -121,6 +121,18 @@ func _run() -> void:
 	if not dozer.is_empty():
 		r = m3.blue_orders.execute({"type":"build_structure","units":[dozer[0].id],"kind":"barracks"},obs,m3.forces,0.0,side)
 		check(r.status == "rejected","build_structure rejects when fewer than 20 working-age workers remain")
+	# Two orders for one building in a single reply, both checked against the same observation: only the first is paid.
+	m3.blue_economy.working_age = 500.0
+	m3.blue_economy.gold = 5000.0
+	for id: String in m3.production.buildings.keys():
+		if m3.production.buildings[id].kind == "barracks": m3.production.buildings.erase(id)
+	var build := {"type":"build_structure","units":[dozer[0].id],"kind":"barracks"}
+	obs = blue_view(m3)
+	r = m3.blue_orders.execute(build,obs,m3.forces,0.0,side)
+	check(r.status == "accepted","first barracks order is accepted (%s)" % r)
+	var paid: float = m3.blue_economy.gold
+	r = m3.blue_orders.execute(build,obs,m3.forces,0.0,side)
+	check(r.status == "rejected" and r.reason == "Already built" and m3.blue_economy.gold == paid,"repeated barracks order is refused and not charged (%s)" % r)
 	var factory: String = obs.own.economy.uav_factories[0].id
 	r = m3.blue_orders.execute({"type":"allocate_uav","role":"isr","allocation":{"small":4.0}},obs,m3.forces,0.0,side)
 	check(r.status == "accepted" and m3.production.uav_allocation(factory,"isr").small == 4,"allocate 4 small ISR/min (%s)" % r)

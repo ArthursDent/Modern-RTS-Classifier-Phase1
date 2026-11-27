@@ -73,6 +73,7 @@ func capture(label: String) -> void:
 	game._sync_units(0.0)
 	await process_frame
 	await RenderingServer.frame_post_draw
+	DirAccess.make_dir_recursive_absolute("res://outputs/projectile-speed")
 	check(root.get_texture().get_image().save_png("res://outputs/projectile-speed/"+label+".png") == OK,"Rendered "+label)
 
 func world_case(red: bool, product: String) -> void:

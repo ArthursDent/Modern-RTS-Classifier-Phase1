@@ -779,7 +779,7 @@ func step_javelin_training(delta: float, forces) -> void:
 		var remaining := float(unit.get("javelin_training_remaining",0.0))
 		if remaining <= EPSILON:
 			continue
-		var barracks: Dictionary = buildings.get(unit.get("javelin_barracks",""),{})
+		var barracks := _rearm_barracks(unit,"javelin_barracks")
 		if barracks.is_empty() or barracks.kind != "barracks" or not operational(barracks.id):
 			continue
 		if unit.get("destination") != null or unit.position.distance_to(barracks.position) > JAVELIN_RADIUS:
@@ -833,7 +833,7 @@ func step_sa7_training(delta: float, forces) -> void:
 		var remaining := float(unit.get("sa7_training_remaining",0.0))
 		if remaining <= EPSILON:
 			continue
-		var barracks: Dictionary = buildings.get(unit.get("sa7_barracks",""),{})
+		var barracks := _rearm_barracks(unit,"sa7_barracks")
 		if barracks.is_empty() or barracks.kind != "barracks" or not operational(barracks.id):
 			continue
 		if unit.get("destination") != null or unit.position.distance_to(barracks.position) > JAVELIN_RADIUS:
@@ -845,6 +845,16 @@ func step_sa7_training(delta: float, forces) -> void:
 			unit.erase("sa7_barracks")
 			if not forces.equip_sa7(unit.id):
 				push_error("SA-7 training completed for an ineligible unit: %s" % unit.id)
+
+# This site's Barracks that a squad is rearming at, or {} when another site steps it or none is in reach. A squad
+# whose Barracks was destroyed or decommissioned moves its paid rearm to another one in reach.
+func _rearm_barracks(unit: Dictionary, key: String) -> Dictionary:
+	var id: String = unit.get(key,"")
+	if not ([self]+neighbours).any(func(site): return site.buildings.has(id)):
+		id = _nearest_javelin_barracks(unit.position)
+		if id != "":
+			unit[key] = id
+	return buildings.get(id,{})
 
 # Any friendly Barracks rearms (user, 2026-11-25); the Barracks' own site steps the rearm.
 func _nearest_javelin_barracks(at: Vector2) -> String:

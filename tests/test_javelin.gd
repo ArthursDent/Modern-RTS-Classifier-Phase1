@@ -128,6 +128,19 @@ func _run() -> void:
 	check(trainee_unit.get("javelin",false) and trainee_unit.secondary.armor_pen == 1.0,
 		"Field training equips the secondary weapon on completion")
 
+	# A destroyed Barracks must not strand a paid rearm: another one in reach takes it over.
+	var moved := forces.add_product("infantry",Vector2(320,300))
+	economy.gold = 50.0
+	check(production.start_javelin_training(moved,forces,economy) == "","A second squad starts rearming")
+	var spare: Dictionary = production.buildings[barracks].duplicate(true)
+	production.buildings.erase(barracks)
+	production.step_javelin_training(30.0,forces)
+	check(forces._units[moved].javelin_training_remaining == 30.0,"Rearm waits while no Barracks is in reach")
+	spare.id = "spare-barracks"
+	production.buildings[spare.id] = spare
+	production.step_javelin_training(30.0,forces)
+	check(forces._units[moved].get("javelin",false),"Rearm moves to another Barracks and completes")
+
 	var engineer := forces.add_product("engineer",Vector2(320,320))
 	check(production.javelin_training_error(engineer,forces,100.0) == "Only standard Infantry can equip Javelin",
 		"Javelin rearm is limited to standard Infantry")

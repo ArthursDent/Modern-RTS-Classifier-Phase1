@@ -78,6 +78,37 @@ class ResumeTests(unittest.TestCase):
     def test_rerun_finds_prefixed_pilot_matches(self):
         self.check_rerun("--pilot", "pilot-", "pilot-results.jsonl")
 
+    def test_half_written_row_is_rerun_and_does_not_swallow_the_next(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            results = root / "dry-run-results.jsonl"
+            results.write_text('{"match_id": "dry-sa')
+            execute = lambda *a, **k: SimpleNamespace(stdout='RESULT_JSON {"result":"timeout"}\n', stderr="", returncode=0)
+            self.run_main(root, ["--dry-run", "--limit", "1"], execute)
+            self.assertEqual(json.loads(results.read_text().splitlines()[1])["result"], "timeout")
+
+    def test_arguments_that_would_mislabel_or_run_everything_are_refused(self):
+        for flags in (["--paid", "--time-limit", "120"], ["--dry-run", "--limit", "0"]):
+            with tempfile.TemporaryDirectory() as directory, patch.object(runner.sys, "stderr"):
+                with self.assertRaises(SystemExit):
+                    self.run_main(Path(directory), flags, None)
+
+    def test_another_helper_is_refused(self):
+        good = {"backend": "openrouter", "model": "test/model", "budget": {"limit": 3.0}}
+        runner.check_helper(good, "test/model", True, 3)
+        for wrong in ({**good, "model": "test/other"}, {**good, "backend": "mock"}, {**good, "budget": {"limit": 9.0}}):
+            with self.assertRaises(SystemExit):
+                runner.check_helper(wrong, "test/model", True, 3)
+
+    def test_busy_port_starts_nothing(self):
+        with runner.socket.socket() as other, tempfile.TemporaryDirectory() as directory:
+            other.bind(("127.0.0.1", 0))
+            other.listen()
+            plan = {"models": ["test/model"], "helper_port_base": other.getsockname()[1]}
+            with patch.object(runner.subprocess, "Popen") as popen, self.assertRaises(SystemExit):
+                runner.start_helpers(plan, Path(directory), False)
+            popen.assert_not_called()
+
     def test_hung_match_is_stopped_and_recorded_for_retry(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
