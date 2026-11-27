@@ -50,6 +50,9 @@ func _rules() -> void:
 	production.step(46.0)
 	check(production.operational(refinery),"Refinery built")
 	check(production.oil.build(production.oil.route(production.OilNetwork.cell(far),production.OilNetwork.cell(refinery_at)),economy) == "","Well and refinery connected by paid sections")
+	for cell: Vector2i in production.oil.sites: production.oil.pipes[cell] = true # Stands in for the Bulldozer.
+	production.oil.sites.clear()
+	production.oil.revision += 1
 	var times: Array[float] = []
 	var elapsed := 0.0
 	var made := 0

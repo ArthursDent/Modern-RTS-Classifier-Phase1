@@ -1970,6 +1970,7 @@ func submit_move(id: String, target: Vector2) -> bool:
 	unit.erase("work_cell")
 	unit.erase("rail_queue")
 	unit.erase("rail_site")
+	unit.erase("pipe_queue")
 	unit.erase("freight_order")
 	if unit.get("cargo_truck",false):
 		unit["haul"] = false
@@ -2034,7 +2035,7 @@ func submit_stop(id: String) -> bool:
 	if unit.is_empty() or unit.get("aircraft",false): return false
 	unit.route = PackedVector2Array()
 	unit.destination = null
-	for key in ["focus","suppress_at","work_queue","work_queue_error","work_cell","rail_queue","rail_site","freight_order","boarding_train","arrive_facing","move_cohort","flank_leg","boarding","returning","breach_task"]:
+	for key in ["focus","suppress_at","work_queue","work_queue_error","work_cell","rail_queue","rail_site","pipe_queue","freight_order","boarding_train","arrive_facing","move_cohort","flank_leg","boarding","returning","breach_task"]:
 		unit.erase(key)
 	unit.breach_cell = null
 	unit.sabotage_cell = null
@@ -2596,6 +2597,7 @@ func order_work(id: String, kind: String, point: Vector2, facing := Vector2i.RIG
 		return "No route to the site"
 	if site.is_empty():
 		work_sites[cell] = _new_site(kind,cell,center,team,facing)
+	unit.erase("pipe_queue") # Also when it was already in reach and did not have to move.
 	unit["work_cell"] = cell
 	return ""
 
@@ -2812,6 +2814,7 @@ func order_rail_route(id: String, plan: Dictionary, fallback_economy = null, que
 		return "No track sections planned"
 	var busy: bool = queued and (unit.has("rail_site") or not unit.get("rail_queue",[]).is_empty())
 	if not busy:
+		unit.erase("pipe_queue")
 		_send_to_rail_section(unit,created[0])
 		unit["rail_site"] = created[0]
 		unit["rail_queue"] = created.slice(1)
@@ -2827,10 +2830,61 @@ func order_rebuild_rail(id: String, section_id: String, fallback_economy = null)
 	var err := rail.start_rebuild(section_id,bank,unit.get("home_site_id",""))
 	if err != "":
 		return err
+	unit.erase("pipe_queue")
 	_send_to_rail_section(unit,section_id)
 	unit["rail_site"] = section_id
 	unit["rail_queue"] = []
 	return ""
+
+# Pipeline (user, 2026-11-26): the route is paid on placement and a Bulldozer builds it. Clicks that extend a route
+# join the end of that Bulldozer's queue; laying over unbuilt sections costs nothing and sends it back to them.
+var pipe_network = null # The player's oil network, set by the world each tick.
+
+func order_pipeline(id: String, network, sections: Array, bank) -> String:
+	var unit: Dictionary = controlled_units().get(id,{})
+	if unit.is_empty() or not unit.get("builder",false):
+		return "Select a Bulldozer to build pipeline"
+	var error: String = network.build(sections,bank)
+	if error != "":
+		return error
+	pipe_network = network
+	var wanted: Array = sections.filter(func(at): return network.sites.has(at))
+	if wanted.is_empty():
+		return ""
+	if not unit.has("pipe_queue"):
+		submit_stop(id)
+	var queue: Array = unit.get("pipe_queue",[]).duplicate()
+	for at: Vector2i in wanted:
+		if not queue.has(at): queue.append(at)
+	unit["pipe_queue"] = queue
+	return ""
+
+func _step_pipes(delta: float) -> void:
+	if pipe_network == null:
+		return
+	var builders: Array = controlled_units().values().filter(func(u): return u.get("builder",false) and float(u.get("hp",0.0)) > 0.0)
+	var standing: Array[Vector2] = []
+	for unit: Dictionary in builders:
+		if unit.destination == null: standing.append(unit.position)
+	pipe_network.step_construction(delta,standing,WORK_REACH)
+	for unit: Dictionary in builders:
+		if not unit.has("pipe_queue"):
+			continue
+		var queue: Array = unit.pipe_queue.filter(func(at): return pipe_network.sites.has(at))
+		if queue.is_empty():
+			unit.erase("pipe_queue")
+			continue
+		unit["pipe_queue"] = queue
+		var point: Vector2 = pipe_network.centre(queue[0])
+		if unit.destination != null or unit.position.distance_to(point) <= WORK_REACH:
+			continue
+		var moved := _assign_route(unit,point)
+		for k in 8:
+			if moved: break
+			var spot := point+Vector2.from_angle(TAU*k/8.0)*WORK_REACH*0.6
+			moved = _passable(spot,"technical") and _assign_route(unit,spot)
+		if not moved:
+			queue.pop_front() # No way there; laying the route again retries it.
 
 func damage_rail_section(section_id: String, amount: float) -> bool:
 	return rail.damage_section(section_id,amount)
@@ -2871,6 +2925,7 @@ func _step_rail(delta: float) -> void:
 				unit["rail_queue"] = q
 				if _send_to_rail_section(unit,next_id):
 					unit["rail_site"] = next_id
+	_step_pipes(delta)
 	_step_freight(delta)
 	_step_trains(delta)
 
@@ -3388,7 +3443,7 @@ func _embed_in_train(unit_id: String, train_id: String) -> void:
 	var tr: Dictionary = rail.trains[train_id]
 	var unit: Dictionary = roster[unit_id].duplicate(true)
 	# Passengers arrive awaiting orders: nothing from before boarding carries over.
-	for key in ["focus","suppress_at","work_queue","work_queue_error","work_cell","rail_queue","rail_site","freight_order","boarding_train","arrive_facing","flank_leg","boarding","returning","breach_task","disengage"]:
+	for key in ["focus","suppress_at","work_queue","work_queue_error","work_cell","rail_queue","rail_site","pipe_queue","freight_order","boarding_train","arrive_facing","flank_leg","boarding","returning","breach_task","disengage"]:
 		unit.erase(key)
 	unit.breach_cell = null
 	unit.sabotage_cell = null

@@ -66,7 +66,11 @@ func oil_chain(site: String) -> void:
 	check(game.production_view.try_place(aim(well.position)),"Normal pipe first click")
 	check(game.production_view.try_place(aim(refinery.position)),"Normal pipe second click")
 	check(is_equal_approx(before-game.economy.gold,cost),"Paid oil sections charged exactly")
-	check(p.oil.connected(p,well.id),"New local well connected to refinery")
+	var waited := 0.0
+	while not p.oil.sites.is_empty() and waited < 600.0:
+		await step(5.0)
+		waited += 5.0
+	check(p.oil.connected(p,well.id),"The Bulldozer connects the new local well to the refinery")
 	check(p.oil.site_at(well.position).home_site_id == site,"New oil source belongs to active site")
 	var made: int = game.fuel.fuel_made
 	await step(35)

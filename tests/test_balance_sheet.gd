@@ -174,7 +174,7 @@ const SETTING_HOME := {
 	"ground_bradley_fuel":"Vehicle Information Sheet", "ground_abrams_fuel":"Vehicle Information Sheet",
 	"complex_upgrade_cost":"Buildings", "complex_upgrade_seconds":"Buildings",
 	"gold_mine_income":"Buildings","ore_per_steel":"Buildings","steel_seconds":"Buildings","ree_per_chip":"Buildings","chip_seconds":"Buildings",
-	"crude_rate":"Buildings","pipeline_section_cost":"Buildings","crude_per_fuel":"Buildings","fuel_seconds":"Buildings",
+	"crude_rate":"Buildings","pipeline_section_cost":"Buildings","pipeline_section_seconds":"Buildings","crude_per_fuel":"Buildings","fuel_seconds":"Buildings",
 	"rail_section_cost":"Buildings","rail_section_steel":"Buildings","rail_section_seconds":"Buildings",
 	"rail_section_health":"Buildings","rail_max_slope_pct":"Buildings","rail_min_curve_m":"Buildings",
 	"train_cost_gold":"Buildings","train_cost_steel":"Buildings","train_seconds":"Buildings",

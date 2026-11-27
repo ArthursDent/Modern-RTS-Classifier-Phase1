@@ -233,7 +233,7 @@ const DEFAULT_SETTINGS := {
 	"apache_hellfire_ammo":8.0, "apache_hellfire_damage":50.0, "apache_hellfire_rate":0.25, "apache_hellfire_range":1000.0,
 	"f18_bomb_ammo":2.0, "f18_bomb_blast_m":50.0, "f18_cannon_damage":8.0, "f18_cannon_rate":4.0, "f18_cannon_range":600.0,
 	"aircraft_repair_seconds":30.0, "aircraft_rearm_seconds":10.0, "chinook_capacity":24.0, "apc_capacity":12.0,
-	"pipeline_section_cost":5.0,
+	"pipeline_section_cost":5.0, "pipeline_section_seconds":2.0, # Per 5 m piece; the Bulldozer's time (2026-11-26).
 	# Rail (user, 2026-11-26; planning/two-site-theatre.md slice 4 & 6): 25 m sections, 4% max slope, 120 m curve; trains 200g+20 Steel, 30s, 1000 HP, 20 cars, 116.67 m/s, 5x Technical Fuel.
 	"rail_section_cost":15.0, "rail_section_steel":1.0, "rail_section_seconds":10.0, "rail_section_health":200.0,
 	"rail_max_slope_pct":4.0, "rail_min_curve_m":120.0,

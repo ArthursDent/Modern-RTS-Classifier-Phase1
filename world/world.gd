@@ -2149,6 +2149,7 @@ func _physics_process(delta: float) -> void:
 			return
 		commander.advance(delta,self)
 	_each_site(func(first: bool): _step_site(delta,first))
+	forces.pipe_network = production_view.production.oil
 	forces.step(delta)
 	if Map.enabled:
 		# Discovery is authoritative state and advances even when no cosmetic frame

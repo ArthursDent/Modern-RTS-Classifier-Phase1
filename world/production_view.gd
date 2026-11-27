@@ -621,7 +621,7 @@ func hover(screen: Vector2) -> void:
 			pipe_preview.assign([cell] if pipe_anchor == null else production.oil.route(pipe_anchor,cell))
 		target = Production.OilNetwork.centre(cell)
 		ok = not pipe_preview.is_empty() and production.oil.placement_error(cell) == "" and world.economy.gold >= production.oil.quote(pipe_preview)
-		ghost_label.text = "Pipe · %.1fg (%d new 5 m sections)\nClick to lay · Shift-click remove · Esc ends" % [production.oil.quote(pipe_preview),roundi(production.oil.quote(pipe_preview)/maxf(0.01,Production.OilNetwork.section_cost()))]
+		ghost_label.text = "Pipe · %.1fg (%d new 5 m sections)\nClick to lay (a Bulldozer builds it) · Shift-click remove · Esc ends" % [production.oil.quote(pipe_preview),roundi(production.oil.quote(pipe_preview)/maxf(0.01,Production.OilNetwork.section_cost()))]
 	elif placing == "wall":
 		var cell := Field.fine_key(target)
 		wall_preview = world.forces.wall_cells(cell if wall_anchor == null else wall_anchor,cell)
@@ -759,7 +759,11 @@ func try_place(screen: Vector2, queued := false, remove_pipe := false) -> bool:
 			hover(screen)
 			return true
 		var sections: Array = [cell] if pipe_anchor == null else production.oil.route(pipe_anchor,cell)
-		var pipe_error := production.oil.build(sections,world.economy)
+		var pipe_builder := _rail_builder(Production.OilNetwork.centre(cell))
+		if pipe_builder == "":
+			world.notify("Needs a Bulldozer: produce one at the Construction Center")
+			return false
+		var pipe_error: String = "No pipe route across this land" if sections.is_empty() else world.forces.order_pipeline(pipe_builder,production.oil,sections,world.economy)
 		if pipe_error != "":
 			world.notify(pipe_error)
 			return false
@@ -2349,7 +2353,7 @@ func refresh() -> void:
 	hint.position.y = 124.0 if world.commander_label.text == "" else 132.0+world.commander_label.get_minimum_size().y
 	hint.visible = placing != ""
 	if placing == "pipeline":
-		hint.text = "Pipeline: click start, then route endpoints · %.1fg per new 5 m section · Shift-click removes without refund · Esc ends" % Production.OilNetwork.section_cost()
+		hint.text = "Pipeline: click start, then route endpoints · %.1fg per new 5 m section, paid now and built by the Bulldozer · Shift-click removes without refund · Esc ends" % Production.OilNetwork.section_cost()
 	elif placing == "rail_track":
 		hint.text = "Rail Track: click %s · %dg + %d Steel per 25 m · Ctrl+click chains · Esc cancels" % ["start" if rail_anchor == null else "end",int(Rail.section_cost_gold()),int(Rail.section_cost_steel())]
 	elif placing == "rail_station":

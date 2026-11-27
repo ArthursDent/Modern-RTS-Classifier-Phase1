@@ -60,7 +60,7 @@ const SETTING_LABELS := {
 	"exportagreementcostg":"export_agreement_cost", "exportlowpricegunit":"export_low_price",
 	"exportmiddlepricegunit":"export_middle_price", "exporthighpricegunit":"export_high_price",
 	"munitionsexportpricegunit":"munitions_export_price",
-	"pipelinesectioncostg":"pipeline_section_cost",
+	"pipelinesectioncostg":"pipeline_section_cost", "pipelinesectionbuildtimes":"pipeline_section_seconds",
 	"railsectioncostg":"rail_section_cost", "railsectionsteel":"rail_section_steel",
 	"railsectionbuildtimes":"rail_section_seconds", "railsectionhealthhp":"rail_section_health",
 	"railmaximumslope":"rail_max_slope_pct", "railminimumcurveradiusm":"rail_min_curve_m",

@@ -17,7 +17,7 @@ func _ready() -> void:
 	preview.material_override = world._flat(Color("#c5f39c"))
 	add_child(preview)
 
-func _tube(parent: Node3D, from: Vector3, to: Vector3) -> void:
+func _tube(parent: Node3D, from: Vector3, to: Vector3, built := true) -> void:
 	var direction := to-from
 	if direction.length() < 0.01: return
 	var node := MeshInstance3D.new()
@@ -30,7 +30,8 @@ func _tube(parent: Node3D, from: Vector3, to: Vector3) -> void:
 	node.position = (from+to)*0.5
 	node.quaternion = Quaternion(Vector3.UP,direction.normalized())
 	var material := StandardMaterial3D.new()
-	material.albedo_color = Color("#b99764")
+	material.albedo_color = Color("#b99764") if built else Color(0.72,0.76,0.8,0.55) # Pale and see-through until built.
+	material.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED if built else BaseMaterial3D.TRANSPARENCY_ALPHA
 	material.metallic = 0.45
 	material.roughness = 0.65
 	node.material_override = material
@@ -126,6 +127,16 @@ func sync() -> void:
 			for direction: Vector2i in directions:
 				var end := at+Vector2(direction)*Oil.SECTION*0.5
 				_tube(root,world.ground(at,1.4),world.ground(end,1.4))
+			pipe_nodes[cell] = root
+		var planned: Dictionary = network.pipes.merged(network.sites)
+		for cell: Vector2i in network.sites:
+			var root := Node3D.new()
+			add_child(root)
+			var at := Oil.centre(cell)
+			var directions: Array = Oil.SIDES.filter(func(d): return planned.has(cell+d))
+			if directions.is_empty(): directions = [Vector2i.UP,Vector2i.DOWN]
+			for direction: Vector2i in directions:
+				_tube(root,world.ground(at,1.4),world.ground(at+Vector2(direction)*Oil.SECTION*0.5,1.4),false)
 			pipe_nodes[cell] = root
 		for building: Dictionary in buildings:
 			var cell: Variant = Oil.tie_in(building,network.pipes)

@@ -13,7 +13,8 @@ const SIDES := [Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN]
 const BASINS := [Vector2(350,380),Vector2(750,385),Vector2(460,390),Vector2(140,-270),Vector2(160,780)]
 var map_seed := 0
 var reservoirs: Array[Dictionary] = []
-var pipes := {} # Paid grid sections. Buildings do not substitute for pipe.
+var pipes := {} # Built grid sections, the only ones that carry anything. Buildings do not substitute for pipe.
+var sites := {} # Paid sections waiting for a Bulldozer (user, 2026-11-26): cell -> {"remaining","attended"}.
 var revision := 0
 var _cache := {} # site id -> [signature, groups]; sites sharing one network keep separate groups.
 
@@ -24,6 +25,7 @@ func reseed(seed_value: int) -> void:
 	map_seed = seed_value
 	reservoirs.clear()
 	pipes.clear()
+	sites.clear()
 	revision += 1
 	if Map.enabled:
 		_seed_scenario()
@@ -80,13 +82,17 @@ static func centre(at: Vector2i) -> Vector2:
 static func section_cost() -> float:
 	return maxf(0.0,float(Data.SETTINGS.get("pipeline_section_cost",5.0))) # One 5 m piece (user, 2026-11-26).
 
+static func section_seconds() -> float:
+	return maxf(0.1,float(Data.SETTINGS.get("pipeline_section_seconds",2.0)))
+
 func export_state() -> Dictionary:
-	return {"seed":map_seed,"reservoirs":reservoirs.duplicate(true),"pipes":pipes.duplicate()}
+	return {"seed":map_seed,"reservoirs":reservoirs.duplicate(true),"pipes":pipes.duplicate(),"sites":sites.duplicate(true)}
 
 func import_state(state: Dictionary) -> void:
 	map_seed = state.seed
 	reservoirs.assign(state.reservoirs.duplicate(true))
 	pipes = state.pipes.duplicate()
+	sites = state.sites.duplicate(true)
 	revision += 1
 	_cache.clear()
 
@@ -163,7 +169,7 @@ func _dog_leg(from: Vector2i, corner: Vector2i, to: Vector2i) -> Array[Vector2i]
 func quote(sections: Array) -> float:
 	var unique := {}
 	for at: Vector2i in sections:
-		if not pipes.has(at): unique[at] = true
+		if not pipes.has(at) and not sites.has(at): unique[at] = true
 	return unique.size()*section_cost()
 
 func build(sections: Array, economy) -> String:
@@ -172,12 +178,27 @@ func build(sections: Array, economy) -> String:
 		var error := placement_error(at)
 		if error != "": return error
 	if not economy.spend(quote(sections)): return "Needs %dg for this pipe route" % ceili(quote(sections))
-	for at: Vector2i in sections: pipes[at] = true
+	for at: Vector2i in sections:
+		if not pipes.has(at) and not sites.has(at): sites[at] = {"remaining":section_seconds(),"attended":false}
 	revision += 1
 	return ""
 
 func remove(at: Vector2i) -> void:
-	if pipes.erase(at): revision += 1
+	var built := pipes.erase(at)
+	if sites.erase(at) or built: revision += 1
+
+# Every waiting section within `reach` of a standing Bulldozer is worked at once, as roads and track are.
+func step_construction(delta: float, builders: Array[Vector2], reach: float) -> void:
+	for at: Vector2i in sites.keys():
+		var site: Dictionary = sites[at]
+		var point := centre(at)
+		site.attended = builders.any(func(from: Vector2) -> bool: return from.distance_to(point) <= reach)
+		if not site.attended: continue
+		site.remaining = maxf(0.0,float(site.remaining)-delta)
+		if site.remaining <= 0.000001:
+			sites.erase(at)
+			pipes[at] = true
+			revision += 1
 
 func components(production) -> Array:
 	var active: Array = production.buildings.values().filter(func(b): return b.kind in ["oil_well","refinery"] and production.operational(b.id))

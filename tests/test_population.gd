@@ -142,6 +142,9 @@ func _test_drain_speed_and_refill() -> void:
 	var ref := production.add_building("refinery",ref_pos,true)
 	production.buildings[ref].workers = 10
 	check(production.oil.build([well_cell,ref_cell],economy) == "","Well connected to Refinery")
+	for cell: Vector2i in production.oil.sites: production.oil.pipes[cell] = true # Stands in for the Bulldozer.
+	production.oil.sites.clear()
+	production.oil.revision += 1
 	check(is_equal_approx(Fuel.production_per_minute(production),3.0),"Oil Well + Refinery output scales to 50%% (3.0/min, got %.3f)" % Fuel.production_per_minute(production))
 	production.buildings.erase(ref)
 	check(production.queue(b1,"infantry",economy),"Can still queue at 50% staffing when enough staffed workers exist")

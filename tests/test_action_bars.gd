@@ -68,6 +68,16 @@ func run() -> void:
 		f.controlled_units()[breacher]["breach_task"] = {"type":"river","cells":[cell],"stand":at,"heading":Vector2i.RIGHT,"remaining":float(Breaching.SECONDS.river)*0.2}
 		check(is_equal_approx(bars().get("unit:"+breacher,-1.0),0.8),"A bridging vehicle shows its progress")
 
+	# Pipeline: built sections beside waiting ones; only a section being worked has a bar.
+	for i in 24:
+		var piece: Vector2i = p.oil.cell(at+Vector2(-20,52))+Vector2i(i,0)
+		if i < 12: p.oil.pipes[piece] = true
+		else: p.oil.sites[piece] = {"remaining":p.oil.section_seconds()*0.5,"attended":i == 12}
+	p.oil.revision += 1
+	game.oil_view.sync()
+	var piece_bar: String = "pipe:%s" % (p.oil.cell(at+Vector2(-20,52))+Vector2i(12,0))
+	check(is_equal_approx(bars().get(piece_bar,-1.0),0.5) and bars().keys().filter(func(k): return k.begins_with("pipe:")).size() == 1,"Only the pipe section being worked has a bar")
+
 	# Nothing about the enemy, and nothing from strategic height.
 	var red: String = f.add_enemy_product("cargo_truck",at+Vector2(20,20))
 	f._enemies[red]["freight_order"] = {"action":"pickup","phase":"load","source":"x","dest":"","manifest":[],"timer":half}

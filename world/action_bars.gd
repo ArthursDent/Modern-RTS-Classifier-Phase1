@@ -15,6 +15,7 @@ static func collect(world) -> Array[Dictionary]:
 	_units(world,bars)
 	_works(world,bars)
 	_rail(world,bars)
+	_pipes(world,bars)
 	return bars
 
 static func _add(bars: Array[Dictionary], world, key: String, position: Vector2, lift: float, done: float) -> void:
@@ -81,6 +82,13 @@ static func _works(world, bars: Array[Dictionary]) -> void:
 		if not site.get("attended",false) or site.get("blocked",false) or site.get("side","blue") != world.player_side(): continue
 		var total: float = forces._new_site(site.kind,cell,Vector2.ZERO).remaining
 		_add(bars,world,"work:%s" % cell,site.get("position",Battlefield.key_center(cell)),3.0,1.0-float(site.remaining)/maxf(0.1,total))
+
+static func _pipes(world, bars: Array[Dictionary]) -> void:
+	var oil = world.production_view.production.oil
+	for cell: Vector2i in oil.sites:
+		var site: Dictionary = oil.sites[cell]
+		if site.attended:
+			_add(bars,world,"pipe:%s" % cell,oil.centre(cell),3.0,1.0-float(site.remaining)/oil.section_seconds())
 
 static func _rail(world, bars: Array[Dictionary]) -> void:
 	var rail = world.forces.rail
