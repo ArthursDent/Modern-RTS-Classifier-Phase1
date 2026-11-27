@@ -7,6 +7,9 @@ const GOLD := Color("#f2d16b")
 const MOVE := Color("#69dfd0")
 const ATTACK := Color("#ff8270")
 const EDGE := Color("#101719")
+const ActionBars = preload("res://world/action_bars.gd")
+const BAR := Vector2(28,4)
+var bars: Array[Dictionary] = [] # Loading bars over the player's own timed actions.
 var world
 var selections: Array[Dictionary] = []
 var movements: Array[Dictionary] = []
@@ -27,6 +30,7 @@ func sync() -> void:
 	selections.clear()
 	movements.clear()
 	targets.clear()
+	bars.clear()
 	visible = not world.spectator_mode
 	var keep := {}
 	if visible:
@@ -58,6 +62,7 @@ func sync() -> void:
 			_remember(key,id)
 			var lift: float = world.DRONE_HEIGHT if target.get("kind","") == "large_drone" and not target.get("landed",false) else 1.5
 			targets.append({"id":id,"at":world.ground(target.position,lift),"key":key})
+	if visible and world.altitude < world.MODEL_CUTOFF: bars = ActionBars.collect(world)
 	for id: String in route_cache.keys():
 		if not keep.has(id): route_cache.erase(id)
 	var used := {}
@@ -72,7 +77,7 @@ func _remember(key: String, value: Variant) -> void:
 
 func _process(_delta: float) -> void:
 	# Projection follows the camera even while the simulation is paused.
-	if visible and (not selections.is_empty() or not targets.is_empty()): queue_redraw()
+	if visible and (not selections.is_empty() or not targets.is_empty() or not bars.is_empty()): queue_redraw()
 
 func _screen(at: Vector3) -> Variant:
 	if world.camera.is_position_behind(at): return null
@@ -141,3 +146,12 @@ func _draw() -> void:
 	for target: Dictionary in targets:
 		var at: Variant = _screen(target.at)
 		if at != null: _brackets(at,14+_pulse(target.key)*4,ATTACK)
+	var drawn: Array[Rect2] = [] # One bar where several would pile up (a line of wall pieces seen from far off).
+	for bar: Dictionary in bars:
+		var at: Variant = _screen(bar.at)
+		if at == null: continue
+		var rect := Rect2(at-Vector2(BAR.x*0.5,BAR.y+6),BAR)
+		if drawn.any(func(other: Rect2) -> bool: return other.intersects(rect)): continue
+		drawn.append(rect)
+		draw_rect(rect.grow(1),EDGE)
+		draw_rect(Rect2(rect.position,Vector2(BAR.x*float(bar.done),BAR.y)),GOLD)
