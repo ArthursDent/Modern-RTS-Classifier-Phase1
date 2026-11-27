@@ -14,7 +14,7 @@ and recordings land in data/matches/<match_id>/; finished match ids are skipped,
 OPENROUTER_API_KEY, runs the read-only preflight (key and pricing), and caps each model's helper with the plan's
 max cost and call count. Nothing is charged without --paid.
 """
-import argparse, json, os, shutil, subprocess, sys, time, urllib.request
+import argparse, hashlib, json, os, shutil, subprocess, sys, time, urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -48,11 +48,11 @@ def runs_of(plan):
 
 
 def rules_text(plan, side):
-    minutes = int(plan["time_limit_s"]) // 60
+    seconds = float(plan["time_limit_s"])
     return ("You command the %s side. Win by destroying the enemy Construction Center; you lose if yours is destroyed. "
-            "The match ends after %d minutes of game time; if both Construction Centers still stand it is a draw. "
+            "The match ends after %g seconds of game time; if both Construction Centers still stand it is a draw. "
             "The simulation pauses while you decide, and you are asked for orders every %d seconds of game time."
-            % (side, minutes, int(plan["decision_interval_s"])))
+            % (side, seconds, int(plan["decision_interval_s"])))
 
 
 def git_revision():
@@ -62,6 +62,18 @@ def git_revision():
         return head + ("+dirty" if dirty else "")
     except OSError:
         return "unknown"
+
+
+def collection_manifest(plan, revision):
+    paths = [p for name in ("campaign", "shared", "tools/commander_helper", "tools/experiments")
+             for p in (ROOT/name).rglob("*") if p.suffix in (".gd", ".py", ".md")]
+    paths += [ROOT/"balance/RTS Buildout.xlsx", ROOT/"planning/two-site-placement-draft.json",
+              ROOT/"world/world_save.gd", ROOT/"tools/theatre_physics_forces.gd", ROOT/"project.godot"]
+    files = {p.relative_to(ROOT).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+             for p in sorted(paths) if p.is_file()}
+    result = {"version": "commander-collection-v2", "revision": revision, "plan": plan, "source_sha256": files}
+    result["sha256"] = hashlib.sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()
+    return result
 
 
 def wait_for(port, seconds=20):
@@ -210,6 +222,9 @@ def main():
                           rules=rules_text(plan, run["model_side"]), opponent=plan["opponent"]["personality"],
                           schedule=bool(plan.get("schedule", False)), terrain=plan.get("terrain") == "seeded",
                           time_limit_s=args.time_limit or plan["time_limit_s"])
+            config["collection"] = collection_manifest(plan, revision)
+            config["fire_support_start"] = bool(plan.get("fire_support_start", False))
+            config["rules"] = rules_text({**plan, "time_limit_s": config["time_limit_s"]}, run["model_side"])
             config_path = folder / "configs" / (match_id + ".json")
             config_path.write_text(json.dumps(config, indent=2), encoding="utf-8")
             print("[%d/%d] %s" % (n, len(todo), match_id), flush=True)

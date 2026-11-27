@@ -65,5 +65,44 @@ brief added to the prompt). `--backend mock` answers without a model (tests).
 Files: `helper.py` (server, prompt, backends), `primer.md` (the rules the model reads).
 The model also gets its own notes and its last five decisions at every call.
 
+## Standard commander prompt v2
+
+Every backend uses `helper.build_system()` and `helper.build_user()`: mission,
+scenario rules, the shared `primer.md`, optional style, then recent decisions,
+execution results, events, retained notes, observation, and legal orders. The
+primer asks the commander to assess reconnaissance and fire support while choosing
+its own tactics. Waiting is valid. Prices, targets, and availability come from the
+current request rather than a fixed opening or balance table.
+
+Preview a fresh-run request without any model calls or API charges:
+
+```
+python tools/commander_helper/preview_prompt.py request.json --out outputs/commander-prompt.json
+```
+
+The input is the same JSON object Godot posts to the helper (`observation`,
+`actions`, `context`, optional `mission`, `rules`, `personality`, and `results`).
+The export contains both messages and the response schema. It starts with empty
+memory; ongoing matches additionally receive that match's history and notes.
+Restart running helpers to load an edited primer. For a model comparison, keep
+mission, rules, primer revision, style, history policy, and schema matched across
+models. A prompt change defines a new collection version; do not silently pool it
+with older recordings.
+
+The prompt supports 20 order types, including `fire_mission`: ready artillery,
+named target, `ammo` HE/smoke, and `quantity` of 1-10 salvos per battery. HE accepts
+stale contacts and freezes the original request-time location; `attack_objective`
+retains its observed-target automatic-fire behavior. Smoke can use any listed
+named target. Friendly-blast safety is rechecked for each HE salvo. Completing the
+quota holds fire; movement, hold, or a gun-stance order cancels a mission.
+
+When enabled by the match, compact observations retain the synchronized public
+terrain and faction detection grids. The primer explains their RLE encoding and
+cell-centre sampling limitations. Successful responses attach exact system/user
+messages and the schema, with a hash, under `usage.prompt`; the game records this
+as provenance, outside classifier inputs. Larger spatial prompts still pass
+through existing budget/request limits; check the new prompt size in a free
+preview and collection-quality pilot before a full paid run.
+
 Measured 2026-11-14: Claude Haiku 5.5 through OpenRouter, about 5 s and $0.001 per
 decision; a 180 s match (36 decisions) cost $0.033.

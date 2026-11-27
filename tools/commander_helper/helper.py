@@ -16,6 +16,7 @@ Run:  py tools/commander_helper/helper.py [--port 8765]
 """
 
 import argparse
+import hashlib
 from decimal import Decimal
 import http.client
 import importlib.util
@@ -50,7 +51,7 @@ HISTORY = 5  # previous decisions shown to the model
 ORDER_TYPES = ["scout_area", "attack_objective", "defend_position", "withdraw", "hold",
                "build_unit", "build_work", "trade", "launch_uav",
                "return_to_base", "land", "board", "unload", "build_structure",
-               "subsidize_birthrate", "allocate_uav", "upgrade_uav_factory", "lay_guns", "recover_guns"]
+               "subsidize_birthrate", "allocate_uav", "upgrade_uav_factory", "lay_guns", "recover_guns", "fire_mission"]
 NULLABLE_STRING = {"anyOf": [{"type": "string"}, {"type": "null"}]}
 SCHEMA = {
     "type": "object",
@@ -63,6 +64,7 @@ SCHEMA = {
                     "type": {"type": "string", "enum": ORDER_TYPES},
                     "units": {"anyOf": [{"type": "array", "items": {"type": "string"}}, {"type": "null"}]},
                     "target": NULLABLE_STRING,
+                    "ammo": {"anyOf": [{"type": "string", "enum": ["HE", "smoke"]}, {"type": "null"}]},
                     "product": NULLABLE_STRING,
                     "work": NULLABLE_STRING,
                     "site": NULLABLE_STRING,
@@ -85,7 +87,7 @@ SCHEMA = {
                                               "required": ["small", "medium", "large"], "additionalProperties": False},
                                              {"type": "null"}]},
                 },
-                "required": ["type", "units", "target", "product", "work", "site", "action", "supplier", "quantity", "role", "size",
+                "required": ["type", "units", "target", "ammo", "product", "work", "site", "action", "supplier", "quantity", "role", "size",
                              "price", "carrier", "kind", "rejoin", "allocation", "route", "priority", "stance", "withdraw_at"],
                 "additionalProperties": False,
             },
@@ -113,6 +115,7 @@ FIELDS_BY_TYPE = {
     "build_structure": {"units", "kind", "rejoin"},
     "subsidize_birthrate": set(), "allocate_uav": {"role", "allocation"}, "upgrade_uav_factory": set(),
     "lay_guns": {"units"}, "recover_guns": {"units"},
+    "fire_mission": {"units", "target", "ammo", "quantity"},
 }
 
 
@@ -345,6 +348,8 @@ def compact(observation, context):
         if unit.get("role") == "artillery":
             entry["gun_deployment"] = round(float(unit.get("gun_deployment", 0.0)), 3)
             entry["gun_action"] = unit.get("gun_action", "")
+            entry["reload_s"] = round(float(unit.get("reload_s", 0)), 2)
+            entry["fire_mission"] = unit.get("fire_mission", {})
         if unit.get("aircraft"):
             entry["aircraft"] = "helicopter" if unit.get("helicopter") else "jet"
             entry["landed"] = bool(unit.get("landed"))
@@ -359,6 +364,8 @@ def compact(observation, context):
            "reports": [{"id": r["id"], "what": r["kind"], "type": r["type"], "at": _xy(r["position"]),
                         "seen_ago": round(r["age"]), "hp": round(100 * r["hp_fraction"])} for r in observation["reports"]],
            "objectives": [{"id": o["id"], "at": _xy(o["position"])} for o in observation["objectives"]]}
+    if observation.get("spatial"):
+        out["spatial"] = observation["spatial"]
     if observation.get("expansions"):
         out["expansions"] = []
         for x in observation["expansions"]:
@@ -430,6 +437,8 @@ def legal_summary(actions):
             out[kind] = {"units": entry["units"]}
         elif kind == "subsidize_birthrate":
             out[kind] = {"cost": entry["cost"]["gold"], "seconds": entry["seconds"], "effect": entry["constraints"]}
+        elif kind == "fire_mission":
+            out[kind] = {key: value for key, value in entry.items() if key != "type"}
         elif kind == "allocate_uav":
             out[kind] = {"roles": entry["roles"], "sizes": entry["sizes"], "capacity_per_min": entry["capacity_per_minute"],
                          "current": entry["current"]}
@@ -449,6 +458,15 @@ class Memory:
     def __init__(self):
         self.notes = ""
         self.history = []  # [{"time", "orders", "annotation", "results"}]
+
+
+def build_system(request):
+    """One rules/instructions template shared by every commander backend."""
+    mission = request.get("mission") or "Achieve the supplied objectives while protecting your own force and base."
+    rules = request.get("rules") or "Use the supplied objectives and legal actions; no additional scenario rules were supplied."
+    personality = request.get("personality", "")
+    return ("## Your mission\n\n" + mission + "\n\n## Match rules\n\n" + rules + "\n\n"
+            + PRIMER + ("\n\n## Your style\n\n" + personality if personality else ""))
 
 
 def build_user(memory, observation, actions, context, results):
@@ -476,7 +494,7 @@ def build_user(memory, observation, actions, context, results):
 
 def _describe(order):
     parts = [order.get("type", "?")]
-    for key in ("units", "target", "product", "work", "site", "action", "supplier", "quantity", "role", "size",
+    for key in ("units", "target", "ammo", "product", "work", "site", "action", "supplier", "quantity", "role", "size",
                 "price", "carrier", "kind", "rejoin", "allocation", "route", "priority", "stance", "withdraw_at"):
         if order.get(key) not in (None, [], ""):
             parts.append("%s=%s" % (key, order[key]))
@@ -569,12 +587,7 @@ class Commander:
     def decide(self, request):
         match_id = request.get("match_id", "match")
         memory = self.matches.setdefault(match_id, Memory())
-        personality = request.get("personality", "")
-        mission = request.get("mission", "")
-        rules = request.get("rules", "")
-        system = ("## Your mission\n\n" + mission + "\n\n" if mission else "") \
-            + ("## Match rules\n\n" + rules + "\n\n" if rules else "") \
-            + PRIMER + ("\n\n## Your style\n\n" + personality if personality else "")
+        system = build_system(request)
         user = build_user(memory, request["observation"], request["actions"], request["context"],
                           request.get("results", []))
         started = time.time()
@@ -610,6 +623,9 @@ class Commander:
         with self.lock:
             self.calls += 1
         usage.update(combined_usage)
+        prompt = {"version": "commander-v2", "system": system, "user": user, "schema": SCHEMA}
+        prompt["sha256"] = hashlib.sha256(json.dumps(prompt, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        usage["prompt"] = prompt
         seconds = time.time() - started
         print("[helper] %s t=%5.0f %d orders  %d in / %d out tokens  $%.4f (total $%.3f, %d calls)  %.1fs" % (
             match_id, request["observation"]["time"], len(orders), usage["input_tokens"], usage["output_tokens"],

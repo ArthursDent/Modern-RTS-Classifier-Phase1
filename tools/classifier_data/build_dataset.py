@@ -24,7 +24,7 @@ from collections import Counter
 ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
 ORDER_TYPES = ["scout_area", "attack_objective", "defend_position", "withdraw", "hold", "build_unit", "build_work",
                "trade", "launch_uav", "return_to_base", "land", "board", "unload", "build_structure",
-               "set_economy", "allocate_uav", "upgrade_uav_factory"]
+               "set_economy", "allocate_uav", "upgrade_uav_factory", "subsidize_birthrate", "lay_guns", "recover_guns", "fire_mission"]
 TARGETS = ["enemy_base", "home", "contact", "site", "launch_line", "expansion"]
 UAV_ROLES = ["isr", "attack"]
 UAV_SIZES = ["small", "medium", "large"]
@@ -132,6 +132,10 @@ def features(record):
     f["no_orders"] = 1.0 if not orders else 0.0
     for t in ORDER_TYPES:
         f["order_" + t] = float(types.get(t, 0))
+    for ammo in ("HE", "smoke"):
+        missions = [o for o in orders if o.get("type") == "fire_mission" and o.get("ammo") == ammo]
+        f["mission_" + ammo + "_count"] = float(len(missions))
+        f["mission_" + ammo + "_salvos"] = float(sum(o.get("quantity", 1) for o in missions))
     targets = Counter()
     ordered_units = set()
     for o in orders:

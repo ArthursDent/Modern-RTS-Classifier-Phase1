@@ -13,6 +13,24 @@ spec.loader.exec_module(runner)
 
 
 class ResumeTests(unittest.TestCase):
+    def test_prompt_rules_use_exact_overridden_duration(self):
+        self.assertIn("after 20 seconds", runner.rules_text({"time_limit_s":20,"decision_interval_s":10}, "blue"))
+
+    def test_collection_fingerprint_changes_with_source_and_preserves_plan(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root/"campaign").mkdir()
+            script = root/"campaign/rules.gd"
+            script.write_text("first rules")
+            plan = {"mission": "same mission"}
+            with patch.object(runner, "ROOT", root):
+                before = runner.collection_manifest(plan, "test-revision")
+                script.write_text("changed rules")
+                after = runner.collection_manifest(plan, "test-revision")
+            self.assertEqual(before["plan"], plan)
+            self.assertNotEqual(before["sha256"], after["sha256"])
+            self.assertIn("campaign/rules.gd", before["source_sha256"])
+
     def test_rerun_archives_originals_and_appends_replacement(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -30,6 +30,8 @@ const BlueDefender = preload("res://campaign/commander/blue_defender.gd")
 const WorldSave = preload("res://world/world_save.gd")
 const World = preload("res://shared/world.gd")
 const TerrainSeed = preload("res://shared/terrain_seed.gd")
+const SpatialCapture = preload("res://campaign/commander/spatial_capture.gd")
+var capture_spatial := false
 
 const TICKS_PER_SECOND := 60
 const DECISION_TICKS := 600 # 10 s of simulation time.
@@ -150,6 +152,7 @@ var _start_counts := {}
 var _built := {"red":0,"blue":0}
 
 func _init(config: Dictionary) -> void:
+	capture_spatial = bool(config.get("capture_spatial",false))
 	scenario = config.get("scenario","probe")
 	air_base = bool(config.get("air_base",false))
 	condition = str(config.get("condition",""))
@@ -209,6 +212,16 @@ func _init(config: Dictionary) -> void:
 			number += 1
 	if schedule:
 		_set_up_expansions()
+	if bool(config.get("fire_support_start",false)):
+		for side in ["red","blue"]:
+			var home: Vector2 = RED_HOME if side == "red" else BASE
+			var other: Vector2 = BASE if side == "red" else RED_HOME
+			var rear := home+other.direction_to(home)*18.0
+			for spec in [["artillery_105",rear+Vector2(0,15)],["drone_infantry",rear-Vector2(0,15)]]:
+				if side == "red": forces.add_enemy_product(spec[0],spec[1])
+				else: forces.add_product(spec[0],spec[1])
+			var economy = red_economy if side == "red" else blue_economy
+			economy.stockpiles.uas_small_isr = int(economy.stockpiles.get("uas_small_isr",0))+3
 	forces._update_observations()
 	defender = BlueDefender.new(BASE,forces,BLUE_MIX if scenario == "economy" else {})
 	_red_ids = _red_units().keys()
@@ -291,7 +304,8 @@ func manifest(config: Dictionary) -> Dictionary:
 		"red_deposits":RED_DEPOSITS if scenario == "economy" else [],"red_sites":RED_SITES if scenario == "economy" else [],"red_start_gold":RED_START_GOLD if scenario == "economy" else 0.0,
 		"blue_force":BLUE_FORCE+(BLUE_ECONOMY_FORCE if scenario == "economy" else []),
 		"blue_buildings":BLUE_BUILDINGS+(BLUE_ECONOMY_BUILDINGS if scenario == "economy" else []),"objectives":OBJECTIVES,
-		"replay_of":config.get("replay_of",""),"recorded_at":Time.get_datetime_string_from_system(true)}
+		"replay_of":config.get("replay_of",""),"recorded_at":Time.get_datetime_string_from_system(true),
+		"capture_spatial":capture_spatial,"fire_support_start":bool(config.get("fire_support_start",false)),"collection":config.get("collection",{})}
 
 func time() -> float:
 	return tick/float(TICKS_PER_SECOND)
@@ -434,6 +448,7 @@ func observation(side := "red", faction_knowledge = null, faction_orders = null)
 			role = "support"
 		units.append({"id":unit.id,"kind":unit.kind,"product":unit.get("variant",""),"role":role,"position":unit.position,
 			"gun_deployment":unit.get("gun_deployment",0.0),"gun_action":unit.get("gun_action",""),"fire_range":unit.get("fire_range",0.0),
+			"reload_s":unit.get("reload",0.0),"fire_mission":unit.get("fire_mission",{}).duplicate(true),
 			"has_drone":unit.get("has_drone",false),"drones":unit.get("drones",{}).duplicate(),"drone_role":unit.get("drone_role",""),
 			"aircraft":unit.get("aircraft",false),"helicopter":unit.get("helicopter",false),"landed":unit.get("landed",false),
 			"capacity":forces.transport_capacity(unit),"cargo_load":forces.transport_load(unit),"ammo":unit.get("ammo",{}).duplicate(),
@@ -448,9 +463,12 @@ func observation(side := "red", faction_knowledge = null, faction_orders = null)
 		reports.append(entry)
 		if known.visible.has(id):
 			contacts.append(id)
-	return {"time":time(),"side":side,"own":{"units":units,"economy":_red_economy_view(side),"sites":_red_sites(side)},"contacts":contacts,"reports":reports,
+	var view := {"time":time(),"side":side,"own":{"units":units,"economy":_red_economy_view(side),"sites":_red_sites(side)},"contacts":contacts,"reports":reports,
 		"expansions":_expansion_view(side),
 		"objectives":OBJECTIVES.duplicate(true) if side == "red" else [{"id":"enemy_base","kind":"base","position":RED_HOME}],"home":RED_HOME if side == "red" else BASE}
+	if capture_spatial:
+		view["spatial"] = SpatialCapture.capture(forces,known,time(),tick)
+	return view
 
 # Red's named defensive sites: what stands or is being built there, and who holds a bunker.
 func _red_sites(side := "red") -> Array:

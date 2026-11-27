@@ -36,7 +36,7 @@ func _poll_external(game) -> void:
 	var issued: Array = choice.get("orders",[])
 	var executions := []
 	for order: Dictionary in issued:
-		executions.append(orders.execute(order,current,forces,time(),{"production":red_production,"economy":red_economy,"diplomacy":red_diplomacy}))
+		executions.append(orders.execute(order,current,forces,time(),{"production":red_production,"economy":red_economy,"diplomacy":red_diplomacy,"decision_observation":_request.observation}))
 	provider.report(issued,executions)
 	for execution: Dictionary in executions: _record("execution",execution)
 	_record("decisions",{"context":_request.context,"applied_tick":tick,"state_hash":_request.state_hash,

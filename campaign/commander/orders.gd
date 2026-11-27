@@ -40,7 +40,7 @@ const Diplomacy = preload("res://campaign/diplomacy.gd")
 const World = preload("res://shared/world.gd")
 
 const TYPES := ["scout_area","attack_objective","defend_position","withdraw","hold","build_unit","build_work","trade","launch_uav","return_to_base","land","board","unload","build_structure",
-	"subsidize_birthrate","allocate_uav","upgrade_uav_factory","lay_guns","recover_guns"]
+	"subsidize_birthrate","allocate_uav","upgrade_uav_factory","lay_guns","recover_guns","fire_mission"]
 const MOVES := ["scout_area","attack_objective","defend_position","withdraw","hold"]
 const UNAVAILABLE := {} # Order types the faction cannot use at all.
 const RED_WORKS := ["wall","bunker"]
@@ -85,7 +85,12 @@ static func available(observation: Dictionary) -> Dictionary:
 		legal.append({"type":"hold","units":units,"targets":[],"cost":{},"constraints":"Stops and fires at anything in reach"})
 	var aircraft: Array = observation.own.units.filter(func(u): return u.get("aircraft",false)).map(func(u): return u.id)
 	var guns: Array = observation.own.units.filter(func(u): return u.role == "artillery").map(func(u): return u.id)
+	var ready_guns: Array = observation.own.units.filter(func(u): return u.role == "artillery" and not u.get("moving",false) and float(u.get("gun_deployment",0.0)) >= 1.0 and u.get("gun_action","") == "" and float(u.get("reload_s",0.0)) <= 0.000001).map(func(u): return u.id)
 	if not guns.is_empty():
+		if not ready_guns.is_empty():
+			legal.append({"type":"fire_mission","units":ready_guns,"targets":contacts+targets+["home"]+site_targets,
+				"ammunition":["HE","smoke"],"salvos_min":1,"salvos_max":10,
+				"constraints":"Stopped, fully laid, reloaded guns in range; HE needs a known contact (including stale); smoke may use any listed named target. Aim freezes at request-time location; quantity is salvos per battery. HE pauses if friendly troops enter blast radius."})
 		legal.append({"type":"lay_guns","units":guns,"targets":[],"cost":{},"constraints":"Explicitly deploys stopped guns before firing; stopping alone never deploys"})
 		legal.append({"type":"recover_guns","units":guns,"targets":[],"cost":{},"constraints":"Packs artillery for travel; moving also recovers guns before departure"})
 	if not aircraft.is_empty():
@@ -220,6 +225,8 @@ static func option_count(actions: Dictionary) -> Dictionary:
 				n = entry.carriers.size()
 			"return_to_base","land","unload","lay_guns","recover_guns":
 				n = entry.units.size()
+			"fire_mission":
+				n = entry.units.size()*(entry.targets.size()+entry.targets.filter(func(t): return str(t).begins_with("contact:")).size())
 			"allocate_uav":
 				for role: String in entry.roles:
 					n += allocations(entry.sizes,entry.capacity_per_minute)-1
@@ -291,6 +298,20 @@ static func validate(order: Dictionary, observation: Dictionary) -> String:
 		return UNAVAILABLE[type]
 	if not TYPES.has(type):
 		return "Unknown order type %s" % type
+	if type == "fire_mission":
+		var guns: Variant = order.get("units",[])
+		if not guns is Array or guns.is_empty(): return "Select artillery units"
+		if guns.any(func(g): return guns.count(g) > 1): return "Choose each battery only once"
+		var known: Array = observation.own.units.filter(func(u): return u.get("role","") == "artillery").map(func(u): return u.id)
+		for gun in guns:
+			if gun not in known: return "Select only your artillery"
+		if order.get("ammo","") not in ["HE","smoke"]: return "Ammunition is HE or smoke"
+		var count: Variant = order.get("quantity",1)
+		if typeof(count) not in [TYPE_INT,TYPE_FLOAT] or not is_finite(float(count)) or float(count) != floorf(float(count)) or count < 1 or count > 10:
+			return "Choose 1 to 10 salvos per battery"
+		var target: String = order.get("target","")
+		if order.ammo == "HE" and not target.begins_with("contact:"): return "HE needs a known contact report"
+		return "" if resolve(target,observation) != null else "Unknown fire mission target"
 	if type == "build_unit":
 		for item: Dictionary in observation.own.economy.get("catalogue",[]):
 			if item.product == order.get("product",""):
@@ -422,11 +443,21 @@ static func validate(order: Dictionary, observation: Dictionary) -> String:
 # Validate and carry out. Returns the execution record ("accepted" or "rejected").
 # `side` {"production","economy","diplomacy"} carries out build_unit, build_work and trade.
 func execute(order: Dictionary, observation: Dictionary, forces, time: float, side: Dictionary = {}) -> Dictionary:
-	var error := validate(order,observation)
+	var mission_view: Dictionary = side.get("decision_observation",observation) if order.get("type","") == "fire_mission" else observation
+	var error := validate(order,mission_view)
 	var id := "O-%03d" % next_id
 	next_id += 1
 	if error == "":
 		match order.type:
+			"fire_mission":
+				var point: Vector2 = resolve(order.target,mission_view)
+				for gun: String in order.units:
+					error = forces.artillery_mission_error(gun,point,order.ammo)
+					if error != "": break
+				if error == "":
+					for gun: String in order.units:
+						_release(gun,time)
+						forces.submit_artillery_mission(gun,point,order.ammo,int(order.get("quantity",1)))
 			"build_unit":
 				error = _queue(id,order.product,side,time)
 			"trade":
@@ -467,6 +498,7 @@ func execute(order: Dictionary, observation: Dictionary, forces, time: float, si
 		_release(unit_id,time)
 		assigned[unit_id] = id
 		var unit: Dictionary = _roster(forces)[unit_id]
+		unit.erase("fire_mission")
 		unit.erase("focus")
 		unit.erase("suppress_at")
 		unit.erase("priority")

@@ -67,7 +67,7 @@ func _poll_blue(game) -> void:
 	var issued: Array = choice.get("orders",[])
 	var executions := []
 	for order: Dictionary in issued:
-		executions.append(blue_orders.execute(order,current,forces,time(),{"production":production,"economy":blue_economy,"diplomacy":blue_diplomacy}))
+		executions.append(blue_orders.execute(order,current,forces,time(),{"production":production,"economy":blue_economy,"diplomacy":blue_diplomacy,"decision_observation":blue_request.observation}))
 	blue_provider.report(issued,executions)
 	for execution: Dictionary in executions: _record("execution",execution.merged({"side":"blue"}))
 	_record("decisions",{"side":"blue","context":blue_request.context,"applied_tick":tick,"observation":blue_request.observation,

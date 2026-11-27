@@ -51,6 +51,52 @@ The draft background-research answer is preliminary and uncited. Its claim that 
 
 `py tools/classifier_data/build_dataset.py [--window 6 --stride 3]` reads every recording in `data/matches/` and writes `outputs/classifier-data/`: `decisions.csv` (one row per eligible decision, 81 side-neutral numeric features), `windows.csv` (mean of 6 consecutive decisions, stride 3), `runs.csv` (per commander-run counts and exclusions) and `features.md` (feature list and what was left out). Label = provider model or `scripted:<personality>`; `group` = match folder (split by it). API failures/budget sentinels, mock test runs, replays and truncated lines are excluded; empty order lists from a working model are kept. Leakage controls: no provider/cost/latency/text/ids/side/absolute coordinates. Current yield: Haiku 334 decisions in 3 runs/3 groups, GPT-5.4-mini 171 decisions in 1 run/1 group (both from the single duel, side-confounded: Haiku always red), scripted 2,424 decisions in 45 runs. Window length/stride are defaults, not the pre-registered choice. From 2026-11-19 the model helper offers 14 order types (aircraft, transport, construction added); the existing recordings had 9, so record the helper revision with new runs and do not pool across the change without noting it.
 
+## Architecture comparison agreed November 26, 2026
+
+Compare three separate commander-identification approaches: a logistic-regression
+baseline on numeric window summaries, a structured sequence model with causal
+self-attention, and a CNN on synchronized overhead snapshots with issued-order
+overlays. CNN frame probabilities will be combined over the same decision windows
+used by the other approaches. This compares representations and temporal processing
+together, not architecture alone. No model has been trained or accuracy established.
+
+Offline preparation is implemented in `tools/classifier_data/prepare_comparison.py`.
+It exports paired structured JSON/PNG examples, common window references, and a
+baseline CSV from selected recorded matches. See [the data contract and training
+requirements](../tools/classifier_data/README.md). Current verification: 39 Python
+tests PASS (helper, classifier export, collection metadata/resume); 6 focused Godot
+suites PASS (capture, missions, parity, replay, personalities, world save). Tactical
+images with terrain and an HE mission were rendered and visually inspected.
+
+The user chose new collection and explicitly deferred recovering old recordings.
+New research runs capture public terrain, high ground, and separate faction
+detection masks for hypothetical ordinary infantry and vehicles at grid-cell
+centres, synchronously with the request-time observation. PNGs remain tactical
+diagrams rather than 3D screenshots; some structured attributes are not represented
+visually. Helpers retain exact system/user prompts and schema with hashes as
+provenance, outside training inputs. Research manifests retain source/workbook
+hashes, revision, and plan; exports refuse mixed collection fingerprints.
+
+Standard prompt v2 supports 20 orders. Explicit `fire_mission` is implemented for
+both factions: HE at a known current/stale contact or smoke at a legal named target,
+1-10 salvos per battery, frozen request-time aim, normal deployment/range/reload,
+and friendly-blast safety. Completion holds fire; movement, hold, and gun-stance
+orders cancel. Unit mission state is saved; development save version is 77.
+
+A fresh [collection plan](../experiments/commander-comparison-v2/plan.json) retains
+the iteration models/settings, 3 conditions, side swaps, and 2 repetitions (24
+runs, 6 matched groups). Both factions additionally receive one 105 mm battery,
+one Drone Infantry operator, and three Small ISR UAVs. Its name gives new match IDs
+instead of resuming historical rows. A free 20-second mock run through the actual
+runner completed 3 decisions per side, no model errors; its synchronized grid,
+starter flag, source fingerprint, and exact prompt/schema hash were checked. This
+is plumbing evidence, not real model data or an accuracy result. No paid calls
+were made. Freeze the final build and review a quality pilot before full collection.
+
+Structured entity encoding/loaders, final window and group-partition choices,
+all three training implementations, and evaluation remain outstanding. Numeric
+window defaults remain provisional; 6 matched groups constrain statistical claims.
+
 ## Continuity
 
 This context makes the simulation's role as a research data generator explicit. It does **not** independently reprioritize the user's current gameplay requests or authorize new experiments. Resume implementation from the current handoff at the top of [M1.md](M1.md). Use this context when the user asks to scope the course project, revise the proposal, prepare data, train/evaluate a classifier or write the final report.

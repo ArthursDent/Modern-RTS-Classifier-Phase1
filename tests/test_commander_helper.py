@@ -182,6 +182,44 @@ class DroppedConnections(unittest.TestCase):
             commander.decide(self._request())
 
 
+class StandardPrompt(unittest.TestCase):
+    def test_fire_mission_fields_reach_schema_legal_prompt_and_clean_orders(self):
+        order = {"type": "fire_mission", "units": ["gun"], "target": "contact:old", "ammo": "HE", "quantity": 2}
+        self.assertEqual(helper.clean_order(order)[0], order)
+        self.assertIn("ammo", helper.SCHEMA["properties"]["orders"]["items"]["required"])
+        legal = {"orders": [{**order, "constraints": "frozen aim"}], "unavailable": []}
+        self.assertEqual(helper.legal_summary(legal)["fire_mission"]["constraints"], "frozen aim")
+
+    def test_normal_decision_uses_standard_prompt_and_live_information(self):
+        request = DroppedConnections._request(self)
+        request.update(mission="Observe the crossing.", rules="Decisions every 10 seconds; paused for replies.")
+        request["observation"]["reports"] = [{"id": "C-1", "kind": "infantry", "type": "unit",
+                                             "position": [10, 20], "age": 35, "hp_fraction": 0.8}]
+        request["actions"]["orders"] = [{"type": "scout_area", "units": [], "targets": ["contact:C-1"]}]
+        commander = helper.Commander()
+        reply = json.dumps({"orders": [], "annotation": "Wait for an available scout.", "notes": "Reassess C-1."})
+        usage = {"input_tokens": 0, "output_tokens": 0, "cost": 0}
+        with patch.object(commander, "_ask", return_value=(reply, usage, helper.Mock())) as ask:
+            result = commander.decide(request)
+            self.assertEqual(result["orders"], [])
+            self.assertEqual(result["usage"]["prompt"]["schema"], helper.SCHEMA)
+        system, user = ask.call_args.args
+        self.assertEqual(system, helper.build_system(request))
+        self.assertIn(request["mission"], system)
+        self.assertIn(request["rules"], system)
+        self.assertIn('"seen_ago":35', user)
+        self.assertIn('"targets":["contact:C-1"]', user)
+        self.assertIn("An empty list is valid", system)
+        self.assertEqual(helper.compact({**request["observation"], "spatial": {"version": "test"}}, {})["spatial"], {"version": "test"})
+
+    def test_prompt_documents_every_order_and_does_not_invent_fire_missions(self):
+        for kind in helper.ORDER_TYPES:
+            self.assertIn("| `" + kind + "` |", helper.PRIMER)
+        self.assertIn("frozen at that report's request-time location", helper.PRIMER)
+        self.assertIn("`ammo` is `HE` or `smoke`", helper.PRIMER)
+        self.assertNotIn("20-minute", helper.build_system({}))
+
+
 class NewerOrders(unittest.TestCase):
     """Aircraft, transport and construction orders reach the model's schema, prompt and reply handling."""
 
@@ -205,7 +243,7 @@ class NewerOrders(unittest.TestCase):
         item = helper.SCHEMA["properties"]["orders"]["items"]
         for kind in ("return_to_base", "land", "board", "unload", "build_structure", "allocate_uav", "upgrade_uav_factory", "lay_guns", "recover_guns"):
             self.assertIn(kind, item["properties"]["type"]["enum"])
-        self.assertEqual(len(helper.ORDER_TYPES), 19)
+        self.assertEqual(len(helper.ORDER_TYPES), 20)
         allocation = item["properties"]["allocation"]["anyOf"][0]
         self.assertEqual(sorted(allocation["required"]), ["large", "medium", "small"])
         self.assertEqual(sorted(item["required"]), sorted(k for k in item["properties"]))  # strict schemas need every field

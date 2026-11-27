@@ -1586,6 +1586,7 @@ func in_trench(unit: Dictionary) -> bool:
 	return Array(unit.get("route",PackedVector2Array())).all(func(point: Vector2) -> bool: return field.piece_at(point) == "trench")
 
 func _assign_route(unit: Dictionary, target: Vector2) -> bool:
+	unit.erase("fire_mission")
 	var points := PackedVector2Array([target])
 	var movement_kind: String = unit.get("move_kind",unit.kind)
 	var along_trench := trench_path(unit.position,target) if movement_kind == "rifle" and theatre else PackedVector2Array()
@@ -4664,6 +4665,7 @@ func submit_gun_order(id: String, action: String) -> String:
 	var unit: Dictionary = _units.get(id,_enemies.get(id,{}))
 	if not unit.has("artillery") or float(unit.get("hp",0.0)) <= 0.0: return "Select living artillery"
 	if action not in ["lay","recover"]: return "Unknown gun order"
+	unit.erase("fire_mission")
 	unit.destination = null
 	unit.route = PackedVector2Array()
 	unit.erase("arrive_facing")
@@ -4691,6 +4693,8 @@ func gun_status(unit: Dictionary) -> String:
 	var amount := float(unit.get("gun_deployment",0.0))
 	if action != "":
 		return "%s %ds" % ["Lay Guns" if action == "lay" else "Recover Guns",ceili((1.0-amount if action == "lay" else amount)*gun_duration(action))]
+	if unit.has("fire_mission"):
+		return "%s mission: %d salvos left" % [unit.fire_mission.ammo,unit.fire_mission.remaining]
 	return "Guns ready" if artillery_ready(unit) else "Guns packed - order Lay Guns to fire"
 
 func fire_smoke(id: String, target: Vector2) -> String:
@@ -4709,6 +4713,44 @@ func fire_smoke(id: String, target: Vector2) -> String:
 	_shell(battery, target, "smoke", SMOKE_RADIUS, SMOKE_SECONDS)
 	_update_observations()
 	return ""
+
+
+func artillery_mission_error(id: String, target: Vector2, ammo: String) -> String:
+	var battery: Dictionary = _units.get(id,_enemies.get(id,{}))
+	if not battery.has("artillery") or float(battery.get("hp",0.0)) <= 0.0: return "Select living artillery"
+	if ammo not in ["HE","smoke"]: return "Ammunition is HE or smoke"
+	if not _in_bounds(target): return "Outside the theatre"
+	if not artillery_ready(battery): return gun_status(battery)
+	if battery.reload > 0.000001: return "Reloading"
+	if battery.position.distance_to(target) > battery.fire_range: return "Out of range"
+	if ammo == "HE":
+		var friends: Dictionary = _enemies if _enemies.has(id) else _units
+		if friends.values().any(func(u): return float(u.get("hp",0.0)) > 0.0 and not u.get("structure",false) and not is_air(u) and u.position.distance_to(target) <= float(battery.artillery.blast)):
+			return "Friendly troops inside blast radius"
+	return ""
+
+func submit_artillery_mission(id: String, target: Vector2, ammo: String, salvos: int) -> String:
+	var error := artillery_mission_error(id,target,ammo)
+	if error != "": return error
+	if salvos < 1 or salvos > 10: return "Choose 1 to 10 salvos per battery"
+	var battery: Dictionary = _units.get(id,_enemies.get(id,{}))
+	battery["fire_mission"] = {"point":target,"ammo":ammo,"remaining":salvos}
+	battery["disengage"] = false
+	battery.erase("focus")
+	return ""
+
+func _advance_fire_mission(battery: Dictionary, damage: Dictionary, credit: Dictionary, blue_credit: Dictionary) -> void:
+	var mission: Dictionary = battery.fire_mission
+	# Recheck safety at every salvo, but never refresh the frozen aim point from enemy state.
+	if artillery_mission_error(battery.id,mission.point,mission.ammo) != "": return
+	if mission.ammo == "HE":
+		_he_salvo(battery,mission.point,damage,credit,blue_credit)
+	else:
+		_shell(battery,mission.point,"smoke",SMOKE_RADIUS,SMOKE_SECONDS)
+	mission.remaining -= 1
+	if mission.remaining <= 0:
+		battery.erase("fire_mission")
+		battery["disengage"] = true # Finishing a bounded mission must not resume unlimited automatic fire.
 
 
 func _hit(damage: Dictionary, id: String, amount: float) -> void:
@@ -5076,7 +5118,9 @@ func _theatre_combat(delta: float) -> void:
 			continue # Diplomacy drives red trucks.
 		if enemy.has("artillery"):
 			# Red artillery (enemy commander): the player's rules, on what red sees now.
-			if artillery_ready(enemy) and enemy.reload <= 0.000001 and not enemy.get("disengage",false):
+			if enemy.has("fire_mission"):
+				_advance_fire_mission(enemy,damage,credit,blue_credit)
+			elif artillery_ready(enemy) and enemy.reload <= 0.000001 and not enemy.get("disengage",false):
 				var aim := _red_artillery_target(enemy)
 				if not aim.is_empty():
 					_he_salvo(enemy, aim.position, damage, credit, blue_credit)
@@ -5156,7 +5200,9 @@ func _theatre_combat(delta: float) -> void:
 		# Casualties thin the volley: one round per living member. A garrison bunker is cover.
 		_fire(unit, target, "blue", Combat.damage_per_hit(unit, rate, FIRE_INTERVAL))
 	for unit: Dictionary in _units.values():
-		if artillery_ready(unit) and unit.reload <= 0.000001 and not unit.get("disengage",false):
+		if unit.has("artillery") and unit.has("fire_mission"):
+			_advance_fire_mission(unit,damage,credit,blue_credit)
+		elif artillery_ready(unit) and unit.reload <= 0.000001 and not unit.get("disengage",false):
 			var aim := _artillery_target(unit)
 			if not aim.is_empty():
 				_he_salvo(unit, aim.position, damage, credit, blue_credit)

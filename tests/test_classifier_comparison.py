@@ -1,0 +1,158 @@
+"""Offline checks for synchronized CNN, attention, and regression data. No Godot/API."""
+import importlib.util
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+TOOLS = Path(__file__).resolve().parents[1] / "tools/classifier_data"
+sys.path.insert(0, str(TOOLS))
+spec = importlib.util.spec_from_file_location("comparison", TOOLS / "prepare_comparison.py")
+comparison = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(comparison)
+
+
+def record(step=0):
+    return {"side": "red", "context": {"decision": step, "time": step*10, "match_id": "not-an-input"},
+            "provider": {"model": "example/model-a", "backend": "example", "cost": 99},
+            "observation": {"home": [0, 0], "time": step*10, "objectives": [{"id": "enemy_base", "position": [300, 0]}],
+                            "contacts": [], "reports": [{"id": "C-1", "kind": "infantry", "type": "unit", "position": [120, 0],
+                                                          "age": 35, "hp_fraction": 1}],
+                            "own": {"units": [{"id": "R-1", "product": "infantry", "kind": "rifle", "role": "combat",
+                                               "position": [20, 0], "hp": 100, "max_hp": 100}], "economy": {}}},
+            "available_actions": {"orders": [], "unavailable": []}, "options": {"total": 1, "non_move": 0},
+            "decision": {"orders": [], "executions": [{"status": "rejected"}]},
+            "annotation": "do not learn my words", "evaluation": {"hidden_enemy": [1, 2]}}
+
+
+class ComparisonTests(unittest.TestCase):
+    def test_prompt_provenance_is_archived_outside_inputs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            r = record()
+            prompt = {"version": "test", "system": "provenance-only marker", "user": "test", "schema": {}}
+            prompt["sha256"] = comparison.hashlib.sha256(json.dumps(prompt, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+            r["provider"]["usage"] = {"prompt": prompt}
+            self.source(root, "a", [r])
+            comparison.prepare(root, ["a"], root/"out", window=1)
+            row = json.loads((root/"out/index.jsonl").read_text())
+            self.assertEqual(row["prompt_sha256"], prompt["sha256"])
+            self.assertTrue((root/"out/provenance/prompts"/(prompt["sha256"]+".json")).exists())
+            self.assertNotIn("provenance-only marker", (root/"out"/row["structured_path"]).read_text())
+
+    def test_different_collection_versions_are_not_silently_pooled(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("a", "b"):
+                self.source(root, name, [record()])
+                comparison.dump(root/name/"manifest.json", {"collection": {"sha256": name}})
+            with self.assertRaisesRegex(ValueError, "fingerprints"):
+                comparison.prepare(root, ["a", "b"], root/"out", window=1)
+
+    def test_spatial_layers_are_synchronized_and_change_the_snapshot(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            r = record()
+            r["observation"]["spatial"] = {"version": "spatial-v1", "encoding": "row-major-rle-value-count",
+                "time": 0, "tick": 0, "columns": 2, "rows": 2, "bounds": [0, -150, 300, 300],
+                "terrain_types": ["Open", "Woods"], "terrain": [[0, 2], [1, 2]], "hills": [[0, 4]],
+                "infantry_visible": [[1, 1], [0, 3]], "vehicle_visible": [[1, 2], [0, 2]]}
+            comparison.snapshot(r, [0, 0], [300, 0], root/"a.png")
+            r["observation"]["spatial"]["terrain"] = [[1, 4]]
+            comparison.snapshot(r, [0, 0], [300, 0], root/"b.png")
+            self.assertNotEqual((root/"a.png").read_bytes(), (root/"b.png").read_bytes())
+            r["observation"]["spatial"]["time"] = 10
+            with self.assertRaisesRegex(ValueError, "synchronized"):
+                comparison.spatial_layers(r)
+
+    def source(self, root, name, records):
+        folder = root / name
+        folder.mkdir()
+        comparison.dump(folder / "manifest.json", {"condition": "test", "seed": 7, "decision_seconds": 10})
+        (folder / "decisions.jsonl").write_text("".join(json.dumps(r)+"\n" for r in records), encoding="utf-8")
+
+    def test_synchronized_modalities_failures_and_matched_groups(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            rows = [record(i) for i in range(7)]
+            rows[2]["provider"]["error"] = "request failed"
+            rows[4]["decision"]["orders"] = [{"type": "lay_guns", "units": ["R-1"]}]
+            self.source(root, "a", rows)
+            other = [record(i) for i in range(2)]
+            for r in other:
+                r["provider"]["model"] = "example/model-b"
+                r["side"] = "blue"
+            self.source(root, "b", other)
+            out = root / "export"
+            summary = comparison.prepare(root, ["a", "b"], out, window=2, stride=1)
+            self.assertEqual(summary["samples"], 8)
+            self.assertEqual(summary["windows"], 5)
+            self.assertEqual(summary["groups"], 1)
+            index = [json.loads(line) for line in (out / "index.jsonl").read_text().splitlines()]
+            by_id = {r["sample_id"]: r for r in index}
+            self.assertEqual(len(by_id), 8)
+            for row in index:
+                inputs = json.loads((out / row["structured_path"]).read_text())
+                self.assertEqual(set(inputs), {"observation", "available_actions", "context", "options", "orders"})
+                self.assertNotIn("match_id", inputs["context"])
+                self.assertNotIn("executions", inputs)
+                with comparison.Image.open(out / row["image_path"]) as image:
+                    self.assertEqual(image.size, (256, 256))
+            for line in (out / "windows.jsonl").read_text().splitlines():
+                window = json.loads(line)
+                decisions = [by_id[s]["decision"] for s in window["sample_ids"]]
+                self.assertEqual(decisions[1]-decisions[0], 1)
+            with (out / "baseline.csv").open() as stream:
+                baseline = list(comparison.csv.DictReader(stream))
+            self.assertEqual(len(baseline), summary["windows"])
+            self.assertNotIn("rejected_share", baseline[0])
+            self.assertTrue(any(float(r["order_lay_guns"]) > 0 for r in baseline))
+            self.assertIn("order_subsidize_birthrate", baseline[0])
+            with self.assertRaisesRegex(ValueError, "new or empty"):
+                comparison.prepare(root, ["a"], out)
+
+    def test_images_ignore_privileged_state_and_execution_outcomes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            a, b = record(), record()
+            b["evaluation"] = {"hidden_enemy": [200, 200]}
+            b["provider"]["model"] = "another/model"
+            b["annotation"] = "different words"
+            b["decision"]["executions"] = [{"status": "accepted"}]
+            comparison.snapshot(a, [0, 0], [300, 0], root/"a.png")
+            comparison.snapshot(b, [0, 0], [300, 0], root/"b.png")
+            self.assertEqual((root/"a.png").read_bytes(), (root/"b.png").read_bytes())
+            b["decision"]["orders"] = [{"type": "scout_area", "units": ["R-1"], "target": "contact:C-1"}]
+            comparison.snapshot(b, [0, 0], [300, 0], root/"b.png")
+            self.assertNotEqual((root/"a.png").read_bytes(), (root/"b.png").read_bytes())
+
+    def test_mirrored_factions_have_identical_projection(self):
+        self.assertEqual(comparison.project([30, 20], [0, 0], [300, 0]),
+                         comparison.project([270, -20], [300, 0], [0, 0]))
+
+    def test_missing_recordings_and_invalid_windows_are_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with self.assertRaises(FileNotFoundError):
+                comparison.prepare(root, ["missing"], root/"out")
+            self.assertFalse((root/"out").exists())
+            with self.assertRaisesRegex(ValueError, "positive"):
+                comparison.prepare(root, [], root/"out", window=0)
+
+    def test_time_gaps_break_windows_and_duplicate_sources_are_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            rows = [record(i) for i in range(3)]
+            rows[2]["context"]["time"] = 40
+            rows[2]["observation"]["time"] = 40
+            self.source(root, "a", rows)
+            summary = comparison.prepare(root, ["a"], root/"out", window=2, stride=1)
+            self.assertEqual(summary["windows"], 1)
+            self.assertEqual(summary["exclusions"]["sequence_gap"], 1)
+            with self.assertRaisesRegex(ValueError, "only once"):
+                comparison.prepare(root, ["a", "a"], root/"duplicate")
+
+
+if __name__ == "__main__":
+    unittest.main()

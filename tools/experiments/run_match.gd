@@ -34,7 +34,8 @@ func _run() -> void:
 	var m := Match.new({"scenario":"economy","seed":int(config.seed),"match_id":str(config.match_id),
 		"time_limit":float(config.time_limit_s),"condition":str(config.condition),"fixed_interval":true,"win":"construction_center","schedule":bool(config.get("schedule",false)),
 		"terrain_seed":int(config.seed) if bool(config.get("terrain",false)) else -1,
-		"provider":model if model_red else opponent,"blue_provider":opponent if model_red else model,"record":true})
+		"provider":model if model_red else opponent,"blue_provider":opponent if model_red else model,"record":true,
+		"capture_spatial":true,"fire_support_start":bool(config.get("fire_support_start",false)),"collection":config.get("collection",{})})
 	var outcome: Dictionary = m.run()
 	_finish({"match_id":config.match_id,"result":outcome.result,"time":outcome.time,"built":outcome.built,
 		"decisions":{"red":m.decision,"blue":m.blue_decision},"model_errors":model.errors,"last_error":model.last_error,

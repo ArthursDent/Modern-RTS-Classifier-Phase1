@@ -9,13 +9,16 @@ var side := "red"
 var reports := {} # id -> {"id","kind","type" (unit|building),"position","last_seen","hp_fraction"}
 var visible := {} # ids seen at the latest update
 
+func observers(forces) -> Array:
+	return forces._enemies.values() if side == "red" else forces._units.values()+forces._world_buildings.values()
+
 # Look again with every red unit. Returns the ids seen for the first time.
 func update(forces, time: float) -> Array[String]:
 	var first: Array[String] = []
 	visible.clear()
 	var subjects: Array = []
 	var opposing: Dictionary = forces._units if side == "red" else forces._enemies
-	var observers: Array = forces._enemies.values() if side == "red" else forces._units.values()+forces._world_buildings.values()
+	var observers: Array = self.observers(forces)
 	for unit: Dictionary in opposing.values():
 		if unit.get("hp",0.0) <= 0.0: continue
 		subjects.append([unit,"building" if unit.get("structure",false) else "unit"])
