@@ -5,9 +5,11 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 TOOLS = Path(__file__).resolve().parents[1] / "tools/classifier_data"
 sys.path.insert(0, str(TOOLS))
+import build_dataset
 spec = importlib.util.spec_from_file_location("comparison", TOOLS / "prepare_comparison.py")
 comparison = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(comparison)
@@ -27,6 +29,37 @@ def record(step=0):
 
 
 class ComparisonTests(unittest.TestCase):
+    def test_interrupted_valid_json_is_not_a_completed_training_recording(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.source(root,"interrupted",[record(i) for i in range(6)])
+            comparison.dump(root/"interrupted/recording-status.json",{"recording_status":"interrupted"})
+            with self.assertRaisesRegex(ValueError,"completed recordings"):
+                comparison.prepare(root,["interrupted"],root/"blocked")
+            self.assertFalse((root/"blocked").exists())
+            summary = comparison.prepare(root,["interrupted"],root/"inspection",review_only=True)
+            self.assertFalse(summary["training_eligible"])
+            with patch.object(sys,"argv",["build_dataset","--matches",str(root),"--out",str(root/"baseline")]):
+                with self.assertRaisesRegex(SystemExit,"No eligible decisions"):
+                    build_dataset.main()
+
+    def test_pilot_inspection_is_explicit_and_ineligible_for_training(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.source(root, "pilot-a", [record(i) for i in range(6)])
+            with self.assertRaisesRegex(ValueError, "research recordings"):
+                comparison.prepare(root, ["pilot-a"], root/"blocked")
+            self.assertFalse((root/"blocked").exists())
+            summary = comparison.prepare(root, ["pilot-a"], root/"inspection", review_only=True)
+            self.assertTrue(summary["review_only"])
+            self.assertFalse(summary["training_eligible"])
+            self.assertEqual(summary["windows"], 1)
+            self.assertEqual(summary["groups"], 1)
+            comparison.dump(root/"pilot-a/manifest.json", {"pilot": True})
+            (root/"pilot-a").rename(root/"renamed")
+            with self.assertRaisesRegex(ValueError, "research recordings"):
+                comparison.prepare(root, ["renamed"], root/"still-blocked")
+
     def test_prompt_provenance_is_archived_outside_inputs(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

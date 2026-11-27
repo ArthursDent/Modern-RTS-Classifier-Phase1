@@ -30,6 +30,18 @@ apparently complete experiment. Malformed JSON also fails. Mock requests, API
 failures, unlabelled/scripted decisions, pilot folders, and replays are excluded
 or refused. Real empty-order decisions are retained.
 
+For explicit pilot pipeline inspection, add `--review-only`. This permits pilot
+sources while retaining chronology, fingerprint, spatial and prompt checks and
+failure/mock exclusions. `dataset.json` then marks `review_only: true` and
+`training_eligible: false`. Do not train on these inspection exports. The default
+still rejects pilots by folder prefix or manifest flag.
+
+When a source has `recording-status.json`, ordinary exports also require
+`recording_status: complete`. The numeric dataset builder skips pilot manifests
+and non-complete statuses too. Inspection mode may read a valid interrupted
+recording, but it still refuses malformed JSON and marks the result ineligible
+for training. Absence of a status file preserves the historical recording contract.
+
 - `index.jsonl`: label, run, matched group, time, source line, and paired file paths.
 - `samples/*.json`: request-time observation, legal actions, legal-option counts,
   events, and chosen orders. No current execution outcomes, provider information,

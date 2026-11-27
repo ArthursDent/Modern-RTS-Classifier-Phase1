@@ -30,6 +30,9 @@ func open(match_id: String, manifest: Dictionary) -> bool:
 func write(key: String, record: Dictionary) -> void:
 	if _files.has(key):
 		_files[key].store_line(JSON.stringify(plain(record),"",false,true))
+		# A provider may block until the runner's wall timeout kills the process.
+		# Completed rows must be on disk before starting the next request.
+		_files[key].flush()
 
 func close() -> void:
 	for key: String in _files:

@@ -188,7 +188,20 @@ class StandardPrompt(unittest.TestCase):
         self.assertEqual(helper.clean_order(order)[0], order)
         self.assertIn("ammo", helper.SCHEMA["properties"]["orders"]["items"]["required"])
         legal = {"orders": [{**order, "constraints": "frozen aim"}], "unavailable": []}
-        self.assertEqual(helper.legal_summary(legal)["fire_mission"]["constraints"], "frozen aim")
+        self.assertEqual(helper.legal_summary(legal)["fire_mission"][0]["constraints"], "frozen aim")
+
+    def test_separate_battery_choices_ranges_and_completion_feedback_reach_prompt(self):
+        actions = {"orders":[{"type":"fire_mission","units":["near-gun"],"ammunition":["HE"],"targets":["contact:near"]},
+                            {"type":"fire_mission","units":["far-gun"],"ammunition":["smoke"],"targets":["enemy_base"]}],"unavailable":[]}
+        self.assertEqual(len(helper.legal_summary(actions)["fire_mission"]),2)
+        request = DroppedConnections._request(self)
+        request["observation"]["own"]["units"] = [{"id":"near-gun","product":"artillery_105","kind":"artillery","role":"artillery",
+            "position":[0,0],"hp":100,"max_hp":100,"fire_range":150,"blast_radius":10}]
+        request["observation"]["capture_points"] = [{"id":"flag","owner":"blue"}]
+        request["context"]["events"] = [{"kind":"unit_built","id":"new-unit"}]
+        user = helper.build_user(helper.Memory(),request["observation"],actions,request["context"],[])
+        for text in ['"far-gun"','"near-gun"','"fire_range_map_units":150.0','"blast_radius_map_units":10.0','unit_built','capture_points']:
+            self.assertIn(text,user)
 
     def test_normal_decision_uses_standard_prompt_and_live_information(self):
         request = DroppedConnections._request(self)

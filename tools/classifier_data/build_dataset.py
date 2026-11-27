@@ -276,6 +276,16 @@ def main():
             manifest = json.load(open(os.path.join(folder, "manifest.json"), encoding="utf-8"))
         except (OSError, ValueError):
             continue
+        if manifest.get("pilot", False):
+            continue
+        status_path = os.path.join(folder, "recording-status.json")
+        if os.path.exists(status_path):
+            try:
+                with open(status_path, encoding="utf-8") as status_file:
+                    if json.load(status_file).get("recording_status") != "complete":
+                        continue
+            except (OSError, ValueError):
+                continue
         commanders = {"red": manifest.get("commander", {}), "blue": manifest.get("blue", {})}
         # Matched experiments: every run sharing a starting condition and seed is one group (one split side).
         group = "%s-seed%s" % (manifest["condition"], manifest.get("seed")) if manifest.get("condition") else match

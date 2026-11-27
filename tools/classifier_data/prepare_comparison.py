@@ -175,7 +175,7 @@ def snapshot(record, home, enemy, path):
     return {"clipped_position_occurrences": clipped, "unresolved_order_targets": unresolved}
 
 
-def prepare(matches, match_ids, out, window=6, stride=3):
+def prepare(matches, match_ids, out, window=6, stride=3, review_only=False):
     if window < 1 or stride < 1:
         raise ValueError("Window and stride must be positive")
     if len(set(match_ids)) != len(match_ids):
@@ -189,10 +189,16 @@ def prepare(matches, match_ids, out, window=6, stride=3):
             raise ValueError("Match IDs must be folder names")
         folder = matches / match_id
         manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+        status_path = folder / "recording-status.json"
+        if status_path.exists() and not review_only:
+            status = json.loads(status_path.read_text(encoding="utf-8"))
+            if status.get("recording_status") != "complete":
+                raise ValueError("Select completed recordings; recording is " + str(status.get("recording_status")) + ": " + match_id)
         raw = (folder / "decisions.jsonl").read_bytes()
         records = [json.loads(line) for line in raw.decode("utf-8").splitlines() if line.strip()]
         source_hashes[match_id] = hashlib.sha256(raw).hexdigest()
-        if not records or manifest.get("replay_of") or match_id.startswith(("dry-", "pilot-")):
+        pilot = manifest.get("pilot", False) or match_id.startswith("pilot-")
+        if not records or manifest.get("replay_of") or match_id.startswith("dry-") or (pilot and not review_only):
             raise ValueError("Select nonempty, non-replay research recordings: " + match_id)
         sources.append((match_id, manifest, records))
     versions = {manifest.get("collection", {}).get("sha256", "") for _, manifest, _ in sources}
@@ -300,7 +306,8 @@ def prepare(matches, match_ids, out, window=6, stride=3):
             writer = csv.DictWriter(stream, fieldnames=list(baseline[0]))
             writer.writeheader()
             writer.writerows(baseline)
-    summary = {"version": VERSION, "window": window, "stride": stride, "samples": len(index), "windows": len(windows),
+    summary = {"version": VERSION, "review_only": review_only, "training_eligible": not review_only,
+               "window": window, "stride": stride, "samples": len(index), "windows": len(windows),
                "groups": len({r["group"] for r in index}), "runs": len({r["run_id"] for r in index}),
                "labels": dict(Counter(r["label"] for r in index)), "exclusions": dict(exclusions),
                "image_size": SIZE, "action_panel_rows": ORDER_TYPES,
@@ -319,9 +326,10 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--window", type=int, default=6)
     parser.add_argument("--stride", type=int, default=3)
+    parser.add_argument("--review-only", action="store_true", help="allow pilot inspection exports; mark dataset ineligible for training")
     args = parser.parse_args()
     try:
-        summary = prepare(args.matches, args.match_id, args.out, args.window, args.stride)
+        summary = prepare(args.matches, args.match_id, args.out, args.window, args.stride, args.review_only)
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.error(str(error))
     print(json.dumps(summary, indent=2))

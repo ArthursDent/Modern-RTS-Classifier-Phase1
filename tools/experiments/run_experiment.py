@@ -122,7 +122,7 @@ def start_helpers(plan, folder, paid):
         print("preflight ok; key limit remaining:", verified.get("key_limit_remaining"))
     budget = plan.get("budget", {})
     for i, model in enumerate(plan["models"]):
-        port = 8771 + i
+        port = int(plan.get("helper_port_base", 8771)) + i
         if paid:
             command = [sys.executable, str(HELPER), "--port", str(port), "--backend", "openrouter", "--model", model,
                        "--max-cost", str(budget["per_model_max_cost_usd"][model]), "--max-calls", str(budget["per_model_max_calls"]),
