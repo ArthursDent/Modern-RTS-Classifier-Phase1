@@ -128,8 +128,8 @@ const KILLS := [0,1,5,15]
 const SCRIPTS := {"tactical_bombardment":"tactical_bombardment","left_flank":"left_flank","right_flank":"right_flank","strategic_bombardment":"strategic_bombardment"}
 const TAGS := {"tactical_bombardment":"TB","left_flank":"FL","right_flank":"FR","strategic_bombardment":"SB"}
 
-# Level 3 flanks (user's deck): the group splits evenly by role into an engaging half and a flanking half. Artillery,
-# Apache and ISR drones (and the Commander) always stay with the engaging half.
+# Level 3 flanks (user's deck): the group splits by role into an engaging part and a flanking part of about a quarter
+# (user, 2026-11-27; was half). Artillery, Apache and ISR drones (and the Commander) always stay with the engaging part.
 const ENGAGE_ONLY := ["artillery","apache","isr_drone","commander"]
 static func is_flank(shape: String) -> bool:
 	return shape == "left_flank" or shape == "right_flank"
@@ -138,9 +138,9 @@ static func is_flank(shape: String) -> bool:
 static func flank_side(shape: String) -> int:
 	return -1 if shape == "left_flank" else 1
 
-# One bool per unit (in `roles` order): true = flanking half. The group splits as close to half and half as it can
-# (flankers = half of everyone, rounded down); artillery, Apache, ISR drones and the Commander always engage, so the
-# flankers come from the other roles, each giving in proportion to its numbers (largest remainders get the spares).
+# One bool per unit (in `roles` order): true = flanking. Flankers are a quarter of everyone, rounded, and at least one
+# from two units up; artillery, Apache, ISR drones and the Commander always engage, so the flankers come from the other
+# roles, each giving in proportion to its numbers (largest remainders get the spares).
 static func flank_halves(roles: Array) -> Array:
 	var out := []
 	out.resize(roles.size())
@@ -156,7 +156,7 @@ static func flank_halves(roles: Array) -> Array:
 			order.append(role)
 		by_role[role].append(i)
 		eligible += 1
-	var want := mini(eligible,roles.size()/2)
+	var want := mini(eligible,maxi(1,roundi(roles.size()/4.0))) if roles.size() >= 2 else 0
 	if want <= 0: return out
 	var give := {}
 	var given := 0

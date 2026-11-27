@@ -1,7 +1,7 @@
 extends "res://tests/test_right_drag_formation.gd"
 
 # Left/Right Flank (Level 3, user's Formations deck, 2026-11-22): the group splits by role; the engaging half
-# suppresses, the flanking half arcs outside enemy range and then attacks. Needs a Commander in the group.
+# pins with aimed fire, a flanking quarter arcs outside enemy range and then attacks. Needs a Commander in the group.
 const Formations = preload("res://campaign/formations.gd")
 
 func _run() -> void:
@@ -14,9 +14,10 @@ func _run() -> void:
 			if roles[i] == role and halves[i]: n += 1
 		return n
 	var flankers_total: int = halves.count(true)
-	check(flankers_total == roles.size()/2 and flank_count.call("infantry") == 3 and flank_count.call("cavalry") == 1 and flank_count.call("armor") == 1,"The group splits as close to half as it can (%d of %d), every eligible role giving its share" % [flankers_total,roles.size()])
+	check(flankers_total == 3 and flank_count.call("infantry") == 2 and flank_count.call("cavalry") == 1,"About a quarter flank (%d of %d), by role share" % [flankers_total,roles.size()])
 	var odd := Formations.flank_halves(["infantry","infantry","infantry","infantry","infantry","artillery"])
-	check(odd.count(true) == 3,"Six units with an engage-only gun: three flank, three engage")
+	check(odd.count(true) == 2,"Six units with an engage-only gun: two flank, four engage")
+	check(Formations.flank_halves(["infantry","infantry","infantry","infantry"]).count(true) == 1 and Formations.flank_halves(["infantry","infantry"]).count(true) == 1,"Four squads send one; two still send one")
 	check(flank_count.call("artillery") == 0 and flank_count.call("apache") == 0 and flank_count.call("isr_drone") == 0 and flank_count.call("commander") == 0,"Artillery, Apache, ISR and the Commander stay with the engaging half")
 	var left := Formations.flank_offsets("left_flank",roles,Vector2.RIGHT,10.0)
 	var right := Formations.flank_offsets("right_flank",roles,Vector2.RIGHT,10.0)
@@ -72,23 +73,44 @@ func _run() -> void:
 	f._update_observations()
 	var enemy_reach: float = f.direct_reach(f._enemies[foe])
 	var closest := INF
-	var suppressed := 0
+	var pinned := false
+	var area := false
 	var struck := false
+	var radius := enemy_reach*1.2+15.0
+	var widest := 0.0
+	var flankers: Array = record.flank.flankers.duplicate()
+	var lost := false
 	for i in 1500:
 		f.step(1.0/30)
+		for id: String in flankers:
+			for point: Vector2 in record.flank.waypoints.get(id,[]):
+				widest = maxf(widest,point.distance_to(f._enemies[foe].position))
+		if record.flank.go and not lost: # The squad carrying the Commander dies once the flank is under way, then its heir.
+			lost = true
+			for turn in 2:
+				var holder: String = host if turn == 0 else f._units.keys().filter(func(id): return f._units[id].has("orphan_script"))[0]
+				f._remove_unit(holder)
+				ids.erase(holder)
+				flankers.erase(holder)
+			var heirs: Array = f._units.keys().filter(func(id): return f._units[id].has("orphan_script"))
+			check(heirs.size() == 1 and ids.has(heirs[0]),"A surviving squad of the group holds the flank order")
+			record = f._units[heirs[0]].orphan_script
 		for id: String in record.flank.flankers:
 			if not f._units.has(id): continue
 			var u: Dictionary = f._units[id]
 			if not record.flank.waypoints.get(id,[]).is_empty() and u.destination != null:
 				closest = minf(closest,u.position.distance_to(f._enemies[foe].position))
 			if f._units[id].get("focus","") == foe: struck = true
-	for id in ids:
-		if f._units.has(id) and f._units[id].has("suppress_at"): suppressed += 1
-	check(suppressed > 0,"The engaging half suppresses the enemy")
+		for id: String in ids:
+			if not f._units.has(id) or record.flank.flankers.has(id): continue
+			pinned = pinned or f._units[id].get("focus","") == foe
+			area = area or f._units[id].has("suppress_at")
+	check(pinned and not area,"The engaging part pins with aimed fire, not area fire")
 	check(closest > enemy_reach,"The flankers arc outside the enemy's range (closest %d > %d)" % [closest,enemy_reach])
-	check(struck,"After the arc the flankers attack")
+	check(struck,"After the arc the flankers attack, though two holders died")
+	check(widest > 0.0 and widest <= radius*1.05,"The flankers circle just outside reach (widest %d, radius %d)" % [widest,radius])
 	var saved := Save.snapshot(game)
-	check(Save.restore(game,saved) == "" and game.forces._units[host].commander.get("script","") == "right_flank","Flank script survives save/load")
+	check(Save.restore(game,saved) == "" and game.forces._units.values().any(func(u): return u.get("orphan_script",{}).get("script","") == "right_flank"),"Flank script survives save/load")
 	game.free()
 	if failures == 0: print("PASS: Left/Right Flank split, arc and strike")
 	quit(1 if failures else 0)

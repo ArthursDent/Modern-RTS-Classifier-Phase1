@@ -41,8 +41,8 @@ var _result := ""
 func _ready() -> void:
 	for arg: String in OS.get_cmdline_user_args():
 		if arg.begins_with("--test="): test = arg.get_slice("=",1)
-	if test not in ["defense","offense"]:
-		push_error("Use --test=defense or --test=offense")
+	if test not in ["defense","offense","flank"]:
+		push_error("Use --test=defense, --test=offense or --test=flank")
 		get_tree().quit(2)
 		return
 	game = load("res://world/world.tscn").instantiate()
@@ -74,6 +74,9 @@ func _deploy() -> void:
 		for size: String in ["small","medium","large"]:
 			for role: String in ["isr","attack"]:
 				bank.stockpiles[Data.uav_stock_key(size,role)] = STOCK
+	if test == "flank":
+		_deploy_flank()
+		return
 	var blue_front := -150.0 if test == "defense" else -750.0
 	var red_front := 850.0 if test == "defense" else 220.0
 	if test == "defense": _build_works()
@@ -91,10 +94,33 @@ func _deploy() -> void:
 	var production = game.production_view.production
 	var factory: String = production.add_building("uav_factory",at(blue_front-800.0,0),true)
 	production.buildings[factory]["uav_level"] = 3
+	_show(at(blue_front-150.0,0),700.0)
+
+# Four squads and their Commander against four squads that hold, with Level 3 formations already unlocked and a
+# Barracks behind Blue for smoke refills.
+func _deploy_flank() -> void:
+	var forces = game.forces
+	var squads: Array = []
+	for south: float in [-60.0,-20.0,20.0,60.0]:
+		squads.append(_spawn("infantry",at(-600,south),false))
+		_spawn("infantry",at(0,south),true)
+	var officer := _spawn("commander",at(-640,0),false)
+	forces._embed_commander(officer,squads[1],squads)
+	forces.commander_best_kills = 15
+	game.diplomacy.advisor_level = 2
+	var production = game.production_view.production
+	var complex: String = production.add_building("training_complex",at(-900,-120),true)
+	production.buildings[complex]["complex_level"] = 2
+	production.add_building("barracks",at(-800,60),true)
+	game.formation = "right_flank"
+	_show(at(-350,0),500.0)
+
+func _show(focus: Vector2, altitude: float) -> void:
+	var forces = game.forces
 	forces.set_world_buildings(game.all_buildings())
 	forces._update_observations()
-	game.focus = World.to_metres(at(blue_front-150.0,0))
-	game.altitude = 700.0
+	game.focus = World.to_metres(focus)
+	game.altitude = altitude
 	game._sync_units(0.0)
 	game._update_camera()
 	game._refresh()
@@ -178,6 +204,7 @@ func _nearest(from: Vector2, units: Array) -> Dictionary:
 	return best
 
 func _command_red() -> void:
+	if test == "flank": return # Red stands and shoots.
 	var seen := _seen_by_red()
 	for id: String in _plan:
 		var unit: Dictionary = game.forces._enemies.get(id,{})

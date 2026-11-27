@@ -191,8 +191,8 @@ const STOCK_PANEL_WIDTH := 124.0 # The stockpile squares sit between the command
 const MINIMAP_RESERVE := 168.0+8.0+14.0+STOCK_PANEL_WIDTH # Minimap square + window margin + frame and gap, kept clear at the bottom right.
 var pending_order := "" # "move", "attack", "suppress" or "capture": the next left-click on the map carries it out.
 var deposit_labels := {} # deposit id -> Label3D
-const ORDER_KEYS := {KEY_M:"move", KEY_T:"attack", KEY_F:"suppress", KEY_C:"capture", KEY_G:"call_fire", KEY_B:"breach", KEY_P:"search"} # A and S pan the camera.
-const ORDER_HINTS := {"move":"Move: left-click ground","attack":"Attack: left-click an observed enemy",
+const ORDER_KEYS := {KEY_M:"move", KEY_T:"attack", KEY_F:"suppress", KEY_C:"capture", KEY_G:"call_fire", KEY_B:"breach", KEY_P:"search", KEY_V:"fall_back"} # A and S pan the camera.
+const ORDER_HINTS := {"move":"Move: left-click ground","fall_back":"Fall Back: left-click a rally point; half the group covers while the other half moves","attack":"Attack: left-click an observed enemy",
 	"suppress":"Suppress: left-click a point to fire on, seen or not","breach":"Breach: left-click a river, trench or minefield · R turns the bridge","capture":"Capture: left-click a gold deposit (infantry only)",
 	"call_fire":"Call for Fire: left-click an enemy your infantry can see; artillery must finish Lay Guns; artillery for infantry, jets for armor, both for mixed groups within 100 m",
 	"freight_pickup":"Pick up: left-click a friendly Logistics Center or Rail Station",
@@ -2569,6 +2569,10 @@ func _refresh() -> void:
 		if forces.transport_capacity(unit) > 0:
 			var ids: Array = unit.get("cargo",[]).map(func(p): return p.id)
 			selection += "  ·  carrying %d/%d%s" % [forces.transport_load(unit),forces.transport_capacity(unit),(" (" + ", ".join(ids) + ")") if not ids.is_empty() else ""]
+		if unit.has("retro"):
+			selection += "  ·  falling back"
+		if unit.has("smoke_used") and forces.smoke_left(unit) == 0:
+			selection += "  ·  no smoke (stop at its %s)" % smoke_maker_name(unit)
 		if unit.has("suppress_at"):
 			selection += "  ·  suppressing an area"
 		if unit.has("breach_task"):
@@ -2929,6 +2933,9 @@ func begin_order(kind: String) -> bool:
 	if kind == "call_fire" and not units.any(func(id): return forces.can_call_fire(player_units().get(id,{}))):
 		_notify("Only infantry can call for fire")
 		return false
+	if kind == "fall_back" and units.filter(func(id): return forces.can_fall_back(player_units().get(id,{}))).size() < 2:
+		_notify("Fall Back needs two or more armed ground units")
+		return false
 	if kind == "breach" and (Map.enabled or not player_units().get(selected_id,{}).get("breacher",false)):
 		return false
 	if kind == "search" and _selected_isr().is_empty():
@@ -3006,6 +3013,13 @@ func carry_out_order(screen: Vector2) -> bool:
 				done = attack_at_screen(screen)
 		"suppress":
 			done = suppress_at_screen(screen)
+		"fall_back":
+			var rally: Variant = screen_to_theatre(screen)
+			if rally != null:
+				var error: String = forces.start_fall_back(selected_units(),rally)
+				done = error == ""
+				_notify("Falling back by halves" if done else error)
+				_sync_units(0.0)
 		"capture":
 			done = capture_at_screen(screen)
 		"breach":
@@ -3365,6 +3379,10 @@ func _update_drag_preview(screen: Vector2) -> void:
 	drag_preview.visible = true
 
 # Unlocked formation level from Embassy advisors, the Training Complex and the best Commander (campaign/formations.gd).
+func smoke_maker_name(unit: Dictionary) -> String:
+	var data := preload("res://campaign/production_data.gd")
+	return data.BUILDINGS.get(data.PRODUCTS.get(unit.get("variant",""),{}).get("building",""),{}).get("name","factory")
+
 func formation_level() -> int:
 	return Formations.unlocked_level(diplomacy.advisor_level,production_view.production.team_complex_level(),forces.commander_best_kills)
 

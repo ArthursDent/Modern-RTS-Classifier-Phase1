@@ -86,9 +86,30 @@ func _health(roster: Dictionary) -> float:
 		total += float(unit.hp)
 	return total
 
+func flank_case() -> void:
+	var playtest = load("res://world/combat_playtest.tscn").instantiate()
+	playtest.test = "flank"
+	root.add_child(playtest)
+	var game = playtest.game
+	game.set_physics_process(false)
+	game.set_process(false)
+	playtest.set_physics_process(false)
+	await process_frame
+	var forces = game.forces
+	var ids: Array = forces._units.keys()
+	check(ids.size() == 4 and forces._enemies.size() == 4,"flank: four squads a side")
+	check(game.formation_level() == 3 and game.formation == "right_flank","flank: Level 3 formations unlocked, Right Flank chosen")
+	game.selected_group.assign(ids)
+	game.selected_id = ids[0]
+	check(game.order_to_point(playtest.at(-200,0),Vector2.RIGHT),"flank: the group takes the order")
+	check(ids.any(func(id): return forces._units[id].get("commander",{}).get("script","") == "right_flank"),"flank: the Right Flank script runs")
+	playtest.free()
+	await process_frame
+
 func run() -> void:
 	Balance.load_workbook() # The scene plays with the live balance; so does this test.
 	await case("defense")
 	await case("offense")
+	await flank_case()
 	if failures == 0: print("PASS: combat playtests deploy equal forces; Red attacks the works and holds in the open")
 	quit(1 if failures else 0)

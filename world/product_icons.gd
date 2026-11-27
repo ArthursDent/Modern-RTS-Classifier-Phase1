@@ -130,6 +130,13 @@ static func _draw(product: String) -> Image:
 				_rect(image,Rect2i(10+i,13,2,2),Color("#69dfd0"))
 				_rect(image,Rect2i(29-i,13+i/2,2,2),Color("#69dfd0"))
 				_rect(image,Rect2i(10+i,24,2,2),Color("#69dfd0"))
+		"order_fall_back": # Arrow dropping back, the covering fire above it.
+			var ink := Color("#69dfd0")
+			_rect(image,Rect2i(18,10,4,16),ink)
+			for y in range(22,35):
+				var half := (34-y)*0.8
+				_rect(image,Rect2i(20-int(half),y,maxi(1,int(half)*2+1),1),ink)
+			for x in [7,19,31]: _circle(image,Vector2(x+1,6),3,Color("#f2d16b"))
 		"order_capture":
 			_rect(image,Rect2i(11,6,3,28),Color("#e5e8df"))
 			_rect(image,Rect2i(14,7,16,11),Color("#f2d16b"))

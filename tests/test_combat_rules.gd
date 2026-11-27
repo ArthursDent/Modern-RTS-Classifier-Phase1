@@ -113,7 +113,7 @@ func _woods_detection() -> void:
 
 func _trench_and_suppression() -> void:
 	# Suppression rates: 10/s Lv1, 5/s Lv2, 3/s Lv3, multiplied by cover.
-	var rates := [[0.0, 10.0], [100.0, 5.0], [300.0, 3.0]]
+	var rates := [[0.0, 20.0], [100.0, 10.0], [300.0, 6.0]]
 	for entry: Array in rates:
 		var u := {"kind": "rifle", "hp": 100.0, "max_hp": 100.0, "members": 12, "xp": entry[0], "suppression": 0.0, "fire_events": []}
 		for i in 12:
@@ -154,7 +154,7 @@ func _trench_and_suppression() -> void:
 	for r: Dictionary in f.rounds:
 		r.remaining = 0.0
 	step(f, 1.0)
-	check(absf(target.suppression - 5.0) < 0.25, "Outside shooter suppresses trench unit at 50%% rate (~5.0/s, got %.2f)" % target.suppression)
+	check(absf(target.suppression - 10.0) < 0.5, "Outside shooter suppresses trench unit at 50%% rate (~10.0/s, got %.2f)" % target.suppression)
 
 	target.suppression = 0.0
 	target.fire_events = []
@@ -167,7 +167,7 @@ func _trench_and_suppression() -> void:
 	for r: Dictionary in f.rounds:
 		r.remaining = 0.0
 	step(f, 1.0)
-	check(absf(target.suppression - 10.0) < 0.25, "Connected trench shooter suppresses at 100%% rate (~10.0/s, got %.2f)" % target.suppression)
+	check(absf(target.suppression - 20.0) < 0.5, "Connected trench shooter suppresses at 100%% rate (~20.0/s, got %.2f)" % target.suppression)
 
 	# Air and drones vs Trench and Bunker.
 	f = fresh()

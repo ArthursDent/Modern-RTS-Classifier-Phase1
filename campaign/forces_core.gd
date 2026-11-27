@@ -1946,10 +1946,19 @@ func _remove_unit(id: String) -> void:
 	var unit: Dictionary = _units.get(id,{})
 	_units.erase(id)
 	var record: Dictionary = unit.get("commander",{})
+	_hand_on_flank(id,record if not record.is_empty() else unit.get("orphan_script",{}))
 	if record.is_empty(): return
 	var out := add_product("commander",unit.position)
 	if out == "": return
 	_restore_commander(out,record)
+
+# A flank order outlives whoever holds it: a surviving member of the group takes it on (`orphan_script`).
+func _hand_on_flank(lost: String, record: Dictionary) -> void:
+	if record.get("script","") not in ["left_flank","right_flank"]: return
+	for id: String in record.group:
+		if id == lost or not _units.has(id) or _units[id].hp <= 0.0 or _units[id].has("commander"): continue
+		_units[id]["orphan_script"] = {"script":record.script,"flank":record.flank,"group":record.group}
+		return
 
 # Group scripts (user, 2026-11-22): a Commander-led group that holds a scripted formation runs its behaviour about once
 # a second. Set by a right-drag in that formation, ended by any other formation or a plain click-move.
@@ -1958,7 +1967,7 @@ var _script_clock := 0.0
 
 func set_group_script(group: Array, script: String, plan := {}) -> void:
 	for id in group:
-		var record: Dictionary = _units.get(id,{}).get("commander",{})
+		var record: Dictionary = _units.get(id,{}).get("commander",_units.get(id,{}).get("orphan_script",{}))
 		if record.is_empty(): continue
 		record.erase("flank")
 		if script == "": record.erase("script")
@@ -1971,7 +1980,7 @@ func _step_group_scripts(delta: float) -> void:
 	if _script_clock < SCRIPT_PERIOD: return
 	_script_clock = 0.0
 	for host: Dictionary in _units.values():
-		var record: Dictionary = host.get("commander",{})
+		var record: Dictionary = host.get("commander",host.get("orphan_script",{}))
 		if record.get("script","") == "tactical_bombardment":
 			_script_bombard(host,record,["small"],false)
 		elif record.get("script","") == "strategic_bombardment":
@@ -2039,8 +2048,162 @@ func _script_bombard(host: Dictionary, record: Dictionary, sizes: Array, jets: b
 		for spotter: Dictionary in spotters:
 			if _can_see(spotter,enemy) and _call_fire(spotter,enemy.id,callable) == "": return
 
-# Left/Right Flank (Level 3): the engaging half suppresses the nearest seen enemy from where it formed up; the
-# flanking half then arcs round that enemy at a radius outside its weapons' reach, past the side of the engaging
+# Fall Back, the retrograde drill (user, 2026-11-27). The group splits into a left and a right half that take
+# turns: one stands and covers while the other bounds back toward the rally point, each bound passing the other
+# half. All cover aims at the nearest pursuer (aimed fire hits twice as often as area fire and suppresses as well);
+# with nothing in sight it area-suppresses where an enemy was last seen. Each covering unit that carries smoke throws
+# it halfway to a seen pursuer; smoke blocks sight and fire both ways. A unit carries a few (workbook, `smoke_used`)
+# and refills stopped near the kind of building that makes it. Ends when both are there; any other order takes that unit out (`unit.retro`).
+# A drill: {number, halves:[ids,ids], mover, leg, longest, starts:{id}, goals:{id}, threat (once an enemy was seen)}.
+const RETRO_PERIOD := 0.5
+const SMOKE_REFILL_REACH := 100.0 # Map units; the same reach as a Barracks rearm.
+var retro_drills: Array = []
+var _retro_clock := 0.0
+
+func can_fall_back(unit: Dictionary) -> bool:
+	return not unit.is_empty() and FIRE_RANGE.has(unit.get("kind","")) and not unit.get("unarmed",false) and not unit.has("artillery") \
+		and unit.get("drone_role","") == "" and not unit.get("aircraft",false) and unit.get("drones",{}).is_empty()
+
+func start_fall_back(ids: Array, point: Vector2) -> String:
+	if not _in_bounds(point):
+		return "Outside the theatre"
+	var members: Array = ids.filter(func(id): return can_fall_back(_units.get(id,{})))
+	if members.size() < 2:
+		return "Fall Back needs two or more armed ground units"
+	var centre := Vector2.ZERO
+	for id: String in members:
+		centre += _units[id].position/members.size()
+	if centre.distance_to(point) < 1.0:
+		return "Pick a rally point away from the group"
+	var across: Vector2 = centre.direction_to(point).orthogonal()
+	members.sort_custom(func(a,b): return _units[a].position.dot(across) < _units[b].position.dot(across))
+	var number := 1
+	for drill: Dictionary in retro_drills:
+		number = maxi(number,int(drill.number)+1)
+	var half := ceili(members.size()/2.0)
+	var drill := {"number":number,"halves":[members.slice(0,half),members.slice(half)],"mover":1,"leg":0,"longest":0.0,"starts":{},"goals":{}}
+	set_group_script(members,"")
+	for id: String in members:
+		var unit: Dictionary = _units[id]
+		submit_stop(id)
+		unit.erase("capture")
+		var goal: Vector2 = point+(unit.position-centre) # Everyone keeps their place in the group.
+		if not _in_bounds(goal): goal = point
+		drill.starts[id] = unit.position
+		drill.goals[id] = goal
+		drill.longest = maxf(drill.longest,unit.position.distance_to(goal))
+		unit["retro"] = number
+	if _step_drill(drill):
+		retro_drills.append(drill)
+	return ""
+
+func _step_retrograde(delta: float) -> void:
+	_retro_clock += delta
+	if _retro_clock < RETRO_PERIOD: return
+	_retro_clock = 0.0
+	retro_drills = retro_drills.filter(_step_drill)
+	_refill_smoke()
+
+func smoke_left(unit: Dictionary) -> int:
+	return maxi(0,int(ProductionData.SETTINGS.get("unit_smoke",1.0))-int(unit.get("smoke_used",0)))
+
+func _refill_smoke() -> void:
+	for unit: Dictionary in _units.values():
+		if not unit.has("smoke_used") or unit.destination != null or unit.has("retro"): continue
+		var maker: String = ProductionData.PRODUCTS.get(unit.get("variant",""),{}).get("building","")
+		for building: Dictionary in _own_buildings(unit).values():
+			if building.get("kind","") == maker and _usable_factory(building) and unit.position.distance_to(building.position) <= SMOKE_REFILL_REACH:
+				unit.erase("smoke_used")
+				break
+
+# Moves one drill along. False once it is over.
+func _step_drill(drill: Dictionary) -> bool:
+	for i in 2:
+		drill.halves[i] = drill.halves[i].filter(func(id): return _units.has(id) and _units[id].get("retro",0) == drill.number)
+	var members: Array = drill.halves[0]+drill.halves[1]
+	if members.is_empty():
+		return false
+	if drill.halves[0].is_empty() or drill.halves[1].is_empty(): # Nobody left to cover: just get back.
+		for id: String in members:
+			_units[id].erase("suppress_at")
+			_units[id].erase("focus")
+			_retro_move(drill,id,drill.goals[id])
+			_units[id].erase("retro")
+		return false
+	var bound: float = ProductionData.SETTINGS.get("retro_bound_m",30.0)/World.METRES_PER_UNIT
+	var pursuer := _retro_pursuer(drill,members)
+	if drill.leg > 0 and drill.halves[drill.mover].any(func(id): return _units[id].destination != null):
+		_retro_cover(drill,drill.halves[1-drill.mover],pursuer)
+		return true
+	if drill.leg > 0 and (drill.leg-1)*bound >= drill.longest: # Both halves have made their last bound.
+		for id: String in members:
+			_units[id].erase("suppress_at")
+			_units[id].erase("focus")
+			_units[id].erase("retro")
+		return false
+	drill.leg += 1
+	drill.mover = 1-int(drill.mover)
+	for id: String in drill.halves[drill.mover]:
+		_retro_move(drill,id,drill.starts[id].move_toward(drill.goals[id],drill.leg*bound))
+	_retro_cover(drill,drill.halves[1-drill.mover],pursuer)
+	return true
+
+func _retro_move(drill: Dictionary, id: String, to: Vector2) -> void:
+	var unit: Dictionary = _units[id]
+	if unit.position.distance_to(to) > 0.5 and not submit_move(id,to): # An impassable bound: head for the goal.
+		submit_move(id,drill.goals[id])
+	unit["retro"] = drill.number
+
+# The seen ground enemy nearest the group, or {}. Remembers where it was.
+func _retro_pursuer(drill: Dictionary, members: Array) -> Dictionary:
+	var centre := Vector2.ZERO
+	for id: String in members:
+		centre += _units[id].position/members.size()
+	var pursuer := {}
+	var nearest := INF
+	for enemy: Dictionary in _enemies.values():
+		if enemy.hp > 0.0 and _visible.has(enemy.id) and not is_air(enemy) and not is_building(enemy) \
+				and enemy.position.distance_to(centre) < nearest:
+			nearest = enemy.position.distance_to(centre)
+			pursuer = enemy
+	if not pursuer.is_empty():
+		drill["threat"] = pursuer.position
+	return pursuer
+
+func _throw_smoke(ids: Array, at: Vector2) -> bool:
+	var thrown := false
+	for id: String in ids:
+		var unit: Dictionary = _units[id]
+		if smoke_left(unit) == 0: continue
+		unit["smoke_used"] = int(unit.get("smoke_used",0))+1
+		shell_effects.append({"type":"smoke","position":unit.position.lerp(at,0.5),"remaining":SMOKE_SECONDS,"radius":SMOKE_RADIUS})
+		thrown = true
+	if thrown: _update_observations()
+	return thrown
+
+func _retro_cover(drill: Dictionary, ids: Array, pursuer: Dictionary) -> void:
+	if not drill.has("threat"): return
+	if not pursuer.is_empty() and _throw_smoke(ids,pursuer.position) and not _visible.has(pursuer.id):
+		pursuer = {}
+	for id: String in ids:
+		var unit: Dictionary = _units[id]
+		var reach := direct_reach(unit)
+		if not pursuer.is_empty() and _can_engage(unit,pursuer,reach):
+			unit["focus"] = pursuer.id # Everyone who can, on the same enemy.
+			unit.erase("suppress_at")
+			continue
+		unit.erase("focus")
+		if not _nearest(unit,_enemies,reach).is_empty():
+			unit.erase("suppress_at") # Another target it can engage: aimed fire.
+			continue
+		if unit.has("suppress_at") and unit.suppress_at.distance_to(drill.threat) < 15.0: continue
+		if submit_suppress(id,drill.threat) != "":
+			unit.erase("suppress_at") # Out of range or blocked: ordinary fire.
+		unit["retro"] = drill.number
+
+
+# Left/Right Flank (Level 3): the engaging part pins with aimed fire from where it formed up (each unit on the seen enemy
+# nearest it; area suppression is only for enemies out of sight, user 2026-11-27); the flanking part then arcs round that enemy at a radius outside its weapons' reach, past the side of the engaging
 # line, and attacks. `record.flank` = {side, flankers, point (engage point), waypoints {id: [Vector2]}, go}.
 const FLANK_ARC_STEP := 0.45 # radians between arc waypoints
 const FLANK_END := 1.75 # radians past the engaging line's bearing, i.e. onto the enemy's flank
@@ -2061,24 +2224,26 @@ func _script_flank(host: Dictionary, record: Dictionary) -> void:
 	for enemy: Dictionary in foes:
 		if enemy.position.distance_squared_to(anchor) < foe.position.distance_squared_to(anchor): foe = enemy
 	var armed := 0
-	var suppressing := 0
+	var pinning := 0
 	for unit: Dictionary in engagers:
 		if unit.get("unarmed",false) or unit.has("artillery") or unit.drone_role != "" or unit.get("aircraft",false) or not FIRE_RANGE.has(unit.kind): continue
 		armed += 1
-		if unit.has("suppress_at") and unit.suppress_at.distance_to(foe.position) < 15.0:
-			suppressing += 1
-			continue
+		var mark: Dictionary = foe
+		for enemy: Dictionary in foes:
+			if unit.position.distance_squared_to(enemy.position) < unit.position.distance_squared_to(mark.position): mark = enemy
 		var own := direct_reach(unit)
-		if unit.position.distance_to(foe.position) > own:
-			if unit.destination == null: submit_move(unit.id,foe.position+(unit.position-foe.position).normalized()*own*0.85) # Close to firing range.
-		elif submit_suppress(unit.id,foe.position) == "": suppressing += 1
+		if unit.position.distance_to(mark.position) > own:
+			if unit.destination == null: submit_move(unit.id,mark.position+(unit.position-mark.position).normalized()*own*0.85) # Close to firing range.
+			continue
+		if unit.destination != null: submit_move(unit.id,unit.position) # Stop to fire.
+		if submit_attack(unit.id,mark.id) == "": pinning += 1
 	var reach := 0.0
 	for enemy: Dictionary in foes:
 		if enemy.position.distance_to(foe.position) < 150.0:
 			reach = maxf(reach,maxf(direct_reach(enemy),enemy.get("secondary",{}).get("range",0.0)))
 	var radius := reach*1.2+15.0
 	var waypoints: Dictionary = plan.waypoints
-	if not plan.go and (suppressing > 0 or armed == 0):
+	if not plan.go and (pinning > 0 or armed == 0):
 		plan.go = true
 		var bearing: float = (anchor-foe.position).angle()
 		for unit: Dictionary in flankers:
@@ -2088,13 +2253,14 @@ func _script_flank(host: Dictionary, record: Dictionary) -> void:
 			var path: Array = []
 			var angle: float = from.angle()
 			var goal: float = bearing+turn*FLANK_END
-			var r: float = maxf(radius,from.length())
+			# Starting farther out, first close straight in to just outside the enemy's reach, then circle there.
+			if from.length() > radius and _in_bounds(foe.position+Vector2.from_angle(angle)*radius): path.append(foe.position+Vector2.from_angle(angle)*radius)
 			while absf(wrapf(goal-angle,-PI,PI)) > FLANK_ARC_STEP:
 				angle += turn*FLANK_ARC_STEP
-				var point: Vector2 = foe.position+Vector2.from_angle(angle)*r/cos(FLANK_ARC_STEP*0.5)
+				var point: Vector2 = foe.position+Vector2.from_angle(angle)*radius/cos(FLANK_ARC_STEP*0.5)
 				if _in_bounds(point): path.append(point)
 			waypoints[unit.id] = path
-	if not plan.go: return # The flankers wait until the engaging half is firing.
+	if not plan.go: return # The flankers wait until the engaging part is firing.
 	for unit: Dictionary in flankers:
 		var path: Array = waypoints.get(unit.id,[])
 		if not path.is_empty():
@@ -2147,6 +2313,7 @@ func submit_move(id: String, target: Vector2) -> bool:
 	unit.erase("focus") # A move order cancels the player's chosen target...
 	unit.erase("suppress_at") # ...and a suppress order.
 	unit.erase("disengage")
+	unit.erase("retro")
 	unit.erase("work_queue")
 	unit.erase("work_queue_error")
 	unit.erase("work_cell")
@@ -2217,7 +2384,7 @@ func submit_stop(id: String) -> bool:
 	if unit.is_empty() or unit.get("aircraft",false): return false
 	unit.route = PackedVector2Array()
 	unit.destination = null
-	for key in ["focus","suppress_at","work_queue","work_queue_error","work_cell","rail_queue","rail_site","pipe_queue","freight_order","boarding_train","arrive_facing","move_cohort","flank_leg","boarding","returning","breach_task","search"]:
+	for key in ["focus","suppress_at","work_queue","work_queue_error","work_cell","rail_queue","rail_site","pipe_queue","freight_order","boarding_train","arrive_facing","move_cohort","flank_leg","boarding","returning","breach_task","search","retro"]:
 		unit.erase(key)
 	unit.breach_cell = null
 	unit.sabotage_cell = null
@@ -3043,6 +3210,7 @@ func _step_once(delta: float) -> void:
 		_step_works(delta)
 		_theatre_combat(delta)
 		_step_group_scripts(delta)
+		_step_retrograde(delta)
 		return
 	if not raiding:
 		return
@@ -3430,6 +3598,7 @@ func submit_attack(id: String, enemy_id: String) -> String:
 		return "Artillery needs an opposing ground unit or building"
 	unit["focus"] = enemy_id
 	unit.erase("suppress_at")
+	unit.erase("retro")
 	unit.erase("disengage")
 	return ""
 
@@ -3462,6 +3631,7 @@ func submit_suppress(id: String, point: Vector2) -> String:
 	if unit.destination != null:
 		submit_move(id,unit.position) # Stop to fire.
 	unit.erase("focus")
+	unit.erase("retro")
 	unit["suppress_at"] = point
 	unit.erase("disengage")
 	return ""

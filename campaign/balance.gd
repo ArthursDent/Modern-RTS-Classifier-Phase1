@@ -124,7 +124,7 @@ const SETTING_LABELS := {
 	"infantryjammercostg":"jammer_cost", "infantryjammertrainingtimes":"jammer_seconds",
 	"infantryjammerradiusmapunits":"jammer_radius",
 	"flanksidedamagemultiplier":"flank_side_damage", "flankreardamagemultiplier":"flank_rear_damage",
-	"suppressedturnratedegs":"flank_turn_rate",
+	"suppressedturnratedegs":"flank_turn_rate", "fallbackboundm":"retro_bound_m", "smokeperunit":"unit_smoke",
 	"ewpairbaselinedistance":"ew_pair_baseline", "eworiginreportradius":"ew_origin_radius",
 	"eworiginreportlifetimes":"ew_report_seconds",
 }

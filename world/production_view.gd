@@ -831,7 +831,7 @@ func try_place(screen: Vector2, queued := false, remove_pipe := false) -> bool:
 
 # ---------------------------------------------------------------- unit orders
 
-const ORDER_CARDS := [["move","Move","M"],["attack","Attack","T"],["suppress","Suppress","F"],["capture","Capture","C"],["call_fire","Call for\nFire","G"],["breach","Breach","B"],["lay_guns","Lay\nGuns",""],["recover_guns","Recover\nGuns",""]]
+const ORDER_CARDS := [["move","Move","M"],["attack","Attack","T"],["suppress","Suppress","F"],["fall_back","Fall\nBack","V"],["capture","Capture","C"],["call_fire","Call for\nFire","G"],["breach","Breach","B"],["lay_guns","Lay\nGuns",""],["recover_guns","Recover\nGuns",""]]
 var order_buttons := {} # order kind -> Button
 
 # Move / Attack / Suppress / Capture cards for the selected unit (Suppress only for direct-fire
@@ -842,7 +842,9 @@ func _order_cards() -> void:
 	var armed := false
 	var infantry := false
 	var artillery := false
+	var drillers := 0
 	for unit: Dictionary in _group():
+		drillers += 1 if world.forces.can_fall_back(unit) else 0
 		armed = armed or (world.forces.FIRE_RANGE.has(unit.get("kind","")) and not unit.get("unarmed",false) and not unit.has("artillery"))
 		infantry = infantry or (unit.get("kind","") == "rifle" and unit.get("drone_role","") == "")
 		artillery = artillery or unit.has("artillery")
@@ -852,6 +854,7 @@ func _order_cards() -> void:
 		if simple and entry[0] not in GROUP_ORDERS+["lay_guns","recover_guns"]: continue
 		if entry[0] == "breach" and not breacher: continue
 		if entry[0] in ["lay_guns","recover_guns"] and not artillery: continue
+		if entry[0] == "fall_back" and drillers < 2: continue
 		if entry[0] == "suppress" and not armed or entry[0] in ["capture","call_fire"] and not infantry:
 			continue
 		var card := _card("Order_"+entry[0],"order_"+entry[0],world.begin_order.bind(entry[0]))
@@ -2368,7 +2371,7 @@ func train_selected() -> bool:
 # unit selection, "engineer" while an engineer does, otherwise "" (bar hidden).
 # Several units of different kinds: one simple bar instead of one member's own (user, 2026-11-26). Units all of
 # one product keep their bar, so a few Bulldozers still build and a few drone squads still launch.
-const GROUP_ORDERS := ["move","attack","suppress"]
+const GROUP_ORDERS := ["move","attack","suppress","fall_back"]
 func _mixed_group() -> bool:
 	var kinds := {}
 	for unit: Dictionary in _group():

@@ -7,7 +7,7 @@ extends RefCounted
 # Saves from older versions are rejected, never migrated (development build).
 const PATH := "user://world_save.dat"
 const Registry = preload("res://world/site_registry.gd")
-const VERSION := 83 # Flank damage and combat facing. 82: Trainable infantry Jammer. 81: Train trade through the Export Hub. 80: Air Factory parking slots. 79: Angled linear works. 78: ISR auto search. 77: Bounded commander fire missions. 76: Export Hubs and hauled exports. 75: ISR area search. 74: Pipeline sections built by Bulldozers. 73: Woods lane map terrain change. 72: Embassy and UAV Factory holds, UAV freight, station ferrying. 71: Factory stores, producer output and automatic hauling. 70: Overhead cover in woods, trench/bunker air rules, and suppression rates. 69: Logistics Center, 5-boxcar Cargo Trucks. 68: Shuttle routes and shared-track reservations (slice 7). 67: Trains, rolling stock and rail shipment (slice 6); playtest batch (new western wood, Rare Earth at mountain edges). 66: Cargo Truck goods transport (slice 5). 65: Finite deposits. 64: 5 m pipe pieces. 63: rail stations and track graph (slice 4). No migration.
+const VERSION := 84 # Fall Back drill. 83: Flank damage and combat facing. 82: Trainable infantry Jammer. 81: Train trade through the Export Hub. 80: Air Factory parking slots. 79: Angled linear works. 78: ISR auto search. 77: Bounded commander fire missions. 76: Export Hubs and hauled exports. 75: ISR area search. 74: Pipeline sections built by Bulldozers. 73: Woods lane map terrain change. 72: Embassy and UAV Factory holds, UAV freight, station ferrying. 71: Factory stores, producer output and automatic hauling. 70: Overhead cover in woods, trench/bunker air rules, and suppression rates. 69: Logistics Center, 5-boxcar Cargo Trucks. 68: Shuttle routes and shared-track reservations (slice 7). 67: Trains, rolling stock and rail shipment (slice 6); playtest batch (new western wood, Rare Earth at mountain edges). 66: Cargo Truck goods transport (slice 5). 65: Finite deposits. 64: 5 m pipe pieces. 63: rail stations and track graph (slice 4). No migration.
 
 static func snapshot(game) -> Dictionary:
 	var forces = game.forces
@@ -37,6 +37,7 @@ static func snapshot(game) -> Dictionary:
 		"ew_reports": forces.ew_reports.duplicate(true),
 		"combat_rng": forces.combat_rng.state,
 		"work_sites": forces.work_sites.duplicate(true),
+		"retro_drills": forces.retro_drills.duplicate(true),
 		"road_cells": forces.field.road_cells.duplicate(true),
 		"bridge_cells": forces.field.bridge_cells.duplicate(true),
 		"rail": forces.rail.export_state(),
@@ -103,6 +104,7 @@ static func restore(game, data: Variant) -> String:
 	forces.ew_reports = data.get("ew_reports",{}).duplicate(true)
 	forces.combat_rng.state = data.combat_rng
 	forces.work_sites = data.work_sites.duplicate(true)
+	forces.retro_drills = data.get("retro_drills",[]).duplicate(true)
 	forces.wall_axes = data.wall_axes.duplicate(true)
 	forces.piece_poses = data.piece_poses.duplicate(true)
 	forces.field.road_cells.clear()

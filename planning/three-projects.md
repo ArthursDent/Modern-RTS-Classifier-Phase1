@@ -1,14 +1,16 @@
 # Three projects (user brief, 2026-11-27)
 
-Recorded from the brief; order agreed. Fire and maneuver is under way: flank damage built; the retrograde drill and the scripted comparison are next.
+Recorded from the brief; order agreed. Fire and maneuver is under way: flank damage and the retrograde drill built; the scripted comparison is next.
 
 ## Fire and maneuver rules agreed (2026-11-27, numbers are placeholders)
 
 1. Flank damage: front 90 degrees normal, either side 1.5x, rear 90 degrees 2x. **Built.**
 2. A unit being suppressed turns slowly to face a new attacker. **Built.**
 3. Infantry and vehicles on both sides, direct fire only; artillery, drones, aircraft, buildings and bunker occupants left out; trenches included. **Built.**
-4. Retrograde drill: the selected group splits into two halves; one suppresses while the other falls back toward a clicked point, then they swap until both arrive or get another order.
+4. Retrograde drill: the selected group splits into two halves; one suppresses while the other falls back toward a clicked point, then they swap until both arrive or get another order. **Built** (cover is aimed fire; area fire only for an enemy out of sight).
 5. Test: two scripted commanders with equal forces, frontal against suppress-and-flank; the flanker should clearly lose less.
+6. A stationary infantry squad in woods gets 30% cover against hits and suppression, always used, after 3/2/1 s still by rank; moving squads get none. **Not built.**
+7. Direct-fire accuracy is full to a quarter of weapon range and falls to half at maximum range, to reward closing. **Not built.**
 
 ## Agreed (2026-11-27)
 

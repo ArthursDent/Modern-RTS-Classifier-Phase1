@@ -32,9 +32,9 @@ const PROJECTILE_SPEED_M := 600.0 # Matches the world's tracer speed, so tracers
 static var MAX_HIT_CHANCE := 0.98
 static var HILL_ACCURACY := 1.15
 static var VEHICLE_SUPPRESSION_WEIGHT := 0.5
-static var INFANTRY_BUILD := 10.0
-static var INFANTRY_L2_BUILD := 5.0
-static var INFANTRY_L3_BUILD := 3.0
+static var INFANTRY_BUILD := 20.0
+static var INFANTRY_L2_BUILD := 10.0
+static var INFANTRY_L3_BUILD := 6.0
 static var INFANTRY_CAP := 50.0
 static var INFANTRY_RECOVER := 5.0
 static var WOODS_EDGE_SIGHT_M := 25.0
@@ -48,11 +48,11 @@ static var AIR_SUPPRESSION_WEIGHT := 6.0
 const XP_LEVELS := [0.0, 100.0, 300.0] # Total XP to reach Level 1, 2, 3.
 const ACCURACY_BY_LEVEL := [1.0, 1.15, 1.3]
 const COVER_USE_BY_LEVEL := [0.6, 0.8, 0.95]
-static var BASELINE := {"build":10.0, "cap":50.0, "recover":5.0}
+static var BASELINE := {"build":20.0, "cap":50.0, "recover":5.0}
 const PROFILES := [
-	{"build":10.0, "cap":50.0, "recover":5.0},
-	{"build":5.0, "cap":37.5, "recover":7.5},
-	{"build":3.0, "cap":30.0, "recover":10.0},
+	{"build":20.0, "cap":50.0, "recover":5.0},
+	{"build":10.0, "cap":37.5, "recover":7.5},
+	{"build":6.0, "cap":30.0, "recover":10.0},
 ]
 # Share of hit chance and suppression removed when the cover is used.
 static var COVER := {"Hills":0.2, "Woods":0.3, "Mountain":0.4, "Building":0.5, "Wall":0.5, "Dug in":0.5, "Trench":0.5, "Bunker":0.75}
@@ -73,12 +73,12 @@ static func apply_settings(settings: Dictionary) -> void:
 	NEAR_MISS_M = maxf(0.0,settings.get("near_miss_m",5.0))
 	MISS_SCATTER_M = maxf(0.0,settings.get("miss_scatter_m",15.0))
 	EFFECTIVE_WINDOW = maxf(0.01,settings.get("suppression_window",5.0))
-	INFANTRY_BUILD = maxf(0.0,settings.get("infantry_suppression_build",10.0))
-	INFANTRY_L2_BUILD = maxf(0.0,settings.get("infantry_l2_suppression_build",5.0))
-	INFANTRY_L3_BUILD = maxf(0.0,settings.get("infantry_l3_suppression_build",3.0))
+	INFANTRY_BUILD = maxf(0.0,settings.get("infantry_suppression_build",20.0))
+	INFANTRY_L2_BUILD = maxf(0.0,settings.get("infantry_l2_suppression_build",10.0))
+	INFANTRY_L3_BUILD = maxf(0.0,settings.get("infantry_l3_suppression_build",6.0))
 	INFANTRY_CAP = clampf(settings.get("infantry_suppression_cap",50.0),0.0,50.0)
 	INFANTRY_RECOVER = maxf(0.0,settings.get("infantry_suppression_recover",5.0))
-	BASELINE = {"build":maxf(0.0,settings.get("general_suppression_build",10.0)),
+	BASELINE = {"build":maxf(0.0,settings.get("general_suppression_build",20.0)),
 		"cap":clampf(settings.get("general_suppression_cap",50.0),0.0,50.0),
 		"recover":maxf(0.0,settings.get("general_suppression_recover",5.0))}
 	WOODS_EDGE_SIGHT_M = maxf(0.0,settings.get("woods_edge_sight_m",25.0))

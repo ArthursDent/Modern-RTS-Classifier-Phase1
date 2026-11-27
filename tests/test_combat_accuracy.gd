@@ -127,11 +127,11 @@ func _suppression() -> void:
 	squad.max_hp = 1.0e6
 	f.add_garrison("G",open+Vector2(24,0),1.0e6) # Inside the reduced 28.5-unit garrison reach.
 	var guard: Dictionary = f._enemies.G
-	ticks(f,60*3)
+	ticks(f,90)
 	var meter: float = squad.suppression
-	# Level 1: +10 points per second. The first events land after the first projectile flight.
-	check(meter > 15.0 and meter <= 30.0,"Level 1 builds 10 points/s under effective fire: %.1f after 3 s" % meter)
-	check(guard.suppression > 15.0,"A garrison (no experience) uses the general baseline, 10 points/s: %.1f" % guard.suppression)
+	# Level 1: +20 points per second. The first events land after the first projectile flight.
+	check(meter > 15.0 and meter <= 30.0,"Level 1 builds 20 points/s under effective fire: %.1f after 1.5 s" % meter)
+	check(guard.suppression > 15.0,"A garrison (no experience) uses the general baseline, 20 points/s: %.1f" % guard.suppression)
 	ticks(f,60*10)
 	check(is_equal_approx(squad.suppression,50.0),"Level 1 caps at 50: %.1f" % squad.suppression)
 	check(is_equal_approx(Combat.penalty(squad),0.5),"Suppression 50 is a 50% accuracy and speed penalty")
