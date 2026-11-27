@@ -124,6 +124,12 @@ static func _draw(product: String) -> Image:
 			_rect(image,Rect2i(4,10,32,2),Color("#aeb8b0"))
 			for x in [9,19,29]: _rect(image,Rect2i(x,19,3,13),Color("#aeb8b0"))
 			_rect(image,Rect2i(4,31,32,3),Color("#4d8fc4"))
+		"order_search": # A search box with a zigzag pass through it.
+			for edge: Rect2i in [Rect2i(6,8,28,2),Rect2i(6,30,28,2),Rect2i(6,8,2,24),Rect2i(32,8,2,24)]: _rect(image,edge,Color("#aeb8b0"))
+			for i in 20:
+				_rect(image,Rect2i(10+i,13,2,2),Color("#69dfd0"))
+				_rect(image,Rect2i(29-i,13+i/2,2,2),Color("#69dfd0"))
+				_rect(image,Rect2i(10+i,24,2,2),Color("#69dfd0"))
 		"order_capture":
 			_rect(image,Rect2i(11,6,3,28),Color("#e5e8df"))
 			_rect(image,Rect2i(14,7,16,11),Color("#f2d16b"))

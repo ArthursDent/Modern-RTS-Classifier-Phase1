@@ -2523,6 +2523,9 @@ func _rebuild_bar() -> void:
 				_compact_cards("GroupGrid",7)
 		"drone_unit":
 			drone_buttons["return"] = _card("Return","drone_infantry",recall_drone)
+			if _lead().get("drone_role","") == "isr":
+				drone_buttons["search"] = _card("SearchArea","order_search",world.begin_order.bind("search"))
+				drone_buttons["resume_search"] = _card("ResumeSearch","order_search",resume_search)
 		"miner":
 			drone_buttons["deliver"] = _card("Deliver","miner",deliver_gold)
 		"cargo_truck":
@@ -3264,6 +3267,7 @@ func _add_drone_cards(sizes: Array) -> void:
 			drone_buttons[key] = _card("Launch_"+key,"drone_infantry",launch_drone.bind(role,size))
 	for role: String in ["isr","fpv"]:
 		drone_buttons["goto"+role] = _card("GoTo_"+role,"drone_infantry",go_to_drone.bind(role))
+	drone_buttons["resume_search"] = _card("ResumeSearch","order_search",resume_search)
 
 func _update_drone_squad() -> void:
 	var lead := _drone_lead()
@@ -3277,6 +3281,12 @@ func _update_drone_squad() -> void:
 func _update_drone_cards() -> void:
 	var first := _drone_lead()
 	for key: String in drone_buttons:
+		if key == "resume_search":
+			var squads := _search_squads()
+			drone_buttons[key].visible = squads.any(func(u): return not _searching(u))
+			drone_buttons[key].text = "Resume search"
+			drone_buttons[key].tooltip_text = "Send the ISR drone back to the last search area, launching a fresh one if it has landed."
+			continue
 		if key.begins_with("goto"):
 			var role := key.trim_prefix("goto")
 			drone_buttons[key].text = "Go to %s UAV" % ("ISR" if role == "isr" else "Attack")
@@ -3305,6 +3315,34 @@ func _update_drone_cards() -> void:
 			button.text = "%s %s\nStock %d%s" % [size.capitalize(),"ISR" if role == "isr" else "FPV",stock," · L%d" % required_level if locked else ""]
 			button.disabled = locked or stock < 1 or lead.destination != null
 		button.tooltip_text = "%s · %ds · stock %d" % [spec.name,spec.seconds,int(world.economy.stockpiles.get(spec.stock,0))]
+
+# Squads behind the selection (a selected drone stands for its squad) that remember a search area.
+func _search_squads() -> Array:
+	var units: Dictionary = world.player_units()
+	var squads: Array = []
+	for id: String in world.selected_units():
+		var unit: Dictionary = units.get(id,{})
+		if unit.get("drone_role","") != "": unit = units.get(unit.get("operator",""),{})
+		if unit.has("search_area") and not squads.has(unit): squads.append(unit)
+	return squads
+
+func _searching(squad: Dictionary) -> bool:
+	return world.player_units().get(squad.get("drones",{}).get("isr",""),{}).has("search")
+
+func resume_search() -> void:
+	var count := 0
+	var error := "No search area yet"
+	for squad: Dictionary in _search_squads():
+		if _searching(squad): continue
+		var needed: int = world.forces.drone_spec("isr",squad.search_area.size).get("level",4)
+		if not squad.drones.has("isr") and production.uav_level() < needed:
+			error = "Needs UAV Factory level %d" % needed
+			continue
+		var failure: String = world.forces.resume_search(squad.id)
+		if failure == "": count += 1
+		else: error = failure
+	world.notify("Resuming search" if count > 0 else error)
+	refresh()
 
 func go_to_drone(role: String) -> void:
 	var drone: String = _drone_lead().get("drones",{}).get(role,"")
@@ -4016,7 +4054,17 @@ func _update_drone_unit() -> void:
 	var lead := _lead()
 	var spec: Dictionary = world.forces.drone_spec(lead.drone_role,lead.get("drone_size","small"))
 	title.text = "%s  (%s)" % [spec.name,lead.id]
-	detail.text = "%s · %ds flight left" % ["Returning" if lead.mode == "returning" else "Out",ceili(lead.time_left)]
+	detail.text = "%s · %ds flight left" % ["Returning" if lead.mode == "returning" else ("Searching" if lead.has("search") else "Out"),ceili(lead.time_left)]
+	if drone_buttons.has("search"):
+		var squads := _search_squads()
+		drone_buttons.search.text = "Search area\n(P)"
+		drone_buttons.search.tooltip_text = "Drag a rectangle on the ground; the drone sweeps it until recalled or its battery runs out."
+		drone_buttons.search.disabled = float(lead.time_left) <= 0.0
+		drone_buttons.search.modulate = SELECT if world.pending_order == "search" else Color.WHITE
+		drone_buttons.resume_search.visible = not squads.is_empty() and not lead.has("search")
+		drone_buttons.resume_search.text = "Resume search"
+		drone_buttons.resume_search.tooltip_text = "Return to the last search area." if float(lead.time_left) > 0.0 else "Battery out: resume from the squad after it lands."
+		drone_buttons.resume_search.disabled = float(lead.time_left) <= 0.0
 	detail.tooltip_text = "Right-click ground to fly, an enemy to %s. Return lands it at its squad." % ("strike it" if lead.drone_role == "fpv" else "watch it")
 	drone_buttons["return"].text = "Return"
 	drone_buttons["return"].disabled = lead.mode == "returning"

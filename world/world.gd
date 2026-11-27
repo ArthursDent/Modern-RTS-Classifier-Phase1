@@ -135,6 +135,8 @@ var selected_group: Array[String] = [] # Every selected unit (box select); inclu
 var control_groups := {} # 1-9 -> Array[String] of unit ids (Ctrl+n sets, n recalls, n twice centres)
 var _group_tap := {0:0} # last recall: {group, msec}
 var box_from: Variant = null # Screen point where a left press started, until release.
+var search_from: Variant = null # Theatre point where an ISR search rectangle drag started.
+var search_to := Vector2.ZERO
 var hud_wait := 0.0
 var view_delta := 0.0 # Simulated time not yet shown: views update once per rendered frame.
 var drag_preview: MeshInstance3D = null # Right-drag formation preview, built on first use.
@@ -189,7 +191,7 @@ const STOCK_PANEL_WIDTH := 124.0 # The stockpile squares sit between the command
 const MINIMAP_RESERVE := 168.0+8.0+14.0+STOCK_PANEL_WIDTH # Minimap square + window margin + frame and gap, kept clear at the bottom right.
 var pending_order := "" # "move", "attack", "suppress" or "capture": the next left-click on the map carries it out.
 var deposit_labels := {} # deposit id -> Label3D
-const ORDER_KEYS := {KEY_M:"move", KEY_T:"attack", KEY_F:"suppress", KEY_C:"capture", KEY_G:"call_fire", KEY_B:"breach"} # A and S pan the camera.
+const ORDER_KEYS := {KEY_M:"move", KEY_T:"attack", KEY_F:"suppress", KEY_C:"capture", KEY_G:"call_fire", KEY_B:"breach", KEY_P:"search"} # A and S pan the camera.
 const ORDER_HINTS := {"move":"Move: left-click ground","attack":"Attack: left-click an observed enemy",
 	"suppress":"Suppress: left-click a point to fire on, seen or not","breach":"Breach: left-click a river, trench or minefield · R turns the bridge","capture":"Capture: left-click a gold deposit (infantry only)",
 	"call_fire":"Call for Fire: left-click an enemy your infantry can see; artillery must finish Lay Guns; artillery for infantry, jets for armor, both for mixed groups within 100 m",
@@ -197,7 +199,8 @@ const ORDER_HINTS := {"move":"Move: left-click ground","attack":"Attack: left-cl
 	"freight_deliver":"Deliver: left-click a friendly Logistics Center or Rail Station",
 	"train_move":"Move Train: left-click a connected friendly Rail Station",
 	"train_pickup":"Train Pick up: left-click a connected friendly Rail Station",
-	"train_deliver":"Train Deliver: left-click a connected friendly Rail Station"}
+	"train_deliver":"Train Deliver: left-click a connected friendly Rail Station",
+	"search":"Search area: drag a rectangle on the ground with the left button"}
 var shell_nodes: Array[MeshInstance3D] = [] # Pool: one per live smoke cloud or HE burst.
 var load_button := Button.new()
 var status := Label.new()
@@ -2607,6 +2610,14 @@ func _input(event: InputEvent) -> void:
 		if event.pressed and not event.echo: switch_site()
 		get_viewport().set_input_as_handled()
 		return
+	if search_from != null and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+		finish_search(event.position)
+		get_viewport().set_input_as_handled()
+		return
+	if search_from != null and event is InputEventMouseMotion:
+		var point: Variant = screen_to_theatre(event.position)
+		if point != null: search_to = point
+		if battlefield_feedback != null: battlefield_feedback.sync()
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed and production_view.drag_line:
 		production_view.finish_drag(event.position)
 		return
@@ -2743,6 +2754,9 @@ func _unhandled_input(event: InputEvent) -> void:
 						production_view.begin_drag(event.position) # Decided on release: a drag lays a line, a click one piece.
 					else:
 						production_view.try_place(event.position,event.ctrl_pressed,event.shift_pressed)
+				elif pending_order == "search":
+					search_from = screen_to_theatre(event.position)
+					if search_from != null: search_to = search_from
 				elif pending_order != "":
 					carry_out_order(event.position)
 				else:
@@ -2892,6 +2906,10 @@ func begin_order(kind: String) -> bool:
 		return false
 	if kind == "breach" and (Map.enabled or not player_units().get(selected_id,{}).get("breacher",false)):
 		return false
+	if kind == "search" and _selected_isr().is_empty():
+		_notify("Select an ISR drone")
+		return false
+	search_from = null
 	if kind == "capture" and not units.any(func(id): return player_units().get(id,{}).get("kind","") == "rifle" and player_units()[id].drone_role == ""):
 		_notify("Only infantry can capture")
 		return false
@@ -2906,9 +2924,34 @@ func begin_order(kind: String) -> bool:
 	return true
 
 func cancel_order() -> void:
+	search_from = null
 	if pending_order != "":
 		pending_order = ""
 		production_view.refresh()
+
+func _selected_isr() -> Array:
+	return selected_units().filter(func(id): return player_units().get(id,{}).get("drone_role","") == "isr")
+
+# The release of a search drag: every selected ISR drone sweeps the rectangle. A plain click keeps the order armed.
+func finish_search(screen: Vector2) -> bool:
+	if search_from == null: return false
+	var from: Vector2 = search_from
+	search_from = null
+	var to: Variant = screen_to_theatre(screen)
+	if to == null: to = search_to
+	var area := Rect2(from,Vector2.ZERO).expand(to)
+	if screen_position(from).distance_to(screen) <= BOX_PIXELS*2.0:
+		_notify(ORDER_HINTS.search)
+		return false
+	var count := 0
+	var error := "Select an ISR drone"
+	for id: String in _selected_isr():
+		error = forces.start_search(id,area)
+		if error == "": count += 1
+	_notify("Searching the area" if count > 0 else error)
+	if count > 0: cancel_order()
+	_sync_units(0.0)
+	return count > 0
 
 # Left-click while an order is pending. The order stays armed if the click missed.
 func carry_out_order(screen: Vector2) -> bool:

@@ -995,6 +995,84 @@ func launch_drone(id: String, role: String, size := "small") -> String:
 	_update_observations()
 	return drone_id
 
+# ISR area search (user, 2026-11-26): the drone sweeps the dragged rectangle back and forth until recalled or its
+# battery runs out. The launching squad remembers the rectangle so the search can be resumed.
+const SEARCH_LANE := 1.6 # Lane spacing in sight radii, so neighbouring passes overlap.
+const SEARCH_LEASH := 0.97 # Waypoints stay inside this share of the leash, so the drone never boomerangs mid-sweep.
+
+# Corner-to-corner passes along the longer side, held inside the drone's range of its squad.
+static func search_points(area: Rect2, sight: float, from: Vector2, reach: float) -> Array[Vector2]:
+	var wide := area.size.x >= area.size.y
+	var long := area.size.x if wide else area.size.y
+	var short := area.size.y if wide else area.size.x
+	var spacing := maxf(1.0,sight*SEARCH_LANE)
+	var lanes := maxi(1,ceili(short/spacing))
+	var inset := minf(sight*0.5,long*0.5)
+	var points: Array[Vector2] = []
+	for lane in lanes:
+		var across := short*(lane+0.5)/lanes
+		var ends := [inset,long-inset]
+		if lane%2 == 1: ends.reverse()
+		for along: float in ends:
+			var point := area.position+(Vector2(along,across) if wide else Vector2(across,along))
+			point = from+(point-from).limit_length(reach*SEARCH_LEASH)
+			point = point.clamp(World.BOUNDS.position,World.BOUNDS.end-Vector2.ONE*0.1)
+			if points.is_empty() or points[-1].distance_to(point) > 0.5: points.append(point)
+	return points
+
+func start_search(drone_id: String, area: Rect2) -> String:
+	var drone: Dictionary = _units.get(drone_id,_enemies.get(drone_id,{}))
+	if drone.get("drone_role","") != "isr":
+		return "Select an ISR drone"
+	var squad: Dictionary = (_enemies if _enemies.has(drone_id) else _units).get(drone.operator,{})
+	if squad.is_empty():
+		return "The drone has no squad"
+	if float(drone.time_left) <= 0.0:
+		return "Battery out: resume after it lands"
+	var reach := float(drone.get("mission_range",squad.get("fire_range",300.0)))
+	if squad.position.clamp(area.position,area.end).distance_to(squad.position) > reach:
+		return "That area is beyond the drone's range"
+	var points := search_points(area,float(drone.sight),squad.position,reach)
+	drone.mode = "out"
+	drone.erase("target")
+	drone["search"] = {"area":area,"points":points,"next":0,"step":1}
+	squad["search_area"] = {"area":area,"size":drone.get("drone_size","small")}
+	_assign_route(drone,points[0])
+	return ""
+
+# The squad's remembered search: turns its ISR drone back to it, or launches a fresh one if it has landed.
+func resume_search(squad_id: String) -> String:
+	var squad: Dictionary = _units.get(squad_id,_enemies.get(squad_id,{}))
+	if not squad.has("search_area"):
+		return "No search area yet"
+	var area: Rect2 = squad.search_area.area
+	var drone_id: String = squad.get("drones",{}).get("isr","")
+	if drone_id == "":
+		var size: String = squad.search_area.size
+		var error := launch_error(squad_id,"isr",size)
+		if error != "":
+			return error
+		var spec := drone_spec("isr",size)
+		if squad.position.clamp(area.position,area.end).distance_to(squad.position) > float(squad.fire_range if squad.has("drone_size") else spec.range):
+			return "That area is beyond the drone's range"
+		drone_id = launch_drone(squad_id,"isr",size)
+		if drone_id == "":
+			return "No %s in stock" % spec.name
+	return start_search(drone_id,area)
+
+# Next waypoint once the drone has arrived: to the far end and back again.
+func _step_search(drone: Dictionary) -> void:
+	var search: Dictionary = drone.search
+	var points: Array = search.points
+	if drone.destination != null:
+		return
+	if drone.position.distance_to(points[search.next]) <= 1.0 and points.size() > 1:
+		if search.next+search.step < 0 or search.next+search.step >= points.size():
+			search.step = -search.step
+		search.next += search.step
+	if drone.position.distance_to(points[search.next]) > 0.05:
+		_assign_route(drone,points[search.next])
+
 # Fly the drone back to its squad and land it.
 func recall_drone(id: String) -> bool:
 	var drone: Dictionary = _units.get(id,_enemies.get(id,{}))
@@ -1002,6 +1080,7 @@ func recall_drone(id: String) -> bool:
 		return false
 	drone.mode = "returning"
 	drone.erase("target")
+	drone.erase("search")
 	return true
 
 func _land(drone: Dictionary, returned := false) -> void:
@@ -1047,6 +1126,8 @@ func _step_drones(delta: float) -> void:
 		if red and not target.is_empty() and not red_sees(target):
 			drone.erase("target")
 			target = {}
+		if target.is_empty() and drone.has("search"):
+			_step_search(drone)
 		if drone.has("target") and target.is_empty():
 			drone.erase("target") # Destroyed by someone else: the drone holds where it is.
 			drone.destination = null
@@ -1953,6 +2034,7 @@ func submit_move(id: String, target: Vector2) -> bool:
 	if unit.drone_role != "":
 		unit.mode = "out" # A move order takes over a returning drone.
 		unit.erase("target")
+		unit.erase("search")
 	unit.breach_cell = null
 	unit.sabotage_cell = null
 	unit.sabotage_left = 0.0
@@ -2035,7 +2117,7 @@ func submit_stop(id: String) -> bool:
 	if unit.is_empty() or unit.get("aircraft",false): return false
 	unit.route = PackedVector2Array()
 	unit.destination = null
-	for key in ["focus","suppress_at","work_queue","work_queue_error","work_cell","rail_queue","rail_site","pipe_queue","freight_order","boarding_train","arrive_facing","move_cohort","flank_leg","boarding","returning","breach_task"]:
+	for key in ["focus","suppress_at","work_queue","work_queue_error","work_cell","rail_queue","rail_site","pipe_queue","freight_order","boarding_train","arrive_facing","move_cohort","flank_leg","boarding","returning","breach_task","search"]:
 		unit.erase(key)
 	unit.breach_cell = null
 	unit.sabotage_cell = null
@@ -4331,6 +4413,7 @@ func submit_attack(id: String, enemy_id: String) -> String:
 			unit["target"] = enemy_id
 		else:
 			unit.erase("target")
+			unit.erase("search")
 			_assign_route(unit,target.position) # An ISR drone goes to watch it.
 		return ""
 	if unit.get("aircraft",false):

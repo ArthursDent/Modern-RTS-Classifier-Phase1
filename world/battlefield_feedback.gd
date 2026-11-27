@@ -10,6 +10,7 @@ const EDGE := Color("#101719")
 const ActionBars = preload("res://world/action_bars.gd")
 const BAR := Vector2(28,4)
 var bars: Array[Dictionary] = [] # Loading bars over the player's own timed actions.
+var areas: Array[Rect2] = [] # ISR search rectangles: the one being dragged, and those of the selection.
 var world
 var selections: Array[Dictionary] = []
 var movements: Array[Dictionary] = []
@@ -31,6 +32,7 @@ func sync() -> void:
 	movements.clear()
 	targets.clear()
 	bars.clear()
+	areas.clear()
 	visible = not world.spectator_mode
 	var keep := {}
 	if visible:
@@ -54,6 +56,11 @@ func sync() -> void:
 			_remember(key,destination)
 			movements.append({"id":id,"start":world.ground(unit.position,1.5),"points":route_cache[id].points,
 				"destination":world.ground(destination,1.5),"key":key,"label":"CAPTURE" if unit.get("capture","") != "" else "MOVE"})
+		for id: String in world.selected_units():
+			var unit: Dictionary = world.player_units().get(id,{})
+			var area: Variant = unit.get("search",unit.get("search_area",{})).get("area")
+			if area != null and not areas.has(area): areas.append(area)
+		if world.search_from != null: areas.append(Rect2(world.search_from,Vector2.ZERO).expand(world.search_to))
 		# These tags have already excluded hidden, last-seen and dead targets.
 		for id: String in world.target_marks:
 			var target: Dictionary = world.forces._combatant(id)
@@ -77,7 +84,7 @@ func _remember(key: String, value: Variant) -> void:
 
 func _process(_delta: float) -> void:
 	# Projection follows the camera even while the simulation is paused.
-	if visible and (not selections.is_empty() or not targets.is_empty() or not bars.is_empty()): queue_redraw()
+	if visible and (not selections.is_empty() or not targets.is_empty() or not bars.is_empty() or not areas.is_empty()): queue_redraw()
 
 func _screen(at: Vector3) -> Variant:
 	if world.camera.is_position_behind(at): return null
@@ -99,7 +106,18 @@ func _pulse(key: String) -> float:
 	if not recent.has(key): return 0
 	return maxf(0,1.0-(Time.get_ticks_msec()-int(recent[key].time))/650.0)
 
+# The rectangle on the ground, each side stepped so it follows the terrain.
+func _draw_area(area: Rect2) -> void:
+	var corners := [area.position,Vector2(area.end.x,area.position.y),area.end,Vector2(area.position.x,area.end.y)]
+	var previous: Variant = _screen(world.ground(corners[0],2.0))
+	for side in 4:
+		for step in range(1,9):
+			var next: Variant = _screen(world.ground(corners[side].lerp(corners[(side+1)%4],step/8.0),2.0))
+			if previous != null and next != null: _line(previous,next,Color(MOVE,0.85),1.5)
+			previous = next
+
 func _draw() -> void:
+	for area: Rect2 in areas: _draw_area(area)
 	for movement: Dictionary in movements:
 		var previous: Variant = _screen(movement.start)
 		for point: Vector3 in movement.points:

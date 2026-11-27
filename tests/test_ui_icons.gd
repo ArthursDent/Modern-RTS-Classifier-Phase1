@@ -13,7 +13,7 @@ func check(ok: bool, message: String) -> void:
 
 func _initialize() -> void:
 	var fallback := Icons.icon("unknown-icon-for-coverage-check").get_image().get_data()
-	var ids: Array = Data.PRODUCTS.keys()+Data.BUILDINGS.keys()+Data.WORKS.keys()+["pipeline","sa7_infantry","javelin_infantry","order_move","order_attack","order_suppress","order_capture"]
+	var ids: Array = Data.PRODUCTS.keys()+Data.BUILDINGS.keys()+Data.WORKS.keys()+["pipeline","sa7_infantry","javelin_infantry","order_move","order_attack","order_suppress","order_capture","order_search"]
 	for id: String in ids:
 		var texture := Icons.icon(id)
 		check(texture.get_size() == Vector2(40,40),"Native icon size retained: "+id)
