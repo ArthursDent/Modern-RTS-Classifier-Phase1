@@ -165,6 +165,20 @@ func _run() -> void:
 		button(get_root().get_visible_rect().size*0.6,MOUSE_BUTTON_LEFT,false)
 		game.production_view.cancel_placing()
 		check(game.selected_units().is_empty(),"A lost press selects nothing: %s" % [game.selected_units()])
+	# Ctrl+click or Ctrl+drag with nothing in hand (a building just dropped) selects nothing.
+	game.select_unit("")
+	var held := InputEventMouseButton.new()
+	held.button_index = MOUSE_BUTTON_LEFT
+	held.ctrl_pressed = true
+	held.pressed = true
+	held.position = Vector2(5,200)
+	root.push_input(held,true)
+	move_mouse(get_root().get_visible_rect().size*0.6)
+	var up: InputEventMouseButton = held.duplicate()
+	up.pressed = false
+	up.position = get_root().get_visible_rect().size*0.6
+	root.push_input(up,true)
+	check(game.selected_units().is_empty() and game.notice.contains("Nothing to place"),"A Ctrl drag with nothing in hand selects nothing: %s" % [game.selected_units()])
 	game.free()
 	current_scene = null
 	await process_frame

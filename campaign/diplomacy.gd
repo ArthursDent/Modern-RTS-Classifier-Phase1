@@ -55,6 +55,10 @@ var export_agreements: Dictionary:
 	set(value): team.export_agreements = value
 var export_prices := {} # Player choice; every shipment snapshots its own price.
 var _notices: Array[String] = [] # Hub deliveries since the last step.
+# Train trade through the Export Hub (playtest item 12): the Embassy's "Ship by" choice for new orders, and imports
+# waiting at the hub for a train to bring them in, good -> amount.
+var by_train := false
+var rail_imports := {}
 var orders: Array[Dictionary] = []
 var _next_order := 1
 # Standing orders (user, 2026-11-21): repeat a chosen quantity whenever stock/Gold allow, rather than
@@ -128,7 +132,8 @@ static func production_inputs(kind: String, product := "") -> Dictionary:
 func export_state() -> Dictionary:
 	return {"agreements":agreements.duplicate(true),"orders":orders.duplicate(true),"next_order":_next_order,
 		"fuel_subscription":fuel_subscription,"fuel_timer":_fuel_timer,"standing":standing.duplicate(true),"standing_timer":_standing_timer,
-		"export_agreements":export_agreements.duplicate(),"export_prices":export_prices.duplicate(),"advisor_level":advisor_level,"clock":clock}
+		"export_agreements":export_agreements.duplicate(),"export_prices":export_prices.duplicate(),"advisor_level":advisor_level,"clock":clock,
+		"by_train":by_train,"rail_imports":rail_imports.duplicate()}
 
 func import_state(state: Dictionary) -> void:
 	agreements = state.agreements.duplicate(true)
@@ -142,6 +147,8 @@ func import_state(state: Dictionary) -> void:
 	export_prices = state.export_prices.duplicate()
 	advisor_level = int(state.get("advisor_level",0))
 	clock = float(state.get("clock",0.0))
+	by_train = bool(state.by_train)
+	rail_imports = state.rail_imports.duplicate()
 
 static func export_fee() -> float:
 	return float(Data.SETTINGS.export_agreement_cost)
@@ -186,8 +193,29 @@ static func carried(order: Dictionary) -> int:
 	for amount: int in order.get("carried",{}).values(): total += amount
 	return total
 
+# A Train-mode order also has "staged": the part trucks have brought to the station, waiting for a train.
 static func hub_waiting(order: Dictionary) -> int:
-	return maxi(0,int(order.quantity)-carried(order))
+	return maxi(0,int(order.quantity)-carried(order)-int(order.get("staged",0)))
+
+# A truck has unloaded its part of a Train-mode export at the station.
+func export_staged(id: String, truck: String) -> void:
+	var order := hub_order(id)
+	if order.is_empty() or not order.carried.has(truck): return
+	order.staged = int(order.get("staged",0))+int(order.carried[truck])
+	order.carried.erase(truck)
+
+# A trade train has loaded: an export moves from the station onto it; imports leave the hub's waiting list.
+func train_loaded(train_order: Dictionary, train: String, freight: Dictionary) -> void:
+	if train_order.has("import"):
+		for good: String in rail_imports.keys():
+			rail_imports[good] = int(rail_imports[good])-mini(int(rail_imports[good]),int(freight.get(good,0)))
+			if rail_imports[good] <= 0: rail_imports.erase(good)
+		return
+	var order := hub_order(String(train_order.get("export","")))
+	var amount := 0 if order.is_empty() else int(freight.get(order.resource,0))
+	if amount <= 0: return
+	order.staged = maxi(0,int(order.get("staged",0))-amount)
+	order.carried[train] = int(order.carried.get(train,0))+amount
 
 func hub_order(id: String) -> Dictionary:
 	for order: Dictionary in orders:
@@ -214,10 +242,16 @@ func _check_hub_loads(forces) -> void:
 	for index in range(orders.size()-1,-1,-1):
 		var order: Dictionary = orders[index]
 		if not order.get("hub",false): continue
+		if order.get("train",false): # Goods moved off the station no longer wait there for a train.
+			var link: String = forces.rail_link(side,home_site_id)
+			order.staged = mini(int(order.get("staged",0)),int(forces.rail.stations.get(link,{}).get("inventory",{}).get(order.resource,0)) if link != "" else 0)
 		for id: String in order.carried.keys():
+			if forces.rail.trains.has(id): # A train given other orders keeps the goods; the amount waits again.
+				if forces.rail.trains[id].get("order",{}).get("export","") != order.id: order.carried.erase(id)
+				continue
 			var truck: Dictionary = forces.controlled_units().get(id,{})
 			if truck.is_empty() and not forces.aboard_train(id):
-				_notices.append("%s: %d %s lost with its Cargo Truck, no payment" % [order.id,order.carried[id],order.product_name])
+				_notices.append("%s: %d %s lost on the way, no payment" % [order.id,order.carried[id],order.product_name])
 				order.quantity = int(order.quantity)-int(order.carried[id])
 				order.carried.erase(id)
 			elif truck.get("freight_order",{}).get("export","") != order.id:
@@ -235,6 +269,7 @@ func order_export(resource: String, quantity: int, economy, forces) -> String:
 		"product_name":SUPPLIERS[resource].resource,"quantity":quantity,"unit_price":export_price(resource),
 		"cost":0.0,"truck":"","route_error":false,"loaded":false})
 	if by_hub: orders[-1].merge({"hub":true,"carried":{}})
+	if by_hub and by_train and resource != "fuel" and forces.rail_link(side,home_site_id) != "": orders[-1].merge({"train":true,"staged":0})
 	_next_order += 1
 	return ""
 
@@ -402,7 +437,10 @@ func order_import(supplier: String, quantity: int, economy, forces, resource := 
 			return "Needs UAV Factory level %d" % required_level
 		if not economy.stockpiles.has(resource):
 			return "Unknown UAS stock"
-	if trucks(forces).is_empty():
+	# Ship by Train: the goods arrive at the Export Hub and a train brings them to the station. Fuel stays piped.
+	var hub: Dictionary = forces.export_hub(side,home_site_id) if forces.hauling else {}
+	var by_rail: bool = by_train and supplier != "fuel" and not hub.is_empty() and forces.rail_link(side,home_site_id) != ""
+	if not by_rail and trucks(forces).is_empty():
 		return "No delivery trucks available"
 	var terms: Dictionary = SUPPLIERS[supplier]
 	var unit_price: float = UAS_IMPORT_PRICES[resource] if supplier == "uas" else float(terms.unit_price)
@@ -413,6 +451,12 @@ func order_import(supplier: String, quantity: int, economy, forces, resource := 
 	_next_order += 1
 	var stock_resource := resource if supplier == "uas" else supplier
 	var product_name: String = UAS_IMPORT_NAMES[resource] if supplier == "uas" else terms.resource
+	if by_rail:
+		var held: Dictionary = forces.rail.stations[hub.id].inventory
+		held[stock_resource] = int(held.get(stock_resource,0))+quantity
+		rail_imports[stock_resource] = int(rail_imports.get(stock_resource,0))+quantity
+		_notices.append("%s: %d %s reached the Export Hub; a train brings it in" % [id,quantity,product_name])
+		return ""
 	orders.append({"id":id,"supplier":supplier,"resource":stock_resource,"product_name":product_name,"quantity":quantity,
 		"cost":cost,"truck":"","route_error":false})
 	return ""

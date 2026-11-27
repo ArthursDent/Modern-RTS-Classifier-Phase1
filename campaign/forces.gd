@@ -3513,6 +3513,64 @@ func export_hub(side: String, site: String) -> Dictionary:
 			return building
 	return {}
 
+# Train trade (playtest item 12): the friendly station of `site` joined by track to its Export Hub, or "".
+func rail_link(side: String, site: String) -> String:
+	var hub := export_hub(side,site)
+	if hub.is_empty() or not rail.stations.has(hub.id): return ""
+	var ids := route_buildings().keys()
+	ids.sort()
+	for id: String in ids:
+		var b: Dictionary = route_buildings()[id]
+		if b.kind != "rail_station" or b.get("export_hub",false) or b.get("side","blue") != side or (site != "" and b.get("home_site_id","") != site): continue
+		if float(b.get("build_remaining",0.0)) > 0.000001 or float(b.get("hp",0.0)) <= 0.0: continue
+		if rail.connected_stations(id,hub.id): return id
+	return ""
+
+# Idle trains of each trading site carry Train-mode exports from the station to the hub, bring imports in from the
+# hub, and otherwise come back from the hub to the station.
+func _dispatch_trade_trains() -> void:
+	for site: String in trade_books:
+		var book = trade_books[site]
+		if book == null or book.side != controlled_side: continue
+		var hub := export_hub(book.side,book.home_site_id)
+		var link := rail_link(book.side,book.home_site_id)
+		if hub.is_empty() or link == "": continue
+		var ids := rail.trains.keys()
+		ids.sort()
+		for tid: String in ids:
+			var tr: Dictionary = rail.trains[tid]
+			if tr.get("side","blue") != book.side or not tr.get("order",{}).is_empty() or (book.home_site_id != "" and tr.get("site_id","") != book.home_site_id): continue
+			if _send_export_train(book,tid,tr,link,hub.id) or _send_import_train(book,tid,link,hub.id): continue
+			if tr.get("station_id","") == hub.id: order_train_move(tid,link)
+
+func _send_export_train(book, tid: String, tr: Dictionary, link: String, hub: String) -> bool:
+	for order: Dictionary in book.orders:
+		if not order.get("train",false): continue
+		var claimed := 0 # Already promised to trains still on their way to load.
+		for other: Dictionary in rail.trains.values():
+			var ord: Dictionary = other.get("order",{})
+			if ord.get("export","") == order.id and String(ord.get("phase","")) in ["move_load","load"]:
+				claimed += int(ord.manifest[0].amount)
+		var amount := mini(int(order.get("staged",0))-claimed,Rail.train_max_addable(tr,order.resource))
+		if amount <= 0 or order_train_trip(tid,link,hub,[{"good":order.resource,"amount":amount}]) != "": continue
+		tr.order["export"] = order.id
+		tr.order["trade_site"] = book.home_site_id
+		return true
+	return false
+
+func _send_import_train(book, tid: String, link: String, hub: String) -> bool:
+	if book.rail_imports.is_empty() or rail.trains.values().any(func(t): return t.get("order",{}).has("import") and String(t.order.get("phase","")) in ["move_load","load"]):
+		return false
+	var held: Dictionary = rail.stations[hub].inventory
+	var manifest := []
+	for good: String in book.rail_imports:
+		var amount := mini(int(book.rail_imports[good]),int(held.get(good,0)))
+		if amount > 0: manifest.append({"good":good,"amount":amount})
+	if manifest.is_empty() or order_train_trip(tid,hub,link,manifest) != "": return false
+	rail.trains[tid].order["import"] = true
+	rail.trains[tid].order["trade_site"] = book.home_site_id
+	return true
+
 func aboard_train(unit_id: String) -> bool:
 	return rail.trains.values().any(func(t): return t.get("passengers",[]).any(func(p): return p.get("id","") == unit_id))
 
@@ -3533,6 +3591,7 @@ func _step_freight(delta: float) -> void:
 	if hauling and _haul_wait <= 0.0:
 		_haul_wait = Hauling.PERIOD
 		Hauling.assign(self,controlled_side,controlled_units(),haul_blocked)
+		_dispatch_trade_trains()
 	for pair: Array in [["blue", _units], ["red", _enemies]]:
 		var side: String = pair[0]
 		var roster: Dictionary = pair[1]
@@ -3622,7 +3681,10 @@ func _step_freight(delta: float) -> void:
 					order.timer = maxf(0.0, float(order.get("timer", 0.0)) - delta)
 					if float(order.timer) <= 0.000001:
 						var book = trade_book(unit.get("home_site_id","")) if order.has("export") else null
-						if book != null and not book.hub_order(order.export).is_empty():
+						if book != null and not book.hub_order(order.export).is_empty() and order.get("stage",false):
+							_unload_truck_to_endpoint(unit, dest_ep, side) # A Train-mode export waits at the station.
+							book.export_staged(order.export,unit.id)
+						elif book != null and not book.hub_order(order.export).is_empty():
 							book.export_arrived(order.export,unit.id,_site_economy_ref(unit.get("home_site_id",""),side))
 							unit["freight"] = {} # Sold.
 						else:
@@ -4068,6 +4130,9 @@ func _step_trains(delta: float) -> void:
 			ord["timer"] = maxf(0.0, float(ord.get("timer", 0.0)) - delta)
 			if float(ord.timer) <= 0.000001:
 				_load_train_from_station(tr, st, ord)
+				if ord.has("export") or ord.has("import"):
+					var book = trade_book(String(ord.get("trade_site", "")))
+					if book != null: book.train_loaded(ord, tid, tr.get("freight", {}))
 				if String(ord.get("action", "")) == "trip":
 					tr["departure_site_id"] = String(st.get("site_id", tr.get("site_id", "")))
 					ord["phase"] = "depart"
@@ -4087,6 +4152,11 @@ func _step_trains(delta: float) -> void:
 				continue
 			ord["timer"] = maxf(0.0, float(ord.get("timer", 0.0)) - delta)
 			if float(ord.timer) <= 0.000001:
+				var book = trade_book(String(ord.get("trade_site", ""))) if ord.has("export") else null
+				var sale: Dictionary = {} if book == null else book.hub_order(String(ord.export))
+				if not sale.is_empty() and sale.carried.has(tid): # Sold at the hub: paid now, the goods leave.
+					book.export_arrived(ord.export, tid, _site_economy_ref(String(ord.trade_site), String(tr.get("side", "blue"))))
+					tr.freight.erase(sale.resource)
 				_unload_train_to_station(tr, st)
 				if ord.get("auto", false):
 					_reverse_shuttle(ord)

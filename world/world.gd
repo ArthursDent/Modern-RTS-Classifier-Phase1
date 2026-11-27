@@ -2774,6 +2774,9 @@ func _unhandled_input(event: InputEvent) -> void:
 					if search_from != null: search_to = search_from
 				elif pending_order != "":
 					carry_out_order(event.position)
+				elif event.ctrl_pressed:
+					# Ctrl+click places; with nothing in hand it must not select whatever is near (playtest 2026-11-27).
+					_notify("Nothing to place: pick a building or work first")
 				else:
 					box_from = event.position # Click or box: decided on release.
 			MOUSE_BUTTON_RIGHT:

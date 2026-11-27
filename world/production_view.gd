@@ -2955,6 +2955,25 @@ func _build_embassy() -> void:
 	trade_site_button.visible = false
 	trade_site_button.pressed.connect(_switch_trade_site)
 	advisors.add_child(trade_site_button)
+	ship_button = Button.new()
+	ship_button.name = "ShipBy"
+	_embassy_fit(ship_button)
+	ship_button.focus_mode = Control.FOCUS_NONE
+	ship_button.pressed.connect(_toggle_ship_by)
+	advisors.add_child(ship_button)
+
+# Ship by Truck or Train (playtest item 12): applies to new export and import orders while a Rail Station is joined to
+# the Export Hub by track.
+var ship_button: Button
+func _toggle_ship_by() -> void:
+	var trade := _trade()
+	var book = trade.diplomacy
+	if not book.by_train and world.forces.rail_link(book.side,book.home_site_id) == "":
+		world.notify("Join a Rail Station to the Export Hub by track first")
+		return
+	book.by_train = not book.by_train
+	world.notify("New orders ship by %s" % ("Train" if book.by_train else "Cargo Truck"))
+	refresh()
 
 # One width and type size for every Embassy control, so six columns fit left of the stock panel.
 func _embassy_fit(control: Control) -> void:
@@ -3055,7 +3074,7 @@ func _embassy_export(supplier: String) -> void:
 	var error: String
 	if trade.diplomacy.export_agreements.get(supplier,false):
 		error = trade.diplomacy.order_export(supplier,roundi(diplomacy_controls[supplier].export_quantity.value),trade.economy,world.forces)
-		if error == "": world.notify("Export ordered; paid as your Cargo Trucks reach the Export Hub" if not world.forces.export_hub(trade.diplomacy.side,trade.diplomacy.home_site_id).is_empty() else "Export ordered; paid when cargo reaches the map edge")
+		if error == "": world.notify("Export ordered by Train; paid as it reaches the Export Hub" if trade.diplomacy.orders[-1].get("train",false) else "Export ordered; paid as your Cargo Trucks reach the Export Hub" if not world.forces.export_hub(trade.diplomacy.side,trade.diplomacy.home_site_id).is_empty() else "Export ordered; paid when cargo reaches the map edge")
 	else:
 		error = trade.diplomacy.negotiate_export(supplier,trade.economy)
 		if error == "": world.notify("Export agreement opened for %s" % Diplomacy.SUPPLIERS[supplier].resource)
@@ -3133,6 +3152,12 @@ func _update_embassy() -> void:
 		if trade.id != "": detail.text = "Orders for %s · %dg\n%s" % [trade.id.replace("_"," ").capitalize(),floori(trade.economy.gold),detail.text]
 	_update_haul(building)
 	_update_advisors()
+	if ship_button != null:
+		var linked: bool = not hub.is_empty() and world.forces.rail_link(trade.diplomacy.side,trade.diplomacy.home_site_id) != ""
+		ship_button.visible = not hub.is_empty()
+		ship_button.text = "Ship by: %s" % ("Train" if trade.diplomacy.by_train else "Truck")
+		ship_button.tooltip_text = ("Train: trucks bring exports to your station and a train takes them to the Export Hub; imports arrive at the hub and a train brings them in. Fuel stays piped." if trade.diplomacy.by_train else "Truck: Cargo Trucks haul exports to the Export Hub; delivery trucks bring imports.") \
+			+ ("" if linked else "\nJoin a Rail Station to the Export Hub by track to ship by Train.")
 	for supplier: String in diplomacy_controls:
 		var terms: Dictionary = Diplomacy.SUPPLIERS[supplier]
 		var control: Dictionary = diplomacy_controls[supplier]

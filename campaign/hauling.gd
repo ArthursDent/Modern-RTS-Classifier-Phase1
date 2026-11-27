@@ -129,6 +129,7 @@ static func assign(forces, side: String, roster: Dictionary, blocked: Dictionary
 				if forces._begin_freight_order(truck,side,"trip",job.source,job.dest,job.manifest) == "":
 					truck.freight_order["haul"] = job.building
 					if job.has("export"): truck.freight_order["export"] = job.export
+					if job.get("stage",false): truck.freight_order["stage"] = true
 					break
 				blocked[job.building] = RETRY
 
@@ -166,8 +167,10 @@ static func _add_export_jobs(jobs: Array, forces, side: String, site: String, tr
 		var amount := mini(mini(book.hub_waiting(entry)-int(coming.get(entry.id,0)),stock),Rail.max_addable({},good))
 		if amount <= 0:
 			continue
-		var job := {"building":hub.id,"source":center_id,"dest":"station:"+String(hub.id),"manifest":[{"good":good,"amount":amount}],
-			"rank":rank,"need":EXPORT_NEED,"far":from.distance_to(hub.position),"export":entry.id}
+		# Train mode: trucks bring the goods to the station joined to the hub (straight to the hub if the track is cut).
+		var link: String = forces.rail_link(side,site) if entry.get("train",false) else ""
+		var job := {"building":hub.id,"source":center_id,"dest":"station:"+String(link if link != "" else hub.id),"manifest":[{"good":good,"amount":amount}],
+			"rank":rank,"need":EXPORT_NEED,"far":from.distance_to(hub.position),"export":entry.id,"stage":link != ""}
 		var at := 0 # Keep the list's order: ahead of anything ranked or needed less.
 		while at < jobs.size() and (jobs[at].rank > rank or (jobs[at].rank == rank and jobs[at].need > EXPORT_NEED)):
 			at += 1
