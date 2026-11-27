@@ -27,6 +27,23 @@ def record(step=0):
 
 
 class ComparisonTests(unittest.TestCase):
+    def test_pilot_inspection_is_explicit_and_ineligible_for_training(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.source(root, "pilot-a", [record(i) for i in range(6)])
+            with self.assertRaisesRegex(ValueError, "research recordings"):
+                comparison.prepare(root, ["pilot-a"], root/"blocked")
+            self.assertFalse((root/"blocked").exists())
+            summary = comparison.prepare(root, ["pilot-a"], root/"inspection", review_only=True)
+            self.assertTrue(summary["review_only"])
+            self.assertFalse(summary["training_eligible"])
+            self.assertEqual(summary["windows"], 1)
+            self.assertEqual(summary["groups"], 1)
+            comparison.dump(root/"pilot-a/manifest.json", {"pilot": True})
+            (root/"pilot-a").rename(root/"renamed")
+            with self.assertRaisesRegex(ValueError, "research recordings"):
+                comparison.prepare(root, ["renamed"], root/"still-blocked")
+
     def test_prompt_provenance_is_archived_outside_inputs(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -22,7 +22,7 @@ MODELS = ['openai/gpt-oss-20b', 'qwen/qwen3.6-35b-a3b',
           'meta-llama/llama-4-scout', 'deepseek/deepseek-v4.1-flash-1017']
 PLAN = {
     'name': 'two-site-review-20261127', 'models': MODELS, 'helper_port_base': 18871,
-    'providers': dict(zip(MODELS, ['Darkbloom', 'Darkbloom', 'DeepInfra', 'DeepSeek'])),
+    'providers': dict(zip(MODELS, ['Darkbloom', 'Darkbloom', 'DeepInfra', 'Pearl Research'])),
     'time_limit_s': 300, 'decision_interval_s': 10,
     'mission': 'Command your force to destroy the opposing Construction Center while preserving your own.',
     'sites': ['blue_south', 'red_south'], 'model_side': 'blue', 'seed': 2711,
@@ -35,7 +35,7 @@ PLAN = {
 
 def fingerprint():
     result = experiment.collection_manifest(PLAN, experiment.git_revision())
-    for folder in ['world', 'tools/two_site_review']:
+    for folder in ['world', 'tools/two_site_review', 'tools/classifier_data']:
         for path in (ROOT / folder).rglob('*'):
             if path.suffix in ['.gd', '.py', '.tscn']:
                 result['source_sha256'][path.relative_to(ROOT).as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
@@ -101,6 +101,12 @@ def main():
             print(json.dumps(result), flush=True)
             if completed.returncode or result.get('model_errors'):
                 raise RuntimeError('Pilot failed; inspect recorded evidence before spending more.')
+        command = [sys.executable, str(ROOT / 'tools/classifier_data/prepare_comparison.py'),
+                   '--matches', str(ROOT / 'data/matches'), '--out', str(folder / 'inspection-export'),
+                   '--review-only', '--window', '6', '--stride', '3']
+        for model in MODELS:
+            command += ['--match-id', 'pilot-' + PLAN['name'] + '-' + experiment.short(model)]
+        subprocess.run(command, cwd=ROOT, check=True, timeout=120)
     finally:
         for process in processes:
             process.terminate()

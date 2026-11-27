@@ -24,6 +24,14 @@ authorized ceiling is $3/model, $12 combined, including probes and repair attemp
 Helpers use ports 18871-18874 with persistent budget ledgers. Existing ledgers or
 results prevent another paid invocation from creating fresh allowances.
 
+DeepSeek is pinned to Pearl Research's FP8 endpoint: its own host failed the
+structured-output compatibility check before any model call. The model ID stays
+unchanged. Four successful pilots pass through the normal comparison exporter
+with `--review-only`, creating structured examples, PNGs, numeric windows and
+provenance in `outputs/two-site-model-review/inspection-export`. Its dataset is
+marked `review_only: true` and `training_eligible: false`. The default exporter
+still rejects pilots, including renamed folders with the pilot manifest flag.
+
 The source fingerprint includes the shared campaign, world and harness code,
 workbook, map source and exact shared prompt v3. Gameplay development in the main
 workspace cannot affect this worktree. Any change to hashed sources stops further
