@@ -2699,8 +2699,14 @@ func _on_building_ground(id: String, screen: Vector2) -> bool:
 	var half: Vector3 = ProductionView.Data.BUILDINGS[building.kind].size*0.5
 	return offset.x <= half.x and offset.y <= half.z
 
+# A left press whose release never arrived must not turn a later release into a box selection.
+func clear_box_select() -> void:
+	box_from = null
+	if select_box != null: select_box.visible = false
+
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		clear_box_select()
 		ranges_held = false
 		if range_rings != null: range_rings.sync(false)
 
@@ -2923,6 +2929,7 @@ func begin_order(kind: String) -> bool:
 		_notify("Select a Cargo Truck")
 		return false
 	production_view.cancel_placing()
+	clear_box_select()
 	targeting_smoke = false
 	pending_order = kind
 	_notify(ORDER_HINTS[kind]+" · right-click or Esc cancels")

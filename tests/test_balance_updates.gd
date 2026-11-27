@@ -23,7 +23,7 @@ func _initialize() -> void:
 
 func _run() -> void:
 	check(Balance.load_workbook(),"Workbook loads")
-	check(Mining.AMOUNTS == {"gold":15000.0,"iron":2500.0,"rare_earth":2500.0} and Data.SETTINGS.oil_reservoir_amount == 2500.0,"Deposit amounts come from the workbook")
+	check(Mining.AMOUNTS == {"gold":10000.0,"iron":2500.0,"rare_earth":2500.0} and Data.SETTINGS.oil_reservoir_amount == 2500.0,"Deposit amounts come from the workbook")
 	var costs := {"barracks":100.0,"vehicle_factory":400.0,"oil_well":150.0,"refinery":350.0}
 	for kind: String in costs:
 		check(Data.BUILDINGS[kind].cost == costs[kind],"%s costs %d" % [kind,costs[kind]])
@@ -87,7 +87,7 @@ func _run() -> void:
 	for i in 3: mining.step(0.1,f,p,game.economy)
 	check(Mining.site_of(f._units[id].mining) != first.id and Mining.site_of(f._units[id].mining) != "","It goes on to another deposit")
 	game._sync_deposits()
-	check(game.deposit_labels[first.id].text.contains("mined out") and game.deposit_labels[owned[1].id].text.contains("15000 left"),"Labels show what is left")
+	check(game.deposit_labels[first.id].text.contains("mined out") and game.deposit_labels[owned[1].id].text.contains("10000 left"),"Labels show what is left")
 	var saved := Save.snapshot(game)
 	first.amount = 99.0
 	check(Save.restore(game,saved) == "" and game.mining.deposit_by_id(first.id).amount == 0.0,"Amounts survive save/load")

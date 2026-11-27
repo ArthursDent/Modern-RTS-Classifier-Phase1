@@ -13,6 +13,8 @@ static var BASELINE := 0.25 # Gold per second from each operational Gold Mine, w
 static var LOAD_RATE := 1.25 # Gold per second while a Miner is at a deposit.
 static var CAPACITY := 50.0 # Gold per trip.
 const DEPOSIT_REACH := 6.0 # Map units from a deposit's centre at which a Miner can load.
+const SPOT_RADIUS := 3.5 # Miners load at separate spots on this ring, so they do not stack.
+const SPOTS := 8
 const MINE_REACH := 8.0 # Map units from a Gold Mine's centre at which a Miner can unload.
 const DEPOSIT_SIZE := Vector2(28,22) # Metres: the size of a building.
 const GOLD_MINE := "gold_mine"
@@ -67,11 +69,11 @@ static func apply_settings(settings: Dictionary) -> void:
 	CHIP_SECONDS = settings.get("chip_seconds",10.0)
 	FULL_MINERS = maxi(0,int(settings.get("miner_full_rate_count",3)))
 	CROWD_LOSS = clampf(float(settings.get("miner_crowd_loss_pct",20.0))/100.0,0.0,1.0)
-	AMOUNTS = {"gold":float(settings.get("gold_deposit_amount",15000.0)),"iron":float(settings.get("iron_deposit_amount",2500.0)),
+	AMOUNTS = {"gold":float(settings.get("gold_deposit_amount",10000.0)),"iron":float(settings.get("iron_deposit_amount",2500.0)),
 		"rare_earth":float(settings.get("rare_earth_deposit_amount",2500.0))}
 
 # What a fresh deposit of each resource holds. A deposit without an "amount" yet has not been mined.
-static var AMOUNTS := {"gold":15000.0,"iron":2500.0,"rare_earth":2500.0}
+static var AMOUNTS := {"gold":10000.0,"iron":2500.0,"rare_earth":2500.0}
 var mined_out: Array[String] = [] # Deposit ids emptied during the last step (for notices).
 
 static func remaining(deposit: Dictionary) -> float:
@@ -428,7 +430,8 @@ func _work(unit: Dictionary, delta: float, forces, production, economy, side := 
 			else:
 				_go_to_deposit(unit,job,forces,production)
 		"to_deposit":
-			if _arrived(unit,job,forces,DEPOSIT_REACH):
+			# Drive on to the claimed spot; if it cannot be reached exactly, anywhere in reach will do.
+			if _arrived(unit,job,forces,0.5 if unit.destination != null else DEPOSIT_REACH):
 				job.state = "loading"
 		"loading":
 			if unit.destination != null:
@@ -507,9 +510,12 @@ func assignment_error(unit: Dictionary, deposit: Dictionary, forces, production)
 func assign_deposit(unit: Dictionary, deposit: Dictionary, forces, production) -> String:
 	var error := assignment_error(unit,deposit,forces,production)
 	if error != "": return error
-	if not _move(unit,deposit.position,forces): return "Cannot reach the deposit"
+	var spot := _free_spot(unit,deposit,forces)
+	if not _move(unit,spot,forces):
+		spot = deposit.position
+		if not _move(unit,spot,forces): return "Cannot reach the deposit"
 	var load_amount: float = unit.get("mining",{}).get("load",0.0)
-	unit["mining"] = {"state":"to_deposit","load":load_amount,"goal":deposit.position,"deposit":deposit.id,"site":deposit.id}
+	unit["mining"] = {"state":"to_deposit","load":load_amount,"goal":spot,"deposit":deposit.id,"site":deposit.id}
 	return ""
 
 # Explicit assignments persist over trips. Automatic gold uses the owned deposit nearest the sink;
@@ -532,7 +538,21 @@ func _go_to_deposit(unit: Dictionary, job: Dictionary, forces, production) -> vo
 	if deposit.is_empty():
 		return
 	job["site"] = deposit.id
-	_dispatch(unit,job,forces,"to_deposit",deposit.position)
+	_dispatch(unit,job,forces,"to_deposit",_free_spot(unit,deposit,forces))
+	if job.state == "idle": _dispatch(unit,job,forces,"to_deposit",deposit.position) # Spot unreachable.
+
+# The first spot round the deposit that no other Miner working it has claimed (more than SPOTS Miners share).
+func _free_spot(unit: Dictionary, deposit: Dictionary, forces) -> Vector2:
+	var claimed: Array = []
+	var roster: Dictionary = forces._enemies if _side_of(unit,forces) == "red" else forces._units
+	for other: Dictionary in roster.values():
+		var job: Dictionary = other.get("mining",{})
+		if other.id != unit.id and site_of(job) == deposit.id and job.get("state","") in ["to_deposit","loading"]:
+			claimed.append(job.goal)
+	for i in SPOTS:
+		var spot: Vector2 = deposit.position+Vector2.from_angle(TAU*i/SPOTS)*SPOT_RADIUS
+		if claimed.all(func(at): return at.distance_to(spot) > 1.0): return spot
+	return deposit.position
 
 # The `resource` deposit nearest `from` that `side` owns and that has its operational mine on it.
 func _worked_deposit(production, resource: String, from: Vector2, side: String) -> Dictionary:

@@ -157,6 +157,14 @@ func _run() -> void:
 	var saved: Dictionary = WorldSave.snapshot(game)
 	game.control_groups.clear()
 	check(WorldSave.restore(game,saved) == "" and game.control_groups.get(2,[]).size() == 2,"Control groups survive save and load")
+	# A press whose release was lost (window focus change, or a building picked up) must not box-select later.
+	for lose: Callable in [func(): game.notification(Node.NOTIFICATION_WM_WINDOW_FOCUS_OUT), func(): game.production_view.begin_placing("barracks")]:
+		game.select_unit("")
+		button(Vector2(5,200),MOUSE_BUTTON_LEFT,true)
+		lose.call()
+		button(get_root().get_visible_rect().size*0.6,MOUSE_BUTTON_LEFT,false)
+		game.production_view.cancel_placing()
+		check(game.selected_units().is_empty(),"A lost press selects nothing: %s" % [game.selected_units()])
 	game.free()
 	current_scene = null
 	await process_frame

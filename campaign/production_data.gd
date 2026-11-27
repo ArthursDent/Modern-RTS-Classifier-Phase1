@@ -234,11 +234,11 @@ const DEFAULT_SETTINGS := {
 	"f18_bomb_ammo":2.0, "f18_bomb_blast_m":50.0, "f18_cannon_damage":8.0, "f18_cannon_rate":4.0, "f18_cannon_range":600.0,
 	"aircraft_repair_seconds":30.0, "aircraft_rearm_seconds":10.0, "chinook_capacity":24.0, "apc_capacity":12.0,
 	"pipeline_section_cost":5.0, "pipeline_section_seconds":2.0, # Per 5 m piece; the Bulldozer's time (2026-11-26).
-	# Rail (user, 2026-11-26; planning/two-site-theatre.md slice 4 & 6): 25 m sections, 4% max slope, 120 m curve; trains 200g+20 Steel, 30s, 1000 HP, 20 cars, 116.67 m/s, 5x Technical Fuel.
-	"rail_section_cost":15.0, "rail_section_steel":1.0, "rail_section_seconds":10.0, "rail_section_health":200.0,
+	# Rail (user, 2026-11-26; planning/two-site-theatre.md slice 4 & 6): 25 m sections, 4% max slope, 120 m curve; trains 200g+20 Steel, 30s, 1000 HP, 20 cars, 81.67 m/s, 5x Technical Fuel.
+	"rail_section_cost":15.0, "rail_section_steel":1.0, "rail_section_seconds":5.0, "rail_section_health":200.0,
 	"rail_max_slope_pct":4.0, "rail_min_curve_m":120.0,
 	"train_cost_gold":200.0, "train_cost_steel":20.0, "train_seconds":30.0, "train_health":1000.0,
-	"train_boxcars":20.0, "train_speed_mps":116.6667, "train_fuel_scale":5.0,
+	"train_boxcars":20.0, "train_speed_mps":81.6667, "train_fuel_scale":5.0,
 	# Cargo logistics (user, 2026-11-25; planning/M1-history-20261125.md): 2 boxcars/truck, 10s handling, boxcar capacities.
 	"cargo_truck_boxcars":5.0, "cargo_handling_seconds":10.0, "factory_store_cap":10.0, "producer_output_cap":20.0, "uav_output_cap":10.0,
 	"boxcar_uav_small":20.0, "boxcar_uav_medium":10.0, "boxcar_uav_large":5.0,
@@ -264,7 +264,7 @@ const DEFAULT_SETTINGS := {
 	"munitions_seconds":30.0, "munitions_steel":1.0, "munitions_chips":1.0, "munitions_fuel":1.0,
 	# Gold income halved again (user, 2026-11-15); ore loading stays 1.25 units/s.
 	# Miner capacity 50 for every resource; 5 Ore -> 1 Steel at up to 1 per 10 s.
-	"gold_deposit_amount":15000.0, "iron_deposit_amount":2500.0, "oil_reservoir_amount":2500.0, "rare_earth_deposit_amount":2500.0, # Finite (user, 2026-11-26).
+	"gold_deposit_amount":10000.0, "iron_deposit_amount":2500.0, "oil_reservoir_amount":2500.0, "rare_earth_deposit_amount":2500.0, # Finite (user, 2026-11-26).
 	"starting_gold":500.0, "gold_mine_income":0.25, "miner_load_rate":1.25, "miner_capacity":50.0,
 	"ore_load_rate":1.25, "ore_per_steel":5.0, "steel_seconds":10.0,
 	"ree_per_chip":5.0, "chip_seconds":10.0,

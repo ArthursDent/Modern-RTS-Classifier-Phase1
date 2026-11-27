@@ -33,7 +33,7 @@ func _run() -> void:
 	await process_frame
 	mouse(game.screen_position(chosen.position),MOUSE_BUTTON_RIGHT)
 	check(unit.get("mining",{}).get("deposit","") == chosen.id,"Normal right click assigns exact deposit")
-	check(unit.destination == chosen.position and unit.mining.state == "to_deposit","Assignment immediately dispatches miner")
+	check(unit.destination.distance_to(chosen.position) < 4.0 and unit.mining.state == "to_deposit","Assignment immediately dispatches miner")
 	check(game.production_view.detail.text.contains(chosen.id),"Miner panel identifies assignment")
 	var saved := Save.snapshot(game)
 	check(Save.restore(game,saved) == "","Assigned miner saves and restores")
@@ -49,7 +49,7 @@ func _run() -> void:
 		elapsed += 0.25
 	check(mining.delivered > 0.0,"Assigned miner loads and completes a real haul")
 	game._physics_process(0.25)
-	check(unit.mining.deposit == chosen.id and unit.mining.goal == chosen.position,"Next trip retains chosen deposit rather than automatic nearest")
+	check(unit.mining.deposit == chosen.id and unit.mining.goal.distance_to(chosen.position) < 4.0,"Next trip retains chosen deposit rather than automatic nearest")
 	# Reassignment keeps a partial load and rejection preserves the previous job/order.
 	unit.mining.load = 7.0
 	var other: Dictionary = mining.deposit_by_id("CEN-1")
@@ -83,6 +83,22 @@ func _run() -> void:
 	await process_frame
 	mouse(game.screen_position(other.position),MOUSE_BUTTON_RIGHT)
 	check(f._units[infantry].destination != null and not f._units[infantry].has("mining"),"Non-miner deposit click remains a move order")
+	# Miners sent to one deposit load side by side, not on top of each other.
+	chosen.owner = "blue"
+	var crew: Array = [id]
+	for i in 3: crew.append(f.add_product("miner",Vector2(300,262)))
+	for member: String in crew:
+		f._units[member].mining = {"state":"idle","load":0.0,"goal":Vector2.ZERO} if not f._units[member].has("mining") else f._units[member].mining
+		check(mining.assign_deposit(f._units[member],chosen,f,p) == "","Miner assigned to the shared deposit")
+	elapsed = 0.0
+	while elapsed < 180.0 and not crew.all(func(m): return f._units[m].mining.state == "loading"):
+		game._physics_process(0.25)
+		elapsed += 0.25
+	check(crew.all(func(m): return f._units[m].mining.state == "loading"),"All four Miners reach the deposit")
+	for a in crew.size():
+		for b in range(a+1,crew.size()):
+			var gap: float = f._units[crew[a]].position.distance_to(f._units[crew[b]].position)
+			check(gap > 1.5,"Miners %d and %d stand apart (%.2f units)" % [a,b,gap])
 	game.free()
 	if failures == 0: print("PASS: normal-world miner deposit orders, full haul, reassignment, rejection, ordinary moves and save/load")
 	quit(1 if failures else 0)

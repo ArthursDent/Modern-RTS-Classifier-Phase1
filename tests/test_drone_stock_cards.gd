@@ -30,13 +30,13 @@ func _run() -> void:
 	var texts := {}
 	for key in view.drone_buttons:
 		texts[key] = view.drone_buttons[key].text
-	check(texts.has("isr_medium") and texts.has("isr_large") and texts.has("isr_small"),"All ISR cards remain: %s" % [texts.keys()])
-	check(texts.isr_medium.contains("Stock 3") and texts.isr_large.contains("Stock 3"),"Medium/Large ISR cards show stock: %s / %s" % [texts.isr_medium.replace("\n"," | "),texts.isr_large.replace("\n"," | ")])
+	check(texts.has("isr_small") and texts.has("fpv_small"),"Small cards remain: %s" % [texts.keys()])
+	check(["isr_medium","isr_large","fpv_medium","fpv_large"].all(func(k): return not texts.has(k)),"No Medium/Large cards on Drone Infantry: %s" % [texts.keys()])
 	check(view.drone_buttons.fpv_small.tooltip_text.length() < 50,"Short tooltip: "+view.drone_buttons.fpv_small.tooltip_text)
-	check(texts.isr_small.contains("Stock 3") and texts.fpv_small.contains("Stock 3") and texts.fpv_medium.contains("Stock 3") and texts.fpv_large.contains("Stock 3"),"Small ISR and every Attack card keep their stock: %s" % [texts])
-	game.economy.stockpiles[game.forces.drone_spec("isr","medium").stock] = 0
+	check(texts.isr_small.contains("Stock 3") and texts.fpv_small.contains("Stock 3"),"Small cards show their stock: %s" % [texts])
+	game.economy.stockpiles[game.forces.drone_spec("isr","small").stock] = 0
 	view.refresh()
-	check(view.drone_buttons.isr_medium.disabled,"Medium ISR still disables with no stock")
+	check(view.drone_buttons.isr_small.disabled,"Small ISR disables with no stock")
 	game.free()
 	if failures == 0: print("PASS: every drone card shows its stock")
 	quit(1 if failures else 0)

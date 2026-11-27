@@ -41,7 +41,7 @@ func _rules() -> void:
 	Map.configure(true)
 	check(is_equal_approx(Rail.train_cost_gold(), 200.0) and Rail.train_cost_steel() == 20
 		and is_equal_approx(Rail.train_seconds(), 30.0) and is_equal_approx(Rail.train_health(), 1000.0)
-		and is_equal_approx(Rail.train_boxcars(), 20.0) and absf(Rail.train_speed_mps() - 116.6667) < 0.05
+		and is_equal_approx(Rail.train_boxcars(), 20.0) and absf(Rail.train_speed_mps() - 81.6667) < 0.05
 		and is_equal_approx(Rail.train_fuel_scale(), 5.0),
 		"Workbook and built-in train constants match approved specs")
 
@@ -97,7 +97,7 @@ func _rules() -> void:
 	check(is_equal_approx(Rail.train_used_boxcars(tr), 2.0) and is_equal_approx(Rail.train_free_boxcars(tr), 18.0), "One damaged infantry group uses full 2.0 cars, leaving 18.0")
 	check(Rail.train_max_addable(tr, "steel") == 36 and Rail.train_max_addable(tr, "gold") == 900, "Remaining 18 cars hold exact 36 Steel or 900 Gold")
 
-	# Connect ST1 -> ST2 (~3500 m track minus 65 m station halves), load ST1 inventory, check 30s travel & 5x Technical Fuel & out-of-fuel stop/resume!
+	# Connect ST1 -> ST2 (~3500 m track minus 65 m station halves), load ST1 inventory, check 43s travel & 5x Technical Fuel & out-of-fuel stop/resume!
 	_connect_stations_operational(f.rail, "ST1", "ST2")
 	f.rail.stations["ST1"].inventory["steel"] = 36 # 18.0 cars -> plus 2.0 car infantry = exact 20.0 cars!
 	f.rail.stations["ST1"].inventory["gold"] = 50
@@ -113,8 +113,9 @@ func _rules() -> void:
 	# Once TR-01 leaves ST1's departure track, the queued second train at ST1 spawns on the next step!
 	f._step_rail(1.0)
 	f._step_rail(0.1)
-	check(f.rail.trains.size() == 2, "Second train deploys once TR-01 clears ST1")
 	check(f.site_fuel.blue_north.seconds > 5.4 and f.site_fuel.blue_north.seconds < 5.6, "Moving train burns 5x Technical Fuel on departure site (%.2f fuel-sec over 1.1s)" % f.site_fuel.blue_north.seconds)
+	f._step_rail(0.6) # The slower train takes a little longer to clear the departure track.
+	check(f.rail.trains.size() == 2, "Second train deploys once TR-01 clears ST1")
 
 	# Run out of fuel at departure site -> halts in place retaining cargo/passengers/occupancy -> resumes when fuel returns!
 	f.site_fuel["blue_north"].empty = true
@@ -122,13 +123,13 @@ func _rules() -> void:
 	f._step_rail(2.0)
 	check(tr.position.is_equal_approx(paused_pos) and tr.order.get("out_of_fuel", false), "Out-of-fuel train stops in place retaining cargo, passengers and track occupation")
 	f.site_fuel["blue_north"].empty = false
-	var t_travel := 1.0 # 1.0s already moved before out-of-fuel pause.
-	for i in 400:
+	var t_travel := 1.6 # Already moved before the out-of-fuel pause.
+	for i in 600:
 		f._step_rail(0.1)
 		t_travel += 0.1
 		if tr.order.get("phase", "") == "unload":
 			break
-	check(tr.order.get("phase", "") == "unload" and absf(t_travel - 30.0) < 1.5, "Train completes ~3,500 m trip in ~30 s (%.2f s) after Fuel resumes" % t_travel)
+	check(tr.order.get("phase", "") == "unload" and absf(t_travel - 43.0) < 2.0, "Train completes ~3,500 m trip in ~43 s (%.2f s) after Fuel resumes" % t_travel)
 
 	# Complete 10s unload at ST2: credits Steel to ST2 and disembarks infantry with original home_site_id & low HP preserved!
 	f._step_rail(5.0)

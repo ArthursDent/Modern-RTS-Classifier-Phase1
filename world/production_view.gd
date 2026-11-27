@@ -483,6 +483,7 @@ func _rail_anchor_error(point: Vector2) -> String:
 	return world.forces.rail._point_error(snap.point,world.height_at,world.all_buildings(),snap.kind != "free")
 
 func begin_placing(kind: String) -> void:
+	if world != null and world.has_method("clear_box_select"): world.clear_box_select()
 	work_facing = Vector2i.DOWN if kind == "rail_station" else Vector2i.RIGHT
 	wall_anchor = null
 	wall_preview.clear()
@@ -3267,7 +3268,7 @@ func recall_drone() -> void:
 # The UAV sizes the selected squads can fly: Drone Infantry any size, a UAS Team only its own.
 func _group_drone_sizes() -> Array:
 	var squads := _group().filter(_is_squad)
-	return Data.UAV_SIZES.filter(func(size): return squads.any(func(u): return u.get("drone_size","") in ["",size]))
+	return Data.UAV_SIZES.filter(func(size): return squads.any(func(u): return u.get("drone_size","small") == size))
 
 func _add_drone_cards(sizes: Array) -> void:
 	for size: String in sizes:
@@ -3307,7 +3308,7 @@ func _update_drone_cards() -> void:
 		var role: String = parts[0]
 		var size: String = parts[1]
 		var slot := role
-		var lead := _first_where(func(u): return _is_squad(u) and u.get("drone_size","") in ["",size]) # A squad that can fly it.
+		var lead := _first_where(func(u): return _is_squad(u) and u.get("drone_size","small") == size) # A squad that can fly it.
 		if lead.is_empty(): continue
 		var spec: Dictionary = world.forces.drone_spec(role,size)
 		var button: Button = drone_buttons[key]

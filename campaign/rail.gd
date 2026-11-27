@@ -71,7 +71,7 @@ static func train_boxcars() -> float:
 	return maxf(1.0, float(Data.SETTINGS.get("train_boxcars", 20.0)))
 
 static func train_speed_mps() -> float:
-	return maxf(1.0, float(Data.SETTINGS.get("train_speed_mps", 116.6667)))
+	return maxf(1.0, float(Data.SETTINGS.get("train_speed_mps", 81.6667)))
 
 static func train_fuel_scale() -> float:
 	return maxf(0.0, float(Data.SETTINGS.get("train_fuel_scale", 5.0)))
