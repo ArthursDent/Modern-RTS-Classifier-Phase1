@@ -92,6 +92,14 @@ static func _prepare_drawn_woods(placement: Dictionary) -> void:
 	for hub: Dictionary in edit.export_hubs: _clear_rects.append(_rect(hub.extent_m))
 	var layout: Dictionary = definition().layout
 	var half := float(layout.build_area_side)*0.5
+	# The approved friendly corridor between each side's two bases stays drivable (user, 2026-11-26).
+	var lane := float(layout.open_corridor_width)*0.5
+	var centres := {}
+	for site: Dictionary in layout.sites: centres[site.id] = site.center
+	for faction: String in ["blue","red"]:
+		var north: Array = centres[faction+"_north"]
+		var south: Array = centres[faction+"_south"]
+		_clear_rects.append(_rect([north[0]-lane,north[1],south[0]+lane,south[1]]))
 	var minerals: Array = placement.neutral_nodes.duplicate()
 	for pair: Array in placement.starting_rare_earth_relocation_option.edge_outcrops_by_site.values(): minerals.append_array(pair)
 	for node: Dictionary in minerals:

@@ -149,6 +149,12 @@ static func summary() -> String:
 
 # Reset to the built-in values, then overlay the workbook. False if it could not be read.
 static func load_workbook(path := PATH) -> bool:
+	var book := Reader.read(path)
+	# F6 while Excel holds the file: keep what was loaded from it rather than falling back to built-in values.
+	if book.error != "" and loaded and path == source:
+		warnings.clear()
+		warnings.append(book.error)
+		return false
 	Data.reset()
 	Diplomacy.reset_balance()
 	Mining.apply_settings(Data.SETTINGS)
@@ -160,7 +166,6 @@ static func load_workbook(path := PATH) -> bool:
 	changes.clear()
 	warnings.clear()
 	not_in_game.clear()
-	var book := Reader.read(path)
 	if book.error != "":
 		warnings.append(book.error)
 		return false

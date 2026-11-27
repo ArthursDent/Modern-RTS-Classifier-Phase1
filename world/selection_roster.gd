@@ -5,8 +5,8 @@ extends PanelContainer
 const Icons = preload("res://world/product_icons.gd")
 const Data = preload("res://campaign/production_data.gd")
 const SteelTheme = preload("res://world/steel_theme.gd")
-const CARD_SIZE := Vector2(72,70)
-const HEIGHT := 142.0
+const CARD_SIZE := Vector2(44,44)
+const HEIGHT := 112.0
 
 var world
 var commands: Control
@@ -19,6 +19,7 @@ var speed_button: Button # Full Speed / Formation Speed
 var formation_label: Label # "Formation", or the persistent no-Commander warning
 var train_name := LineEdit.new()
 var train_save := Button.new()
+var save_toggle := Button.new()
 var entries := {} # unit id -> {button, health, icon_key}
 var _signature: Array = []
 
@@ -73,6 +74,18 @@ func _init(theatre, command_panel: Control) -> void:
 		world.set_formation_speed(speed_button.button_pressed)
 		speed_button.text = "Formation speed" if world.formation_speed else "Full speed")
 	trained.add_child(speed_button)
+	save_toggle.name = "SaveToggle"
+	save_toggle.text = "Save"
+	save_toggle.toggle_mode = true
+	save_toggle.focus_mode = Control.FOCUS_NONE
+	save_toggle.add_theme_font_size_override("font_size",10)
+	save_toggle.tooltip_text = "Name and save the group's current layout"
+	save_toggle.toggled.connect(func(on: bool):
+		train_name.visible = on
+		train_save.visible = on)
+	trained.add_child(save_toggle)
+	train_name.visible = false
+	train_save.visible = false
 	train_name.name = "TrainName"
 	train_name.placeholder_text = "Name this layout"
 	train_name.custom_minimum_size.x = 150
@@ -100,7 +113,7 @@ func _init(theatre, command_panel: Control) -> void:
 			if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT: world.delete_trained_formation(i))
 		trained.add_child(slot)
 		trained_buttons.append(slot)
-	scroll.custom_minimum_size.y = 84
+	scroll.custom_minimum_size.y = 52
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -114,7 +127,7 @@ func _process(_delta: float) -> void:
 func _layout() -> void:
 	# Keep the roster above the current command panel as its mode/height changes.
 	size = Vector2(maxf(200.0,world.get_viewport().get_visible_rect().size.x-world.MINIMAP_RESERVE-8.0),HEIGHT)
-	var bottom: float = commands.get_global_rect().position.y-6.0 if commands.visible else world.get_viewport().get_visible_rect().size.y-70.0
+	var bottom: float = commands.get_global_rect().position.y-6.0 if commands.visible else world.get_viewport().get_visible_rect().size.y-42.0
 	position = Vector2(8,bottom-size.y)
 
 static func icon_key(unit: Dictionary) -> String:
@@ -199,14 +212,16 @@ func _add_card(id: String) -> void:
 	button.name = "Unit_"+id
 	button.custom_minimum_size = CARD_SIZE
 	button.focus_mode = Control.FOCUS_NONE
-	button.text = id
-	button.add_theme_font_size_override("font_size",11)
+	button.text = id # Shown in the tooltip; the card is the icon and a health bar.
+	button.clip_text = true
+	button.add_theme_font_size_override("font_size",1)
+	for state in ["font_color","font_hover_color","font_pressed_color","font_hover_pressed_color","font_focus_color"]:
+		button.add_theme_color_override(state,Color.TRANSPARENT)
 	button.icon = Icons.icon(key)
 	button.expand_icon = true
-	button.add_theme_constant_override("icon_max_width",36)
+	button.add_theme_constant_override("icon_max_width",30)
 	button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	button.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
-	button.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	button.vertical_icon_alignment = VERTICAL_ALIGNMENT_CENTER
 	var normal := SteelTheme.inset(Color("#20292b"),Color("#f2d16b") if id == world.selected_id else Color("#626c68"),5)
 	if id == world.selected_id: normal.set_border_width_all(2)
 	button.add_theme_stylebox_override("normal",normal)
@@ -228,10 +243,10 @@ func _add_card(id: String) -> void:
 	health.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	health.show_percentage = false
 	health.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-	health.offset_left = 5
-	health.offset_right = -5
-	health.offset_top = 44
-	health.offset_bottom = 48
+	health.offset_left = 4
+	health.offset_right = -4
+	health.offset_top = 38
+	health.offset_bottom = 41
 	health.add_theme_stylebox_override("background",StyleBoxEmpty.new())
 	var fill := StyleBoxFlat.new()
 	fill.bg_color = Color.WHITE

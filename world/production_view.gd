@@ -31,12 +31,14 @@ const BUILD_CATEGORIES := {
 const CATEGORY_NAMES := {"military":"Military","economy":"Economy","defense":"Defense"}
 const BUILD_ORDER := ["barracks","vehicle_factory","helo_factory","air_factory","antiair_battery","artillery_factory","uav_factory","training_complex","gold_mine","iron_mine","steel_mill","rare_earth_mine","chip_factory","oil_well","refinery","munitions_foundry","logistics_center","embassy","construction_center","rail_station"]
 const SELECT := Color("#f2d16b")
-const CARD := Vector2(68,112) # One card per building or product (eight fit beside the queue and the minimap).
-const SLOT := Vector2(44,44) # One queue slot.
-const FOOTER := 62.0 # The world's status footer below the bar.
+const SLOT := Vector2(40,34) # One queue slot.
+const INFO_WIDTH := 150.0
+const FOOTER := 34.0 # The world's status footer below the bar.
 
 var world # The world scene: camera, ground(), picking, economy and notices.
 var selection_roster
+var corner := HBoxContainer.new()
+var haul_badge := Label.new()
 var production := Production.new()
 var nodes := {} # building id -> {"root","body","label","ring"}
 var selected := ""
@@ -129,28 +131,41 @@ const BAY_GAP := Production.BAY_GAP_M # Metres between a building front and its 
 const RALLY_COLOR := Color("#f2d16b")
 
 func _ready() -> void:
-	# Full width along the bottom, just above the status footer, growing upward.
+	# Bottom left, just above the status footer: as wide and tall as its contents, growing right and up.
 	panel.anchor_left = 0.0
-	panel.anchor_right = 1.0
+	panel.anchor_right = 0.0
 	panel.anchor_top = 1.0
 	panel.anchor_bottom = 1.0
 	panel.offset_left = 8.0
-	panel.offset_right = -world.MINIMAP_RESERVE # Ends where the minimap square begins.
+	panel.offset_right = 8.0
+	panel.offset_top = -FOOTER-4.0
 	panel.offset_bottom = -FOOTER-4.0
+	panel.grow_horizontal = Control.GROW_DIRECTION_END
 	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	panel.theme = SteelTheme.build()
+	panel.add_theme_stylebox_override("panel",SteelTheme._box("panel.png",12,8))
+	panel.minimum_size_changed.connect(_fit_panel,CONNECT_DEFERRED)
 	panel.visible = false
 	panel.add_child(panel_box)
-	panel_box.add_theme_constant_override("separation",12)
-	info.custom_minimum_size = Vector2(132,0)
+	panel_box.add_theme_constant_override("separation",8)
+	info.custom_minimum_size = Vector2(INFO_WIDTH,0)
+	info.add_theme_constant_override("separation",3)
 	panel_box.add_child(info)
+	# Secondary actions are small icons in the panel's top corner.
+	corner.name = "CornerActions"
+	corner.alignment = BoxContainer.ALIGNMENT_END
+	corner.add_theme_constant_override("separation",3)
+	info.add_child(corner)
 	title.add_theme_color_override("font_color",SELECT)
+	title.add_theme_font_size_override("font_size",13)
 	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	title.custom_minimum_size = Vector2(132,0)
+	title.custom_minimum_size = Vector2(INFO_WIDTH,0)
+	title.mouse_filter = Control.MOUSE_FILTER_PASS
 	info.add_child(title)
 	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	detail.custom_minimum_size = Vector2(132,0)
-	detail.add_theme_font_size_override("font_size",13)
+	detail.custom_minimum_size = Vector2(INFO_WIDTH,0)
+	detail.add_theme_font_size_override("font_size",11)
+	detail.mouse_filter = Control.MOUSE_FILTER_PASS
 	info.add_child(detail)
 	# Repair sits under the building's details (not a card) so a full product row still fits.
 	repair_button.name = "Repair"
@@ -163,7 +178,7 @@ func _ready() -> void:
 	upgrade_button.focus_mode = Control.FOCUS_NONE
 	upgrade_button.add_theme_font_size_override("font_size",12)
 	upgrade_button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	upgrade_button.custom_minimum_size = Vector2(132,55)
+	upgrade_button.custom_minimum_size = Vector2(INFO_WIDTH,36)
 	upgrade_button.visible = false
 	upgrade_button.pressed.connect(upgrade_uav_factory)
 	info.add_child(upgrade_button)
@@ -179,21 +194,21 @@ func _ready() -> void:
 	haul_button.add_theme_font_size_override("font_size",12)
 	haul_button.visible = false
 	haul_button.pressed.connect(cycle_haul_priority)
-	info.add_child(haul_button)
+	corner.add_child(haul_button)
 	decommission_button.name = "DecommissionBuilding"
 	decommission_button.focus_mode = Control.FOCUS_NONE
 	decommission_button.add_theme_font_size_override("font_size",12)
 	decommission_button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	decommission_button.visible = false
 	decommission_button.pressed.connect(decommission_selected)
-	info.add_child(decommission_button)
+	corner.add_child(decommission_button)
 	demobilize_button.name = "DemobilizeUnit"
 	demobilize_button.focus_mode = Control.FOCUS_NONE
 	demobilize_button.add_theme_font_size_override("font_size",12)
 	demobilize_button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	demobilize_button.visible = false
 	demobilize_button.pressed.connect(func(): world.demobilize_selected(); refresh())
-	info.add_child(demobilize_button)
+	corner.add_child(demobilize_button)
 	equip_box.name = "EquipBox"
 	equip_box.visible = false
 	equip_box.add_theme_constant_override("separation",4)
@@ -226,9 +241,9 @@ func _ready() -> void:
 	leave_button.add_theme_font_size_override("font_size",12)
 	leave_button.visible = false
 	leave_button.text = "Commander\nleave unit"
-	leave_button.tooltip_text = "The Commander steps out beside the unit that carries him. Right-click a unit with him selected to board it."
+	leave_button.tooltip_text = "Commander leave unit\nThe Commander steps out beside the unit that carries him. Right-click a unit with him selected to board it."
 	leave_button.pressed.connect(func(): world.leave_commander_selected(); refresh())
-	info.add_child(leave_button)
+	corner.add_child(leave_button)
 	land_button.name = "LandHere"
 	land_button.focus_mode = Control.FOCUS_NONE
 	land_button.add_theme_font_size_override("font_size",12)
@@ -244,6 +259,17 @@ func _ready() -> void:
 	cargo_box.name = "CargoBox"
 	cargo_box.visible = false
 	info.add_child(cargo_box)
+	_corner_icon(haul_button,"ui_haul")
+	_corner_icon(decommission_button,"ui_demolish")
+	_corner_icon(demobilize_button,"ui_disband")
+	_corner_icon(leave_button,"ui_leave")
+	haul_badge.add_theme_font_size_override("font_size",10)
+	haul_badge.add_theme_color_override("font_color",SELECT)
+	haul_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	haul_badge.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	haul_badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	haul_badge.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	haul_button.add_child(haul_badge)
 	panel_box.add_child(VSeparator.new())
 	cards.add_theme_constant_override("separation",4)
 	panel_box.add_child(cards)
@@ -278,6 +304,26 @@ func _ready() -> void:
 	ghost.visible = false
 	world.add_child(ghost)
 	refresh()
+
+# An icon-only button. Its text stays as the full label and leads the tooltip.
+func _corner_icon(button: Button, icon: String) -> void:
+	button.custom_minimum_size = Vector2(26,26)
+	button.autowrap_mode = TextServer.AUTOWRAP_OFF
+	button.clip_text = true
+	button.icon = Icons.icon(icon)
+	button.expand_icon = true
+	button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	button.add_theme_font_size_override("font_size",1)
+	for state in ["font_color","font_hover_color","font_pressed_color","font_disabled_color","font_hover_pressed_color","font_focus_color"]:
+		button.add_theme_color_override(state,Color.TRANSPARENT)
+
+static func _corner_tip(button: Button, explanation: String) -> void:
+	button.tooltip_text = button.text.replace("\n"," ")+"\n"+explanation
+
+func _fit_panel() -> void:
+	if panel.size != panel.get_combined_minimum_size():
+		panel.offset_right = panel.offset_left
+		panel.offset_top = panel.offset_bottom
 
 func subsidize_birthrate() -> void:
 	var error: String = world.economy.subsidize_error(production)
@@ -813,22 +859,18 @@ func _order_cards() -> void:
 	var breacher: bool = not world.Map.enabled and world.player_units().get(world.selected_id,{}).get("breacher",false)
 	var simple := _mixed_group()
 	for entry: Array in ORDER_CARDS:
-		if simple and entry[0] not in GROUP_ORDERS: continue
+		if simple and entry[0] not in GROUP_ORDERS+["lay_guns","recover_guns"]: continue
 		if entry[0] == "breach" and not breacher: continue
 		if entry[0] in ["lay_guns","recover_guns"] and not artillery: continue
 		if entry[0] == "suppress" and not armed or entry[0] in ["capture","call_fire"] and not infantry:
 			continue
 		var card := _card("Order_"+entry[0],"order_"+entry[0],world.begin_order.bind(entry[0]))
 		card.text = "%s\n(%s)" % [entry[1],entry[2]] if entry[2] != "" else entry[1]
-		card.custom_minimum_size = Vector2(82,100)
 		card.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-		card.add_theme_font_size_override("font_size",13)
-		card.add_theme_constant_override("icon_max_width",32)
-		card.add_theme_constant_override("h_separation",6)
-		card.add_theme_stylebox_override("normal",SteelTheme.inset(Color("#252c2c"),Color("#626c68")))
-		card.add_theme_stylebox_override("hover",SteelTheme.inset(Color("#35413e"),SELECT))
-		card.add_theme_stylebox_override("pressed",SteelTheme.inset(Color("#423e2b"),SELECT))
-		card.tooltip_text = world.ORDER_HINTS.get(entry[0],"Lay Guns: deploy before firing" if entry[0] == "lay_guns" else "Recover Guns: pack for travel")
+		card.tooltip_text = "%s%s\n%s" % [entry[1].replace("\n"," ")," (%s)" % entry[2] if entry[2] != "" else "",
+			world.ORDER_HINTS.get(entry[0],"Lay Guns: deploy before firing" if entry[0] == "lay_guns" else "Recover Guns: pack for travel")]
+		card.set_meta("card_caption",entry[1].replace("\n"," "))
+		ConstructionCard.prepare(card,ConstructionCard.TILE,true)
 		order_buttons[entry[0]] = card
 
 func _sync_order_cards() -> void:
@@ -838,7 +880,7 @@ func _sync_order_cards() -> void:
 			card.modulate = SELECT if world.pending_order == kind else Color.WHITE
 			var active: bool = world.pending_order == kind
 			if not card.has_meta("order_active") or card.get_meta("order_active") != active:
-				card.add_theme_stylebox_override("normal",SteelTheme.inset(Color("#423e2b") if active else Color("#252c2c"),SELECT if active else Color("#626c68")))
+				card.add_theme_stylebox_override("normal",ConstructionCard.surface(Color("#423e2b") if active else Color("#252c2c"),SELECT if active else Color("#626c68")))
 				card.set_meta("order_active",active)
 
 func _update_sa7(lead: Dictionary) -> void:
@@ -881,14 +923,12 @@ func _sync_cargo_cards(lead: Dictionary) -> void:
 		var card := Button.new()
 		card.name = "Cargo_"+passenger.id
 		card.icon = Icons.icon(passenger.get("variant","infantry"))
-		card.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		card.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
-		card.custom_minimum_size = CARD
-		card.add_theme_font_size_override("font_size",11)
 		card.focus_mode = Control.FOCUS_NONE
 		card.text = "%s\n%d/%d" % [passenger.id,world.forces.Combat.alive_members(passenger),world.forces.Combat.members(passenger)]
 		card.tooltip_text = "%s aboard. Click to unload this company." % Data.PRODUCTS.get(passenger.get("variant",""),{}).get("name","Infantry")
 		card.pressed.connect(func(): world.unload_selected(passenger.id); refresh())
+		card.set_meta("card_caption",String(passenger.id).replace("blue_north_","").replace("blue_south_",""))
+		ConstructionCard.prepare(card)
 		cargo_box.add_child(card)
 
 func _update_aircraft(lead: Dictionary) -> void:
@@ -920,12 +960,12 @@ func _update_orders() -> void:
 	var health := roundi(100.0*float(lead.hp)/maxf(1.0,float(lead.max_hp)))
 	var stance: String = world.forces.gun_status(lead) if lead.has("artillery") else ("Moving" if lead.get("destination") != null else "Stopped")
 	if lead.has("artillery") and lead.get("gun_action","") == "" and not world.forces.artillery_ready(lead): stance = "Guns packed"
-	detail.text = "Strength %d/%d · HP %d%%\n%s\n\nChoose an order, then click.\nRight-click: move / attack" % [strength,members,health,stance]
+	detail.text = "Strength %d/%d · HP %d%%\n%s" % [strength,members,health,stance]
 	if lead.get("electronic_warfare",false):
-		detail.text = "Pair: stopped, %d+ units apart.\nLaunch reports: %d" % [Data.SETTINGS.get("ew_pair_baseline",20),world.forces.ew_reports.size()]
-		detail.tooltip_text = "Both EW vehicles must be in range of the same observed UAV. Purple rings estimate its original launch area and do not reveal its pilot."
+		detail.text = "Launch reports: %d" % world.forces.ew_reports.size()
+		detail.tooltip_text = "Pair: stopped, %d+ units apart. Both EW vehicles must be in range of the same observed UAV. Purple rings estimate its original launch area and do not reveal its pilot." % Data.SETTINGS.get("ew_pair_baseline",20)
 	else:
-		detail.tooltip_text = ""
+		detail.tooltip_text = "Choose an order, then click. Right-click: move / attack."
 	_update_sa7(lead)
 	_update_transport(lead)
 	_update_aircraft(lead)
@@ -1706,9 +1746,11 @@ func _update_rail() -> void:
 		"site":
 			detail.text = "Under construction · %dm\n%ds left" % [len_m,ceili(float(sec.get("remaining",0.0)))]
 		"destroyed":
-			detail.text = "Destroyed · %dm · 0/%d HP\nSend a Bulldozer to rebuild." % [len_m,max_hp]
+			detail.text = "Destroyed · %dm · 0/%d HP" % [len_m,max_hp]
+			detail.tooltip_text = "Send a Bulldozer to rebuild."
 		_:
-			detail.text = "Operational · %dm\nHP %d / %d\nDamaged intact rail cannot be repaired." % [len_m,hp,max_hp]
+			detail.text = "Operational · %dm\nHP %d / %d" % [len_m,hp,max_hp]
+			detail.tooltip_text = "Damaged intact rail cannot be repaired."
 	if drone_buttons.has("rebuild"):
 		var builder_id := _rail_builder(Rail.section_center(sec))
 		var pay_econ: Variant = world.economy if builder_id == "" or not world.player_units().has(builder_id) else world.forces.unit_economy(world.player_units()[builder_id],world.economy)
@@ -1743,7 +1785,7 @@ func _update_work() -> void:
 			detail.text = "No friendly company inside"
 		else:
 			detail.text = "Occupied by %s" % held.id
-			if trench_or_bunker_drawn(held.id): detail.text += "\nClick a soldier to select it"
+			if trench_or_bunker_drawn(held.id): detail.tooltip_text = "Click a soldier to select it."
 		if error != "": detail.text += "\n"+error
 
 
@@ -2305,10 +2347,6 @@ func refresh() -> void:
 		clear_breach_ghost()
 		breach_axis = Vector2i.ZERO
 	hint.position.y = 124.0 if world.commander_label.text == "" else 132.0+world.commander_label.get_minimum_size().y
-	var info_width := 164.0 if mode() in ["cargo_truck","train"] else (184.0 if mode() == "orders" else 132.0)
-	info.custom_minimum_size.x = info_width
-	title.custom_minimum_size.x = info_width
-	detail.custom_minimum_size.x = info_width
 	hint.visible = placing != ""
 	if placing == "pipeline":
 		hint.text = "Pipeline: click start, then route endpoints · %.1fg per new 5 m section · Shift-click removes without refund · Esc ends" % Production.OilNetwork.section_cost()
@@ -2335,6 +2373,8 @@ func refresh() -> void:
 	if shape != _shape:
 		_shape = shape
 		_rebuild_bar()
+		for child: Node in cards.get_children():
+			if child is Button and not child.has_meta("construction_content"): ConstructionCard.prepare(child)
 	var active_mode := mode()
 	# Hiding a button between mouse-down and release cancels its pending press.
 	# Each active mode updates visibility directly; only hide controls owned by inactive modes.
@@ -2371,8 +2411,9 @@ func refresh() -> void:
 			_update_orders()
 		"group":
 			title.text = "Formation · %d units" % _group().size()
-			detail.text = "Choose an order, then click.\nRight-click: move / attack"
-			detail.tooltip_text = ""
+			detail.text = ""
+			detail.tooltip_text = "Choose an order, then click. Right-click: move / attack."
+			_update_drone_cards()
 		"miner":
 			_update_miner()
 		"cargo_truck":
@@ -2391,16 +2432,17 @@ func refresh() -> void:
 		training_controls.refresh()
 	if selection_roster != null:
 		selection_roster.sync()
+	for card: Node in cards.find_children("*","Button",true,false):
+		if card.has_meta("construction_content"): ConstructionCard.refresh(card,card.get_meta("card_selected",false))
+	detail.visible = detail.text != ""
+	title.tooltip_text = detail.tooltip_text
+	corner.visible = corner.get_children().any(func(c): return c is Button and c.visible)
+	_fit_panel()
 
 func _card(node_name: String, icon: String, on_press: Callable) -> Button:
 	var card := Button.new()
 	card.name = node_name
 	card.icon = Icons.icon(icon)
-	card.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	card.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
-	card.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	card.custom_minimum_size = CARD
-	card.add_theme_font_size_override("font_size",11)
 	card.focus_mode = Control.FOCUS_NONE
 	card.pressed.connect(on_press)
 	cards.add_child(card)
@@ -2457,8 +2499,6 @@ func _rebuild_bar() -> void:
 				work_buttons[kind] = _card("Work_"+kind,kind,begin_placing.bind(kind))
 			work_buttons.pipeline.text = "Pipeline\n%.1fg / 5 m" % Production.OilNetwork.section_cost()
 			_compact_cards("BuildGrid",7)
-			for card: Button in cards.get_child(0).get_children():
-				ConstructionCard.prepare(card,Vector2(88,84))
 			_add_build_tabs()
 		"engineer":
 			_order_cards()
@@ -2468,16 +2508,15 @@ func _rebuild_bar() -> void:
 		"drone_squad":
 			_order_cards()
 			# Drone Infantry may fly any size in stock; a UAS Team flies only its own.
-			var team_size: String = _drone_lead().get("drone_size","")
-			for size: String in Data.UAV_SIZES if team_size == "" else [team_size]:
-				for role: String in ["isr","fpv"]:
-					var key := "%s_%s" % [role,size]
-					drone_buttons[key] = _card("Launch_"+key,"drone_infantry",launch_drone.bind(role,size))
-			for role: String in ["isr","fpv"]:
-				drone_buttons["goto"+role] = _card("GoTo_"+role,"drone_infantry",go_to_drone.bind(role))
+			_add_drone_cards(_group_drone_sizes())
 			_compact_cards("DroneGrid",4)
-		"orders", "group":
+		"orders":
 			_order_cards()
+		"group": # A mixed formation still lays its guns and flies its drones (user, 2026-11-26).
+			_order_cards()
+			if _group().any(_is_squad):
+				_add_drone_cards(_group_drone_sizes())
+				_compact_cards("GroupGrid",7)
 		"drone_unit":
 			drone_buttons["return"] = _card("Return","drone_infantry",recall_drone)
 		"miner":
@@ -2494,7 +2533,7 @@ func _rebuild_bar() -> void:
 				return
 			if production.buildings[selected].kind == "rail_station":
 				drone_buttons["buy_train"] = _card("BuyTrain","train",buy_train_at_station)
-				ConstructionCard.prepare(drone_buttons["buy_train"],Vector2(104,88))
+				ConstructionCard.prepare(drone_buttons["buy_train"])
 				_build_ferry()
 				return
 			if production.buildings[selected].kind == "antiair_battery": return
@@ -2517,11 +2556,11 @@ func _rebuild_bar() -> void:
 func _build_uav_stock(parent: Node) -> void:
 	var grid := HBoxContainer.new()
 	grid.name = "UAVStock"
-	grid.add_theme_constant_override("separation",6)
+	grid.add_theme_constant_override("separation",4)
 	parent.add_child(grid)
 	for role: String in Data.UAV_ROLES:
 		var column := VBoxContainer.new()
-		column.add_theme_constant_override("separation",2)
+		column.add_theme_constant_override("separation",1)
 		grid.add_child(column)
 		var capacity := Label.new()
 		capacity.add_theme_font_size_override("font_size",11)
@@ -2529,35 +2568,39 @@ func _build_uav_stock(parent: Node) -> void:
 		uav_capacity_labels[role] = capacity
 		for size: String in Data.UAV_SIZES:
 			var key := Data.uav_stock_key(size,role)
+			var line := HBoxContainer.new()
+			line.add_theme_constant_override("separation",1)
+			column.add_child(line)
 			var card := Button.new()
 			card.name = "Stock_"+key
-			card.custom_minimum_size = Vector2(108,30)
-			card.add_theme_font_size_override("font_size",10)
+			card.custom_minimum_size = Vector2(88,26)
+			card.add_theme_font_size_override("font_size",9)
+			card.clip_text = true
 			card.focus_mode = Control.FOCUS_NONE
-			column.add_child(card)
+			line.add_child(card)
 			uav_stock_cards[key] = card
-			var row := HBoxContainer.new()
-			row.add_theme_constant_override("separation",2)
-			column.add_child(row)
 			var minus := Button.new()
 			minus.text = "−"
-			minus.custom_minimum_size = Vector2(24,22)
+			minus.custom_minimum_size = Vector2(20,18)
+			minus.add_theme_font_size_override("font_size",11)
 			minus.focus_mode = Control.FOCUS_NONE
 			minus.pressed.connect(_adjust_uav.bind(size,role,-1))
-			row.add_child(minus)
+			line.add_child(minus)
 			var rate := Label.new()
-			rate.custom_minimum_size.x = 56
+			rate.mouse_filter = Control.MOUSE_FILTER_PASS
+			rate.custom_minimum_size.x = 36
 			rate.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			rate.add_theme_font_size_override("font_size",11)
-			row.add_child(rate)
+			rate.add_theme_font_size_override("font_size",9)
+			line.add_child(rate)
 			var plus := Button.new()
 			plus.text = "+"
-			plus.custom_minimum_size = Vector2(24,22)
+			plus.custom_minimum_size = Vector2(20,18)
+			plus.add_theme_font_size_override("font_size",11)
 			plus.focus_mode = Control.FOCUS_NONE
 			plus.pressed.connect(_adjust_uav.bind(size,role,1))
-			row.add_child(plus)
+			line.add_child(plus)
 			var progress := ProgressBar.new()
-			progress.custom_minimum_size = Vector2(108,5)
+			progress.custom_minimum_size = Vector2(0,3)
 			progress.show_percentage = false
 			column.add_child(progress)
 			uav_allocation_controls[key] = {"minus":minus,"plus":plus,"rate":rate,"progress":progress}
@@ -2579,7 +2622,7 @@ func _adjust_uav(size: String, role: String, change: int) -> void:
 	if error != "": world.notify(error)
 	refresh()
 
-# Moves every card into a grid of `columns` short cards with the icon on the left.
+# Moves every card into a grid of `columns` compact cards.
 func _compact_cards(grid_name: String, columns: int) -> void:
 	var grid := GridContainer.new()
 	grid.name = grid_name
@@ -2589,15 +2632,7 @@ func _compact_cards(grid_name: String, columns: int) -> void:
 	for card: Node in cards.get_children():
 		cards.remove_child(card)
 		grid.add_child(card)
-		if card is Button:
-			card.custom_minimum_size = Vector2(72 if grid_name == "BuildGrid" else 92,54)
-			card.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
-			card.vertical_icon_alignment = VERTICAL_ALIGNMENT_CENTER
-			card.expand_icon = true
-			card.add_theme_constant_override("icon_max_width",14 if grid_name == "BuildGrid" else 20)
-			card.add_theme_constant_override("h_separation",2)
-			card.add_theme_font_size_override("font_size",10)
-			card.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		if card is Button and not card.has_meta("construction_content"): ConstructionCard.prepare(card)
 	cards.add_child(grid)
 
 # Wrap the build grid in Military / Economy / Defense tabs. Only the selected tab's cards are shown; every card
@@ -2607,7 +2642,7 @@ func _add_build_tabs() -> void:
 	cards.remove_child(grid)
 	var box := VBoxContainer.new()
 	box.name = "BuildTabs"
-	box.add_theme_constant_override("separation",8)
+	box.add_theme_constant_override("separation",4)
 	var tabs := HBoxContainer.new()
 	tabs.name = "TabRow"
 	category_tabs.clear()
@@ -2616,14 +2651,14 @@ func _add_build_tabs() -> void:
 		tab.name = "Tab_"+category
 		tab.text = CATEGORY_NAMES[category]
 		tab.focus_mode = Control.FOCUS_NONE
-		tab.custom_minimum_size = Vector2(110,30)
-		tab.add_theme_font_size_override("font_size",13)
+		tab.custom_minimum_size = Vector2(84,24)
+		tab.add_theme_font_size_override("font_size",11)
 		tab.toggle_mode = true
 		tab.pressed.connect(set_build_category.bind(category))
 		tabs.add_child(tab)
 		category_tabs[category] = tab
 	box.add_child(tabs)
-	grid.custom_minimum_size.y = 180 # Two readable rows; stable height on every category.
+	grid.custom_minimum_size = Vector2(458,120) # Two rows of seven; the panel keeps its size on every category.
 	box.add_child(grid)
 	cards.add_child(box)
 	set_build_category(build_category)
@@ -2650,18 +2685,18 @@ const PRODUCT_CAPTIONS := {"apc":"APC","bradley":"Bradley","ew_vehicle":"EW Vehi
 func _build_recruitment() -> void:
 	var area := VBoxContainer.new()
 	area.name = "Recruitment"
-	area.add_theme_constant_override("separation",8)
+	area.add_theme_constant_override("separation",4)
 	var grid := GridContainer.new()
 	grid.name = "RecruitmentGrid"
-	grid.columns = 6 if product_buttons.size() > 10 else 5 # Two rows at most.
-	grid.add_theme_constant_override("h_separation",6)
-	grid.add_theme_constant_override("v_separation",6)
+	grid.columns = 7 # Two rows at most.
+	grid.add_theme_constant_override("h_separation",4)
+	grid.add_theme_constant_override("v_separation",4)
 	for product: String in product_buttons:
 		var button: Button = product_buttons[product]
 		cards.remove_child(button)
 		grid.add_child(button)
-		ConstructionCard.prepare(button,Vector2(96,88))
 		if PRODUCT_CAPTIONS.has(product): button.set_meta("card_caption",PRODUCT_CAPTIONS[product])
+		ConstructionCard.prepare(button)
 	cards.add_child(area)
 	if production.buildings[selected].kind == "uav_factory":
 		var row := HBoxContainer.new()
@@ -2671,21 +2706,21 @@ func _build_recruitment() -> void:
 		area.add_child(row)
 	else:
 		area.add_child(grid)
-	_build_queue(area)
+	if not product_buttons.is_empty(): _build_queue(area) # A building that makes no units has no queue.
 
 func _build_queue(parent: Node) -> void:
 	queue_box = VBoxContainer.new()
 	queue_box.name = "Queue"
 	queue_title = Label.new()
 	queue_title.modulate = Color("#b9c6b8")
-	queue_title.add_theme_font_size_override("font_size",13)
+	queue_title.add_theme_font_size_override("font_size",11)
+	queue_title.mouse_filter = Control.MOUSE_FILTER_PASS
 	queue_box.add_child(queue_title)
 	queue_status = Label.new()
-	queue_status.add_theme_font_size_override("font_size",11)
-	queue_status.modulate = Color("#aeb8b0")
+	queue_status.visible = false # Shown as the queue title's tooltip.
 	queue_box.add_child(queue_status)
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation",6)
+	row.add_theme_constant_override("separation",4)
 	queue_box.add_child(row)
 	for i in Data.MAX_QUEUE:
 		var slot := VBoxContainer.new()
@@ -2693,9 +2728,9 @@ func _build_queue(parent: Node) -> void:
 		slot.add_theme_constant_override("separation",2)
 		var button := Button.new()
 		button.name = "Cancel"
-		button.custom_minimum_size = Vector2(96,36)
+		button.custom_minimum_size = SLOT
 		button.expand_icon = true
-		button.add_theme_constant_override("icon_max_width",28)
+		button.add_theme_constant_override("icon_max_width",26)
 		button.add_theme_stylebox_override("normal",SteelTheme.inset(Color("#252c2c"),Color("#626c68"),4))
 		button.add_theme_stylebox_override("hover",SteelTheme.inset(Color("#423e2b"),SELECT,4))
 		button.add_theme_stylebox_override("disabled",SteelTheme.inset(Color("#222727"),Color("#424b47"),4))
@@ -2704,14 +2739,14 @@ func _build_queue(parent: Node) -> void:
 		button.pressed.connect(cancel_item.bind(i))
 		slot.add_child(button)
 		var item_name := Label.new()
-		item_name.custom_minimum_size = Vector2(96,15)
+		item_name.visible = false # The slot's tooltip names the item.
 		item_name.clip_text = true
 		item_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		item_name.add_theme_font_size_override("font_size",10)
 		slot.add_child(item_name)
 		queue_names.append(item_name)
 		var bar := ProgressBar.new()
-		bar.custom_minimum_size = Vector2(96,6)
+		bar.custom_minimum_size = Vector2(SLOT.x,4)
 		bar.show_percentage = false
 		bar.max_value = 1.0
 		var fill := StyleBoxFlat.new()
@@ -2723,7 +2758,7 @@ func _build_queue(parent: Node) -> void:
 		slot.add_child(bar)
 		var label := Label.new()
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		label.add_theme_font_size_override("font_size",11)
+		label.add_theme_font_size_override("font_size",9)
 		slot.add_child(label)
 		row.add_child(slot)
 		queue_slots.append(button)
@@ -2735,16 +2770,18 @@ func _build_embassy() -> void:
 	for supplier: String in Diplomacy.SUPPLIERS:
 		var terms: Dictionary = Diplomacy.SUPPLIERS[supplier]
 		var column := VBoxContainer.new()
-		column.custom_minimum_size = Vector2(118,0)
+		column.custom_minimum_size = Vector2(98,0)
+		column.add_theme_constant_override("separation",3)
 		var label := Label.new()
 		label.text = terms.name
 		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		label.custom_minimum_size.y = 48
+		label.custom_minimum_size = Vector2(98,34)
+		label.add_theme_font_size_override("font_size",11)
 		column.add_child(label)
 		var type_picker: OptionButton = null
 		if supplier == "uas":
 			type_picker = OptionButton.new()
-			type_picker.custom_minimum_size = Vector2(114,32)
+			_embassy_fit(type_picker)
 			for resource: String in Diplomacy.UAS_IMPORT_NAMES:
 				type_picker.add_item(Diplomacy.UAS_IMPORT_NAMES[resource])
 				type_picker.set_item_metadata(type_picker.item_count-1,resource)
@@ -2755,17 +2792,17 @@ func _build_embassy() -> void:
 		quantity.step = Diplomacy.UAS_IMPORT_GROUP if supplier == "uas" else 1
 		quantity.value = quantity.min_value
 		quantity.prefix = "Qty "
+		_embassy_fit(quantity)
 		column.add_child(quantity)
 		var button := Button.new()
-		button.custom_minimum_size = Vector2(114,38)
+		_embassy_fit(button)
 		button.focus_mode = Control.FOCUS_NONE
 		button.pressed.connect(_embassy_action.bind(supplier))
 		column.add_child(button)
 		var repeat_button := Button.new()
 		repeat_button.name = "RepeatImport_"+supplier
-		repeat_button.custom_minimum_size = Vector2(114,26)
+		_embassy_fit(repeat_button)
 		repeat_button.focus_mode = Control.FOCUS_NONE
-		repeat_button.add_theme_font_size_override("font_size",11)
 		repeat_button.visible = false
 		repeat_button.pressed.connect(_embassy_repeat.bind("import",supplier))
 		column.add_child(repeat_button)
@@ -2773,10 +2810,10 @@ func _build_embassy() -> void:
 		diplomacy_controls[supplier] = {"quantity":quantity,"button":button,"type":type_picker,"repeat_import":repeat_button}
 		if not Diplomacy.price_options(supplier).is_empty():
 			var stock := Label.new()
-			stock.add_theme_font_size_override("font_size",12)
+			stock.add_theme_font_size_override("font_size",10)
 			column.add_child(stock)
 			var price := OptionButton.new()
-			price.custom_minimum_size = Vector2(114,30)
+			_embassy_fit(price)
 			price.item_selected.connect(_export_price_selected.bind(supplier))
 			column.add_child(price)
 			var export_quantity := SpinBox.new()
@@ -2786,25 +2823,24 @@ func _build_embassy() -> void:
 			export_quantity.max_value = Diplomacy.MIN_ORDER
 			export_quantity.value = Diplomacy.MIN_ORDER
 			export_quantity.prefix = "Sell "
+			_embassy_fit(export_quantity)
 			column.add_child(export_quantity)
 			var export_button := Button.new()
-			export_button.custom_minimum_size = Vector2(114,36)
+			_embassy_fit(export_button)
 			export_button.focus_mode = Control.FOCUS_NONE
 			export_button.pressed.connect(_embassy_export.bind(supplier))
 			column.add_child(export_button)
 			var repeat_export := Button.new()
 			repeat_export.name = "RepeatExport_"+supplier
-			repeat_export.custom_minimum_size = Vector2(114,26)
+			_embassy_fit(repeat_export)
 			repeat_export.focus_mode = Control.FOCUS_NONE
-			repeat_export.add_theme_font_size_override("font_size",11)
 			repeat_export.visible = false
 			repeat_export.pressed.connect(_embassy_repeat.bind("export",supplier))
 			column.add_child(repeat_export)
 			var cancel_button := Button.new()
 			cancel_button.name = "CancelPickups_"+supplier
-			cancel_button.custom_minimum_size = Vector2(114,26)
+			_embassy_fit(cancel_button)
 			cancel_button.focus_mode = Control.FOCUS_NONE
-			cancel_button.add_theme_font_size_override("font_size",11)
 			cancel_button.pressed.connect(_embassy_cancel_exports.bind(supplier))
 			column.add_child(cancel_button)
 			diplomacy_controls[supplier].merge({"export_price":price,"export_quantity":export_quantity,"export_button":export_button,"stock":stock,"cancel_button":cancel_button,"repeat_export":repeat_export})
@@ -2813,14 +2849,15 @@ func _build_embassy() -> void:
 			standing.visible = false
 			var summary := Label.new()
 			summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			summary.custom_minimum_size.x = 118
-			summary.add_theme_font_size_override("font_size",12)
+			summary.custom_minimum_size.x = 98
+			summary.add_theme_font_size_override("font_size",10)
 			standing.add_child(summary)
 			var steps := HBoxContainer.new()
 			for amount: int in [1,-1]:
 				var step := Button.new()
 				step.text = "+%d" % Diplomacy.FUEL_STEP if amount > 0 else "−%d" % Diplomacy.FUEL_STEP
-				step.custom_minimum_size = Vector2(55,32)
+				step.custom_minimum_size = Vector2(47,24)
+				step.add_theme_font_size_override("font_size",11)
 				step.focus_mode = Control.FOCUS_NONE
 				step.pressed.connect(_change_fuel_subscription.bind(amount))
 				steps.add_child(step)
@@ -2829,31 +2866,46 @@ func _build_embassy() -> void:
 			column.add_child(standing)
 			diplomacy_controls[supplier]["standing"] = standing
 			diplomacy_controls[supplier]["summary"] = summary
-	_build_advisors()
+	var advisors := _build_advisors()
 	trade_site_button = Button.new()
 	trade_site_button.name = "TradeSite"
-	trade_site_button.custom_minimum_size = Vector2(114,38)
+	_embassy_fit(trade_site_button)
+	trade_site_button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	trade_site_button.focus_mode = Control.FOCUS_NONE
 	trade_site_button.tooltip_text = "Switch which site these orders are for. Agreements serve both sites; orders, trucks, stock and gold are the chosen site's."
 	trade_site_button.visible = false
 	trade_site_button.pressed.connect(_switch_trade_site)
-	cards.add_child(trade_site_button)
+	advisors.add_child(trade_site_button)
 
-func _build_advisors() -> void:
+# One width and type size for every Embassy control, so six columns fit left of the stock panel.
+func _embassy_fit(control: Control) -> void:
+	control.custom_minimum_size = Vector2(98,24)
+	control.add_theme_font_size_override("font_size",11)
+	if control is OptionButton:
+		control.fit_to_longest_item = false
+		control.clip_text = true
+	if control is SpinBox:
+		control.get_line_edit().add_theme_font_size_override("font_size",11)
+		control.get_line_edit().add_theme_constant_override("minimum_character_width",4)
+
+func _build_advisors() -> VBoxContainer:
 	var column := VBoxContainer.new()
-	column.custom_minimum_size = Vector2(118,0)
+	column.custom_minimum_size = Vector2(98,0)
+	column.add_theme_constant_override("separation",3)
 	var label := Label.new()
 	label.text = "Military Advisors"
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	label.custom_minimum_size.y = 48
+	label.custom_minimum_size = Vector2(98,34)
+	label.add_theme_font_size_override("font_size",11)
 	column.add_child(label)
 	advisor_button = Button.new()
 	advisor_button.name = "TrainAdvisors"
-	advisor_button.custom_minimum_size = Vector2(114,38)
+	_embassy_fit(advisor_button)
 	advisor_button.focus_mode = Control.FOCUS_NONE
 	advisor_button.pressed.connect(_train_advisors)
 	column.add_child(advisor_button)
 	cards.add_child(column)
+	return column
 
 func _train_advisors() -> void:
 	var trade := _trade()
@@ -2988,7 +3040,8 @@ func _update_embassy() -> void:
 	for truck: Dictionary in trade.diplomacy.trucks(world.forces).values(): # This site's own trucks.
 		if truck.get("delivery_state","") == "idle":
 			available_trucks += 1
-	detail.text = "%s\nSeparate import / export agreements.\n\nTrucks ready: %d/%d\nShipments: %d\n\nExports pay at the map edge. Cargo can be lost." % [_staff_text(building),available_trucks,Diplomacy.TRUCK_COUNT,trade.diplomacy.orders.size()]
+	detail.text = "%s\nTrucks ready: %d/%d · Shipments: %d" % [_staff_text(building),available_trucks,Diplomacy.TRUCK_COUNT,trade.diplomacy.orders.size()]
+	detail.tooltip_text = "Separate import and export agreements. Exports pay at the map edge; cargo can be lost."
 	if trade_site_button != null:
 		trade_site_button.visible = trade.id != ""
 		trade_site_button.text = "Orders for: %s" % trade.id.replace("_"," ").capitalize()
@@ -3077,20 +3130,12 @@ func _update_embassy() -> void:
 func _update_dozer() -> void:
 	var lead: Dictionary = world.player_units()[world.selected_id]
 	title.text = "Bulldozer  (%s)" % lead.id
-	if placing == "road":
-		detail.text = "Placing Road (5 m pieces): click dry ground, or Ctrl+drag a line · Esc cancels"
-	elif placing == "pipeline":
-		detail.text = "Click a well, then route to a refinery.\nShift-click removes a section without refund."
-	elif placing == "rail_track":
-		detail.text = "Click start, then end (Ctrl+click to chain).\nMax 4% slope, tightest curve 120 m · Esc cancels"
-	elif placing == "rail_station":
-		detail.text = "Placing Rail Station: press R to rotate track (E-W / N-S) · Esc cancels"
-	elif Data.WORKS.has(placing):
-		detail.text = "Placing %s: click ground in the Stonecross district · Esc cancels" % Data.WORKS[placing].name
-	elif placing != "":
-		detail.text = "Placing %s: click open ground · Esc cancels" % Data.BUILDINGS[placing].name
-	else:
-		detail.text = "Choose a building.\nClick ground to place.\n\nCtrl: queue more\nEsc: cancel"
+	# The hint at the top of the screen carries the placement instructions.
+	if placing == "": detail.text = ""
+	elif Data.WORKS.has(placing): detail.text = "Placing %s" % Data.WORKS[placing].name
+	elif Data.BUILDINGS.has(placing): detail.text = "Placing %s" % Data.BUILDINGS[placing].name
+	else: detail.text = "Placing %s" % placing.replace("_"," ")
+	detail.tooltip_text = "Choose a building, then click ground to place it. Ctrl queues more; Esc cancels."
 	var gold: float = world.economy.gold
 	work_buttons.pipeline.disabled = false
 	work_buttons.pipeline.text = "Pipeline\n%.1fg / 5 m" % Production.OilNetwork.section_cost()
@@ -3203,16 +3248,35 @@ func recall_drone() -> void:
 		world.notify("%s returning" % world.selected_id if recalled == 1 else "%d drones returning" % recalled)
 	refresh()
 
+# The UAV sizes the selected squads can fly: Drone Infantry any size, a UAS Team only its own.
+func _group_drone_sizes() -> Array:
+	var squads := _group().filter(_is_squad)
+	return Data.UAV_SIZES.filter(func(size): return squads.any(func(u): return u.get("drone_size","") in ["",size]))
+
+func _add_drone_cards(sizes: Array) -> void:
+	for size: String in sizes:
+		for role: String in ["isr","fpv"]:
+			var key := "%s_%s" % [role,size]
+			drone_buttons[key] = _card("Launch_"+key,"drone_infantry",launch_drone.bind(role,size))
+	for role: String in ["isr","fpv"]:
+		drone_buttons["goto"+role] = _card("GoTo_"+role,"drone_infantry",go_to_drone.bind(role))
+
 func _update_drone_squad() -> void:
 	var lead := _drone_lead()
 	title.text = "%s  (%s)" % [Data.PRODUCTS.get(lead.get("variant",""),{}).get("name","Drone Infantry"),lead.id]
 	var out: bool = not lead.drones.is_empty()
-	detail.text = "Drones up: the squad holds position until they land.\nSelect a drone to fly it, or click its active card to recall it." if out 		else "Stop the squad, then launch from stock. It cannot move while a drone is up. One ISR and one Attack drone at a time."
+	detail.text = "Drones up · holding" if out else ""
+	detail.tooltip_text = "Select a drone to fly it, or click its active card to recall it." if out \
+		else "Stop the squad, then launch from stock. It cannot move while a drone is up. One ISR and one Attack drone at a time."
+	_update_drone_cards()
+
+func _update_drone_cards() -> void:
+	var first := _drone_lead()
 	for key: String in drone_buttons:
 		if key.begins_with("goto"):
 			var role := key.trim_prefix("goto")
 			drone_buttons[key].text = "Go to %s UAV" % ("ISR" if role == "isr" else "Attack")
-			drone_buttons[key].disabled = not world.player_units().has(lead.drones.get(role,""))
+			drone_buttons[key].disabled = not world.player_units().has(first.drones.get(role,""))
 			continue
 		var parts := key.split("_")
 		if parts.size() != 2:
@@ -3220,6 +3284,8 @@ func _update_drone_squad() -> void:
 		var role: String = parts[0]
 		var size: String = parts[1]
 		var slot := role
+		var lead := _first_where(func(u): return _is_squad(u) and u.get("drone_size","") in ["",size]) # A squad that can fly it.
+		if lead.is_empty(): continue
 		var spec: Dictionary = world.forces.drone_spec(role,size)
 		var button: Button = drone_buttons[key]
 		var required_level: int = spec.get("level",4)
@@ -3268,13 +3334,13 @@ func _update_miner() -> void:
 	title.text = "Miner Vehicle  (%s)" % lead.id
 	var mine: Dictionary = world.mining.nearest_sink(production,resource,lead.position)
 	detail.text = "%s %d / %d · %s%s" % [material,floori(job.load),int(world.mining.CAPACITY),states.get(job.state,"Idle"),"" if not mine.is_empty() else "\nBuild a %s to start mining." % sink]
-	detail.text += "\nDeposit: %s\nRight-click a deposit to assign it." % job.get("deposit","automatic")
+	detail.text += "\nDeposit: %s" % job.get("deposit","automatic")
 	var crowd: Dictionary = world.mining.crowd_info(lead,world.player_units())
 	if crowd.count > 1:
 		detail.text += "\nCrowded: %d Miners here" % crowd.count
 		if crowd.factor < 1.0:
 			detail.text += " · this one loads at %d%%" % roundi(crowd.factor*100.0)
-	detail.tooltip_text = "The first %d Miners at a deposit load at full rate; each extra Miner adds %d%% less than the one before. Send extras to another deposit." % [world.mining.FULL_MINERS,roundi(world.mining.CROWD_LOSS*100.0)]
+	detail.tooltip_text = "Right-click a deposit to assign it. The first %d Miners at a deposit load at full rate; each extra Miner adds %d%% less than the one before. Send extras to another deposit." % [world.mining.FULL_MINERS,roundi(world.mining.CROWD_LOSS*100.0)]
 	var button: Button = drone_buttons["deliver"]
 	button.text = "Deliver now\n%d %s" % [floori(job.load),material.to_lower()]
 	button.disabled = job.load < 1.0 or mine.is_empty() or job.state == "to_mine"
@@ -3437,16 +3503,9 @@ func _build_cargo_truck() -> void:
 		btn.name = "Cargo_"+spec[0]
 		if spec[2] != "":
 			btn.icon = Icons.icon(spec[2])
-		btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		btn.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
-		btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		btn.custom_minimum_size = Vector2(66,68)
-		btn.add_theme_font_size_override("font_size",11)
 		btn.focus_mode = Control.FOCUS_NONE
 		btn.text = spec[1]
-		btn.add_theme_stylebox_override("normal",SteelTheme.inset(Color("#252c2c"),Color("#626c68")))
-		btn.add_theme_stylebox_override("hover",SteelTheme.inset(Color("#35413e"),SELECT))
-		btn.add_theme_stylebox_override("pressed",SteelTheme.inset(Color("#423e2b"),SELECT))
+		ConstructionCard.prepare(btn,ConstructionCard.TILE,true)
 		btn.pressed.connect(spec[3])
 		grid.add_child(btn)
 		if spec[0] in ["move","freight_pickup","freight_deliver"]:
@@ -3584,9 +3643,9 @@ func _update_cargo_truck() -> void:
 		if fo.has("haul"):
 			var target: Dictionary = world.forces.freight_endpoint("building:"+String(fo.haul))
 			task = "%s · %s" % [target.get("label","Hauling"),task]
-	detail.text = "Load: %.2f / %.0f cars\n%s\nTask: %s\nRight-click Base/Station: %s" % [
-		cars,cap,Rail.freight_summary(freight),task,"deliver" if not freight.is_empty() else "pick up"]
-	detail.tooltip_text = "1 boxcar = %dg / %d Fuel / %d Stl / %d Chp / %d Mun. Truck holds %.0f cars; %ds load/unload." % [
+	detail.text = "Load: %.2f / %.0f cars\n%s\nTask: %s" % [cars,cap,Rail.freight_summary(freight),task]
+	detail.tooltip_text = "Right-click a Base or Station to %s.\n" % ("deliver" if not freight.is_empty() else "pick up")
+	detail.tooltip_text += "1 boxcar = %dg / %d Fuel / %d Stl / %d Chp / %d Mun. Truck holds %.0f cars; %ds load/unload." % [
 		int(Rail.boxcar_capacity("gold")),int(Rail.boxcar_capacity("fuel")),int(Rail.boxcar_capacity("steel")),
 		int(Rail.boxcar_capacity("semiconductor_chips")),int(Rail.boxcar_capacity("advanced_munitions")),
 		cap,roundi(Rail.cargo_handling_seconds())]
@@ -3768,18 +3827,9 @@ func _build_train_panel() -> void:
 		btn.name = "Train_"+spec[0]
 		if spec[2] != "":
 			btn.icon = Icons.icon(spec[2])
-			btn.custom_minimum_size = Vector2(62,64)
-		else:
-			btn.custom_minimum_size = Vector2(62,40)
-		btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		btn.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
-		btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		btn.add_theme_font_size_override("font_size",11)
 		btn.focus_mode = Control.FOCUS_NONE
 		btn.text = spec[1]
-		btn.add_theme_stylebox_override("normal",SteelTheme.inset(Color("#252c2c"),Color("#626c68")))
-		btn.add_theme_stylebox_override("hover",SteelTheme.inset(Color("#35413e"),SELECT))
-		btn.add_theme_stylebox_override("pressed",SteelTheme.inset(Color("#423e2b"),SELECT))
+		ConstructionCard.prepare(btn,ConstructionCard.TILE if spec[2] != "" else Vector2(54,28),true)
 		btn.pressed.connect(spec[3])
 		grid.add_child(btn)
 		if spec[0] in ["train_move","train_pickup","train_deliver"]:
@@ -3898,7 +3948,7 @@ func _update_train() -> void:
 		if ord.get("stopped",false): task = "Stopped (paused)"
 		elif ord.get("out_of_fuel",false): task = "Out of Fuel (paused)"
 		elif ord.get("blocked",false): task = "Route blocked" if ord.get("route_blocked",false) else "Waiting clear track"
-		elif ord.phase == "depart": task = "No connected track"
+		elif ord.phase == "depart": task = "No connected track" if world.forces.rail.stations.has(String(ord.get("dest",""))) else "Destination station lost"
 		elif ord.phase == "load": task = "Loading %ds" % ceili(float(ord.get("timer",0.0)))
 		elif ord.phase == "unload": task = "Unloading %ds" % ceili(float(ord.get("timer",0.0)))
 		elif ord.phase in ["move","move_load","move_unload"]: task = "En route"
@@ -3962,8 +4012,8 @@ func _update_drone_unit() -> void:
 	var lead := _lead()
 	var spec: Dictionary = world.forces.drone_spec(lead.drone_role,lead.get("drone_size","small"))
 	title.text = "%s  (%s)" % [spec.name,lead.id]
-	detail.text = "%s · %ds flight left\nRight-click ground to fly, an enemy to %s. Return lands it at its squad." % [
-		"Returning" if lead.mode == "returning" else "Out",ceili(lead.time_left),"strike it" if lead.drone_role == "fpv" else "watch it"]
+	detail.text = "%s · %ds flight left" % ["Returning" if lead.mode == "returning" else "Out",ceili(lead.time_left)]
+	detail.tooltip_text = "Right-click ground to fly, an enemy to %s. Return lands it at its squad." % ("strike it" if lead.drone_role == "fpv" else "watch it")
 	drone_buttons["return"].text = "Return"
 	drone_buttons["return"].disabled = lead.mode == "returning"
 
@@ -3972,16 +4022,17 @@ func _update_engineer() -> void:
 	title.text = "%s  (%s)" % [Data.PRODUCTS.get(lead.get("variant",""),{}).get("name","Engineers"),lead.id]
 	var site: Dictionary = world.forces.work_sites.get(lead.get("work_cell",Vector2i(-999,-999)),{})
 	if placing == "wall":
-		detail.text = "Wall line: click start, then end. Esc cancels." if wall_anchor == null else "Wall line: click end to build. Esc cancels."
+		detail.text = "Wall line: click %s" % ("start" if wall_anchor == null else "end")
 	elif Data.WORKS.has(placing):
-		detail.text = "Placing %s: click ground · Esc cancels" % Data.WORKS[placing].name
+		detail.text = "Placing %s" % Data.WORKS[placing].name
 	elif not site.is_empty():
 		detail.text = "Building a %s · %ds left%s" % [Data.WORKS[site.kind].name.to_lower(),ceili(site.remaining/world.forces.builder_speed(lead)),"" if site.attended else " (on the way)"]
 		if not lead.get("work_queue",[]).is_empty(): detail.text += "\n%d wall pieces queued" % lead.work_queue.size()
 	elif lead.has("work_queue_error"):
-		detail.text = "Wall line paused: %s. Select Wall to resume unfinished pieces." % lead.work_queue_error
+		detail.text = "Wall line paused: %s" % lead.work_queue_error
 	else:
-		detail.text = "Choose a work, then click ground in the Stonecross district. The engineers build while they stay beside it."
+		detail.text = ""
+	detail.tooltip_text = "Choose a work, then click ground in the Stonecross district. The engineers build while they stay beside it. Select Wall to resume a paused line."
 	var gold: float = world.economy.gold
 	for kind: String in work_buttons:
 		var work: Dictionary = Data.WORKS[kind]
@@ -4031,7 +4082,7 @@ func _update_building_staff_actions(building: Dictionary) -> void:
 		var workers := int(building.get("workers",Production.staff_required()))
 		decommission_button.text = "Decommission\n+%d workers" % workers
 		decommission_button.disabled = false
-		decommission_button.tooltip_text = "Dismantle this building and return %d workers to Working-Age (no Gold refund)." % workers
+		_corner_tip(decommission_button,"Dismantle this building and return %d workers to Working-Age (no Gold refund)." % workers)
 
 func _update_demobilize() -> void:
 	var refund := 0
@@ -4047,7 +4098,7 @@ func _update_demobilize() -> void:
 	demobilize_button.visible = eligible > 0 or error != ""
 	demobilize_button.disabled = eligible == 0
 	demobilize_button.text = "Demobilize\n+%d workers" % refund if eligible > 0 else "Demobilize"
-	demobilize_button.tooltip_text = "Disband selected unit%s anywhere and return %d workers (HP-scaled) to Working-Age. No resource refund." % ["" if eligible == 1 else "s",refund] if eligible > 0 else error
+	_corner_tip(demobilize_button,"Disband selected unit%s anywhere and return %d workers (HP-scaled) to Working-Age. No resource refund." % ["" if eligible == 1 else "s",refund] if eligible > 0 else error)
 
 func _update_building() -> void:
 	var building: Dictionary = production.buildings[selected]
@@ -4064,9 +4115,10 @@ func _update_building() -> void:
 		upgrade_button.visible = false
 		_update_repair(building)
 		return
-	detail.text = "Operational · HP %d/%d%s\n%s\nClick a card to recruit; click a queued unit to cancel it." % [building.hp,building.max_hp," · repairing" if building.get("repairing",false) else "",staff]
+	detail.text = "HP %d/%d%s\n%s" % [building.hp,building.max_hp," · repairing" if building.get("repairing",false) else "",staff]
 	if building.kind == "antiair_battery":
-		detail.text = "HP %d/%d · %s\nAll UAV sizes\nLargest first\nRange %d · %ds reload" % [building.hp,building.max_hp,staff,Data.PRODUCTS.s300.sheet.range,1.0/float(Data.PRODUCTS.s300.sheet.shots_per_second)]
+		detail.text = "HP %d/%d · %s\nRange %d · %ds reload" % [building.hp,building.max_hp,staff,Data.PRODUCTS.s300.sheet.range,1.0/float(Data.PRODUCTS.s300.sheet.shots_per_second)]
+		detail.tooltip_text += "\nEngages all UAV sizes, largest first."
 	elif building.kind == "rail_station":
 		var st: Dictionary = world.forces.rail.stations.get(selected,{})
 		var inv: Dictionary = st.get("inventory",{})
@@ -4107,7 +4159,8 @@ func _update_building() -> void:
 		else: upgrade_button.text = "Upgrade complex\n%dg · %ds" % [production.complex_upgrade_cost(),production.complex_upgrade_seconds()]
 		upgrade_button.disabled = failure != ""
 		upgrade_button.tooltip_text = failure if failure != "" else "Upgrades the drill ground; unlocks Level 3 formations."
-		detail.text = "Level %d · HP %d/%d · %s\nDrill ground: ranges, helipad, woods and hills.\nFormation training happens here." % [tier,building.hp,building.max_hp,staff]
+		detail.text = "Level %d · HP %d/%d\n%s" % [tier,building.hp,building.max_hp,staff]
+		detail.tooltip_text += "\nDrill ground: ranges, helipad, woods and hills. Formation training happens here."
 		return
 	if building.kind == "uav_factory":
 		var level := int(building.get("uav_level",1))
@@ -4126,8 +4179,9 @@ func _update_building() -> void:
 			upgrade_button.visible = true
 			upgrade_button.text = "UAV Factory · Level 3 (maximum)"
 			upgrade_button.disabled = true
-		detail.text = "Level %d · %d/%d HP%s · %s\nEach pool / minute:\n%s Small / %s Medium\nor %s Long Range\nUnused capacity is idle" % [
-			level,building.hp,building.max_hp," · upgrading" if upgrade_left > Production.EPSILON else "",staff,String.num(Production.uav_capacity("small"),2).trim_suffix(".0"),String.num(Production.uav_capacity("medium"),2).trim_suffix(".0"),String.num(Production.uav_capacity("large"),2).trim_suffix(".0")]
+		detail.text = "Level %d · %d/%d HP%s\n%s" % [level,building.hp,building.max_hp," · upgrading" if upgrade_left > Production.EPSILON else "",staff]
+		detail.tooltip_text += "\nEach pool per minute: %s Small / %s Medium, or %s Long Range. Unused capacity is idle." % [
+			String.num(Production.uav_capacity("small"),2).trim_suffix(".0"),String.num(Production.uav_capacity("medium"),2).trim_suffix(".0"),String.num(Production.uav_capacity("large"),2).trim_suffix(".0")]
 		for role: String in Data.UAV_ROLES:
 			var used := minf(1.0,Production.uav_capacity_used(production.uav_allocation(selected,role)))
 			uav_capacity_labels[role].text = "%s · %d%% used" % ["ISR" if role == "isr" else "Attack",roundi(used*100)]
@@ -4201,15 +4255,11 @@ func _update_building() -> void:
 			button.tooltip_text += "\nFuel: %.2f/min moving · %.2f/min stationary" % [world.forces.Fuel.FUEL_PER_MIN*fuel_scale,world.forces.Fuel.FUEL_IDLE_PER_MIN*fuel_scale]
 			if item.sim.get("aircraft",false): button.tooltip_text += "\nLanded: no Fuel"
 	for product: String in product_buttons:
-		var button: Button = product_buttons[product]
-		ConstructionCard.refresh(button,false)
-		var lines := button.text.split("\n")
-		if button.disabled and lines.size() > 2:
-			button.tooltip_text += "\n"+lines[2]
-			if lines[2].length() > 16:
-				button.get_meta("construction_content")[2].text = "Locked · hover"
+		ConstructionCard.refresh(product_buttons[product],false)
+	if queue_box == null: return
 	queue_title.text = "Queue (%d/%d)" % [building.queue.size(),Data.MAX_QUEUE]
 	queue_status.text = "Click a queued unit to cancel and refund" if not building.queue.is_empty() else "Idle · choose a unit above to recruit"
+	queue_title.tooltip_text = queue_status.text
 	for i in queue_slots.size():
 		var used: bool = i < building.queue.size()
 		var button := queue_slots[i]
@@ -4256,7 +4306,8 @@ func _update_haul(building: Dictionary) -> void:
 	elif not lines.is_empty():
 		detail.text += "\n"+"\n".join(lines)
 	haul_button.text = "Hauling: %s" % Hauling.PRIORITY_NAMES[Hauling.priority(building)]
-	haul_button.tooltip_text = "Cargo Trucks serve High buildings first; Off skips this one. Click to change."
+	_corner_tip(haul_button,"Cargo Trucks serve High buildings first; Off skips this one. Click to change.")
+	haul_badge.text = String(Hauling.PRIORITY_NAMES[Hauling.priority(building)]).left(3 if Hauling.priority(building) == 0 else 1)
 
 # Station ferrying by Center trucks: off, send the Center's stock to the station, or bring it back.
 func _build_ferry() -> void:
@@ -4268,9 +4319,9 @@ func _build_ferry() -> void:
 	for good: String in Hauling.FERRY_GOODS:
 		var button := Button.new()
 		button.name = "Ferry_"+good
-		button.custom_minimum_size = Vector2(112,42)
+		button.custom_minimum_size = Vector2(92,32)
 		button.focus_mode = Control.FOCUS_NONE
-		button.add_theme_font_size_override("font_size",11)
+		button.add_theme_font_size_override("font_size",10)
 		button.tooltip_text = "Cargo Trucks from the Logistics Center move this between the Center and this station. Click to change."
 		button.pressed.connect(cycle_ferry.bind(good))
 		grid.add_child(button)

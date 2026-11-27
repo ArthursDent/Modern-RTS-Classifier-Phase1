@@ -16,37 +16,35 @@ func _init(owner_view) -> void:
 	view = owner_view
 	box.name = "TrainingControls"
 	frame.name = "TrainingFrame"
-	frame.custom_minimum_size.x = 155
-	frame.add_theme_stylebox_override("panel",SteelTheme.inset(Color("#252c2c"),Color("#626c68")))
-	box.custom_minimum_size.x = 139
-	box.add_theme_constant_override("separation",6)
+	frame.custom_minimum_size.x = 124
+	frame.add_theme_stylebox_override("panel",SteelTheme.inset(Color("#252c2c"),Color("#626c68"),5))
+	box.custom_minimum_size.x = 112
+	box.add_theme_constant_override("separation",2)
 	var heading := Label.new()
 	heading.text = "Training"
-	heading.add_theme_font_size_override("font_size",13)
+	heading.add_theme_font_size_override("font_size",11)
 	heading.add_theme_color_override("font_color",Color("#f2d16b"))
 	box.add_child(heading)
-	summary.add_theme_font_size_override("font_size",12)
+	summary.add_theme_font_size_override("font_size",10)
 	summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	summary.custom_minimum_size.x = 139
+	summary.custom_minimum_size.x = 112
+	summary.mouse_filter = Control.MOUSE_FILTER_PASS
 	box.add_child(summary)
-	upgrade.add_theme_font_size_override("font_size",12)
+	upgrade.add_theme_font_size_override("font_size",10)
 	upgrade.focus_mode = Control.FOCUS_NONE
 	upgrade.pressed.connect(_upgrade)
 	box.add_child(upgrade)
-	var duration_label := Label.new()
-	duration_label.text = "Duration multiplier"
-	duration_label.add_theme_font_size_override("font_size",11)
-	duration_label.modulate = Color("#aeb8b0")
-	box.add_child(duration_label)
 	duration.min_value = 1.0
 	duration.max_value = 3.0
 	duration.step = 0.1
 	duration.suffix = "x duration"
+	duration.get_line_edit().add_theme_font_size_override("font_size",10)
+	duration.get_line_edit().add_theme_constant_override("minimum_character_width",4)
 	duration.value_changed.connect(_duration_changed)
 	box.add_child(duration)
-	action.add_theme_font_size_override("font_size",12)
+	action.add_theme_font_size_override("font_size",10)
 	action.focus_mode = Control.FOCUS_NONE
-	action.custom_minimum_size.y = 30
+	action.custom_minimum_size.y = 22
 	action.pressed.connect(_retrain)
 	box.add_child(action)
 	frame.add_child(box)
@@ -98,7 +96,7 @@ func refresh() -> void:
 		var level := int(building.get("training_level",1))
 		duration.max_value = Training.maximum_factor(building)
 		duration.set_value_no_signal(float(building.get("training_factor",1.0)))
-		summary.text = "Barracks Level %d · %d kills\n+%d%% accuracy, damage, range" % [level,f.player_kills,roundi(Training.bonus(duration.value)*100)]
+		summary.text = "Level %d · %d kills · +%d%%" % [level,f.player_kills,roundi(Training.bonus(duration.value)*100)]
 		var remaining := float(building.get("training_upgrade_remaining",0.0))
 		var error := Training.upgrade_error(p,view.selected,e.gold,f.player_kills)
 		upgrade.disabled = error != ""
@@ -113,7 +111,7 @@ func refresh() -> void:
 		var remaining := float(unit.get("training_remaining",0.0))
 		var id: String = unit.get("training_barracks_id","")
 		var active: bool = Training._operational(p,id) and unit.get("destination") == null and unit.position.distance_to(p.buildings[id].position) <= Training.setting("training_radius",100)
-		summary.text = "Training +%d%%\nAccuracy, damage, range" % roundi(float(unit.get("training",0.0))*100)
+		summary.text = "Now +%d%%" % roundi(float(unit.get("training",0.0))*100)
 		var error := Training.field_error(unit.id,f,p,duration.value,e.gold)
 		action.disabled = error != ""
 		action.text = "Retrain · %dg" % Training.field_cost(duration.value)
@@ -127,4 +125,5 @@ func refresh() -> void:
 	if is_building:
 		duration.editable = true
 	duration.tooltip_text = "Choose duration; each extra 1x grants +%d%% accuracy, damage and range. Existing orders keep their profile." % roundi(Training.setting("training_bonus_per_extra",0.1)*100)
+	summary.tooltip_text = "Training bonus to accuracy, damage and range."
 	context = next_context

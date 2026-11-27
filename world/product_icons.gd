@@ -11,8 +11,35 @@ static var _cache := {}
 
 static func icon(product: String) -> ImageTexture:
 	if not _cache.has(product):
-		_cache[product] = ImageTexture.create_from_image(_draw(product))
+		_cache[product] = ImageTexture.create_from_image(_draw_action(product) if product.begins_with("ui_") else _draw(product))
 	return _cache[product]
+
+# Corner actions on the command panel (planning/hud-redesign.md).
+static func _draw_action(action: String) -> Image:
+	var image := Image.create(SIZE,SIZE,false,Image.FORMAT_RGBA8)
+	image.fill(BG)
+	var red := Color("#ff8270")
+	match action:
+		"ui_demolish": # A wrecked house: roof, walls and a red strike through it.
+			for i in 12: _rect(image,Rect2i(8+i,16-i,24-2*i,1),METAL)
+			_rect(image,Rect2i(10,17,20,17),METAL)
+			for i in 28: _rect(image,Rect2i(6+i,6+i,4,4),red)
+		"ui_disband": # A soldier leaving: head, body and a down arrow.
+			_circle(image,Vector2(13,11),5,METAL)
+			_rect(image,Rect2i(8,18,11,16),METAL)
+			_rect(image,Rect2i(28,8,4,18),red)
+			for i in 7: _rect(image,Rect2i(23+i,26+i,14-2*i,1),red)
+		"ui_haul": # A truck.
+			_rect(image,Rect2i(4,12,21,15),METAL)
+			_rect(image,Rect2i(26,17,10,10),METAL)
+			for x in [11,29]: _circle(image,Vector2(x,29),4,SIGNAL)
+		"ui_leave": # A star stepping out of a box.
+			_rect(image,Rect2i(5,8,3,26),METAL)
+			_rect(image,Rect2i(5,8,16,3),METAL)
+			_rect(image,Rect2i(5,31,16,3),METAL)
+			_rect(image,Rect2i(14,19,18,4),SIGNAL)
+			for i in 8: _rect(image,Rect2i(29+i,14+i,1,14-2*i),SIGNAL)
+	return image
 
 # Stockpile icons for the HUD: steel, chips, munitions, drones.
 # Gold five-point star with a dark rim, shown above the Commander.

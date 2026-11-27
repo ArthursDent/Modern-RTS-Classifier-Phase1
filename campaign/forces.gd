@@ -2883,7 +2883,7 @@ func _site_economy_ref(site_id: String, side := ""):
 func _endpoint_label(kind: String, id: String, site_id: String) -> String:
 	if kind == "station":
 		var prefix := "North" if site_id.ends_with("north") else ("South" if site_id.ends_with("south") else "Field")
-		return "%s Station (%s)" % [prefix, id]
+		return "%s Station %s" % [prefix, id.get_slice("-", id.get_slice_count("-") - 1)]
 	if site_id.ends_with("north"):
 		return "North Base"
 	if site_id.ends_with("south"):

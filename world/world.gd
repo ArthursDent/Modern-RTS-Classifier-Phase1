@@ -915,10 +915,10 @@ func _build_hud() -> void:
 	footer.theme = SteelTheme.build()
 	# The footer and the command bar stop short of the minimap square at the bottom right.
 	var footer_width := 1184.0-MINIMAP_RESERVE
-	footer.position = Vector2(0,690)
-	footer.size = Vector2(footer_width,62)
+	footer.position = Vector2(0,718)
+	footer.size = Vector2(footer_width,34)
 	hud.add_child(footer)
-	status.position = Vector2(10,694)
+	status.position = Vector2(10,724)
 	status.size = Vector2(footer_width-20,22)
 	status.clip_text = true
 	hud.add_child(status)
@@ -928,7 +928,8 @@ func _build_hud() -> void:
 	help.position = Vector2(10,720)
 	help.size = Vector2(footer_width-20,22)
 	help.clip_text = true
-	help.modulate = Color("#b9c6b8")
+	help.visible = false # The control hints are the status line's tooltip.
+	status.mouse_filter = Control.MOUSE_FILTER_PASS
 	hud.add_child(help)
 	help.size = Vector2(footer_width-20,22) # Again after entering the tree, so the text clips before the stock panel.
 	status.size = Vector2(footer_width-20,22)
@@ -1019,14 +1020,14 @@ func _build_stock_panel(Minimap) -> void:
 	hover_panel.name = "HoverCard"
 	hover_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var card_style := StyleBoxFlat.new()
-	card_style.bg_color = Color(0.42,0.42,0.42,0.92)
-	card_style.border_color = Color(0.85,0.85,0.85,0.9)
+	card_style.bg_color = Color("#20292be8")
+	card_style.border_color = Color("#8d9791")
 	card_style.set_border_width_all(1)
-	card_style.set_content_margin_all(6)
+	card_style.set_content_margin_all(4)
 	hover_panel.add_theme_stylebox_override("panel",card_style)
 	hover_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hover_label.add_theme_color_override("font_color",Color.WHITE)
-	hover_label.add_theme_font_size_override("font_size",14)
+	hover_label.add_theme_font_size_override("font_size",11)
 	hover_panel.add_child(hover_label)
 	hover_panel.visible = false
 	hud.add_child(hover_panel)
@@ -1058,17 +1059,29 @@ func cycle_bulldozer() -> String:
 func hover_text(unit: Dictionary) -> String:
 	var Combat = Forces.Combat
 	var name: String = ProductionView.Data.PRODUCTS.get(unit.get("variant",""),{}).get("name",unit.kind.replace("_"," ").capitalize())
-	var lines: Array[String] = ["%s: %d/%d" % [name,alive_members(unit),unit.get("members",MEMBERS.get(unit.kind,1))]]
+	var lines: Array[String] = ["%s: %d/%d · %s" % [name,alive_members(unit),unit.get("members",MEMBERS.get(unit.kind,1)),unit_status(unit)]]
+	var facts: Array[String] = []
 	if Combat.has_level(unit):
-		lines.append("XP: LVL %d" % Combat.unit_level(unit))
+		facts.append("XP: LVL %d" % Combat.unit_level(unit))
 	if Combat.suppressible(unit):
-		lines.append("Suppression: %d%%" % roundi(float(unit.get("suppression",0.0))))
-	if unit.get("aircraft",false):
-		lines.append(aircraft_status(unit))
+		facts.append("Suppression: %d%%" % roundi(float(unit.get("suppression",0.0))))
 	if unit.kind != "large_drone":
 		var cover: String = forces.cover_of(unit)
-		lines.append("Cover: %s" % ("Open" if cover in ["","Open"] else cover))
+		facts.append("Cover: %s" % ("Open" if cover in ["","Open"] else cover))
+	if not facts.is_empty(): lines.append(" · ".join(facts))
+	if unit.get("aircraft",false):
+		lines.append(aircraft_status(unit))
 	return "\n".join(lines)
+
+# What a unit is doing, for the hover flag. An enemy shows only what can be seen: moving or not.
+func unit_status(unit: Dictionary) -> String:
+	if unit.get("destination") != null: return "Moving"
+	if not player_units().has(unit.get("id","")): return "Stopped"
+	if unit.get("focus") not in [null,""]: return "Attacking"
+	if unit.get("suppress_at") != null: return "Suppressing"
+	if unit.has("work_cell"): return "Building"
+	if unit.get("dug_in",false): return "Dug in"
+	return "Stopped"
 
 # "Landed · ready" / "Airborne · 6/8 Hellfire" for an aircraft's status line and hover card.
 func aircraft_status(unit: Dictionary) -> String:
@@ -1177,7 +1190,7 @@ func screen_to_ground(screen: Vector2) -> Variant:
 	var limit := 40000.0
 	while t < limit:
 		var p := origin+direction*t
-		var clearance := p.y-height_at(Vector2(p.x,p.z))
+		var clearance := p.y-_surface_at(Vector2(p.x,p.z))
 		if clearance <= 0.0:
 			# Bisect between the last clear sample and this one.
 			var low := previous
@@ -1185,7 +1198,7 @@ func screen_to_ground(screen: Vector2) -> Variant:
 			for i in 24:
 				var mid := (low+high)*0.5
 				var q := origin+direction*mid
-				if q.y-height_at(Vector2(q.x,q.z)) > 0.0:
+				if q.y-_surface_at(Vector2(q.x,q.z)) > 0.0:
 					low = mid
 				else:
 					high = mid
@@ -1194,6 +1207,11 @@ func screen_to_ground(screen: Vector2) -> Variant:
 		previous = t
 		t += clampf(clearance*0.3,1.5,250.0)
 	return null
+
+# What a click lands on: a bridge deck where there is one, else the ground.
+func _surface_at(point_m: Vector2) -> float:
+	var deck: Variant = production_view.deck_height(point_m)
+	return height_at(point_m) if deck == null else maxf(deck,height_at(point_m))
 
 func screen_to_theatre(screen: Vector2) -> Variant:
 	var ground: Variant = screen_to_ground(screen)
@@ -2449,7 +2467,7 @@ func notify(message: String) -> void:
 func reload_balance() -> bool:
 	var ok: bool = Balance.load_workbook()
 	_print_balance()
-	_notify(Balance.summary()+" (details in the Output log)")
+	_notify(Balance.summary()+" (details in the Output log)" if ok or not Balance.loaded else "Workbook unreadable (open in Excel?): previous values kept")
 	production_view.refresh()
 	return ok
 
@@ -2504,6 +2522,7 @@ func _refresh() -> void:
 	dozer_button.visible = not spectator_mode
 	fog_button.disabled = spectator_mode
 	controls_help.text = "Space pause/resume · Wheel zoom · WASD / middle-drag pan · Ctrl+middle-drag tilt · Minimap navigate" if spectator_mode else "Click/drag select · Right-click move/target · M T F C orders · Hold Shift ranges · Wheel zoom · Middle-drag pan · Ctrl+middle-drag tilt · F6 balance"
+	status.tooltip_text = controls_help.text.replace(" · ","\n")+"\nSelect all at this site: Ctrl+I Infantry · C Armor · D Drones · R Artillery · H Aviation · B Dozers"
 	_update_hover()
 	if not stock_labels.is_empty():
 		stock_labels.steel.text = str(int(stock.get("steel",0)))

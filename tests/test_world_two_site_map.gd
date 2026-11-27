@@ -165,12 +165,12 @@ func drive(site: String) -> void:
 	var unit: Dictionary = game.player_units()[id]
 	var time := 0.0
 	await physics_frame
-	while unit.destination != null and time < 240:
+	while unit.destination != null and time < 130:
 		game._physics_process(1.0/60.0)
 		time += 1.0/60.0
 	# The movement integrator reaches the exact destination (zero arrival radius).
 	# One fixed tick plus float/picking error bounds the arrival measurement.
-	check(time < 240,site+" drives the 3500m corridor, now partly wooded: "+str(time))
+	check(time < 130,site+" drives the open 3500m corridor in about 120 s: "+str(time))
 	check(unit.position.distance_to(south) < 0.01,site+" corridor endpoint")
 	check(unit.home_site_id == site,"Crossing territories keeps permanent home")
 	evidence.append({"site":site,"drive_seconds":time,"distance_m":3500,"fixed_tick":1.0/60})

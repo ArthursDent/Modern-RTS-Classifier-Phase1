@@ -118,6 +118,7 @@ func _world() -> void:
 	var bar_end: float = view.panel.get_global_rect().end.x
 	var content_end: float = view.queue_box.get_global_rect().end.x
 	await process_frame
+	bar_end = view.panel.get_global_rect().end.x # The panel sizes to its contents a frame later.
 	content_end = view.queue_box.get_global_rect().end.x
 	check(content_end <= bar_end+1.0,"The cards, stocks and queue fit inside the bar (%.0f <= %.0f)" % [content_end,bar_end])
 	view.queue_product("uas_team_large")

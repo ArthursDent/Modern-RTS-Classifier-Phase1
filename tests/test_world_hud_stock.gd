@@ -74,7 +74,7 @@ func _run() -> void:
 	var squad: Dictionary = forces._units.values().filter(func(u): return u.kind == "rifle")[0]
 	var text: String = game.hover_text(squad)
 	var lines := text.split("\n")
-	check(lines.size() == 4 and lines[0] == "Infantry: 12/12" and lines[1] == "XP: LVL 1" and lines[2] == "Suppression: 0%" and lines[3].begins_with("Cover: "),"Hover card: %s" % text)
+	check(lines.size() == 2 and lines[0] == "Infantry: 12/12 · Stopped" and lines[1].begins_with("XP: LVL 1 · Suppression: 0% · Cover: "),"Hover card: %s" % text)
 
 	# The card appears at the pointer over the squad, and hides off it.
 	view.selected = ""
