@@ -71,4 +71,14 @@ func advance_review() -> void:
 	_blue_turn()
 
 func finish_review() -> void:
-	if recorder != null: recorder.close()
+	if recorder != null:
+		_outcome(true)
+		recorder.close()
+
+func review_end() -> bool:
+	var blue_cc: bool = production.buildings.values().any(func(b): return b.kind == "construction_center" and b.hp > 0)
+	var red_cc: bool = red_production.buildings.values().any(func(b): return b.kind == "construction_center" and b.hp > 0)
+	if not blue_cc: result = "red_won"
+	elif not red_cc: result = "blue_won"
+	elif tick >= time_limit_ticks: result = "timeout"
+	return result != ""

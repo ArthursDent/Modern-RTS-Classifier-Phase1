@@ -53,15 +53,15 @@ func _run() -> void:
 	for step in roundi(seconds*60.0)+1:
 		c.tick = step
 		if step % 600 == 0: c.advance_review()
-		if step >= roundi(seconds*60.0): break
+		if c.review_end(): break
 		game._physics_process(1.0/60.0)
 		if step % 600 == 0:
 			print("REVIEW_PROGRESS ",step/60," s; decisions ",c.blue_decision,"/",c.decision)
 			await process_frame
 	c.finish_review()
 	check(c.decision > 1 and c.blue_decision > 1,"Both commanders complete repeated decisions")
-	check(game.review_steps.blue_south == roundi(seconds*60.0) and game.review_steps.red_south == roundi(seconds*60.0),"Each site economy advances exactly once per normal world tick")
-	var result := {"match_id":id,"seconds":seconds,"blue_decisions":c.blue_decision,"red_decisions":c.decision,
+	check(game.review_steps.blue_south == c.tick and game.review_steps.red_south == c.tick,"Each site economy advances exactly once per normal world tick")
+	var result := {"match_id":id,"seconds":c.time(),"result":c.result,"blue_decisions":c.blue_decision,"red_decisions":c.decision,
 		"blue_gold":c.blue_economy.gold,"red_gold":c.red_economy.gold,"map_revision":game.Map.REVISION,
 		"model_errors":blue.errors if blue is External else 0,"spent":blue.spent if blue is External else 0.0}
 	print("RESULT_JSON ",JSON.stringify(result))
@@ -77,6 +77,9 @@ func _run() -> void:
 		DirAccess.make_dir_recursive_absolute("res://outputs/two-site-model-review")
 		root.get_texture().get_image().save_png("res://outputs/two-site-model-review/scripted-map.png")
 	c = null
+	for book: Dictionary in game.review_sites.values():
+		book.production.neighbours.clear()
+		book.production.commander_check = Callable()
 	game.free()
 	current_scene = null
 	await process_frame
