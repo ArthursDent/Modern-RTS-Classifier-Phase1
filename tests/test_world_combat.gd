@@ -51,6 +51,7 @@ func _simulation() -> void:
 	var rifle := f.add_product("infantry",STONE+Vector2(-24,0))
 	var guard: Dictionary = f._enemies.G
 	var squad: Dictionary = f._units[rifle]
+	squad.watch_direction = Vector2.RIGHT # Faces the bunker: this checks front-on damage.
 	check(is_equal_approx(squad.dps,48.0) and is_equal_approx(squad.fire_range,30.0),"Infantry DPS is reduced by 20% and weapon range by 40%")
 	ticks(f,1)
 	check(guard.volleys == 1 and squad.volleys == 1 and f.shots.size() == 2,"Both sides open fire on the first tick")

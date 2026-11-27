@@ -98,6 +98,6 @@ func _settle_site(delta: float) -> void:
 	var tank: Dictionary = forces.site_fuel[map_site_id]
 	tank.empty = not fuel.step(delta,production_view.production,economy,float(tank.seconds))
 	tank.seconds = 0.0
-	production_view.production.step_javelin_training(delta,forces)
-	production_view.production.step_sa7_training(delta,forces)
+	for kit: String in forces.KITS:
+		production_view.production.step_kit_training(kit,delta,forces)
 	ProductionView.Production.Training.step_field(delta,forces,production_view.production)

@@ -172,7 +172,8 @@ class OpenRouter:
         # only when the pinned endpoint lists it, or when no endpoint list is known.
         supported = self.limits.get("supported_parameters")
         if supported is None or "reasoning" in supported:
-            body["reasoning"] = {"effort": self.limits.get("effort", EFFORT)}
+            effort = self.limits.get("effort", EFFORT)
+            body["reasoning"] = {"enabled": False} if effort == "off" else {"effort": effort}
         if self.limits.get("prices"):
             prices = self.limits["prices"]
             body["provider"] = {"require_parameters": True, "max_price": {
@@ -728,7 +729,7 @@ def main():
     parser.add_argument("--max-prompt-bytes", type=int, default=60000)
     parser.add_argument("--pricing-file", help="verified preflight JSON for a capped OpenRouter run")
     parser.add_argument("--ledger", help="persist reservations across helper restarts")
-    parser.add_argument("--effort", choices=["low", "medium", "high"], default=EFFORT)
+    parser.add_argument("--effort", choices=["off", "low", "medium", "high"], default=EFFORT)
     parser.add_argument("--provider", help="OpenRouter host, or comma-separated ordered allowlist for fallback")
     parser.add_argument("--request-timeout", type=float, default=180.0,
                         help="seconds to wait for one OpenRouter reply before treating the connection as dropped")

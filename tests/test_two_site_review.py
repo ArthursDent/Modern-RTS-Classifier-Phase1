@@ -19,6 +19,7 @@ def module(name, relative):
 
 
 trial = module('review_trial', 'tools/two_site_review/run.py')
+trial.experiment_helper = module('review_helper', 'tools/commander_helper/helper.py')
 runner = module('review_regression', 'tools/run_regression.py')
 
 
@@ -50,6 +51,22 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(failed['recording_status'],'failed')
         stale = trial.pilot_result('RESULT_JSON {"match_id":"previous"}\n','model','id',0,1)
         self.assertEqual(stale['recording_status'],'failed')
+
+    def test_qwen_off_payload_and_acceptance_count(self):
+        backend = trial.experiment_helper.OpenRouter('unused')
+        backend.limits = {'effort': trial.QWEN_OFF['budget']['effort'], 'provider': 'CoreWeave',
+                          'supported_parameters': ['reasoning']}
+        body = json.loads(backend.payload('s', 'u'))
+        self.assertEqual(body['reasoning'], {'enabled': False})
+        self.assertEqual(body['provider']['only'], ['CoreWeave'])
+        with tempfile.TemporaryDirectory() as directory:
+            rows = [{'side': 'blue', 'status': 'accepted', 'reason': ''},
+                    {'side': 'blue', 'status': 'rejected', 'reason': 'no gold'},
+                    {'side': 'blue', 'status': 'rejected', 'reason': 'later', 'type': 'move'},
+                    {'status': 'accepted', 'reason': ''}]
+            (Path(directory)/'execution.jsonl').write_text(''.join(json.dumps(r)+chr(10) for r in rows))
+            self.assertEqual(trial.acceptance(Path(directory)),
+                             {'accepted': 1, 'rejected': 1, 'reasons': {'no gold': 1}})
 
     def test_status_updates_replace_atomically(self):
         with tempfile.TemporaryDirectory() as directory:

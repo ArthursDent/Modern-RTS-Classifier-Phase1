@@ -30,7 +30,9 @@ func _initialize() -> void:
 	var raider: Dictionary = game._enemies["E-01"]
 	raider.position = Vector2(760,250)
 	check(game._can_see(raider,game._units[infantry]),"enemy airborne observation")
-	check(game.fit_jammer(infantry) and not game.fit_jammer(infantry),"one infantry upgrade")
+	game._units[infantry]["variant"] = "infantry"
+	check(game.equip_jammer(infantry) and not game.equip_jammer(infantry),"one infantry upgrade")
+	check(game.toggle_jammer(infantry),"fitted jammer switches on")
 	check(not game._can_see(raider,game._units[infantry]),"jam hostile reconnaissance")
 	raider.position = Vector2(695,250)
 	check(game._can_see(raider,game._units[infantry]),"ground observation preserved")

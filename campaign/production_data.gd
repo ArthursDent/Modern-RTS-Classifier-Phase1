@@ -247,6 +247,8 @@ const DEFAULT_SETTINGS := {
 	# (50% enters Working-Age), building worker commitment and Subsidize Birthrate cost/duration.
 	"population_start":300.0, "population_working_start":150.0, "population_growth":20.0,
 	"building_staff":20.0, "birthrate_subsidy_cost":200.0, "birthrate_subsidy_seconds":180.0,
+	"jammer_cost":50.0, "jammer_seconds":30.0, "jammer_radius":95.0,
+	"flank_side_damage":1.5, "flank_rear_damage":2.0, "flank_turn_rate":45.0,
 	"ew_pair_baseline":20.0, "ew_origin_radius":40.0, "ew_report_seconds":30.0,
 	"barracks_l2_kills":5.0, "barracks_l3_kills":15.0,
 	"barracks_l2_cost":250.0, "barracks_l3_cost":500.0,

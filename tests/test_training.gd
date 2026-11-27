@@ -66,7 +66,7 @@ func rules() -> void:
 	Training.step_field(20,f,p)
 	check(is_equal_approx(unit.training,0.2) and is_equal_approx(unit.fire_range,base_range*1.2),"Field training resumes and replaces bonus")
 	var fresh: String = f.add_product("infantry",Vector2(320,300))
-	check(p.start_javelin_training(fresh,f,e) == "" and Training.field_error(fresh,f,p,2,e.gold) == "Javelin training in progress","Rearm blocks quality training")
+	check(p.start_javelin_training(fresh,f,e) == "" and Training.field_error(fresh,f,p,2,e.gold) == "Javelin rearm in progress","Rearm blocks quality training")
 	f.add_garrison("KILL",Vector2(340,300),1)
 	var victim: Dictionary = f._enemies.KILL
 	victim.hp = 0

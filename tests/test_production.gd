@@ -371,7 +371,7 @@ func _world() -> void:
 	game._refresh()
 	view.refresh()
 	var buttons: Dictionary = view.product_buttons
-	check(buttons.keys() == ["infantry","engineer","drone_infantry","commander","infantry_javelin","infantry_sa7"],"Bar lists Barracks products and both exclusive equipment options")
+	check(buttons.keys() == ["infantry","engineer","drone_infantry","commander","infantry_javelin","infantry_sa7","infantry_jammer"],"Bar lists Barracks products and the three exclusive equipment options")
 	check(buttons.infantry.text == "Infantry\n50g · 20s" and buttons.engineer.text == "Engineer Infantry\n50g · 20s","Cards show costs and times: %s" % buttons.infantry.text.replace("\n"," / "))
 	check(buttons.infantry_javelin.text == "Infantry + Javelin\n100g · 50s","Basic training includes the Javelin's additional 50g and 30s")
 	check(buttons.drone_infantry.disabled and buttons.drone_infantry.text.contains("Needs UAV Factory"),"Drone Infantry is locked without a UAV Factory: %s" % buttons.drone_infantry.text)

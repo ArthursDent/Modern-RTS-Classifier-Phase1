@@ -280,6 +280,11 @@ static func _draw(product: String) -> Image:
 			for x in [9,17,25]:
 				_rect(image,Rect2i(x,5,5,23),METAL)
 				_rect(image,Rect2i(x,4,5,3),SIGNAL)
+		"jammer_infantry":
+			_soldier(image,12,34,Color("#819362"))
+			_soldier(image,27,34,Color("#819362"))
+			_rect(image,Rect2i(19,6,2,16),METAL) # Mast.
+			for y in [5,9]: _rect(image,Rect2i(13,y,14,2),SIGNAL)
 		"sa7_infantry":
 			_soldier(image,12,34,Color("#819362"))
 			_soldier(image,27,34,Color("#819362"))

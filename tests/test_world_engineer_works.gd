@@ -76,6 +76,7 @@ func _rules() -> void:
 	var rifle_hit := theatre()
 	var target := rifle_hit.add_product("engineer_technical",at)
 	rifle_hit.add_garrison("G",at+Vector2(21,0),10000.0)
+	rifle_hit._units[target].watch_direction = Vector2.RIGHT # Front-on: no flank bonus.
 	ticks(rifle_hit,1.0/60)
 	check(is_equal_approx(volley_at(rifle_hit,target),Forces.ENEMY_DAMAGE*0.8*0.8),"Unarmored on its sheet: takes a full rebalanced rifle volley (%.1f)" % volley_at(rifle_hit,target))
 

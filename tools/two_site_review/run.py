@@ -1,4 +1,4 @@
-"""Bounded four-model pilots on the updated map; separate from formal collection."""
+"""Bounded model pilots on the updated map; separate from formal collection."""
 import argparse
 import hashlib
 import importlib.util
@@ -33,6 +33,29 @@ PLAN = {
                'per_model_max_calls': 40, 'max_tokens': 8192, 'effort': 'low',
                'request_timeout_s': dict.fromkeys(MODELS, 180)},
 }
+# The speed review's candidate: its own name, so its ledger and records never pool with the four-model pilot.
+QWEN_OFF = dict(PLAN, name='two-site-qwen-off-20261127', models=[MODELS[1]],
+                providers={MODELS[1]: 'CoreWeave'},
+                budget=dict(PLAN['budget'], per_model_max_cost_usd={MODELS[1]: 0.5},
+                            effort='off', request_timeout_s={MODELS[1]: 180}))
+
+
+def acceptance(recording):
+    """How the game answered the model's (Blue's) orders when it tried to carry them out."""
+    path = recording / 'execution.jsonl'
+    counts = {'accepted': 0, 'rejected': 0, 'reasons': {}}
+    for line in path.read_text(encoding='utf-8').splitlines() if path.exists() else []:
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        # Rows with a type are later progress reports on an order already counted.
+        if row.get('side') != 'blue' or 'type' in row or row.get('status') not in ('accepted', 'rejected'):
+            continue
+        counts[row['status']] += 1
+        if row['status'] == 'rejected':
+            counts['reasons'][row['reason']] = counts['reasons'].get(row['reason'], 0) + 1
+    return counts
 
 
 def save_status(recording, value):
@@ -74,29 +97,33 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--preflight', action='store_true', help='read-only API catalogue/key check; no model calls')
-    mode.add_argument('--paid', action='store_true', help='four paid pilot runs; obtain approval first; $3/model, $12 total')
+    mode.add_argument('--paid', action='store_true', help='paid pilot runs; obtain approval first; $3/model, $12 total (--qwen-off: $0.50)')
+    parser.add_argument('--qwen-off', action='store_true', help='one Qwen pilot on CoreWeave with reasoning off')
     args = parser.parse_args()
+    if args.qwen_off:
+        PLAN.update(QWEN_OFF)
+    models = PLAN['models']
     folder = ROOT / 'outputs' / PLAN['name']
     results_path = folder / 'pilot-results.jsonl'
     if results_path.exists() or (folder / 'collection.json').exists() or any(folder.glob('budget-*.json')):
         raise SystemExit('Pilot evidence/ledgers already exist; review them before any further calls.')
     folder.mkdir(parents=True, exist_ok=True)
     (folder / 'plan.json').write_text(json.dumps(PLAN, indent=2) + '\n')
-    preflight.MODELS = {str(i): model for i, model in enumerate(MODELS)}
+    preflight.MODELS = {str(i): model for i, model in enumerate(models)}
     verified = preflight.preflight()
     (folder / 'catalogue-check.json').write_text(json.dumps(verified, indent=2))
-    print('Catalogue and key verified for four models; no model calls in preflight.', flush=True)
+    print('Catalogue and key verified for %d model(s); no model calls in preflight.' % len(models), flush=True)
     if args.preflight:
         return
     # Never create another allowance or overwrite pilot records on a second invocation.
-    for port in range(18871, 18875):
+    for port in range(18871, 18871 + len(models)):
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', port))
     frozen = fingerprint()
     (folder / 'collection.json').write_text(json.dumps(frozen, indent=2))
     helpers, processes = experiment.start_helpers(PLAN, folder, True)
     try:
-        for model in MODELS:
+        for model in models:
             if fingerprint() != frozen:
                 raise RuntimeError('Research sources changed during the pilot; stop before another model call.')
             config = {'match_id': 'pilot-' + PLAN['name'] + '-' + experiment.short(model),
@@ -130,6 +157,7 @@ def main():
             timed_out = outer_timeout or 'TIMEOUT test_two_site_commander_review' in log_path.read_text()
             result = pilot_result(content, model, config['match_id'], completed.returncode,
                                   time.monotonic()-started, timed_out)
+            result['execution'] = acceptance(recording)
             save_status(recording, result)
             with results_path.open('a') as out:
                 out.write(json.dumps(result) + '\n')
@@ -141,7 +169,7 @@ def main():
         command = [sys.executable, str(ROOT / 'tools/classifier_data/prepare_comparison.py'),
                    '--matches', str(ROOT / 'data/matches'), '--out', str(folder / 'inspection-export'),
                    '--review-only', '--window', '6', '--stride', '3']
-        for model in MODELS:
+        for model in models:
             command += ['--match-id', 'pilot-' + PLAN['name'] + '-' + experiment.short(model)]
         subprocess.run(command, cwd=ROOT, check=True, timeout=120)
     finally:

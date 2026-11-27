@@ -79,6 +79,7 @@ func _rules() -> void:
 		var f := theatre()
 		f.add_garrison("G",at+Vector2(21,0),10000.0)
 		var id := f.add_product(case[0],at)
+		f._units[id].watch_direction = Vector2.RIGHT # Front-on: no flank bonus.
 		ticks(f,1)
 		check(is_equal_approx(volley_at(f,id),Forces.ENEMY_DAMAGE*0.8*0.8*case[2]),"%s takes %.1f%% of a rebalanced rifle volley: %.2f" % [case[0],case[2]*100,volley_at(f,id)])
 

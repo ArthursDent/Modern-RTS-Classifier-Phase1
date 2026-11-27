@@ -9,7 +9,11 @@ func _init(owner_world) -> void:
 	world = owner_world
 
 func sync() -> void:
-	var reports: Dictionary = world.forces.ew_reports
+	var reports: Dictionary = world.forces.ew_reports.duplicate()
+	var own: Dictionary = world.player_units() # Only the player's own jammers are drawn.
+	for id: String in own:
+		if own[id].get("jamming",false):
+			reports["jam:"+id] = {"position":own[id].position,"radius":world.forces.jam_radius()}
 	for id: String in nodes.keys():
 		if not reports.has(id):
 			nodes[id].root.queue_free()
@@ -40,4 +44,4 @@ func sync() -> void:
 				mesh.surface_add_vertex(world.ground(point,1.2))
 		mesh.surface_end()
 		view.label.position = world.ground(report.position,15)
-		view.label.text = "EW · estimated UAV launch area\n±%d units · %ds" % [report.radius,ceili(report.remaining)]
+		view.label.text = "EW · estimated UAV launch area\n±%d units · %ds" % [report.radius,ceili(report.remaining)] if report.has("remaining") else "Jammer on"

@@ -121,6 +121,10 @@ const SETTING_LABELS := {
 	"startingpopulation":"population_start", "startingworkingagepopulation":"population_working_start",
 	"populationgrowthpermin":"population_growth", "buildingstaffrequired":"building_staff",
 	"subsidizebirthratecostg":"birthrate_subsidy_cost", "subsidizebirthratedurations":"birthrate_subsidy_seconds",
+	"infantryjammercostg":"jammer_cost", "infantryjammertrainingtimes":"jammer_seconds",
+	"infantryjammerradiusmapunits":"jammer_radius",
+	"flanksidedamagemultiplier":"flank_side_damage", "flankreardamagemultiplier":"flank_rear_damage",
+	"suppressedturnratedegs":"flank_turn_rate",
 	"ewpairbaselinedistance":"ew_pair_baseline", "eworiginreportradius":"ew_origin_radius",
 	"eworiginreportlifetimes":"ew_report_seconds",
 }

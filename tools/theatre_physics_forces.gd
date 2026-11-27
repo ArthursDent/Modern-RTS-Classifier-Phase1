@@ -203,8 +203,9 @@ func _can_see_before_lookup(observer: Dictionary, subject: Dictionary) -> bool:
 	if not airborne and not observer.get("drone_active",false):
 		return false
 	var opposing := _units if _enemies.has(observer.get("id","")) else _enemies
+	var jam := jam_radius()
 	for jammer: Dictionary in opposing.values():
-		if jammer.get("jamming",false) and point.distance_to(jammer.position) <= JAM_RADIUS:
+		if jammer.get("jamming",false) and point.distance_to(jammer.position) <= jam:
 			return false
 	var sensor_range := radius if airborne else attached_sight()
 	return distance <= sensor_range * sensor_range and (

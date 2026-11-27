@@ -507,7 +507,19 @@ func set_training_factor(id: String, factor: float) -> bool:
 	building["training_factor"] = factor
 	return true
 
-func javelin_queue_error(id: String, gold: float, stockpiles: Dictionary = {}, population: float = INF) -> String:
+# Infantry kits (Javelin, SA-7, Jammer): one per squad, recruited with it or fitted near a Barracks.
+static func kit_cost(kit: String) -> float:
+	if kit == "jammer": return float(Data.SETTINGS.jammer_cost)
+	return float((Data.JAVELIN_UPGRADE if kit == "javelin" else Data.SA7_UPGRADE).cost)
+
+static func kit_seconds(kit: String) -> float:
+	if kit == "jammer": return float(Data.SETTINGS.jammer_seconds)
+	return float((Data.JAVELIN_UPGRADE if kit == "javelin" else Data.SA7_UPGRADE).seconds)
+
+static func kit_munitions(kit: String) -> int:
+	return 1 if kit == "sa7" else 0
+
+func kit_queue_error(kit: String, id: String, gold: float, stockpiles: Dictionary = {}, population: float = INF) -> String:
 	var building: Dictionary = buildings.get(id,{})
 	if building.is_empty() or building.kind != "barracks":
 		return "Wrong building"
@@ -515,62 +527,42 @@ func javelin_queue_error(id: String, gold: float, stockpiles: Dictionary = {}, p
 	var error := queue_error(id,"infantry",maxf(gold,base_cost),stockpiles,population)
 	if error != "":
 		return error
-	var total_cost := base_cost+Data.JAVELIN_UPGRADE.cost
+	if int(materials_for(id,stockpiles).get("advanced_munitions",0)) < kit_munitions(kit):
+		return "Needs 1 Advanced Munitions%s" % (" in store" if uses_store(building) else "")
+	var total_cost := base_cost+kit_cost(kit)
 	if gold < total_cost:
 		return "Needs %dg" % ceili(total_cost)
 	return ""
+
+func queue_kit_infantry(kit: String, id: String, economy) -> bool:
+	if kit_queue_error(kit,id,economy.gold,economy.stockpiles,population_of(economy)) != "":
+		return false
+	var inputs := Diplomacy.production_inputs("barracks","infantry")
+	if kit_munitions(kit) > 0:
+		inputs["advanced_munitions"] = kit_munitions(kit)
+	var total_cost := float(Data.PRODUCTS.infantry.cost)+kit_cost(kit)
+	if not economy.spend(total_cost):
+		return false
+	if not _spend_materials(id,inputs,economy):
+		economy.gold += total_cost
+		return false
+	var profile := training_profile(id,"infantry")
+	var duration := float(profile.duration)+kit_seconds(kit)
+	buildings[id].queue.append({"product":"infantry","upgrade":kit,"remaining":duration,
+		"duration":duration,"training":profile.bonus,"gold_cost":total_cost,"inputs":inputs,"personnel":_take_crew("infantry",economy,self)})
+	return true
+
+func javelin_queue_error(id: String, gold: float, stockpiles: Dictionary = {}, population: float = INF) -> String:
+	return kit_queue_error("javelin",id,gold,stockpiles,population)
 
 func queue_javelin_infantry(id: String, economy) -> bool:
-	if javelin_queue_error(id,economy.gold,economy.stockpiles,population_of(economy)) != "":
-		return false
-	var base: Dictionary = Data.PRODUCTS.infantry
-	var upgrade: Dictionary = Data.JAVELIN_UPGRADE
-	var inputs := Diplomacy.production_inputs("barracks","infantry")
-	var total_cost := float(base.cost)+float(upgrade.cost)
-	if not economy.spend(total_cost):
-		return false
-	if not _spend_materials(id,inputs,economy):
-		economy.gold += total_cost
-		return false
-	var profile := training_profile(id,"infantry")
-	var duration := float(profile.duration)+float(upgrade.seconds)
-	buildings[id].queue.append({"product":"infantry","upgrade":"javelin","remaining":duration,
-		"duration":duration,"training":profile.bonus,"gold_cost":total_cost,"inputs":inputs,"personnel":_take_crew("infantry",economy,self)})
-	return true
+	return queue_kit_infantry("javelin",id,economy)
 
 func sa7_queue_error(id: String, gold: float, stockpiles: Dictionary = {}, population: float = INF) -> String:
-	var building: Dictionary = buildings.get(id,{})
-	if building.is_empty() or building.kind != "barracks":
-		return "Wrong building"
-	var base_cost: float = Data.PRODUCTS.infantry.cost
-	var error := queue_error(id,"infantry",maxf(gold,base_cost),stockpiles,population)
-	if error != "":
-		return error
-	if int(materials_for(id,stockpiles).get("advanced_munitions",0)) < 1:
-		return "Needs 1 Advanced Munitions%s" % (" in store" if uses_store(building) else "")
-	var total_cost: float = base_cost+Data.SA7_UPGRADE.cost
-	if gold < total_cost:
-		return "Needs %dg" % ceili(total_cost)
-	return ""
+	return kit_queue_error("sa7",id,gold,stockpiles,population)
 
 func queue_sa7_infantry(id: String, economy) -> bool:
-	if sa7_queue_error(id,economy.gold,economy.stockpiles,population_of(economy)) != "":
-		return false
-	var base: Dictionary = Data.PRODUCTS.infantry
-	var upgrade: Dictionary = Data.SA7_UPGRADE
-	var inputs := Diplomacy.production_inputs("barracks","infantry")
-	inputs["advanced_munitions"] = 1
-	var total_cost := float(base.cost)+float(upgrade.cost)
-	if not economy.spend(total_cost):
-		return false
-	if not _spend_materials(id,inputs,economy):
-		economy.gold += total_cost
-		return false
-	var profile := training_profile(id,"infantry")
-	var duration := float(profile.duration)+float(upgrade.seconds)
-	buildings[id].queue.append({"product":"infantry","upgrade":"sa7","remaining":duration,
-		"duration":duration,"training":profile.bonus,"gold_cost":total_cost,"inputs":inputs,"personnel":_take_crew("infantry",economy,self)})
-	return true
+	return queue_kit_infantry("sa7",id,economy)
 
 # The gold charged when a queue item or building site was ordered (refunds return this, not today's catalogue price).
 static func paid_cost(item: Dictionary) -> float:
@@ -741,110 +733,80 @@ func _foundry_ready(building: Dictionary, recipe: Dictionary, economy) -> bool:
 	return recipe.keys().all(func(good):
 		return int(Hauling.stored(building,good) if hauled and good != "fuel" else economy.stockpiles.get(good,0)) >= int(recipe[good]))
 
-func javelin_training_error(unit_id: String, forces, gold: float) -> String:
+func kit_training_error(kit: String, unit_id: String, forces, gold: float, stockpiles: Dictionary = {}) -> String:
 	var unit: Dictionary = forces.controlled_units().get(unit_id,{})
+	var label: String = forces.KITS[kit]
 	if float(unit.get("training_remaining",0.0)) > EPSILON:
 		return "Squad training in progress"
 	if unit.is_empty() or unit.get("variant","") != "infantry":
-		return "Only standard Infantry can equip Javelin"
-	if unit.get("sa7",false) or float(unit.get("sa7_training_remaining",0.0)) > EPSILON:
-		return "Cannot combine Javelin with SA-7"
-	if unit.get("javelin",false):
-		return "Javelin already equipped"
-	if float(unit.get("javelin_training_remaining",0.0)) > EPSILON:
-		return "Javelin training in progress"
+		return "Only standard Infantry can equip %s" % label
+	var other: String = forces.other_kit(unit,kit)
+	if other != "":
+		return "Cannot combine %s with %s" % [label,other]
+	if forces.has_kit(unit,kit):
+		return "%s already equipped" % label
+	if float(unit.get(kit+"_training_remaining",0.0)) > EPSILON:
+		return "%s training in progress" % label
 	if unit.get("destination") != null:
 		return "Stop the squad to rearm"
-	if gold < Data.JAVELIN_UPGRADE.cost:
-		return "Needs %dg" % ceili(Data.JAVELIN_UPGRADE.cost)
+	if int(stockpiles.get("advanced_munitions",0)) < kit_munitions(kit):
+		return "Needs 1 Advanced Munitions"
+	if gold < kit_cost(kit):
+		return "Needs %dg" % ceili(kit_cost(kit))
 	if _nearest_javelin_barracks(unit.position) == "":
 		return "Needs an operational Barracks within %d" % roundi(JAVELIN_RADIUS)
 	return ""
+
+func start_kit_training(kit: String, unit_id: String, forces, economy) -> String:
+	var error := kit_training_error(kit,unit_id,forces,economy.gold,economy.stockpiles)
+	if error != "":
+		return error
+	if not economy.spend(kit_cost(kit)):
+		return "Needs %dg" % ceili(kit_cost(kit))
+	if kit_munitions(kit) > 0:
+		economy.spend_stockpile({"advanced_munitions":kit_munitions(kit)})
+	var unit: Dictionary = forces.controlled_units()[unit_id]
+	unit[kit+"_training_remaining"] = kit_seconds(kit)
+	unit[kit+"_barracks"] = _nearest_javelin_barracks(unit.position)
+	return ""
+
+func step_kit_training(kit: String, delta: float, forces) -> void:
+	if delta <= 0.0 or not is_finite(delta):
+		return
+	for unit: Dictionary in forces.controlled_units().values():
+		var remaining := float(unit.get(kit+"_training_remaining",0.0))
+		if remaining <= EPSILON:
+			continue
+		var barracks := _rearm_barracks(unit,kit+"_barracks")
+		if barracks.is_empty() or barracks.kind != "barracks" or not operational(barracks.id):
+			continue
+		if unit.get("destination") != null or unit.position.distance_to(barracks.position) > JAVELIN_RADIUS:
+			continue
+		remaining = maxf(0.0,remaining-delta*staff_speed(barracks))
+		unit[kit+"_training_remaining"] = remaining
+		if remaining <= EPSILON:
+			unit[kit+"_training_remaining"] = 0.0
+			unit.erase(kit+"_barracks")
+			if not forces.equip_kit(kit,unit.id):
+				push_error("%s training completed for an ineligible unit: %s" % [forces.KITS[kit],unit.id])
+
+func javelin_training_error(unit_id: String, forces, gold: float) -> String:
+	return kit_training_error("javelin",unit_id,forces,gold)
 
 func start_javelin_training(unit_id: String, forces, economy) -> String:
-	var error := javelin_training_error(unit_id,forces,economy.gold)
-	if error != "":
-		return error
-	if not economy.spend(Data.JAVELIN_UPGRADE.cost):
-		return "Needs %dg" % ceili(Data.JAVELIN_UPGRADE.cost)
-	var unit: Dictionary = forces.controlled_units()[unit_id]
-	unit["javelin_training_remaining"] = Data.JAVELIN_UPGRADE.seconds
-	unit["javelin_barracks"] = _nearest_javelin_barracks(unit.position)
-	return ""
+	return start_kit_training("javelin",unit_id,forces,economy)
 
 func step_javelin_training(delta: float, forces) -> void:
-	if delta <= 0.0 or not is_finite(delta):
-		return
-	for unit: Dictionary in forces.controlled_units().values():
-		var remaining := float(unit.get("javelin_training_remaining",0.0))
-		if remaining <= EPSILON:
-			continue
-		var barracks := _rearm_barracks(unit,"javelin_barracks")
-		if barracks.is_empty() or barracks.kind != "barracks" or not operational(barracks.id):
-			continue
-		if unit.get("destination") != null or unit.position.distance_to(barracks.position) > JAVELIN_RADIUS:
-			continue
-		remaining = maxf(0.0,remaining-delta*staff_speed(barracks))
-		unit["javelin_training_remaining"] = remaining
-		if remaining <= EPSILON:
-			unit["javelin_training_remaining"] = 0.0
-			unit.erase("javelin_barracks")
-			if not forces.equip_javelin(unit.id):
-				push_error("Javelin training completed for an ineligible unit: %s" % unit.id)
+	step_kit_training("javelin",delta,forces)
 
 func sa7_training_error(unit_id: String, forces, gold: float, stockpiles: Dictionary = {}) -> String:
-	var unit: Dictionary = forces.controlled_units().get(unit_id,{})
-	if float(unit.get("training_remaining",0.0)) > EPSILON:
-		return "Squad training in progress"
-	if unit.is_empty() or unit.get("variant","") != "infantry":
-		return "Only standard Infantry can equip SA-7"
-	if unit.get("javelin",false) or float(unit.get("javelin_training_remaining",0.0)) > EPSILON:
-		return "Cannot combine SA-7 with other equipment upgrades"
-	if int(stockpiles.get("advanced_munitions",0)) < 1:
-		return "Needs 1 Advanced Munitions"
-	if unit.get("sa7",false):
-		return "SA-7 already equipped"
-	if float(unit.get("sa7_training_remaining",0.0)) > EPSILON:
-		return "SA-7 training in progress"
-	if unit.get("destination") != null:
-		return "Stop the squad to rearm"
-	if gold < Data.SA7_UPGRADE.cost:
-		return "Needs %dg" % ceili(Data.SA7_UPGRADE.cost)
-	if _nearest_javelin_barracks(unit.position) == "":
-		return "Needs an operational Barracks within %d" % roundi(JAVELIN_RADIUS)
-	return ""
+	return kit_training_error("sa7",unit_id,forces,gold,stockpiles)
 
 func start_sa7_training(unit_id: String, forces, economy) -> String:
-	var error := sa7_training_error(unit_id,forces,economy.gold,economy.stockpiles)
-	if error != "":
-		return error
-	if not economy.spend(Data.SA7_UPGRADE.cost):
-		return "Needs %dg" % ceili(Data.SA7_UPGRADE.cost)
-	economy.spend_stockpile({"advanced_munitions":1})
-	var unit: Dictionary = forces.controlled_units()[unit_id]
-	unit["sa7_training_remaining"] = Data.SA7_UPGRADE.seconds
-	unit["sa7_barracks"] = _nearest_javelin_barracks(unit.position)
-	return ""
+	return start_kit_training("sa7",unit_id,forces,economy)
 
 func step_sa7_training(delta: float, forces) -> void:
-	if delta <= 0.0 or not is_finite(delta):
-		return
-	for unit: Dictionary in forces.controlled_units().values():
-		var remaining := float(unit.get("sa7_training_remaining",0.0))
-		if remaining <= EPSILON:
-			continue
-		var barracks := _rearm_barracks(unit,"sa7_barracks")
-		if barracks.is_empty() or barracks.kind != "barracks" or not operational(barracks.id):
-			continue
-		if unit.get("destination") != null or unit.position.distance_to(barracks.position) > JAVELIN_RADIUS:
-			continue
-		remaining = maxf(0.0,remaining-delta*staff_speed(barracks))
-		unit["sa7_training_remaining"] = remaining
-		if remaining <= EPSILON:
-			unit["sa7_training_remaining"] = 0.0
-			unit.erase("sa7_barracks")
-			if not forces.equip_sa7(unit.id):
-				push_error("SA-7 training completed for an ineligible unit: %s" % unit.id)
+	step_kit_training("sa7",delta,forces)
 
 # This site's Barracks that a squad is rearming at, or {} when another site steps it or none is in reach. A squad
 # whose Barracks was destroyed or decommissioned moves its paid rearm to another one in reach.

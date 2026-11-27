@@ -109,10 +109,9 @@ static func field_error(unit_id: String, forces, production, factor: float, gold
 		return "Training duration must be between 1x and 3x"
 	if float(unit.get("training_remaining",0.0)) > EPSILON:
 		return "Training in progress"
-	if float(unit.get("sa7_training_remaining",0.0)) > EPSILON:
-		return "SA-7 rearm in progress"
-	if float(unit.get("javelin_training_remaining",0.0)) > EPSILON:
-		return "Javelin training in progress"
+	for kit: String in forces.KITS:
+		if float(unit.get(kit+"_training_remaining",0.0)) > EPSILON:
+			return "%s rearm in progress" % forces.KITS[kit]
 	if unit.get("destination") != null:
 		return "Stop the squad to train"
 	if bonus(factor) <= float(unit.get("training",0.0))+EPSILON:

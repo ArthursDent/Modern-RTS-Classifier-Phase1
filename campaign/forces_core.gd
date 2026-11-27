@@ -85,7 +85,21 @@ const UNIT_PREFIX := {"rifle": "R", "technical": "T", "armored_car": "AC", "larg
 const HILL_SIGHT_BONUS := 1.3 # Ground observers standing on a hill see this much farther.
 const SIGHT := {"rifle":125.0, "technical":150.0, "armored_car":160.0, "large_drone":230.0,"mortar":100.0,"105mm":100.0,"M777":100.0}
 const BURST_RADIUS := 40.0
-const JAM_RADIUS := 95.0
+# Infantry kits: one per squad. The Jammer's equipped flag is the unit's older "ew" field.
+const KITS := {"javelin":"Javelin","sa7":"SA-7","jammer":"Jammer"}
+
+static func has_kit(unit: Dictionary, kit: String) -> bool:
+	return unit.get("ew" if kit == "jammer" else kit,false)
+
+# The name of a different kit the squad carries or is training for, or "".
+static func other_kit(unit: Dictionary, kit: String) -> String:
+	for other: String in KITS:
+		if other != kit and (has_kit(unit,other) or float(unit.get(other+"_training_remaining",0.0)) > 0.0):
+			return KITS[other]
+	return ""
+
+func jam_radius() -> float:
+	return float(ProductionData.SETTINGS.get("jammer_radius",95.0))
 var shell_effects: Array[Dictionary] = []
 const ATTACHED_SIGHT := 180.0
 const BUILDING_SIGHT := 200.0
@@ -460,7 +474,7 @@ func equip_javelin(id: String) -> bool:
 	if not controlled_units().has(id):
 		return false
 	var unit: Dictionary = controlled_units()[id]
-	if unit.get("variant","") != "infantry" or unit.get("sa7",false) or float(unit.get("sa7_training_remaining",0.0)) > 0.0:
+	if unit.get("variant","") != "infantry" or other_kit(unit,"javelin") != "":
 		return false
 	var upgrade: Dictionary = ProductionData.JAVELIN_UPGRADE
 	unit["javelin"] = true
@@ -892,7 +906,7 @@ func _step_aircraft(delta: float) -> void:
 
 func equip_sa7(id: String) -> bool:
 	var unit: Dictionary = controlled_units().get(id,{})
-	if unit.get("variant","") != "infantry" or unit.get("javelin",false) or float(unit.get("javelin_training_remaining",0.0)) > 0.0:
+	if unit.get("variant","") != "infantry" or other_kit(unit,"sa7") != "":
 		return false
 	unit["sa7"] = true
 	unit["sight"] = maxf(float(unit.get("sight",0.0)),AntiAir.sight(unit))
@@ -1340,18 +1354,24 @@ func contacts_last_seen() -> Array:
 			stale.append(_remembered[id].duplicate())
 	return stale
 
-func fit_jammer(id: String) -> bool:
-	var unit: Dictionary = _units.get(id,{})
-	if unit.get("kind","") != "rifle" or unit.ew:
+func equip_kit(kit: String, id: String) -> bool:
+	if kit == "javelin": return equip_javelin(id)
+	if kit == "sa7": return equip_sa7(id)
+	return equip_jammer(id)
+
+# A fitted Jammer starts switched off.
+func equip_jammer(id: String) -> bool:
+	var unit: Dictionary = controlled_units().get(id,{})
+	if unit.get("variant","") != "infantry" or has_kit(unit,"jammer") or other_kit(unit,"jammer") != "":
 		return false
-	unit.ew = true
-	return toggle_jammer(id)
+	unit["ew"] = true
+	return true
 
 func toggle_jammer(id: String) -> bool:
-	var unit: Dictionary = _units.get(id,{})
+	var unit: Dictionary = controlled_units().get(id,{})
 	if not unit.get("ew",false):
 		return false
-	unit.jamming = not unit.jamming
+	unit["jamming"] = not unit.get("jamming",false)
 	_update_observations()
 	return true
 
@@ -1450,8 +1470,9 @@ func _can_see(observer: Dictionary, subject: Dictionary) -> bool:
 	if not airborne and not observer.get("drone_active",false):
 		return false
 	var opposing := _units if _enemies.has(observer.get("id","")) else _enemies
+	var jam := jam_radius()
 	for jammer: Dictionary in opposing.values():
-		if jammer.get("jamming",false) and point.distance_to(jammer.position) <= JAM_RADIUS:
+		if jammer.get("jamming",false) and point.distance_to(jammer.position) <= jam:
 			return false
 	var sensor_range := radius if airborne else attached_sight()
 	return distance <= sensor_range * sensor_range and (
@@ -3133,6 +3154,7 @@ func _advance(unit: Dictionary, delta: float) -> void:
 		var distance := point.distance_to(points[0])
 		if distance > 0:
 			unit.watch_direction = point.direction_to(points[0])
+			unit["moved"] = true # This step it faces where it is going (`_turn_formations`).
 		if distance > remaining * speed:
 			unit.position = point.move_toward(points[0], remaining * speed)
 			break
@@ -3479,7 +3501,8 @@ func _fire_area(shooter: Dictionary, point: Vector2) -> void:
 			var covered := strength if cover in Combat.BUILT_COVER or combat_rng.randf() < Combat.cover_use(target) else 0.0
 			var suppress_rate := 1.0 if (cover == "Trench" and _same_trench(shooter,target)) else 1.0-covered
 			hit = combat_rng.randf() < Combat.hit_chance(shooter,target.get("destination") != null,covered,terrain_accuracy(shooter,target))*AREA_HIT_SHARE
-			var multiplier: float = armor_factor(armor_of(target),shooter.get("armor_pen",0.0))*type_factor(shooter.get("targets",[]),target)
+			var multiplier: float = armor_factor(armor_of(target),shooter.get("armor_pen",0.0))*type_factor(shooter.get("targets",[]),target) \
+				*flank_multiplier(shooter.position,target)
 			rounds.append({"shooter":shooter.id,"blue_credit":true,"target":target.id,"remaining":flight,"per_hit":per_hit*multiplier,
 				"damage":per_hit*multiplier if hit else 0.0,"suppress":weight*suppress_rate,"suppress_rate":suppress_rate})
 			if hit:
@@ -3807,6 +3830,52 @@ func add_garrison(id: String, at: Vector2, health: float) -> bool:
 	return true
 
 
+# Flank rules (user, 2026-11-27). Direct fire does more damage to the side or rear of ground infantry
+# and vehicles, judged by `watch_direction`: front 90 degrees x1, each side, then the rear 90 degrees.
+# Aircraft, UAVs, buildings, trains and bunker occupants have no flank.
+func _can_be_flanked(unit: Dictionary) -> bool:
+	return unit.has("watch_direction") and not is_air(unit) and not unit.get("aircraft",false) \
+		and not is_building(unit) and not unit.get("train",false) and not in_bunker(unit)
+
+
+func flank_multiplier(from: Vector2, target: Dictionary) -> float:
+	if not _can_be_flanked(target) or from.is_equal_approx(target.position):
+		return 1.0
+	var angle := absf(target.watch_direction.angle_to(from-target.position))
+	if angle <= PI*0.25+0.001:
+		return 1.0
+	if angle <= PI*0.75+0.001:
+		return ProductionData.SETTINGS.get("flank_side_damage",1.5)
+	return ProductionData.SETTINGS.get("flank_rear_damage",2.0)
+
+
+# A formation that moved this step already faces its travel direction. A stopped one faces what it is
+# shooting at; if it is not shooting, whoever last shot at it. Suppressed formations turn gradually.
+func _turn_formations(delta: float) -> void:
+	var rate := deg_to_rad(ProductionData.SETTINGS.get("flank_turn_rate",45.0))
+	for roster: Dictionary in [_units,_enemies,_neutrals]:
+		for unit: Dictionary in roster.values():
+			var moved: bool = unit.get("moved",false)
+			unit.erase("moved")
+			if moved or not unit.has("watch_direction") or is_air(unit) or unit.get("aircraft",false):
+				continue
+			var at: Vector2
+			if unit.get("reload",0.0) > 0.000001 and unit.has("aim"):
+				at = unit.aim
+			elif unit.has("threat_at") and combat_clock-float(unit.threat_at) <= fire_interval()*2.0:
+				at = unit.threat_from
+			else:
+				continue
+			if at.is_equal_approx(unit.position):
+				continue
+			var wanted: Vector2 = unit.position.direction_to(at)
+			if Combat.penalty(unit) > 0.0:
+				var turn: float = unit.watch_direction.angle_to(wanted)
+				wanted = unit.watch_direction.rotated(clampf(turn,-rate*delta,rate*delta))
+			unit.watch_direction = wanted.normalized()
+			unit["turns"] = true # The world draws this heading instead of the last aim point.
+
+
 func _volley(shooter: Dictionary, target: Dictionary, side: String, landed: Array = [], flight := 0.0) -> void:
 	shooter.reload = fire_interval()
 	shooter["volleys"] = int(shooter.get("volleys",0))+1
@@ -3823,6 +3892,8 @@ func _fire(shooter: Dictionary, target: Dictionary, side: String, per_hit: float
 	var building := _world_buildings.has(target.id)
 	if building:
 		per_hit *= Combat.accuracy(shooter) # Every round hits, so the volley stays the sheet's damage.
+	else:
+		per_hit *= flank_multiplier(shooter.position,target)
 	var moving: bool = target.get("destination") != null
 	var cover := "" if building else cover_of(target)
 	var strength: float = Combat.COVER.get(cover,0.0)
@@ -4024,6 +4095,10 @@ func _theatre_combat(delta: float) -> void:
 			_hit(damage,flying.target,flying.damage)
 			credit[flying.target] = flying.shooter
 			blue_credit[flying.target] = flying.get("blue_credit",_units.has(flying.shooter))
+		var gunner := _combatant(flying.shooter)
+		if not gunner.is_empty(): # Hit or near miss: an unengaged formation turns toward the fire.
+			victim["threat_from"] = gunner.position
+			victim["threat_at"] = combat_clock
 		Combat.add_event(victim,combat_clock,flying.suppress,float(flying.get("suppress_rate",1.0)))
 	for roster: Dictionary in [_units,_enemies,_neutrals]:
 		for unit: Dictionary in roster.values():
@@ -4178,4 +4253,5 @@ func _theatre_combat(delta: float) -> void:
 			for raider: Dictionary in raiders:
 				_enemies.erase(raider.id)
 				_remembered.erase(raider.id)
+	_turn_formations(delta)
 	_update_observations()

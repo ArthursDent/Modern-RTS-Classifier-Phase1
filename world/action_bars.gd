@@ -4,6 +4,7 @@ extends RefCounted
 # (playtest item 17). Read-only: [{"key","at": Vector3,"done": 0..1}]. A stalled action (no builder, truck still
 # driving, squad away from its Barracks) has no bar, and nothing here shows the enemy.
 const Data = preload("res://campaign/production_data.gd")
+const Production = preload("res://campaign/production.gd")
 const Training = preload("res://campaign/training.gd")
 const Rail = preload("res://campaign/rail.gd")
 const Breaching = preload("res://campaign/breaching.gd")
@@ -60,10 +61,10 @@ static func _units(world, bars: Array[Dictionary]) -> void:
 		elif unit.get("gun_action","") != "":
 			var laid := float(unit.get("gun_deployment",0.0))
 			done = laid if unit.gun_action == "lay" else 1.0-laid
-		elif stopped and float(unit.get("javelin_training_remaining",0.0)) > 0.0:
-			done = 1.0-float(unit.javelin_training_remaining)/float(Data.JAVELIN_UPGRADE.seconds)
-		elif stopped and float(unit.get("sa7_training_remaining",0.0)) > 0.0:
-			done = 1.0-float(unit.sa7_training_remaining)/float(Data.SA7_UPGRADE.seconds)
+		elif stopped and world.forces.KITS.keys().any(func(kit): return float(unit.get(kit+"_training_remaining",0.0)) > 0.0):
+			for kit: String in world.forces.KITS:
+				var left := float(unit.get(kit+"_training_remaining",0.0))
+				if left > 0.0: done = 1.0-left/Production.kit_seconds(kit)
 		elif stopped and float(unit.get("training_remaining",0.0)) > 0.0:
 			var per_extra := maxf(0.000001,Training.setting("training_bonus_per_extra",0.1))
 			var total := float(Data.PRODUCTS[unit.variant].seconds)*(float(unit.get("training_target_bonus",0.0))-float(unit.get("training",0.0)))/per_extra

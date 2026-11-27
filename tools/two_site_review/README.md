@@ -46,6 +46,12 @@ atomic recovery if killed during a file write. Malformed recordings remain refus
 Runs restart from constructors; no automatic in-match resume or fresh allowance
 is created after interruption.
 
+`--qwen-off` (with `--preflight` or `--paid`) swaps that batch for one Qwen pilot
+on CoreWeave with reasoning off, capped at $0.50 and 40 attempts, under its own
+`two-site-qwen-off-20261127` identity. Each result row's `execution` field counts
+the orders the game accepted and rejected, with reasons; `spent` and the budget
+ledger give the charge.
+
 DeepSeek is pinned to Pearl Research's FP8 endpoint: its own host failed the
 structured-output compatibility check before any model call. The model ID stays
 unchanged. Four successful pilots pass through the normal comparison exporter

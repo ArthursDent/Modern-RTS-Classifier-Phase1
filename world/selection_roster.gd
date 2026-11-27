@@ -137,6 +137,7 @@ static func icon_key(unit: Dictionary) -> String:
 	if product == "infantry":
 		if unit.get("sa7",false): return "sa7_infantry"
 		if unit.get("javelin",false): return "javelin_infantry"
+		if unit.get("ew",false): return "jammer_infantry"
 	if product != "": return product
 	return {"rifle":"infantry","tank":"abrams","technical":"technical","artillery":"artillery_105"}.get(unit.get("kind",""),"infantry")
 

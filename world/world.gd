@@ -1536,7 +1536,8 @@ func _pose(view: Dictionary, unit: Dictionary, delta: float) -> void:
 	var facing: Vector2 = unit.get("watch_direction",Vector2.LEFT)
 	var firing: bool = unit.has("aim") and unit.reload > 0.000001 and unit.aim != unit.position
 	if unit.has("artillery") and not forces.artillery_ready(unit): firing = false
-	if firing and unit.kind != "armored_car": # Turreted vehicles keep the hull heading; the turret turns.
+	# Combat turns formations itself (flank rules), so a suppressed one is drawn where it really faces.
+	if firing and unit.kind != "armored_car" and not unit.get("turns",false): # Turreted vehicles keep the hull heading; the turret turns.
 		facing = (unit.aim-unit.position).normalized()
 	var yaw := atan2(facing.x,facing.y)+PI
 	if view.has("underlay"):
@@ -2080,10 +2081,9 @@ func _step_site(delta: float, first: bool) -> void:
 			player_units()[id].position = forces.pad_position(production_view.production.buildings[done.building],player_units()[id].home_slot)
 		if id != "" and done.product == "miner":
 			player_units()[id]["resource"] = Mining.resource_of_mine(done.get("kind","gold_mine")) # Mined by its Mine's resource.
-		if id != "" and done.get("upgrade","") == "sa7" and not forces.equip_sa7(id):
-			push_error("Failed to equip SA-7 on newly trained Infantry %s" % id)
-		if id != "" and done.get("upgrade","") == "javelin" and not forces.equip_javelin(id):
-			push_error("Failed to equip Javelin on newly trained Infantry %s" % id)
+		var kit: String = done.get("upgrade","")
+		if id != "" and kit != "" and not forces.equip_kit(kit,id):
+			push_error("Failed to equip %s on newly trained Infantry %s" % [forces.KITS[kit],id])
 		if id != "":
 			ProductionView.Production.Training.apply(player_units()[id],float(done.get("training",0.0)))
 			_commander_unit_built(done.building,id)
@@ -2116,8 +2116,8 @@ func _trade_books() -> Dictionary:
 
 # The same economy's work after units have moved: training and Fuel.
 func _settle_site(delta: float) -> void:
-	production_view.production.step_javelin_training(delta,forces)
-	production_view.production.step_sa7_training(delta,forces)
+	for kit: String in forces.KITS:
+		production_view.production.step_kit_training(kit,delta,forces)
 	ProductionView.Production.Training.step_field(delta,forces,production_view.production)
 	# Pump/refine Fuel, then charge each formation for moving or idle time.
 	var tank: Dictionary = forces.site_fuel[registry.active] if registry != null else {}

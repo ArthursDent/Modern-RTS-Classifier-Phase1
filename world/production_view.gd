@@ -105,9 +105,10 @@ var haul_button := Button.new() # Factories, producers, the Embassy and stations
 var ferry_buttons := {} # good -> Button on the selected Rail Station.
 var decommission_button := Button.new() # Operational non-Center buildings: return staffed workers to Working-Age.
 var demobilize_button := Button.new() # Surviving unit: disband anywhere to return HP-scaled Personnel to Working-Age.
-var equip_box := HBoxContainer.new() # Side-by-side Javelin + SA-7 buttons so info stays compact.
+var equip_box := VBoxContainer.new() # Stacked kit buttons: three do not fit side by side.
 var sa7_button := Button.new()
 var javelin_button := Button.new()
+var jammer_button := Button.new() # Fits the Jammer, then switches it on and off.
 var land_button := Button.new() # Helicopters: set down here (needed to load or unload troops).
 var return_button := Button.new() # Aircraft: fly to the factory, land, repair and rearm.
 var cargo_box := HBoxContainer.new() # One card per carried company.
@@ -230,6 +231,14 @@ func _ready() -> void:
 	sa7_button.visible = false
 	sa7_button.pressed.connect(begin_sa7_training)
 	equip_box.add_child(sa7_button)
+	jammer_button.name = "InfantryJammer"
+	jammer_button.focus_mode = Control.FOCUS_NONE
+	jammer_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	jammer_button.add_theme_font_size_override("font_size",11)
+	jammer_button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	jammer_button.visible = false
+	jammer_button.pressed.connect(press_jammer)
+	equip_box.add_child(jammer_button)
 	unload_button.name = "UnloadAPC"
 	unload_button.focus_mode = Control.FOCUS_NONE
 	unload_button.add_theme_font_size_override("font_size",12)
@@ -864,13 +873,38 @@ func _sync_order_cards() -> void:
 				card.add_theme_stylebox_override("normal",ConstructionCard.surface(Color("#423e2b") if active else Color("#252c2c"),SELECT if active else Color("#626c68")))
 				card.set_meta("order_active",active)
 
+# A squad takes one kit, so the other kits' buttons leave once one is fitted or training.
+func _kit_open(lead: Dictionary, kit: String) -> bool:
+	return lead.get("variant","") == "infantry" and world.forces.other_kit(lead,kit) == ""
+
+func _update_jammer(lead: Dictionary) -> void:
+	jammer_button.visible = _kit_open(lead,"jammer")
+	if not jammer_button.visible: return
+	var remaining := float(lead.get("jammer_training_remaining",0.0))
+	var fitted: bool = lead.get("ew",false)
+	var error := "" if fitted else production.kit_training_error("jammer",lead.id,world.forces,world.economy.gold)
+	jammer_button.text = ("Jammer ON" if lead.get("jamming",false) else "Jammer OFF") if fitted else ("Jammer training · %ds" % ceili(remaining) if remaining > 0.0 else "Add Jammer · %dg %ds" % [Production.kit_cost("jammer"),Production.kit_seconds("jammer")])
+	jammer_button.disabled = error != "" or remaining > 0.0
+	jammer_button.tooltip_text = "Enemy drones cannot see anything within %d map units while it is on. Click to switch." % roundi(world.forces.jam_radius()) if fitted else (error if error != "" else "Rearm while stopped near a Barracks. Exclusive equipment upgrade. Blinds enemy drones nearby.")
+
+func press_jammer() -> void:
+	var lead := _lead()
+	if lead.is_empty():
+		return
+	if lead.get("ew",false):
+		world.forces.toggle_jammer(lead.id)
+		world.notify("Jammer on" if lead.jamming else "Jammer off")
+	else:
+		var error := production.start_kit_training("jammer",lead.id,world.forces,world.economy)
+		world.notify("Jammer rearm started" if error == "" else error)
+	refresh()
+
 func _update_sa7(lead: Dictionary) -> void:
-	sa7_button.visible = lead.get("variant","") == "infantry"
-	equip_box.visible = sa7_button.visible or javelin_button.visible
+	sa7_button.visible = _kit_open(lead,"sa7")
 	if not sa7_button.visible: return
 	var remaining := float(lead.get("sa7_training_remaining",0.0))
 	var error := production.sa7_training_error(lead.id,world.forces,world.economy.gold,world.economy.stockpiles)
-	sa7_button.text = "SA-7 equipped" if lead.get("sa7",false) else ("SA-7 rearm · %ds" % ceili(remaining) if remaining > 0.0 else "Add SA-7\n%dg · %ds" % [Data.SA7_UPGRADE.cost,Data.SA7_UPGRADE.seconds])
+	sa7_button.text = "SA-7 equipped" if lead.get("sa7",false) else ("SA-7 rearm · %ds" % ceili(remaining) if remaining > 0.0 else "Add SA-7 · %dg %ds" % [Data.SA7_UPGRADE.cost,Data.SA7_UPGRADE.seconds])
 	sa7_button.disabled = error != "" or remaining > 0.0
 	sa7_button.tooltip_text = error if error != "" else "Consumes 1 Advanced Munition. Rearm while stopped near a Barracks. Exclusive equipment upgrade. All UAV sizes; largest first."
 
@@ -935,6 +969,8 @@ func _update_orders() -> void:
 		name += " + SA-7"
 	if lead.get("javelin",false):
 		name += " + Javelin"
+	if lead.get("ew",false):
+		name += " + Jammer"
 	title.text = "%s  (%s)" % [name,lead.id]
 	var strength: int = world.forces.Combat.alive_members(lead)
 	var members: int = world.forces.Combat.members(lead)
@@ -950,8 +986,9 @@ func _update_orders() -> void:
 	_update_sa7(lead)
 	_update_transport(lead)
 	_update_aircraft(lead)
-	javelin_button.visible = lead.get("variant","") == "infantry"
-	equip_box.visible = javelin_button.visible or sa7_button.visible
+	javelin_button.visible = _kit_open(lead,"javelin")
+	_update_jammer(lead)
+	equip_box.visible = lead.get("variant","") == "infantry"
 	if not javelin_button.visible:
 		return
 	if lead.get("javelin",false):
@@ -969,9 +1006,9 @@ func _update_orders() -> void:
 		javelin_button.tooltip_text = "Training advances while stopped within 100 map units of the operational Barracks."
 		return
 	var error := production.javelin_training_error(lead.id,world.forces,world.economy.gold)
-	javelin_button.text = "Add Javelin\n50g · 30s" if error == "" else "Add Javelin\n"+error
+	javelin_button.text = "Add Javelin · 50g 30s" # Why it is unavailable is in the tooltip.
 	javelin_button.disabled = error != ""
-	javelin_button.tooltip_text = "Rearm standard Infantry at an operational Barracks. Training pauses if the squad moves or leaves the 100-unit radius."
+	javelin_button.tooltip_text = error if error != "" else "Rearm standard Infantry at an operational Barracks. Training pauses if the squad moves or leaves the 100-unit radius."
 
 # Repair assigns the nearest Bulldozer to this building, replacing its build queue.
 func send_repair() -> void:
@@ -2110,6 +2147,10 @@ func queue_product(product: String) -> void:
 	if product == "infantry_javelin":
 		queue_javelin_infantry()
 		return
+	if product == "infantry_jammer":
+		world.notify("Infantry with Jammer queued" if production.queue_kit_infantry("jammer",selected,world.economy) else production.kit_queue_error("jammer",selected,world.economy.gold,world.economy.stockpiles,production.available_population(world.economy)))
+		refresh()
+		return
 	if production.queue(selected,product,world.economy):
 		world.notify("%s queued" % Data.PRODUCTS[product].name)
 	else:
@@ -2433,6 +2474,7 @@ func refresh() -> void:
 		equip_box.visible = false
 		sa7_button.visible = false
 		javelin_button.visible = false
+		jammer_button.visible = false
 		unload_button.visible = false
 		return_button.visible = false
 		land_button.visible = false
@@ -2521,6 +2563,7 @@ func _rebuild_bar() -> void:
 	equip_box.visible = false
 	sa7_button.visible = false
 	javelin_button.visible = false
+	jammer_button.visible = false
 	return_button.visible = false
 	unload_button.visible = false
 	match mode():
@@ -2589,6 +2632,7 @@ func _rebuild_bar() -> void:
 			if production.buildings[selected].kind == "barracks":
 				product_buttons["infantry_javelin"] = _card("Produce_infantry_javelin","javelin_infantry",queue_product.bind("infantry_javelin"))
 				product_buttons["infantry_sa7"] = _card("Produce_infantry_sa7","sa7_infantry",queue_product.bind("infantry_sa7"))
+				product_buttons["infantry_jammer"] = _card("Produce_infantry_jammer","jammer_infantry",queue_product.bind("infantry_jammer"))
 			_build_recruitment()
 		"embassy":
 			# Agreements open only once the Embassy is built; until then the site can be cancelled.
@@ -2727,7 +2771,7 @@ func set_build_category(category: String) -> void:
 			category_tabs[tab_category].modulate = SELECT if active else Color.WHITE
 
 const PRODUCT_CAPTIONS := {"apc":"APC","bradley":"Bradley","ew_vehicle":"EW Vehicle","anti_armor":"Anti-Armor\nTechnical","cargo_truck":"Cargo\nTruck",
-	"infantry_javelin":"Infantry\n+ Javelin","infantry_sa7":"Infantry\n+ SA-7","uas_team_medium":"Medium\nUAS Team","uas_team_large":"Long Range\nUAS Team"}
+	"infantry_javelin":"Infantry\n+ Javelin","infantry_sa7":"Infantry\n+ SA-7","infantry_jammer":"Infantry\n+ Jammer","uas_team_medium":"Medium\nUAS Team","uas_team_large":"Long Range\nUAS Team"}
 
 func _build_recruitment() -> void:
 	var area := VBoxContainer.new()
@@ -4417,6 +4461,13 @@ func _update_building() -> void:
 			button.disabled = sa7_error != ""
 			button.tooltip_text = "Standard Infantry (%d personnel) plus a SA-7 launcher. Consumes 1 Advanced Munition. Exclusive equipment; all UAV sizes, largest first." % int(Data.PRODUCTS.infantry.personnel)
 			continue
+		if product == "infantry_jammer":
+			var jammer_error := production.kit_queue_error("jammer",selected,world.economy.gold,world.economy.stockpiles,avail_pop)
+			var profile := production.training_profile(selected,"infantry")
+			button.text = "Infantry + Jammer\n%dg · %ds%s" % [Data.PRODUCTS.infantry.cost+Production.kit_cost("jammer"),profile.duration+Production.kit_seconds("jammer"),"" if jammer_error == "" else "\n"+jammer_error]
+			button.disabled = jammer_error != ""
+			button.tooltip_text = "Standard Infantry (%d personnel) plus a Jammer, switched off until you turn it on. Exclusive equipment." % int(Data.PRODUCTS.infantry.personnel)
+			continue
 		if product == "infantry_javelin":
 			var javelin_error := production.javelin_queue_error(selected,world.economy.gold,world.economy.stockpiles,avail_pop)
 			var profile := production.training_profile(selected,"infantry")
@@ -4450,13 +4501,11 @@ func _update_building() -> void:
 		var used: bool = i < building.queue.size()
 		var button := queue_slots[i]
 		button.disabled = not used
-		button.icon = Icons.icon("sa7_infantry" if used and building.queue[i].get("upgrade","") == "sa7" else "javelin_infantry" if used and building.queue[i].get("upgrade","") == "javelin" else building.queue[i].product) if used else null
+		button.icon = Icons.icon(building.queue[i].upgrade+"_infantry" if used and building.queue[i].get("upgrade","") != "" else building.queue[i].product) if used else null
 		var item_name := ""
 		if used:
 			item_name = Data.PRODUCTS[building.queue[i].product].name
-			if building.queue[i].get("upgrade","") == "sa7": item_name += " + SA-7"
-			if building.queue[i].get("upgrade","") == "javelin":
-				item_name += " + Javelin"
+			if building.queue[i].get("upgrade","") != "": item_name += " + "+String(world.forces.KITS[building.queue[i].upgrade])
 			item_name += " · training +%d%%" % roundi(float(building.queue[i].get("training",0.0))*100)
 		button.tooltip_text = "%s · click to cancel and refund" % item_name if used else ""
 		button.text = "" if used else "—"
