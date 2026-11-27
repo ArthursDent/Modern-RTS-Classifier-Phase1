@@ -448,7 +448,8 @@ func observation(side := "red", faction_knowledge = null, faction_orders = null)
 			role = "support"
 		units.append({"id":unit.id,"kind":unit.kind,"product":unit.get("variant",""),"role":role,"position":unit.position,
 			"gun_deployment":unit.get("gun_deployment",0.0),"gun_action":unit.get("gun_action",""),"fire_range":unit.get("fire_range",0.0),
-			"reload_s":unit.get("reload",0.0),"fire_mission":unit.get("fire_mission",{}).duplicate(true),
+			"reload_s":unit.get("reload",0.0),"blast_radius":float(unit.get("artillery",{}).get("blast",0.0)),"fire_mission":unit.get("fire_mission",{}).duplicate(true),
+			"uav_launch_errors":{"isr":forces.launch_error(unit.id,"isr","small"),"fpv":forces.launch_error(unit.id,"fpv","small")} if unit.get("has_drone",false) else {},
 			"has_drone":unit.get("has_drone",false),"drones":unit.get("drones",{}).duplicate(),"drone_role":unit.get("drone_role",""),
 			"aircraft":unit.get("aircraft",false),"helicopter":unit.get("helicopter",false),"landed":unit.get("landed",false),
 			"capacity":forces.transport_capacity(unit),"cargo_load":forces.transport_load(unit),"ammo":unit.get("ammo",{}).duplicate(),

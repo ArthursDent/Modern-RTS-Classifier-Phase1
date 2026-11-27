@@ -337,6 +337,7 @@ def compact(observation, context):
         if unit.get("has_drone"):
             entry["drone_operator"] = True
             entry["airborne"] = unit.get("drones", {})
+            entry["launch_errors"] = unit.get("uav_launch_errors", {})
         if unit.get("drone_role"):
             entry["uav_role"] = unit["drone_role"]
         if unit.get("order"):
@@ -350,6 +351,8 @@ def compact(observation, context):
             entry["gun_action"] = unit.get("gun_action", "")
             entry["reload_s"] = round(float(unit.get("reload_s", 0)), 2)
             entry["fire_mission"] = unit.get("fire_mission", {})
+            entry["fire_range_map_units"] = round(float(unit.get("fire_range", 0)), 2)
+            entry["blast_radius_map_units"] = round(float(unit.get("blast_radius", 0)), 2)
         if unit.get("aircraft"):
             entry["aircraft"] = "helicopter" if unit.get("helicopter") else "jet"
             entry["landed"] = bool(unit.get("landed"))
@@ -366,6 +369,9 @@ def compact(observation, context):
            "objectives": [{"id": o["id"], "at": _xy(o["position"])} for o in observation["objectives"]]}
     if observation.get("spatial"):
         out["spatial"] = observation["spatial"]
+    for key in ("capture_points", "capture_income"):
+        if key in observation:
+            out[key] = observation[key]
     if observation.get("expansions"):
         out["expansions"] = []
         for x in observation["expansions"]:
@@ -438,7 +444,7 @@ def legal_summary(actions):
         elif kind == "subsidize_birthrate":
             out[kind] = {"cost": entry["cost"]["gold"], "seconds": entry["seconds"], "effect": entry["constraints"]}
         elif kind == "fire_mission":
-            out[kind] = {key: value for key, value in entry.items() if key != "type"}
+            out.setdefault(kind, []).append({key: value for key, value in entry.items() if key != "type"})
         elif kind == "allocate_uav":
             out[kind] = {"roles": entry["roles"], "sizes": entry["sizes"], "capacity_per_min": entry["capacity_per_minute"],
                          "current": entry["current"]}
@@ -481,7 +487,7 @@ def build_user(memory, observation, actions, context, results):
         lines.append("RESULTS OF YOUR LAST ORDERS: " + "; ".join(
             "%s %s%s" % (_describe(o), r["status"], (" (" + r["reason"] + ")") if r.get("reason") else "")
             for o, r in results))
-    events = [e for e in context.get("events", []) if e.get("kind") != "unit_built"]
+    events = context.get("events", [])
     if events:
         lines.append("EVENTS SINCE LAST DECISION: " + json.dumps(events[:20]))
     lines.append("YOUR NOTES: " + (memory.notes or "(none yet)"))

@@ -53,6 +53,7 @@ const PRIORITIES := ["nearest","weakest","armor","infantry","buildings","artille
 const LANE_OFFSET := 110.0 # Map units a flank route's waypoint sits beside the straight line.
 const LANE_MIN := 150.0 # Shorter moves ignore the route.
 const CAUTIOUS_REACH := 1.2 # A cautious order stops when an enemy is within this share of a unit's fire range.
+const FPV_LAUNCH_RANGE := 270.0 # Same launch-target limit for offers and validation.
 
 var next_id := 1
 var faction := "red"
@@ -85,12 +86,20 @@ static func available(observation: Dictionary) -> Dictionary:
 		legal.append({"type":"hold","units":units,"targets":[],"cost":{},"constraints":"Stops and fires at anything in reach"})
 	var aircraft: Array = observation.own.units.filter(func(u): return u.get("aircraft",false)).map(func(u): return u.id)
 	var guns: Array = observation.own.units.filter(func(u): return u.role == "artillery").map(func(u): return u.id)
-	var ready_guns: Array = observation.own.units.filter(func(u): return u.role == "artillery" and not u.get("moving",false) and float(u.get("gun_deployment",0.0)) >= 1.0 and u.get("gun_action","") == "" and float(u.get("reload_s",0.0)) <= 0.000001).map(func(u): return u.id)
+	var ready_guns: Array = observation.own.units.filter(func(u): return u.role == "artillery" and not u.get("moving",false) and float(u.get("gun_deployment",0.0)) >= 1.0 and u.get("gun_action","") == "" and float(u.get("reload_s",0.0)) <= 0.000001)
 	if not guns.is_empty():
-		if not ready_guns.is_empty():
-			legal.append({"type":"fire_mission","units":ready_guns,"targets":contacts+targets+["home"]+site_targets,
-				"ammunition":["HE","smoke"],"salvos_min":1,"salvos_max":10,
-				"constraints":"Stopped, fully laid, reloaded guns in range; HE needs a known contact (including stale); smoke may use any listed named target. Aim freezes at request-time location; quantity is salvos per battery. HE pauses if friendly troops enter blast radius."})
+		for gun: Dictionary in ready_guns:
+			for ammo: String in ["HE","smoke"]:
+				var in_range := []
+				for target: String in (contacts if ammo == "HE" else contacts+targets+["home"]+site_targets):
+					var point: Variant = resolve(target,observation)
+					if point == null or gun.position.distance_to(point) > float(gun.get("fire_range",0.0)): continue
+					if ammo == "HE" and observation.own.units.any(func(u): return u.get("hp",0.0) > 0.0 and not u.get("aircraft",false) and u.get("drone_role","") == "" and u.position.distance_to(point) <= float(gun.get("blast_radius",0.0))): continue
+					in_range.append(target)
+				if not in_range.is_empty():
+					legal.append({"type":"fire_mission","units":[gun.id],"targets":in_range,
+						"ammunition":[ammo],"salvos_min":1,"salvos_max":10,
+						"constraints":"Use this entry's battery, ammunition and target together. Ready and in range at request time; HE uses known reports and clear friendly blast space. Safety is checked again at each salvo."})
 		legal.append({"type":"lay_guns","units":guns,"targets":[],"cost":{},"constraints":"Explicitly deploys stopped guns before firing; stopping alone never deploys"})
 		legal.append({"type":"recover_guns","units":guns,"targets":[],"cost":{},"constraints":"Packs artillery for travel; moving also recovers guns before departure"})
 	if not aircraft.is_empty():
@@ -107,8 +116,17 @@ static func available(observation: Dictionary) -> Dictionary:
 	var unavailable := []
 	for unit: Dictionary in observation.own.units:
 		if unit.get("has_drone",false):
-			legal.append({"type":"launch_uav","units":[unit.id],"roles":["isr","fpv"],"sizes":["small"],
-				"targets":targets+contacts,"constraints":"Stopped operator; one of each role airborne; consumes own UAV stock; attacks require current contacts within flight range"})
+			for role: String in ["isr","fpv"]:
+				var error: String = unit.get("uav_launch_errors",{}).get(role,"")
+				if error != "":
+					unavailable.append({"type":"launch_uav","units":[unit.id],"role":role,"reason":error})
+					continue
+				var allowed: Array = targets+contacts
+				if role == "fpv":
+					allowed = contacts.filter(func(t): return observation.contacts.has(t.trim_prefix("contact:")) and unit.position.distance_to(resolve(t,observation)) <= FPV_LAUNCH_RANGE)
+				if not allowed.is_empty():
+					legal.append({"type":"launch_uav","units":[unit.id],"roles":[role],"sizes":["small"],
+						"targets":allowed,"constraints":"Use this entry's operator, role and target together. ISR waypoints are clamped to flight range; FPV targets are current and within launch range."})
 	for type: String in UNAVAILABLE:
 		unavailable.append({"type":type,"reason":UNAVAILABLE[type]})
 	var economy: Dictionary = observation.own.economy
@@ -226,7 +244,7 @@ static func option_count(actions: Dictionary) -> Dictionary:
 			"return_to_base","land","unload","lay_guns","recover_guns":
 				n = entry.units.size()
 			"fire_mission":
-				n = entry.units.size()*(entry.targets.size()+entry.targets.filter(func(t): return str(t).begins_with("contact:")).size())
+				n = entry.units.size()*entry.targets.size()*entry.ammunition.size()
 			"allocate_uav":
 				for role: String in entry.roles:
 					n += allocations(entry.sizes,entry.capacity_per_minute)-1
@@ -412,7 +430,7 @@ static func validate(order: Dictionary, observation: Dictionary) -> String:
 			var target: String = order.get("target","")
 			if not target.begins_with("contact:") or not observation.contacts.has(target.substr(8)):
 				return "Attack UAV needs a currently observed target"
-			if operators[0].position.distance_to(resolve(target,observation)) > 270.0:
+			if operators[0].position.distance_to(resolve(target,observation)) > FPV_LAUNCH_RANGE:
 				return "Target beyond attack mission range"
 		return ""
 	if type == "build_work":

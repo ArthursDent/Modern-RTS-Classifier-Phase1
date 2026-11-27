@@ -189,6 +189,11 @@ def prepare(matches, match_ids, out, window=6, stride=3, review_only=False):
             raise ValueError("Match IDs must be folder names")
         folder = matches / match_id
         manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+        status_path = folder / "recording-status.json"
+        if status_path.exists() and not review_only:
+            status = json.loads(status_path.read_text(encoding="utf-8"))
+            if status.get("recording_status") != "complete":
+                raise ValueError("Select completed recordings; recording is " + str(status.get("recording_status")) + ": " + match_id)
         raw = (folder / "decisions.jsonl").read_bytes()
         records = [json.loads(line) for line in raw.decode("utf-8").splitlines() if line.strip()]
         source_hashes[match_id] = hashlib.sha256(raw).hexdigest()

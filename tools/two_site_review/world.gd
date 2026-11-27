@@ -5,6 +5,7 @@ extends "res://world/world.gd"
 var review_sites := {}
 var review_quiet := false
 var review_steps := {"blue_south":0,"red_south":0}
+var review_controller = null
 
 func _sync_units(delta: float) -> void:
 	if not review_quiet: super._sync_units(delta)
@@ -68,6 +69,29 @@ func _each_site(step: Callable) -> void:
 func _step_site(delta: float, first: bool) -> void:
 	if review_sites.has(map_site_id): review_steps[map_site_id] += 1
 	super._step_site(delta,first)
+
+func _commander_unit_built(building: String, id: String) -> void:
+	if review_controller != null:
+		review_controller.unit_built(player_side(),building,id)
+
+func _trade_books() -> Dictionary:
+	var books := {"":diplomacy}
+	for id: String in review_sites: books[id] = review_sites[id].diplomacy
+	return books
+
+func _step_capture_points(delta: float) -> void:
+	if review_sites.is_empty():
+		super._step_capture_points(delta)
+		return
+	var economies := {}
+	var productions := {}
+	for id: String in review_sites:
+		economies[id] = review_sites[id].economy
+		productions[id] = review_sites[id].production
+	capture_points.step(delta,forces,economies,productions)
+	for event: Dictionary in capture_points.captured_events:
+		_notify("%s captured %s" % [event.site,event.id])
+		if review_controller != null: review_controller.capture_changed(event)
 
 func _settle_site(delta: float) -> void:
 	# Site-local tank accounting normally supplied by the same-faction registry.

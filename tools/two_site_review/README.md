@@ -13,27 +13,49 @@ not a side-balanced experiment or a test of country behavior.
 
 Run `tools/run_regression.py test_two_site_commander_review` for the free
 five-minute scripted test. The check verifies actual map homes, faction ownership,
-separate spending, repeated decisions and exactly 18,000 economy steps per side.
+separate spending, repeated decisions and one economy advance per actual tick,
+including early terminal runs.
 Recordings stay in this worktree's ignored `data/matches/pilot-*` directories.
+
+Fix candidate `two-site-review-fixes-20261127` follows the frozen model-tested
+`research-pilot-20261127` tag. It has only been checked with free tests. Both sites
+now receive capture rewards and public ownership feedback, their own trade books,
+and production completion callbacks into their separate order books. Capture
+objectives are offered by name; only own-site income and public ownership are
+exposed. Commander prerequisites use the normal faction-aware service check.
 
 `python tools/two_site_review/run.py --preflight` checks the API catalogue/key
 without calling models. `--paid` runs exactly four pilots, one per selected model,
 at most 300 simulated seconds each, plus a small schema probe per model. The
-authorized ceiling is $3/model, $12 combined, including probes and repair attempts;
+proposed ceiling is $3/model, $12 combined, including probes and repair attempts;
 40 outbound attempts/model, 8,192 output tokens, low reasoning where supported.
 Helpers use ports 18871-18874 with persistent budget ledgers. Existing ledgers or
 results prevent another paid invocation from creating fresh allowances.
+
+Another paid batch needs authorization. The fix candidate uses new match/output
+identities and a proposed 2,400-second wall cap per model. This accommodates more
+of the measured Qwen latency; it does not make the endpoint faster or guarantee
+completion. Every slot gets an atomic `recording-status.json` with its match ID
+and complete/failed/interrupted state. One failed slot leaves the other untouched
+slots available to test, but prevents the combined automatic export. Existing
+evidence is checked before any network call or metadata write.
+
+Recorder rows flush before the next provider request. This preserves completed
+decisions when a process is killed while awaiting a reply; it does not promise
+atomic recovery if killed during a file write. Malformed recordings remain refused.
+Runs restart from constructors; no automatic in-match resume or fresh allowance
+is created after interruption.
 
 DeepSeek is pinned to Pearl Research's FP8 endpoint: its own host failed the
 structured-output compatibility check before any model call. The model ID stays
 unchanged. Four successful pilots pass through the normal comparison exporter
 with `--review-only`, creating structured examples, PNGs, numeric windows and
-provenance in `outputs/two-site-model-review/inspection-export`. Its dataset is
+provenance in `outputs/<plan name>/inspection-export`. Its dataset is
 marked `review_only: true` and `training_eligible: false`. The default exporter
 still rejects pilots, including renamed folders with the pilot manifest flag.
 
 The source fingerprint includes the shared campaign, world and harness code,
-workbook, map source and exact shared prompt v3. Gameplay development in the main
+workbook, map source and exact shared prompt v4. Gameplay development in the main
 workspace cannot affect this worktree. Any change to hashed sources stops further
 model runs. Paid recordings retain exact prompts/schema outside classifier inputs.
 

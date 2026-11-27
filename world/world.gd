@@ -2084,7 +2084,7 @@ func _step_site(delta: float, first: bool) -> void:
 			push_error("Failed to equip Javelin on newly trained Infantry %s" % id)
 		if id != "":
 			ProductionView.Production.Training.apply(player_units()[id],float(done.get("training",0.0)))
-			if spectator_mode: commander.blue_unit_built(done.building,id)
+			_commander_unit_built(done.building,id)
 		# New units leave the bay for the building's rally point. Miners go straight to work
 		# unless the player has set a rally point for their Gold Mine.
 		if id != "" and (done.rally_set or not (player_units()[id].get("miner",false) or player_units()[id].get("aircraft",false))): # Aircraft stay on the pad until sent.
@@ -2102,6 +2102,15 @@ func _step_site(delta: float, first: bool) -> void:
 	if player_side() == "red":
 		for building: Dictionary in production_view.production.buildings.values():
 			if not forces._enemies.has(building.id): forces.add_enemy_structure(building)
+
+func _commander_unit_built(building: String, id: String) -> void:
+	if spectator_mode: commander.blue_unit_built(building,id)
+
+func _trade_books() -> Dictionary:
+	var books := {"":diplomacy}
+	if registry != null:
+		for site: String in registry.records: books[site] = registry.records[site].diplomacy
+	return books
 
 # The same economy's work after units have moved: training and Fuel.
 func _settle_site(delta: float) -> void:
@@ -2156,9 +2165,7 @@ func _physics_process(delta: float) -> void:
 		commander.advance(delta,self)
 	_each_site(func(first: bool): _step_site(delta,first))
 	forces.pipe_network = production_view.production.oil
-	forces.trade_books = {"":diplomacy}
-	if registry != null:
-		for site: String in registry.records: forces.trade_books[site] = registry.records[site].diplomacy
+	forces.trade_books = _trade_books()
 	forces.step(delta)
 	if Map.enabled:
 		# Discovery is authoritative state and advances even when no cosmetic frame

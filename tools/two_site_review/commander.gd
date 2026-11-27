@@ -7,6 +7,7 @@ var review_game
 func _init(game, red, blue, id: String, seconds: float, collection: Dictionary = {}) -> void:
 	super({"scenario":"probe","provider":red,"record":false,"seed":2711})
 	review_game = game
+	game.review_controller = self
 	forces = game.forces
 	production = game.review_sites.blue_south.production
 	blue_economy = game.review_sites.blue_south.economy
@@ -43,6 +44,11 @@ func observation(side := "red", faction_knowledge = null, faction_orders = null)
 	var seen := super.observation(side,faction_knowledge,faction_orders)
 	seen.home = Map.site_anchor(side+"_south")
 	seen.objectives = [{"id":"enemy_base","kind":"base","position":Map.site_anchor(("blue" if side == "red" else "red")+"_south")}]
+	# Capture ownership and flag locations are public; do not expose hidden contestants.
+	seen["capture_points"] = review_game.capture_points.points.map(func(p): return {"id":p.id,"position":p.position,"owner":p.owner,"credited_site_id":p.credited_site_id})
+	seen["capture_income"] = review_game.capture_points.site_rates(side+"_south",red_production if side == "red" else production)
+	for point: Dictionary in seen.capture_points:
+		seen.objectives.append({"id":"capture:"+point.id,"kind":"capture_point","position":point.position})
 	return seen
 
 func _red_sites(_side := "red") -> Array:
@@ -66,14 +72,35 @@ func _structure_site(kind: String, side := "red") -> Dictionary:
 func advance_review() -> void:
 	for side: String in ["blue","red"]:
 		var bank = production if side == "blue" else red_production
-		bank.commander_check = func(): return (forces._enemies if side == "red" else forces._units).values().any(func(u): return u.get("commander_officer",false) and u.get("home_site_id","") == side+"_south")
+		bank.commander_check = commander_present.bind(side)
 	_red_turn()
 	_blue_turn()
+
+func commander_present(side: String) -> bool:
+	var previous: String = forces.controlled_side
+	forces.controlled_side = side
+	var present: bool = forces.commander_in_service(side+"_south")
+	forces.controlled_side = previous
+	return present
 
 func finish_review() -> void:
 	if recorder != null:
 		_outcome(true)
 		recorder.close()
+	review_game.review_controller = null
+
+func unit_built(side: String, building: String, id: String) -> void:
+	var book = blue_orders if side == "blue" else orders
+	book.unit_built(building,id,time())
+	_built[side] += 1
+	var event := {"kind":"unit_built","id":id,"building":building,"time":time()}
+	if side == "blue": _blue_events.append(event)
+	else: _pending_events.append(event)
+
+func capture_changed(event: Dictionary) -> void:
+	var public_event := {"kind":"capture_point_captured","id":event.id,"owner":event.owner,"credited_site_id":event.site,"time":time()}
+	_blue_events.append(public_event.duplicate())
+	_pending_events.append(public_event)
 
 func review_end() -> bool:
 	var blue_cc: bool = production.buildings.values().any(func(b): return b.kind == "construction_center" and b.hp > 0)

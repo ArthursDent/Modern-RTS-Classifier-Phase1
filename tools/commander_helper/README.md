@@ -65,11 +65,17 @@ brief added to the prompt). `--backend mock` answers without a model (tests).
 Files: `helper.py` (server, prompt, backends), `primer.md` (the rules the model reads).
 The model also gets its own notes and its last five decisions at every call.
 
-## Standard commander prompt v3
+## Standard commander prompt v4
 
 The isolated two-site review adds site-local resources, hauled-material limits,
 construction/queue progress, changing map coordinates and execution-status
 interpretation. It does not prescribe a strategy or introduce new order types.
+
+Prompt v4 preserves every battery/ammunition/target offer as a separate entry,
+shows numeric gun ranges and UAV launch errors, and retains production-completion
+events. Updated-map review observations also include public capture objectives,
+ownership and own-site income; hidden contestants are not supplied. Offers are
+valid at request time. Subsequent changes or conflicting orders can still fail.
 
 Every backend uses `helper.build_system()` and `helper.build_user()`: mission,
 scenario rules, the shared `primer.md`, optional style, then recent decisions,

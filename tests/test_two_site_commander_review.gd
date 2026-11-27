@@ -37,7 +37,7 @@ func _run() -> void:
 		blue = External.new({"port":int(config.port),"personality":"free","mission":str(config.mission),"rules":str(config.rules)})
 		check(not blue.helper.has("error"),"Pilot helper is reachable")
 	var seconds := float(config.get("time_limit_s",300.0))
-	var id := str(config.get("match_id","pilot-two-site-scripted-20261127"))
+	var id := str(config.get("match_id","pilot-two-site-scripted-fixes-20261127"))
 	var c := Controller.new(game,Scripted.new({"name":"aggressive"}),blue,id,seconds,config.get("collection",{}))
 	for side: String in ["blue","red"]:
 		var seen := c.observation(side,c.blue_knowledge if side == "blue" else c.knowledge,c.blue_orders if side == "blue" else c.orders)
@@ -74,8 +74,8 @@ func _run() -> void:
 		game._sync_units(0.0)
 		for i in 4: await process_frame
 		await RenderingServer.frame_post_draw
-		DirAccess.make_dir_recursive_absolute("res://outputs/two-site-model-review")
-		root.get_texture().get_image().save_png("res://outputs/two-site-model-review/scripted-map.png")
+		DirAccess.make_dir_recursive_absolute("res://outputs/two-site-review-fixes-20261127")
+		root.get_texture().get_image().save_png("res://outputs/two-site-review-fixes-20261127/scripted-map.png")
 	c = null
 	for book: Dictionary in game.review_sites.values():
 		book.production.neighbours.clear()

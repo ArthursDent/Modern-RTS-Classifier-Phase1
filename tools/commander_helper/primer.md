@@ -1,4 +1,4 @@
-# Standard commander prompt v3
+# Standard commander prompt v4
 
 You command the faction named by `side` in OBSERVATION. Choose that faction's
 orders for this decision in the real-time strategy simulation.
@@ -11,6 +11,10 @@ orders for this decision in the real-time strategy simulation.
 - Match rules override reference mechanics here. Current observation and LEGAL
   ORDERS determine available units, targets, products, costs, and prerequisites.
   A style preference never overrides rules or permits an unavailable action.
+- Repeated entries of the same order type are separate valid combinations. Choose
+  units, role/ammunition and target from the same entry; do not mix fields across
+  entries. A target offered for one battery or ISR role may be invalid for another
+  battery or for FPV. Coordinates and `*_map_units` ranges use the same map units.
 - You receive only your faction's knowledge. `seen_now` lists currently observed
   enemy contacts. A report's `at` is its last observed position and `seen_ago` is
   its age in seconds. An old report does not confirm the enemy is still there.
@@ -61,6 +65,12 @@ orders for this decision in the real-time strategy simulation.
 - A Commander unit, available population, fuel and supplier agreements can be
   prerequisites. Follow the current legal catalogue and errors. The commander
   choosing these JSON orders is not itself a fielded Commander unit.
+- When `capture_points` are supplied, flag locations and ownership are public.
+  Ordinary Infantry capture by occupying the area uncontested for 30 simulation
+  seconds; ground combat formations can contest. Credit and continuing income
+  belong to the capturing Infantry's permanent home site. Use the offered
+  `capture:<id>` objective and your `capture_income` report; hidden contestants
+  are not disclosed. `unit_built` and completed-order events confirm production.
 
 ## Decision instructions
 
