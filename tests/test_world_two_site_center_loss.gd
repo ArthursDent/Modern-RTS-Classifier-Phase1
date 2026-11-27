@@ -7,6 +7,7 @@ func run() -> void:
 	check(Balance.load_workbook(),"Live workbook loads")
 	for faction: String in ["blue","red"]:
 		await open(faction+"_north","prepared_pair")
+		game.auto_haul = false # Trade, Fuel and Center checks count exact stock; hauling is covered by test_logistics_center.
 		var north := faction+"_north"
 		var south := faction+"_south"
 		var N: Dictionary = records()[north]

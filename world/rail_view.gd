@@ -277,12 +277,14 @@ func _clear_preview() -> void:
 	for child in preview_modules.get_children():
 		preview_modules.remove_child(child)
 		child.queue_free()
+	preview_line.visible = false
+	preview_modules.visible = false
 	_preview_sig.clear()
 
 func sync_preview() -> void:
 	var pv = world.production_view
 	if pv == null or pv.placing != "rail_track":
-		if not _preview_sig.is_empty():
+		if not _preview_sig.is_empty() or preview_modules.get_child_count() > 0 or (preview_line.mesh as ImmediateMesh).get_surface_count() > 0 or preview_modules.visible or preview_line.visible:
 			_clear_preview()
 		return
 	var anchor: Variant = pv.rail_anchor
@@ -298,9 +300,10 @@ func sync_preview() -> void:
 	var sig := [anchor, snap.get("point", Vector2.INF), plan.get("error", ""), plan.get("points", PackedVector2Array()).size(), ok]
 	if sig == _preview_sig:
 		return
-	_preview_sig = sig
 	_clear_preview()
 	_preview_sig = sig
+	preview_line.visible = true
+	preview_modules.visible = true
 	var color := Color(0.3, 0.9, 0.4) if ok else Color(0.95, 0.3, 0.25)
 	preview_line.material_override = world._flat(color)
 	preview_line.material_override.no_depth_test = true

@@ -41,7 +41,7 @@ func rules() -> void:
 		Combat.add_event(armor,1.0,1.0)
 	Combat.step_suppression(truck,1.0,1.0)
 	Combat.step_suppression(armor,1.0,1.0)
-	check(truck.fire_events.size() == 4 and truck.fire_events[0][1] == 0.5 and truck.suppression == 2.5,"Unarmored vehicles receive half-weight suppression events")
+	check(truck.fire_events.size() == 4 and truck.fire_events[0][1] == 0.5 and truck.suppression == 10.0,"Unarmored vehicles receive half-weight suppression events")
 	check(armor.get("suppression",0.0) == 0 and Combat.penalty(armor) == 0,"Armored vehicles resist suppression")
 	truck.suppression = 50
 	check(is_equal_approx(Combat.hit_chance(truck,false,0),Combat.accuracy(truck)*0.5),"Vehicle suppression reduces accuracy")

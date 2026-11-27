@@ -18,7 +18,7 @@ func _initialize() -> void:
 		var source: String = definition.provenance[key].source
 		check(definition[key] == JSON.parse_string(FileAccess.get_file_as_string("res://"+source)),"Complete packaged "+key+" equals approved source")
 	check(World.BOUNDS == Map.BOUNDS and Field.BOUNDS == Map.BOUNDS,"Both consumers use continuous 1440 square")
-	check(Map.hills().size() == 6 and Map.woods().size() == 24 and Map.mountains().size() == 14,"Six hills, twenty-four woods, fourteen approved outcrops")
+	check(Map.hills().size() == 6 and Map.woods().size() == 32 and Map.mountains().size() == 18,"Six hills, thirty-two woods, eighteen mountains")
 	var field := Field.new()
 	for area: Dictionary in definition.layout.capture_area_terrain:
 		check(World.terrain_at(Map.point(area.center)) == "Open","Flag area stays Open")
@@ -33,10 +33,9 @@ func _initialize() -> void:
 		var a := Map.site_anchor(faction+"_north")
 		var b := Map.site_anchor(faction+"_south")
 		check(is_equal_approx(a.distance_to(b)*Map.METRES_PER_UNIT,3500.0),"Friendly spacing 3500m")
-		check(World.route(a,b,"technical",field) == PackedVector2Array([b]),"Friendly corridor has no seam detour")
-		for x_offset in [-149.0,0.0,149.0]:
-			for i in 121:
-				check(World.terrain_at(a.lerp(b,i/120.0)+Vector2(x_offset/Map.METRES_PER_UNIT,0)) == "Open","300m corridor remains Open")
+		check(not World.route(a,b,"technical",field).is_empty(),"Vehicles route between friendly sites")
+		var enemy := Map.site_anchor("red_north" if faction == "blue" else "blue_north")
+		check(not World.route(a,enemy,"technical",field).is_empty(),"Vehicles route to the other side")
 	for x in [-1500.0,500.0,2300.0,4300.0]:
 		var a := Map.point([x,-1000])
 		var b := Map.point([x,4500])
@@ -45,6 +44,33 @@ func _initialize() -> void:
 	for node: Dictionary in definition.placement.neutral_nodes:
 		if node.kind == "rare_earth": outcrops.append(node)
 	for pair: Array in definition.placement.starting_rare_earth_relocation_option.edge_outcrops_by_site.values(): outcrops.append_array(pair)
+	# The six large mountains are the same reflected left-right and top-bottom.
+	var axis := Map.point([1415,1750])
+	for y in [-446.0,697.0,1247.0,2253.0,2803.0,3946.0]:
+		for x in [925.0,1415.0,1905.0]:
+			var at := Map.point([x,y])
+			check(World.terrain_at(at) == "Mountain" and World.terrain_at(Vector2(2*axis.x-at.x,at.y)) == "Mountain"
+				and World.terrain_at(Vector2(at.x,2*axis.y-at.y)) == "Mountain","Mirrored mountain at %d,%d" % [x,y])
+	# Every quarter is a mirror image: ground, minerals and wells.
+	var centre := Map.point([1415,1750])
+	var reflect := func(at: Vector2): return [Vector2(2*centre.x-at.x,at.y),Vector2(at.x,2*centre.y-at.y)]
+	var unlike := 0
+	for i in 6000:
+		var at := Vector2(fposmod(i*97.137,centre.x),fposmod(i*53.771,centre.y))
+		for other: Vector2 in reflect.call(at):
+			if World.terrain_at(other) != World.terrain_at(at): unlike += 1
+	check(unlike <= 6,"Ground mirrors across both axes (%d of 12000 samples differ)" % unlike)
+	var things: Array = []
+	for deposit: Dictionary in preload("res://campaign/mining.gd").new().deposits: things.append([deposit.resource,deposit.position])
+	for well: Dictionary in preload("res://campaign/oil_network.gd").new().reservoirs: things.append(["oil",well.position])
+	var lonely := 0
+	for thing: Array in things:
+		for other: Vector2 in reflect.call(thing[1]):
+			if not things.any(func(t): return t[0] == thing[0] and t[1].distance_to(other) < 0.1):
+				lonely += 1
+	check(lonely == 0,"Minerals and wells mirror across both axes (%d without a twin)" % lonely)
+	for node: Dictionary in definition.placement.neutral_nodes:
+		if node.kind != "rare_earth": check(World.terrain_at(Map.point(node.position_m)) in ["Open","Hills"],"Resource left buildable "+node.id)
 	for node: Dictionary in outcrops:
 		var deposit := Map.point(node.position_m)
 		var approach := Map.point(node.open_approach_m)
@@ -60,5 +86,5 @@ func _initialize() -> void:
 	check(Field.terrain_at(Vector2(40,40)) != "" and Field.road_cells.is_empty(),"Switching definitions drops scenario roads")
 	check(World.BOUNDS == Rect2(0,-540,960,1620) and Field.BOUNDS.size == Vector2(960,540),"Legacy bounds restored")
 	check(Landforms.hill_strength(Vector2(210,170)) > 0.9,"Legacy hills restored")
-	if failures == 0: print("PASS: two-site provenance, continuous terrain/routes, all fourteen REE approaches and legacy lifecycle")
+	if failures == 0: print("PASS: two-site provenance, continuous terrain/routes, all REE approaches and legacy lifecycle")
 	quit(0 if failures == 0 else 1)

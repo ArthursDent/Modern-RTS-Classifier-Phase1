@@ -127,12 +127,12 @@ func _suppression() -> void:
 	squad.max_hp = 1.0e6
 	f.add_garrison("G",open+Vector2(24,0),1.0e6) # Inside the reduced 28.5-unit garrison reach.
 	var guard: Dictionary = f._enemies.G
-	ticks(f,60*10)
+	ticks(f,60*3)
 	var meter: float = squad.suppression
-	# Level 1: +2.5 points per second. The first events land after the first projectile flight.
-	check(meter > 20.0 and meter <= 25.0,"Level 1 builds 2.5 points/s under effective fire: %.1f after 10 s" % meter)
-	check(guard.suppression > 40.0,"A garrison (no experience) uses the general baseline, 5 points/s: %.1f" % guard.suppression)
-	ticks(f,60*15)
+	# Level 1: +10 points per second. The first events land after the first projectile flight.
+	check(meter > 15.0 and meter <= 30.0,"Level 1 builds 10 points/s under effective fire: %.1f after 3 s" % meter)
+	check(guard.suppression > 15.0,"A garrison (no experience) uses the general baseline, 10 points/s: %.1f" % guard.suppression)
+	ticks(f,60*10)
 	check(is_equal_approx(squad.suppression,50.0),"Level 1 caps at 50: %.1f" % squad.suppression)
 	check(is_equal_approx(Combat.penalty(squad),0.5),"Suppression 50 is a 50% accuracy and speed penalty")
 	# Movement slows by the same penalty.
@@ -148,7 +148,7 @@ func _suppression() -> void:
 	f.step(2.5) # Fire counts as stopped after 1.25 volley intervals (2 s at the halved attack speed).
 	var after_stop: float = squad.suppression
 	f.step(4.0)
-	check(after_stop > 44.0 and absf((after_stop-squad.suppression)-20.0) < 0.01,"Recovery starts when fire stops, 5 points/s: %.1f -> %.1f" % [after_stop,squad.suppression])
+	check(after_stop > 40.0 and absf((after_stop-squad.suppression)-20.0) < 0.01,"Recovery starts when fire stops, 5 points/s: %.1f -> %.1f" % [after_stop,squad.suppression])
 	ticks(f,60*10)
 	check(squad.suppression == 0.0,"Fully recovered")
 

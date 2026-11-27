@@ -6,6 +6,7 @@ extends Node
 # Bulldozer is selected, and recruitment cards plus the unit queue while a
 # building is selected. All rules live in campaign/production.gd; this script
 # only draws state and forwards clicks.
+const Hauling = preload("res://campaign/hauling.gd")
 const SteelTheme = preload("res://world/steel_theme.gd")
 const ConstructionCard = preload("res://world/construction_card.gd")
 const Data = preload("res://campaign/production_data.gd")
@@ -23,12 +24,12 @@ const Rail = preload("res://campaign/rail.gd")
 const CELL_METRES := Field.CELL_SIZE*World.METRES_PER_UNIT # One engineer work fills one field cell.
 # Bulldozer build menu tabs (user, 2026-11-18): pick a category, then its buildings.
 const BUILD_CATEGORIES := {
-	"military":["barracks","vehicle_factory","helo_factory","air_factory","artillery_factory","uav_factory","training_complex"],
-	"economy":["gold_mine","iron_mine","steel_mill","rare_earth_mine","chip_factory","oil_well","refinery","munitions_foundry","embassy","construction_center","road","pipeline","rail_station","rail_track"],
+	"military":["barracks","vehicle_factory","helo_factory","air_factory","artillery_factory","uav_factory","training_complex","construction_center"],
+	"economy":["gold_mine","iron_mine","steel_mill","rare_earth_mine","chip_factory","oil_well","refinery","munitions_foundry","logistics_center","embassy","road","pipeline","rail_station","rail_track"],
 	"defense":["antiair_battery","wall","trench","bunker","minefield"],
 }
 const CATEGORY_NAMES := {"military":"Military","economy":"Economy","defense":"Defense"}
-const BUILD_ORDER := ["barracks","vehicle_factory","helo_factory","air_factory","antiair_battery","artillery_factory","uav_factory","training_complex","gold_mine","iron_mine","steel_mill","rare_earth_mine","chip_factory","oil_well","refinery","munitions_foundry","embassy","construction_center","rail_station"]
+const BUILD_ORDER := ["barracks","vehicle_factory","helo_factory","air_factory","antiair_battery","artillery_factory","uav_factory","training_complex","gold_mine","iron_mine","steel_mill","rare_earth_mine","chip_factory","oil_well","refinery","munitions_foundry","logistics_center","embassy","construction_center","rail_station"]
 const SELECT := Color("#f2d16b")
 const CARD := Vector2(68,112) # One card per building or product (eight fit beside the queue and the minimap).
 const SLOT := Vector2(44,44) # One queue slot.
@@ -47,6 +48,7 @@ var pipe_preview: Array[Vector2i] = []
 var rail_anchor: Variant = null
 var rail_hover_snap := {}
 var rail_plan := {}
+var _rail_hover_rev := -1
 var wall_anchor: Variant = null
 var work_facing := Vector2i.RIGHT # R turns a wall or trench between east-west and north-south.
 var wall_preview: Array[Vector2i] = []
@@ -97,6 +99,8 @@ var hint := Label.new()
 var repair_button := Button.new() # Shown while a damaged operational building is selected.
 var upgrade_button := Button.new()
 var subsidize_button := Button.new() # Construction Center: Subsidize Birthrate (200g, 2x growth for 3 min).
+var haul_button := Button.new() # Factories, producers, the Embassy and stations: Cargo Truck priority.
+var ferry_buttons := {} # good -> Button on the selected Rail Station.
 var decommission_button := Button.new() # Operational non-Center buildings: return staffed workers to Working-Age.
 var demobilize_button := Button.new() # Surviving unit: disband anywhere to return HP-scaled Personnel to Working-Age.
 var equip_box := HBoxContainer.new() # Side-by-side Javelin + SA-7 buttons so info stays compact.
@@ -170,6 +174,12 @@ func _ready() -> void:
 	subsidize_button.visible = false
 	subsidize_button.pressed.connect(subsidize_birthrate)
 	info.add_child(subsidize_button)
+	haul_button.name = "HaulPriority"
+	haul_button.focus_mode = Control.FOCUS_NONE
+	haul_button.add_theme_font_size_override("font_size",12)
+	haul_button.visible = false
+	haul_button.pressed.connect(cycle_haul_priority)
+	info.add_child(haul_button)
 	decommission_button.name = "DecommissionBuilding"
 	decommission_button.focus_mode = Control.FOCUS_NONE
 	decommission_button.add_theme_font_size_override("font_size",12)
@@ -604,6 +614,7 @@ func hover(screen: Vector2) -> void:
 		ghost_label.text = "Minefield · %d pieces (%d m) · %dg\n%s" % [wall_preview.size(),wall_preview.size()*5,ceili(world.forces.mine_line_cost(wall_preview)),"Release to lay" if ok else error]
 	elif placing == "rail_track":
 		var snap: Dictionary = world.forces.rail.snap_point(target)
+		var prev_pt: Vector2 = rail_hover_snap.get("point",Vector2.INF)
 		rail_hover_snap = snap
 		target = snap.point
 		if rail_anchor == null:
@@ -612,7 +623,13 @@ func hover(screen: Vector2) -> void:
 			ok = point_err == ""
 			ghost_label.text = "Rail Track · %dg + %d Steel / 25m\n%s" % [int(Rail.section_cost_gold()),int(Rail.section_cost_steel()),("Click start (snapped)" if snap.kind != "free" else "Click start") if ok else point_err]
 		else:
-			rail_plan = world.forces.rail.plan_route(rail_anchor,target,world.height_at,world.all_buildings())
+			var rev_now: int = world.forces.rail.revision * 1024 + production.buildings.size()
+			var same_target: bool = _rail_hover_rev == rev_now and not rail_plan.is_empty() \
+				and prev_pt.is_finite() and prev_pt.distance_squared_to(target) < 0.01 \
+				and rail_plan.get("start_snap",{}).get("point",Vector2.INF).distance_squared_to(rail_anchor) < 0.0001
+			if not same_target:
+				rail_plan = world.forces.rail.plan_route(rail_anchor,target,world.height_at,world.all_buildings())
+				_rail_hover_rev = rev_now
 			var err := str(rail_plan.get("error",""))
 			var builder_id := _rail_builder()
 			var pay_econ: Variant = world.economy if builder_id == "" or not world.player_units().has(builder_id) else world.forces.unit_economy(world.player_units()[builder_id],world.economy)
@@ -666,7 +683,11 @@ func try_place(screen: Vector2, queued := false, remove_pipe := false) -> bool:
 			hover(screen)
 			refresh()
 			return false
-		var plan: Dictionary = world.forces.rail.plan_route(rail_anchor,snap.point,world.height_at,world.all_buildings())
+		var rev_now: int = world.forces.rail.revision * 1024 + production.buildings.size()
+		var can_reuse: bool = _rail_hover_rev == rev_now and not rail_plan.is_empty() \
+			and rail_hover_snap.get("point",Vector2.INF).distance_squared_to(snap.point) < 0.0001 \
+			and rail_plan.get("start_snap",{}).get("point",Vector2.INF).distance_squared_to(rail_anchor) < 0.0001
+		var plan: Dictionary = rail_plan if can_reuse else world.forces.rail.plan_route(rail_anchor,snap.point,world.height_at,world.all_buildings())
 		if str(plan.get("error","")) != "":
 			world.notify(str(plan.error))
 			return false
@@ -2305,6 +2326,8 @@ func refresh() -> void:
 		repair_button.visible = false
 		subsidize_button.visible = false
 		decommission_button.visible = false
+	if active_mode not in ["building","embassy"]:
+		haul_button.visible = false
 	if active_mode in ["group","building","embassy","work","rail","train"]:
 		demobilize_button.visible = false
 	if active_mode != "orders":
@@ -2454,6 +2477,7 @@ func _rebuild_bar() -> void:
 			if production.buildings[selected].kind == "rail_station":
 				drone_buttons["buy_train"] = _card("BuyTrain","train",buy_train_at_station)
 				ConstructionCard.prepare(drone_buttons["buy_train"],Vector2(104,88))
+				_build_ferry()
 				return
 			if production.buildings[selected].kind == "antiair_battery": return
 			for product: String in Data.BUILDINGS[production.buildings[selected].kind].products:
@@ -2939,6 +2963,7 @@ func _update_embassy() -> void:
 	_update_repair(building)
 	_update_building_staff_actions(building)
 	if not production.operational(selected):
+		haul_button.visible = false
 		detail.text = "Under construction · %d%% · %ds left%s" % [roundi(production.progress(selected)*100),ceili(building.build_remaining),"" if building.get("attended",true) else " - waiting for Bulldozer"]
 		return
 	var available_trucks := 0
@@ -2950,6 +2975,7 @@ func _update_embassy() -> void:
 		trade_site_button.visible = trade.id != ""
 		trade_site_button.text = "Orders for: %s" % trade.id.replace("_"," ").capitalize()
 		if trade.id != "": detail.text = "Orders for %s · %dg\n%s" % [trade.id.replace("_"," ").capitalize(),floori(trade.economy.gold),detail.text]
+	_update_haul(building)
 	_update_advisors()
 	for supplier: String in diplomacy_controls:
 		var terms: Dictionary = Diplomacy.SUPPLIERS[supplier]
@@ -3417,6 +3443,14 @@ func _build_cargo_truck() -> void:
 	trip_row.add_theme_constant_override("separation",4)
 	box.add_child(trip_row)
 	var shuttle_row := _shuttle_row(box,_cargo_send_shuttle,_cargo_toggle_return)
+	var haul := Button.new()
+	haul.name = "CargoHaul"
+	haul.custom_minimum_size = Vector2(76,24)
+	haul.focus_mode = Control.FOCUS_NONE
+	haul.add_theme_font_size_override("font_size",11)
+	haul.pressed.connect(_cargo_toggle_haul)
+	haul.tooltip_text = "On: this truck supplies factories and collects from producers. Any order you give turns it off."
+	shuttle_row[0].get_parent().add_child(haul)
 	var from_lbl := Label.new()
 	from_lbl.text = "From"
 	from_lbl.add_theme_font_size_override("font_size",11)
@@ -3505,7 +3539,14 @@ func _build_cargo_truck() -> void:
 		max_btn.pressed.connect(_cargo_max.bind(slot))
 		row.add_child(max_btn)
 		rows.append({"name":name_lbl,"qty":qty_lbl,"plus":plus,"minus":minus,"max":max_btn})
-	cargo_controls = {"source":source,"dest":dest,"send":send_btn,"auto":auto_btn,"rows":rows,"shuttle":shuttle_row[0],"return":shuttle_row[1]}
+	cargo_controls = {"source":source,"dest":dest,"send":send_btn,"auto":auto_btn,"rows":rows,"shuttle":shuttle_row[0],"return":shuttle_row[1],"haul":haul}
+
+# Turns hauling on for the selected trucks, or off when the lead truck already hauls.
+func _cargo_toggle_haul() -> void:
+	var on: bool = not _lead().get("haul",true)
+	for id: String in world.selected_units():
+		world.forces.set_hauling(id,on)
+	refresh()
 
 func _update_cargo_truck() -> void:
 	var lead := _lead()
@@ -3522,6 +3563,9 @@ func _update_cargo_truck() -> void:
 		elif ph == "move_load": task = "Heading to pickup"
 		elif ph == "move_unload": task = "Hauling to dropoff"
 		if fo.get("auto",false): task = "Shuttle · "+task
+		if fo.has("haul"):
+			var target: Dictionary = world.forces.freight_endpoint("building:"+String(fo.haul))
+			task = "%s · %s" % [target.get("label","Hauling"),task]
 	detail.text = "Load: %.2f / %.0f cars\n%s\nTask: %s\nRight-click Base/Station: %s" % [
 		cars,cap,Rail.freight_summary(freight),task,"deliver" if not freight.is_empty() else "pick up"]
 	detail.tooltip_text = "1 boxcar = %dg / %d Fuel / %d Stl / %d Chp / %d Mun. Truck holds %.0f cars; %ds load/unload." % [
@@ -3564,6 +3608,7 @@ func _update_cargo_truck() -> void:
 	cargo_controls.auto.disabled = auto_mode
 	cargo_controls.shuttle.disabled = send_btn.disabled
 	cargo_controls["return"].text = _return_text(cargo_return)
+	cargo_controls.haul.text = "Haul: %s" % ("on" if lead.get("haul",true) else "off")
 	drone_buttons["cancel_freight"].disabled = not lead.has("freight_order") and lead.destination == null
 	var rows: Array = cargo_controls.rows
 	for slot in mini(rows.size(),cargo_priority.size()):
@@ -3991,6 +4036,8 @@ func _update_building() -> void:
 	var spec: Dictionary = Data.BUILDINGS[building.kind]
 	upgrade_button.visible = building.kind in ["uav_factory","training_complex"] and production.operational(selected)
 	title.text = "%s  (%s)" % [spec.name,selected]
+	if not production.operational(selected) or building.kind == "antiair_battery":
+		haul_button.visible = false
 	var staff := _staff_text(building)
 	detail.tooltip_text = "%s\n%s" % [spec.name,staff]
 	_update_building_staff_actions(building)
@@ -4028,6 +4075,9 @@ func _update_building() -> void:
 			btn.tooltip_text = err if err != "" else "Buy a complete train (20 boxcars, 1,000 HP, 30s) at this station."
 			ConstructionCard.refresh(btn,false)
 	_update_repair(building)
+	if building.kind == "rail_station":
+		_update_haul(building)
+		_update_ferry(building)
 	if building.kind in ["antiair_battery","rail_station"]: return
 	if building.kind == "training_complex":
 		var left := float(building.get("complex_upgrade_remaining",0.0))
@@ -4069,6 +4119,7 @@ func _update_building() -> void:
 			var card: Button = uav_stock_cards[key]
 			card.text = "%s %s\n%d %s" % [parts[1].capitalize(),"ISR" if parts[2] == "isr" else "Attack",
 				int(world.economy.stockpiles.get(key,0)),"in stock" if needed <= level else "\u00b7 Needs Level %d" % needed]
+			if production.hauled and needed <= level: card.text += " \u00b7 %d here" % Hauling.held(building,key)
 			card.modulate = Color.WHITE if needed <= level else Color(1,1,1,0.55)
 			card.tooltip_text = Diplomacy.UAS_IMPORT_NAMES.get(key,key)+" stockpile"
 			var controls: Dictionary = uav_allocation_controls[key]
@@ -4094,6 +4145,7 @@ func _update_building() -> void:
 	if building.kind in ["oil_well","refinery"] and production.operational(selected):
 		detail.text = "%s\n%s\n%s" % [staff,"Pipeline connected" if production.oil.connected(production,selected) else "No connected oil supply · lay pipeline",
 			"Crude tank: %.1f / 100" % float(building.get("crude",0.0)) if building.kind == "refinery" else "Pumps only through pipe to an operational refinery"]
+	_update_haul(building)
 	var avail_pop: int = production.available_population(world.economy)
 	for product: String in product_buttons:
 		var button: Button = product_buttons[product]
@@ -4157,6 +4209,74 @@ func _update_building() -> void:
 		var duration: float = float(building.queue[0].get("duration",Data.PRODUCTS[building.queue[0].product].seconds)) if i == 0 and used else 1.0
 		queue_bars[i].value = 1.0-building.queue[0].remaining/duration if i == 0 and used else 0.0
 		queue_bars[i].modulate.a = 1.0 if i == 0 and used else 0.25
+
+# What the building holds for Cargo Trucks, and the priority button, on the player's hauled sites.
+func _update_haul(building: Dictionary) -> void:
+	var kind: String = building.kind
+	var producer: bool = Hauling.PRODUCERS.has(kind)
+	var needs: Array[String] = Hauling.materials(kind)
+	haul_button.visible = production.hauled and production.operational(selected) and (producer or not needs.is_empty() or kind in ["embassy","rail_station"])
+	if not haul_button.visible:
+		return
+	var lines: Array[String] = []
+	if not needs.is_empty():
+		lines.append("Store: "+", ".join(needs.map(func(g): return "%s %d/%d" % [Rail.CARGO_LABELS[g],Hauling.stored(building,g),Hauling.store_cap()])))
+	if producer:
+		lines.append("Awaiting pickup: %d/%d%s" % [Hauling.output(building),Hauling.output_cap()," · paused" if Hauling.output(building) >= Hauling.output_cap() else ""])
+	if kind == "embassy":
+		var waiting: Dictionary = Hauling.collectable(building)
+		if not waiting.is_empty(): lines.append("Awaiting pickup: "+Rail.freight_summary(waiting))
+		for good: String in building.get("wanted",{}):
+			lines.append("For export: %s %d/%d" % [Rail.CARGO_LABELS[good],mini(Hauling.held(building,good),int(building.wanted[good])),building.wanted[good]])
+	if world.forces.freight_endpoint("site:"+String(building.get("home_site_id",""))).is_empty():
+		lines.append("No Logistics Center")
+	if producer:
+		detail.text = "HP %d/%d · %s\n%s" % [building.hp,building.max_hp,_staff_text(building),"\n".join(lines)]
+	elif not lines.is_empty():
+		detail.text += "\n"+"\n".join(lines)
+	haul_button.text = "Hauling: %s" % Hauling.PRIORITY_NAMES[Hauling.priority(building)]
+	haul_button.tooltip_text = "Cargo Trucks serve High buildings first; Off skips this one. Click to change."
+
+# Station ferrying by Center trucks: off, send the Center's stock to the station, or bring it back.
+func _build_ferry() -> void:
+	var grid := GridContainer.new()
+	grid.name = "Ferry"
+	grid.columns = 3
+	cards.add_child(grid)
+	ferry_buttons.clear()
+	for good: String in Hauling.FERRY_GOODS:
+		var button := Button.new()
+		button.name = "Ferry_"+good
+		button.custom_minimum_size = Vector2(112,42)
+		button.focus_mode = Control.FOCUS_NONE
+		button.add_theme_font_size_override("font_size",11)
+		button.tooltip_text = "Cargo Trucks from the Logistics Center move this between the Center and this station. Click to change."
+		button.pressed.connect(cycle_ferry.bind(good))
+		grid.add_child(button)
+		ferry_buttons[good] = button
+
+func _update_ferry(building: Dictionary) -> void:
+	for good: String in ferry_buttons:
+		var button: Button = ferry_buttons[good]
+		if not is_instance_valid(button): continue
+		button.visible = production.hauled
+		var mode := int(building.get("ferry",{}).get(good,0))
+		button.text = "%s\n%s" % ["UAVs" if good == "uav" else Rail.CARGO_LABELS[good],"To station" if mode > 0 else ("To Center" if mode < 0 else "Not ferried")]
+
+func cycle_ferry(good: String) -> void:
+	if not production.buildings.has(selected):
+		return
+	var building: Dictionary = production.buildings[selected]
+	var mode := int(building.get("ferry",{}).get(good,0))
+	Hauling.set_ferry(building,good,1 if mode == 0 else (-1 if mode > 0 else 0))
+	refresh()
+
+func cycle_haul_priority() -> void:
+	if not production.buildings.has(selected):
+		return
+	var building: Dictionary = production.buildings[selected]
+	building["haul_priority"] = posmod(Hauling.priority(building)-1,Hauling.PRIORITY_NAMES.size()) # High, Normal, Low, Off.
+	refresh()
 
 # The unit being produced stands on a pad in front of the building and
 # rises with the production progress; it disappears when the queue is empty.

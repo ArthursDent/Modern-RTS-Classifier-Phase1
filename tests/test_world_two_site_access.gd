@@ -112,9 +112,9 @@ func test_deposit(deposit: Dictionary, index: int) -> void:
 		check(offset.x >= -2 and offset.x < 2 and offset.y >= -2 and offset.y < 2,"No constructed approach road "+deposit.id)
 		pad_count += 1
 	check(game.forces.work_sites.values().all(func(w): return w.kind != "road"),"No road construction orders")
-	var chips_before: int = game.economy.stockpiles.semiconductor_chips
+	var chips_before: int = game.mining.chips_made # The factory holds its output for collection.
 	await step(15)
-	check(game.economy.stockpiles.semiconductor_chips > chips_before,"Returned ore becomes Chips")
+	check(game.mining.chips_made > chips_before,"Returned ore becomes Chips")
 	access_evidence.append({"deposit":deposit.id,"site":game.map_site_id,"seconds_to_delivery":seconds,
 		"free_foundation_pieces":pad_count,"constructed_approach_pieces":0,"road_orders":0,
 		"delivered":game.mining.ree_delivered-before,"catalogue_gold_paid":game.ProductionView.Data.BUILDINGS.rare_earth_mine.cost+game.ProductionView.Data.BUILDINGS.chip_factory.cost,

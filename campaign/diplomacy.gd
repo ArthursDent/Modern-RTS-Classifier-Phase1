@@ -2,6 +2,7 @@ extends RefCounted
 
 const Data = preload("res://campaign/production_data.gd")
 const World = preload("res://shared/world.gd")
+const Hauling = preload("res://campaign/hauling.gd")
 
 const ROAD_ENTRY := Vector2(0,303)
 const TRUCK_STAGING := [Vector2(-16,306.7),Vector2(-32,310.4),Vector2(-48,314.1),Vector2(-64,317.8)]
@@ -31,6 +32,7 @@ static var TRUCK_HEALTH := 50.0
 const RED_ROAD_ENTRY := Vector2(959,290)
 const RED_TRUCK_STAGING := [Vector2(975,290),Vector2(991,290),Vector2(1007,290),Vector2(1023,290)]
 
+var _staged := {} # Export goods already at the player's Embassy; refreshed every step.
 var side := "blue"
 var home_site_id := "" # Set when several sites trade at once: each uses only its own trucks.
 # Continuous Fuel imports (user, 2026-11-15): a standing order of `fuel_subscription` Fuel per minute,
@@ -169,7 +171,7 @@ func available_export_stock(resource: String, economy) -> int:
 	var reserved := 0
 	for order: Dictionary in orders:
 		if order.get("direction","") == "export" and order.resource == resource and not order.loaded: reserved += int(order.quantity)
-	return maxi(0,int(economy.stockpiles.get(resource,0))-reserved)
+	return maxi(0,int(economy.stockpiles.get(resource,0))-maxi(0,reserved-int(_staged.get(resource,0))))
 
 func order_export(resource: String, quantity: int, economy, forces) -> String:
 	if price_options(resource).is_empty(): return "This resource cannot be exported"
@@ -362,6 +364,7 @@ func step(delta: float, forces, economy, production) -> Array[String]:
 		return notices
 	clock += delta
 	for truck: Dictionary in trucks(forces).values(): forces.configure_truck_speed(truck)
+	var embassy := _note_embassy(production)
 	var completed_orders := []
 	for index in range(orders.size()-1,-1,-1):
 		var order: Dictionary = orders[index]
@@ -387,15 +390,20 @@ func step(delta: float, forces, economy, production) -> Array[String]:
 					truck.delivery_state = "stranded"
 					continue
 				var order: Dictionary = orders[index]
-				if int(economy.stockpiles.get(order.resource,0)) < int(order.quantity):
-					if not order.get("stock_wait",false): notices.append("%s waiting at Construction Center for export stock" % order.id)
+				var at_embassy: bool = not embassy.is_empty() and order.resource != "fuel" # Fuel is piped, not hauled.
+				var ready: int = Hauling.held(embassy,order.resource) if at_embassy else int(economy.stockpiles.get(order.resource,0))
+				if ready < int(order.quantity):
+					if not order.get("stock_wait",false): notices.append("%s waiting at the %s for export stock" % [order.id,"Embassy" if at_embassy else "Construction Center"])
 					order.stock_wait = true
 					continue
 				if not _route_truck(forces,truck,truck.home_position):
 					if not order.route_error: notices.append("%s waiting; no export route to the %s edge" % [order.id,edge()])
 					order.route_error = true
 					continue
-				economy.stockpiles[order.resource] -= int(order.quantity)
+				if at_embassy:
+					Hauling.add_held(embassy,order.resource,-int(order.quantity))
+				else:
+					economy.stockpiles[order.resource] -= int(order.quantity)
 				order.loaded = true
 				truck.delivery_state = "export_departure"
 				notices.append("%s picked up %d %s for export" % [order.id,order.quantity,order.product_name])
@@ -422,9 +430,13 @@ func step(delta: float, forces, economy, production) -> Array[String]:
 				forces._advance(truck,delta)
 				if truck.destination == null:
 					var order: Dictionary = orders[order_index]
-					economy.add_stock(order.resource,order.quantity)
+					var held_here: bool = not embassy.is_empty() and order.resource != "fuel"
+					if held_here:
+						Hauling.add_held(embassy,order.resource,int(order.quantity))
+					else:
+						economy.add_stock(order.resource,order.quantity)
 					var terms: Dictionary = SUPPLIERS[order.supplier]
-					notices.append("%d %s delivered to the Construction Center" % [order.quantity,order.get("product_name",terms.resource)])
+					notices.append("%d %s delivered to the %s" % [order.quantity,order.get("product_name",terms.resource),"Embassy" if held_here else "Construction Center"])
 					orders.remove_at(order_index)
 					truck.order_id = ""
 					if _route_truck(forces,truck,truck.home_position):
@@ -447,12 +459,28 @@ func step(delta: float, forces, economy, production) -> Array[String]:
 		_standing_timer = STANDING_PERIOD
 		_run_standing(forces,economy,production,notices)
 	_dispatch(forces,production,notices)
+	_note_embassy(production)
 	return notices
+
+# Tell the Embassy what its unloaded export orders need, so Cargo Trucks bring it.
+func _note_embassy(production) -> Dictionary:
+	var embassy: Dictionary = production.trade_embassy() if production != null else {}
+	_staged = embassy.get("held",{})
+	if not embassy.is_empty():
+		var wanted := {}
+		for order: Dictionary in orders:
+			if order.get("direction","") == "export" and not order.loaded and order.resource != "fuel":
+				wanted[order.resource] = int(wanted.get(order.resource,0))+int(order.quantity)
+		embassy["wanted"] = wanted
+	return embassy
 
 func _dispatch(forces, production, notices: Array[String]) -> void:
 	var centers: Array = production.buildings.values().filter(func(b): return b.kind == "construction_center" and production.operational(b.id))
 	var target: Vector2
-	if not centers.is_empty():
+	var embassy: Dictionary = production.trade_embassy()
+	if not embassy.is_empty():
+		target = embassy.position
+	elif not centers.is_empty():
 		target = centers[0].position
 	elif home_site_id != "":
 		target = World.Map.site_anchor(home_site_id) # Center lost: the saved point until a replacement completes (two-site-theatre.md).

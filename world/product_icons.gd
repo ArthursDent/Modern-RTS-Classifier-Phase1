@@ -404,6 +404,9 @@ static func _draw(product: String) -> Image:
 				_rect(image,Rect2i(x,10,2,12),METAL)
 				_rect(image,Rect2i(x-3,8,8,6),Color("#d9573e"))
 			_rect(image,Rect2i(4,32,32,2),Color("#5d6648"))
+		"logistics_center":
+			_factory(image,Color("#7d7a66"))
+			for x in [6,15,24]: _rect(image,Rect2i(x,24,7,10),Color("#d4af75"))
 		"embassy":
 			_rect(image,Rect2i(5,18,30,14),Color("#827b67"))
 			_rect(image,Rect2i(3,14,34,5),Color("#615b4d"))

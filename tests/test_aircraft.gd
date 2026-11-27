@@ -82,9 +82,12 @@ func _run() -> void:
 	var air: String = production.add_building("air_factory",Vector2(330,250),true)
 	game.economy.gold = 5000
 	game.economy.stockpiles.steel = 10
+	production.hauled = true # As the first world tick sets it for the player.
+	for factory: String in [helo,air]:
+		production.buildings[factory]["stores"] = {"steel":10} # The player's factories use their own stores.
 	check(production.queue_error(helo,"chinook",game.economy.gold,game.economy.stockpiles) == "" and production.queue_error(helo,"f18",game.economy.gold,game.economy.stockpiles) == "Wrong building","Chinook queues at the Helo Factory, F-18 does not")
 	check(production.queue_error(air,"f18",game.economy.gold,game.economy.stockpiles) == "" and production.queue_error(air,"apache",game.economy.gold,game.economy.stockpiles) == "Wrong building","F-18 queues only at the Air Factory")
-	check(production.queue(helo,"apache",game.economy) and is_equal_approx(game.economy.gold,4550.0) and game.economy.stockpiles.steel == 9,"Queueing charges 450g and one Steel")
+	check(production.queue(helo,"apache",game.economy) and is_equal_approx(game.economy.gold,4550.0) and production.buildings[helo].stores.steel == 9,"Queueing charges 450g and one Steel")
 	var before: int = forces._units.size()
 	step(61.0)
 	var apache := ""

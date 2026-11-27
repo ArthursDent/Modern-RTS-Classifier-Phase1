@@ -18,7 +18,7 @@ const DEFAULT_BUILDINGS := {
 		"products":["infantry","engineer","drone_infantry","commander"]},
 	"vehicle_factory": {"name":"Vehicle Factory", "cost":400.0, "seconds":60.0, "health":1000.0, "size":Vector3(32,10,20),
 		"color":Color("#8a7d5f"), "inputs":["Gold","Personnel","Steel"],
-		"products":["technical","anti_armor","engineer_technical","bmp2","apc","bradley","abrams","ew_vehicle","breacher","s300","cargo_truck"]},
+		"products":["technical","anti_armor","engineer_technical","bmp2","apc","bradley","abrams","ew_vehicle","breacher","s300"]},
 	# Manned aircraft (user, 2026-11-18; planning/air-units.md). Costs are placeholders. Each factory needs a Vehicle Factory,
 	# Refinery and Steel Mill; its products take one Steel like other heavy vehicles.
 	"helo_factory": {"name":"Helo Factory", "cost":600.0, "seconds":60.0, "health":1000.0, "size":Vector3(34,10,26),
@@ -58,6 +58,9 @@ const DEFAULT_BUILDINGS := {
 	# Formation unlocks and player-trained formations use it; base stats and upgrade settings are in the workbook.
 	"training_complex": {"name":"Military Training Complex", "cost":350.0, "seconds":45.0, "health":800.0, "size":Vector3(70,6,60),
 		"color":Color("#6f7a55"), "inputs":["Gold"], "products":[]},
+	# The centre point for loading Cargo Trucks and rail goods (planning/logistics-center.md). One per site.
+	"logistics_center": {"name":"Logistics Center", "cost":350.0, "seconds":30.0, "health":1200.0, "size":Vector3(50,12,40),
+		"color":Color("#7d7a66"), "inputs":["Gold","Steel"], "products":["cargo_truck"]},
 	"embassy": {"name":"Embassy", "cost":250.0, "seconds":30.0, "health":600.0, "size":Vector3(20,8,16),
 		"color":Color("#827b67"), "inputs":["Gold"], "products":[], "requires":["gold_mine"]},
 	"construction_center": {"name":"Construction Center", "cost":500.0, "seconds":60.0, "health":2000.0, "size":Vector3(30,21,30),
@@ -169,7 +172,7 @@ const DEFAULT_PRODUCTS := {
 	"breacher": {"name":"Breaching Vehicle", "cost":150.0, "seconds":30.0, "building":"vehicle_factory", "requires":[], "stats_of":"bulldozer",
 		"sim":{"kind":"technical","breacher":true}, "members":1, "health":500.0, "personnel":2,
 		"sheet":{"weapon":"None","damage":"None","attack":0,"rate":"none","shots_per_second":0.0,"armor":"heavy armor","range":0,"observation":600,"targets":"None (breaches)","armor_pen":0,"movement":[150,150,10]}},
-	"cargo_truck": {"name":"Cargo Truck", "cost":100.0, "seconds":30.0, "building":"vehicle_factory", "requires":[], "steel":2,
+	"cargo_truck": {"name":"Cargo Truck", "cost":100.0, "seconds":30.0, "building":"logistics_center", "requires":[], "steel":2,
 		"sim":{"kind":"technical","cargo_truck":true}, "members":1, "health":200.0, "personnel":2,
 		"sheet":{"weapon":"None","damage":"None","attack":0,"rate":"none","shots_per_second":0.0,"armor":"unarmored","range":0,"observation":500,"suppression":0,"targets":"None","armor_pen":0,"movement":[200,180,10],"firing":"None"}},
 	"miner": {"name":"Miner Vehicle", "cost":100.0, "seconds":30.0, "building":"gold_mine", "buildings":["gold_mine","iron_mine","rare_earth_mine"], "requires":[],
@@ -237,7 +240,8 @@ const DEFAULT_SETTINGS := {
 	"train_cost_gold":200.0, "train_cost_steel":20.0, "train_seconds":30.0, "train_health":1000.0,
 	"train_boxcars":20.0, "train_speed_mps":116.6667, "train_fuel_scale":5.0,
 	# Cargo logistics (user, 2026-11-25; planning/M1-history-20261125.md): 2 boxcars/truck, 10s handling, boxcar capacities.
-	"cargo_truck_boxcars":2.0, "cargo_handling_seconds":10.0,
+	"cargo_truck_boxcars":5.0, "cargo_handling_seconds":10.0, "factory_store_cap":10.0, "producer_output_cap":20.0, "uav_output_cap":10.0,
+	"boxcar_uav_small":20.0, "boxcar_uav_medium":10.0, "boxcar_uav_large":5.0,
 	"boxcar_gold":50.0, "boxcar_fuel":5.0, "boxcar_steel":2.0, "boxcar_chips":10.0, "boxcar_munitions":5.0,
 	# Population (user, 2026-11-24; planning/population.md): Total/Working-Age starting pools, total growth per minute
 	# (50% enters Working-Age), building worker commitment and Subsidize Birthrate cost/duration.
@@ -252,8 +256,11 @@ const DEFAULT_SETTINGS := {
 	"hill_accuracy":1.15, "hill_cover":0.2, "vehicle_suppression_weight":0.5, "artillery_rate_scale":0.5,
 	"artillery_lay_seconds":8.0, "artillery_recover_seconds":5.0,
 	"moving_target_accuracy":0.7, "max_hit_chance":0.98, "near_miss_m":5.0, "miss_scatter_m":15.0, "suppression_window":5.0,
-	"infantry_suppression_cap":50.0, "infantry_suppression_build":2.5, "infantry_suppression_recover":5.0,
-	"general_suppression_cap":50.0, "general_suppression_build":5.0, "general_suppression_recover":5.0,
+	"infantry_suppression_cap":50.0, "infantry_suppression_build":10.0, "infantry_l2_suppression_build":5.0, "infantry_l3_suppression_build":3.0, "infantry_suppression_recover":5.0,
+	"general_suppression_cap":50.0, "general_suppression_build":10.0, "general_suppression_recover":5.0,
+	"woods_edge_sight_m":25.0, "woods_fire_reveal_seconds":3.0,
+	"fortified_drone_hit":0.8, "fortified_apache_gun_hit":0.4, "fortified_apache_missile_hit":0.8,
+	"fortified_air_damage_scale":0.5, "air_suppression_weight":6.0,
 	"munitions_seconds":30.0, "munitions_steel":1.0, "munitions_chips":1.0, "munitions_fuel":1.0,
 	# Gold income halved again (user, 2026-11-15); ore loading stays 1.25 units/s.
 	# Miner capacity 50 for every resource; 5 Ore -> 1 Steel at up to 1 per 10 s.

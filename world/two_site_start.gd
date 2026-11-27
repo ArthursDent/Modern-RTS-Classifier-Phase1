@@ -151,7 +151,23 @@ static func _setup_site(game, site: String, template: String, oil = null) -> voi
 	if red: game.forces.red_drone_economy = game.economy
 	game.mining = Mining.new()
 	production.oil = oil if oil != null else Production.OilNetwork.new()
-	if template == "prepared": production.oil.prepare_base(production,anchor)
+	if template == "prepared":
+		production.oil.prepare_base(production,anchor)
+		_add_logistics_center(game,production,anchor)
 	game.fuel = Fuel.new()
 	game.focus = World.to_metres(anchor)
 	game.forces.set_world_buildings(production.buildings)
+
+# Prepared starts include a finished Logistics Center on the nearest clear ground behind the base.
+static func _add_logistics_center(game, production: Production, anchor: Vector2) -> void:
+	for ring in range(10,60,4):
+		for step in 24:
+			var at: Vector2 = anchor+Vector2.from_angle(TAU*step/24.0+PI*0.5)*ring
+			var rect := Production.footprint_rect("logistics_center",at).grow(2.0)
+			var crowded: bool = production.buildings.values().any(func(b): return Production.footprint_rect(b.kind,b.position).intersects(rect)) \
+				or (game.forces._units.values()+game.forces._enemies.values()).any(func(u): return rect.has_point(u.position))
+			if not crowded and production.placement_error("logistics_center",at) == "":
+				production.add_building("logistics_center",at,true)
+				game.forces.set_world_buildings(production.buildings)
+				return
+	push_error("No room for the starting Logistics Center")

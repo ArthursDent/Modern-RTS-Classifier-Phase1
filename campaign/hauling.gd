@@ -1,0 +1,215 @@
+extends RefCounted
+
+# Factory stores, producer output, Embassy and station ferrying and automatic Cargo Truck hauling
+# (planning/logistics-center.md, steps 2 and 3).
+# Everything lives on the building and truck dictionaries, so saves carry it.
+const Data = preload("res://campaign/production_data.gd")
+const Diplomacy = preload("res://campaign/diplomacy.gd")
+const Rail = preload("res://campaign/rail.gd")
+
+const PRODUCERS := {"steel_mill":"steel","chip_factory":"semiconductor_chips","munitions_foundry":"advanced_munitions"}
+# Haul priority per building ("haul_priority", default Normal).
+const PRIORITY_NAMES := ["Off","Low","Normal","High"]
+const NORMAL := 2
+const PERIOD := 1.0 # Seconds between job assignments.
+const RETRY := 10.0 # A building no truck can reach is skipped this long.
+
+static func store_cap() -> int:
+	return maxi(1,int(Data.SETTINGS.get("factory_store_cap",10.0)))
+
+static func output_cap() -> int:
+	return maxi(1,int(Data.SETTINGS.get("producer_output_cap",20.0)))
+
+# Materials a building holds in its own store. Gold and Fuel stay site-wide; the Logistics Center is the store.
+static func materials(kind: String) -> Array[String]:
+	var out: Array[String] = []
+	if kind == "logistics_center" or not Data.BUILDINGS.has(kind):
+		return out
+	var found := {}
+	if kind == "munitions_foundry":
+		found = {"steel":true,"semiconductor_chips":true}
+	elif kind == "barracks":
+		found = {"advanced_munitions":true} # SA-7.
+	for product: String in Data.BUILDINGS[kind].get("products",[]):
+		for good: String in Diplomacy.production_inputs(kind,product):
+			found[good] = true
+	for good: String in Rail.CARGO_GOODS:
+		if found.has(good) and good not in ["gold","fuel"]:
+			out.append(good)
+	return out
+
+static func stored(building: Dictionary, good: String) -> int:
+	return int(building.get("stores",{}).get(good,0))
+
+static func add_store(building: Dictionary, good: String, amount: int) -> void:
+	if not building.has("stores"):
+		building["stores"] = {}
+	building.stores[good] = stored(building,good)+amount
+
+static func output(building: Dictionary) -> int:
+	return int(building.get("output",0))
+
+static func uav_cap() -> int:
+	return maxi(1,int(Data.SETTINGS.get("uav_output_cap",10.0)))
+
+# "held" is the multi-good pool: the UAV Factory's uncollected UAVs, and the Embassy's imports and export goods.
+static func held(building: Dictionary, good: String) -> int:
+	return int(building.get("held",{}).get(good,0))
+
+static func add_held(building: Dictionary, good: String, amount: int) -> void:
+	if not building.has("held"):
+		building["held"] = {}
+	building.held[good] = held(building,good)+amount
+
+# Goods a truck may collect here: {good: amount}.
+static func collectable(building: Dictionary) -> Dictionary:
+	var out := {}
+	if PRODUCERS.has(building.kind):
+		out[PRODUCERS[building.kind]] = output(building)
+	else:
+		for good: String in building.get("held",{}):
+			# The Embassy keeps what unloaded export orders are waiting for.
+			out[good] = held(building,good)-int(building.get("wanted",{}).get(good,0))
+	for good: String in out.keys():
+		if out[good] <= 0:
+			out.erase(good)
+	return out
+
+# What it is short of: {good: [amount, target]}.
+static func shortfall(building: Dictionary) -> Dictionary:
+	var out := {}
+	if building.kind == "embassy":
+		for good: String in building.get("wanted",{}):
+			out[good] = [int(building.wanted[good])-held(building,good),int(building.wanted[good])]
+	else:
+		for good: String in materials(building.kind):
+			out[good] = [store_cap()-stored(building,good),store_cap()]
+	return out
+
+# Station ferry setting per good: 1 sends the Center's stock to the station, -1 brings it back, 0 leaves it.
+# All six UAV types share the "uav" setting.
+const FERRY_GOODS := ["steel","semiconductor_chips","advanced_munitions","fuel","gold","uav"]
+
+static func ferry(station: Dictionary, good: String) -> int:
+	return int(station.get("ferry",{}).get("uav" if good in Rail.UAV_GOODS else good,0))
+
+static func set_ferry(station: Dictionary, good: String, mode: int) -> void:
+	if not station.has("ferry"):
+		station["ferry"] = {}
+	station.ferry[good] = mode
+
+static func priority(building: Dictionary) -> int:
+	return clampi(int(building.get("haul_priority",NORMAL)),0,PRIORITY_NAMES.size()-1)
+
+# One pass for one side: give every idle hauling truck of each site with a Logistics Center a job.
+# `forces` is untyped to avoid a preload cycle; `blocked` is {building id: seconds left}.
+static func assign(forces, side: String, roster: Dictionary, blocked: Dictionary) -> void:
+	var buildings: Dictionary = forces.route_buildings()
+	for center: Dictionary in forces.freight_endpoints(side):
+		if center.kind != "site":
+			continue
+		var site: String = center.site_id
+		var bank = forces._site_economy_ref(site,side)
+		if bank == null:
+			continue
+		var local: Array = buildings.values().filter(func(b): return b.get("side","blue") == side \
+			and (site == "" or b.get("home_site_id","") == site) \
+			and float(b.get("hp",0.0)) > 0.0 and float(b.get("build_remaining",0.0)) <= 0.000001)
+		var trucks: Array = roster.values().filter(func(u): return u.get("cargo_truck",false) and (site == "" or u.get("home_site_id","") == site))
+		for truck: Dictionary in trucks:
+			if not truck.get("haul",true) or truck.has("freight_order") or truck.destination != null:
+				continue
+			if not Rail.clean_freight(truck.get("freight",{})).is_empty():
+				# An interrupted run: take the load back to the Center.
+				forces._begin_freight_order(truck,side,"deliver","",center.id,[])
+				continue
+			for job: Dictionary in _jobs(forces,local,trucks,bank,truck.position,center.id,blocked):
+				if forces._begin_freight_order(truck,side,"trip",job.source,job.dest,job.manifest) == "":
+					truck.freight_order["haul"] = job.building
+					break
+				blocked[job.building] = RETRY
+
+# Open jobs, best first: higher priority, then the emptier factory or fuller producer, then the nearer.
+# Station ferrying comes after factories and producers of the same priority.
+static func _jobs(forces, local: Array, trucks: Array, bank, from: Vector2, center_id: String, blocked: Dictionary) -> Array:
+	# What other trucks are already doing: loads still to be taken from the Center or a station, goods on
+	# the way to each building, and buildings already being collected from.
+	var reserved := {}
+	var coming := {}
+	var collecting := {}
+	for truck: Dictionary in trucks:
+		var order: Dictionary = truck.get("freight_order",{})
+		if not order.has("haul"):
+			continue
+		var bid: String = order.haul
+		if order.source != center_id:
+			collecting[bid] = true
+			continue
+		var loading: bool = order.phase in ["move_load","load"]
+		var lines: Dictionary = {}
+		if loading:
+			for line: Dictionary in order.manifest:
+				lines[line.good] = int(line.amount)
+				reserved[line.good] = int(reserved.get(line.good,0))+int(line.amount)
+		else:
+			lines = truck.get("freight",{})
+		for good: String in lines:
+			coming[bid+good] = int(coming.get(bid+good,0))+int(lines[good])
+	var in_stock := func(good: String) -> int:
+		return (floori(bank.gold) if good == "gold" else int(bank.stockpiles.get(good,0)))-int(reserved.get(good,0))
+	var jobs := []
+	for building: Dictionary in local:
+		var rank := priority(building)
+		if rank == 0 or blocked.has(building.id):
+			continue
+		var station: bool = building.kind == "rail_station"
+		var endpoint: String = ("station:" if station else "building:")+building.id
+		var far := from.distance_to(building.position)
+		var job := func(source: String, dest: String, manifest: Array, need: float) -> void:
+			if not manifest.is_empty():
+				jobs.append({"building":building.id,"source":source,"dest":dest,"manifest":manifest,"rank":rank,"need":need,"far":far})
+		var out := {} # Goods to bring to the Center.
+		var wanted := {} # Goods to take there: {good: [short, target]}.
+		if station:
+			var inventory: Dictionary = forces.rail.stations.get(building.id,{}).get("inventory",{})
+			for good: String in Rail.CARGO_GOODS:
+				if ferry(building,good) < 0 and int(inventory.get(good,0)) > 0:
+					out[good] = int(inventory[good])
+				elif ferry(building,good) > 0:
+					wanted[good] = [1000000,0]
+		else:
+			out = collectable(building)
+			wanted = shortfall(building)
+		if not collecting.has(building.id):
+			var load := {}
+			var manifest := []
+			var fill := 0.0
+			for good: String in Rail.CARGO_GOODS:
+				var amount := mini(int(out.get(good,0)),Rail.max_addable(load,good))
+				if amount <= 0:
+					continue
+				load[good] = amount
+				manifest.append({"good":good,"amount":amount})
+				var cap := output_cap() if PRODUCERS.has(building.kind) else uav_cap()
+				fill = maxf(fill,float(out[good])/cap)
+			job.call(endpoint,center_id,manifest,-1.0 if station else fill)
+		var load := {}
+		var manifest := []
+		var need := 0.0
+		for good: String in Rail.CARGO_GOODS:
+			if not wanted.has(good):
+				continue
+			var short: int = int(wanted[good][0])-int(coming.get(building.id+good,0))
+			var amount := mini(mini(short,in_stock.call(good)),Rail.max_addable(load,good))
+			if amount <= 0:
+				continue
+			load[good] = amount
+			manifest.append({"good":good,"amount":amount})
+			if not station:
+				need = maxf(need,float(short)/maxi(1,int(wanted[good][1])))
+		job.call(center_id,endpoint,manifest,-1.0 if station else need)
+	jobs.sort_custom(func(a,b):
+		if a.rank != b.rank: return a.rank > b.rank
+		if not is_equal_approx(a.need,b.need): return a.need > b.need
+		return a.far < b.far)
+	return jobs

@@ -530,6 +530,33 @@ func _world_slice6() -> void:
 	check(tr.order == before.order and tr.tail == before.tail and tr.reserved == before.reserved and tr.freight == before.freight,
 		"Shuttle, held track and cargo restore without duplication")
 
+	# Direct Center -> Train Cargo Truck delivery via world freight_at_screen / order_freight_trip.
+	check(f.cancel_train(tid), "Stopped train for truck-to-train transfer")
+	await step(0.5)
+	var truck_id: String = ""
+	for uid: String in f._units:
+		if f._units[uid].get("cargo_truck", false) and f._units[uid].get("home_site_id", "") == "blue_north":
+			truck_id = uid
+			break
+	if truck_id != "":
+		north_econ = game.registry.records["blue_north"].economy
+		for uid: String in f._units:
+			if f._units[uid].get("cargo_truck", false):
+				f.set_hauling(uid, false)
+		f._units[truck_id]["freight"] = {}
+		var steel_before: int = 10
+		north_econ.stockpiles["steel"] = steel_before
+		tr = f.rail.trains[tid]
+		tr["freight"] = {}
+		check(f.order_freight_trip(truck_id, "site:blue_north", "train:" + tid, [{"good": "steel", "amount": 4}]) == "",
+			"Truck can be ordered directly from Center to Train")
+		for i in 300:
+			await step(0.5)
+			if not f._units[truck_id].has("freight_order"):
+				break
+		check(int(tr.freight.get("steel", 0)) == 4 and int(north_econ.stockpiles.get("steel", 0)) == steel_before - 4,
+			"Truck loads 4 Steel from Logistics Center straight onto Train (train_freight=%s steel=%s)" % [str(tr.freight), str(north_econ.stockpiles.get("steel", 0))])
+
 	game.queue_free()
 	await process_frame
 	world_done = true

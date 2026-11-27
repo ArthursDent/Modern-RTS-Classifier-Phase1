@@ -96,8 +96,14 @@ func _rules() -> void:
 			break
 	check(mtn_pt != Vector2.ZERO, "Found mountain terrain point on two-site map")
 	if mtn_pt != Vector2.ZERO:
+		var t0 := Time.get_ticks_msec()
 		var m_plan := r.plan_route(s1_pos, mtn_pt, h_fn, p.buildings)
 		check(m_plan.error != "", "Track onto mountain fails: " + str(m_plan.error))
+		check(Time.get_ticks_msec() - t0 < 80, "Track mountain plan stays responsive without freezing")
+		# Also verify planning across a mountain range (valid endpoints blocked by mountain) stays fast.
+		var t1 := Time.get_ticks_msec()
+		var cross_mtn := r.plan_route(mtn_pt + Vector2(-45.0, 0.0), mtn_pt + Vector2(45.0, 0.0), h_fn, p.buildings)
+		check(Time.get_ticks_msec() - t1 < 80, "Track route across/around mountain stays under 80 ms (err=%s)" % str(cross_mtn.error))
 		var m_res := r.build_route(m_plan, e)
 		check(m_res.error != "" and is_equal_approx(e.gold, pre_gold) and int(e.stockpiles["steel"]) == pre_steel, "Mountain route spends nothing")
 
@@ -265,6 +271,7 @@ func _world_slice4() -> void:
 	var expected_sections := int(view.rail_plan.get("sections", 0))
 	check(view.rail_plan.get("error", "") == "" and expected_sections > 0, "Preview plans curved station-to-station route: " + str(view.rail_plan.get("error", "")))
 	check(view.try_place(aim(st2_end)), "Second rail click orders Bulldozer route: " + game.notice)
+	check(game.rail_view.preview_modules.get_child_count() == 0 and (game.rail_view.preview_line.mesh as ImmediateMesh).get_surface_count() == 0 and not game.rail_view.preview_modules.visible, "Rail green preview clears immediately after finishing placement")
 	check(is_equal_approx(north_econ.gold, gold_before - float(expected_sections) * Rail.section_cost_gold()), "Track debits exact north Gold")
 	check(int(north_econ.stockpiles["steel"]) == steel_before - expected_sections * Rail.section_cost_steel(), "Track debits exact north Steel")
 

@@ -15,7 +15,7 @@ func _initialize() -> void:
 	check(Balance.load_workbook(),"Live workbook loads")
 	Map.configure(true)
 	var mining := Mining.new()
-	check(mining.deposits.size() == 46,"28 copied starting minerals plus 18 neutral minerals")
+	check(mining.deposits.size() == 42,"24 copied starting minerals plus 18 neutral minerals")
 	check(Mining.rare_earth_cells().size() == 14,"Explicit fourteen mountain-edge candidates")
 	var ids := {}
 	for deposit: Dictionary in mining.deposits:
@@ -23,13 +23,18 @@ func _initialize() -> void:
 		ids[deposit.id] = true
 	for site: String in ["blue_north","blue_south","red_north","red_south"]:
 		var resources: Array = mining.deposits.filter(func(d): return d.home_site_id == site)
-		check(resources.size() == 7,"Seven minerals at "+site)
+		check(resources.size() == 6,"Six minerals at "+site)
+		check(resources.filter(func(d): return d.resource == "iron").size() == 1,"One Iron at "+site)
+		for deposit: Dictionary in resources:
+			if deposit.resource != "rare_earth": check(Map.terrain_at(deposit.position) in ["Open","Hills"],"Base mineral left buildable "+deposit.id)
 		check(resources.filter(func(d): return d.resource == "gold").size() == 3,"Three Gold at "+site)
 		var production := Production.new()
 		production.home_site_id = site
 		production.side = site.get_slice("_",0)
 		var cluster: Array = production.oil.reservoirs.filter(func(r): return r.home_site_id == site)
-		check(cluster.size() == 3 and production.oil.reservoirs.size() == 18,"Three-reservoir cluster and six neutrals")
+		check(cluster.size() == 6 and production.oil.reservoirs.size() == 30,"Six base reservoirs and six neutrals")
+		for reservoir: Dictionary in cluster:
+			check(Map.terrain_at(reservoir.position) in ["Open","Hills"],"Base well left buildable "+reservoir.id)
 		var well := production.add_building("oil_well",Map.site_anchor(site),true)
 		var refinery := production.add_building("refinery",Map.site_anchor(site)+Vector2(0,35),true)
 		production.oil.prepare_base(production,Map.site_anchor(site))

@@ -7,6 +7,7 @@ func run() -> void:
 	check(Balance.load_workbook(),"Live workbook loads")
 	for faction: String in ["blue","red"]:
 		await open(faction+"_north","prepared_pair")
+		game.auto_haul = false # Trade, Fuel and Center checks count exact stock; hauling is covered by test_logistics_center.
 		var edge: float = World.BOUNDS.end.x-1.0 if faction == "red" else World.BOUNDS.position.x+1.0
 		for site: String in records():
 			var record: Dictionary = records()[site]
@@ -58,6 +59,7 @@ func run() -> void:
 	# Single-site development starts use the same rear-edge staging.
 	for start: Array in [["blue_south","normal"],["blue_north","prepared"],["red_south","prepared"]]:
 		await open(start[0],start[1])
+		game.auto_haul = false # Trade, Fuel and Center checks count exact stock; hauling is covered by test_logistics_center.
 		var d = game.diplomacy
 		var e = game.economy
 		var edge: float = World.BOUNDS.end.x-1.0 if start[0].begins_with("red") else World.BOUNDS.position.x+1.0

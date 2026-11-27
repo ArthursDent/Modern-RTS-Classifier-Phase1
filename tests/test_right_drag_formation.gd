@@ -84,6 +84,13 @@ func _run() -> void:
 	var spread: Vector2 = points[0]-points[ids.size()-1]
 	var across := absf(spread.normalized().dot(direction))
 	check(across < 0.25,"Destinations line up across the drag (alignment with the drag %.2f)" % across)
+	# Step halfway and check that the Line maintains its spacing during movement instead of collapsing.
+	var max_dist := 0.0
+	for id in ids: max_dist = maxf(max_dist, f._units[id].position.distance_to(points[ids.find(id)]))
+	for s in 30:
+		f.step(1.0/60.0)
+	var mid_span: float = f._units[ids[0]].position.distance_to(f._units[ids[ids.size()-1]].position)
+	check(mid_span >= spread.length() * 0.65,"Line formation keeps at least 65%% of its spacing mid-move (%.1f vs %.1f)" % [mid_span, spread.length()])
 	settle(f,ids)
 	check(ids.all(func(id): return f._units[id].watch_direction.dot(direction) > 0.99),"Every unit faces along the drag on arrival: %s vs %s" % [f._units[ids[0]].watch_direction,direction])
 

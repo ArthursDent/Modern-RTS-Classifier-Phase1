@@ -66,6 +66,7 @@ func _run() -> void:
 	game.economy.gold = 10000
 	game.economy.stockpiles.steel = 100
 	game.economy.stockpiles.chips = 100
+	view.production.buildings[factory]["stores"] = {"steel":10} # The player's factories use their own stores.
 	check(view.production.queue(factory,"abrams",game.economy),"Tank queues through normal production API")
 	view.sync(0.0)
 	check(view.nodes[factory].bay.find_child("VehicleBody",true,false) != null,"Production bay uses imported tank")

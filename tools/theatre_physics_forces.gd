@@ -176,7 +176,7 @@ func _can_see(observer: Dictionary, subject: Dictionary) -> bool:
 func _can_see_before_lookup(observer: Dictionary, subject: Dictionary) -> bool:
 	var point: Vector2 = subject.position
 	var distance := point.distance_squared_to(observer.position)
-	var airborne: bool = observer.kind == "large_drone"
+	var airborne: bool = observer.kind == "large_drone" or observer.get("aircraft",false)
 	var radius: float = observer.get("sight",base_sight(observer.kind))
 	if observer.get("kind","") == "antiair_battery" and float(observer.get("build_remaining",0.0)) <= 0.0:
 		radius = maxf(radius,AntiAir.sight(observer))
@@ -193,7 +193,8 @@ func _can_see_before_lookup(observer: Dictionary, subject: Dictionary) -> bool:
 	if not airborne and World.on_hill(observer.position):
 		radius *= HILL_SIGHT_BONUS
 	if not airborne and distance <= radius * radius and field.clear_segment(observer.position,point) \
-			and not _building_blocks(observer.position,point,subject.get("id","")):
+			and not _building_blocks(observer.position,point,subject.get("id","")) \
+			and not _woods_blocks_ground_sight(observer.position,subject):
 		if not subject.get("special_forces",false) or distance <= 12.0*12.0:
 			return true
 		var facing: Vector2 = observer.get("watch_direction",Vector2.LEFT)
@@ -207,7 +208,7 @@ func _can_see_before_lookup(observer: Dictionary, subject: Dictionary) -> bool:
 			return false
 	var sensor_range := radius if airborne else attached_sight()
 	return distance <= sensor_range * sensor_range and (
-		subject.kind != "rifle" or _terrain(point) != "Woods")
+		subject.kind != "rifle" or _terrain(point) != "Woods" or _woods_fire_revealed(subject))
 
 # Original full-scan refresh; comparison only, with current exact sight rules.
 func _observed_before_grid(subject: Dictionary) -> bool:
@@ -231,6 +232,8 @@ func _observed_before_grid(subject: Dictionary) -> bool:
 				and not field.clear_segment(from.local,to.local):
 			continue
 		if _building_blocks(building.position,subject.position,subject.get("id",""),building.id):
+			continue
+		if _woods_blocks_ground_sight(building.position,subject):
 			continue
 		return true
 	return false
@@ -284,6 +287,8 @@ func _observed_by_before_buildings(subject: Dictionary, observers: Array) -> boo
 				and not field.clear_segment(from.local,to.local):
 			continue
 		if _building_blocks(building.position,subject.position,subject.get("id",""),building.id):
+			continue
+		if _woods_blocks_ground_sight(building.position,subject):
 			continue
 		return true
 	return false

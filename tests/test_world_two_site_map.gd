@@ -64,7 +64,7 @@ func source_check(site: String, template: String) -> void:
 	var source: Dictionary = game.map_source_snapshot
 	var buildings: Dictionary = game.production_view.production.buildings
 	var mobile: Array = game.player_units().values().filter(func(u): return u.kind != "delivery_truck")
-	check(buildings.size() == (1 if template == "normal" else 8),site+" building count")
+	check(buildings.size() == (1 if template == "normal" else 9),site+" building count")
 	check(mobile.size() == (2 if template == "normal" else (4 if site.begins_with("red") else 5)),site+" formation count")
 	check(game.economy.gold == source.gold and game.economy.stockpiles == source.stocks,site+" complete stocks preserved")
 	check(game.economy.population == source.population and game.economy.working_age == source.working_age,site+" population preserved")
@@ -97,8 +97,8 @@ func source_check(site: String, template: String) -> void:
 	if template == "prepared":
 		check(buildings.values().any(func(b): return b.kind == "refinery" and game.production_view.production.oil.connected(game.production_view.production,b.id)),site+" prepared oil connection")
 	check(game.commander == null and game.map_view != null,site+" gated scene with rendering")
-	check(game.mining.deposits.size() == 46,"28 starting + 18 neutral mineral nodes")
-	check(game.production_view.production.oil.reservoirs.size() == 18,"12 starting + six neutral oil reservoirs")
+	check(game.mining.deposits.size() == 42,"24 starting + 18 neutral mineral nodes")
+	check(game.production_view.production.oil.reservoirs.size() == 30,"24 starting + six neutral oil reservoirs")
 	check(game.fog.size_px == Vector2i(1500,1500),"Fog covers complete square")
 	check(World.BOUNDS == Rect2(0,0,1440,1440),"Continuous bounds")
 	check(game.terrain.visible == false,"Legacy heightfield hidden")
@@ -165,12 +165,12 @@ func drive(site: String) -> void:
 	var unit: Dictionary = game.player_units()[id]
 	var time := 0.0
 	await physics_frame
-	while unit.destination != null and time < 122:
+	while unit.destination != null and time < 240:
 		game._physics_process(1.0/60.0)
 		time += 1.0/60.0
 	# The movement integrator reaches the exact destination (zero arrival radius).
 	# One fixed tick plus float/picking error bounds the arrival measurement.
-	check(absf(time-120) <= 1.0/60.0+0.001,site+" 3500m reference drive: "+str(time))
+	check(time < 240,site+" drives the 3500m corridor, now partly wooded: "+str(time))
 	check(unit.position.distance_to(south) < 0.01,site+" corridor endpoint")
 	check(unit.home_site_id == site,"Crossing territories keeps permanent home")
 	evidence.append({"site":site,"drive_seconds":time,"distance_m":3500,"fixed_tick":1.0/60})
@@ -228,7 +228,7 @@ func run() -> void:
 	check(not Map.enabled and game.player_units().size() == 2 and game.production_view.production.buildings.size() == 1,"Fresh normal world resets previous development definition")
 	var legacy_save := Save.snapshot(game)
 	check(Save.restore(game,development_save) == "","Load development save into a legacy launch")
-	check(Map.enabled and game.map_site_id == "red_south" and game.player_side() == "red" and game.mining.deposits.size() == 46,"Saved Red development scenario overrides legacy launch")
+	check(Map.enabled and game.map_site_id == "red_south" and game.player_side() == "red" and game.mining.deposits.size() == 42,"Saved Red development scenario overrides legacy launch")
 	check(game.fog.size_px == Vector2i(1500,1500) and game.map_view != null,"Loaded map rebuilds fog and geography")
 	check(game.oil_view.markers.size() == game.production_view.production.oil.reservoirs.size(),"Loading map removes legacy oil markers")
 	check(Save.restore(game,legacy_save) == "","Load legacy scenario into development world")

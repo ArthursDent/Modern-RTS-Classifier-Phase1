@@ -97,7 +97,7 @@ func _run() -> void:
 	view.choose_building("steel_mill")
 	check(view.try_place(game.screen_position(spot)),"Placing the Steel Mill")
 	run_for(400.0)
-	check(game.economy.stockpiles.steel >= 1 and game.mining.ore_delivered >= 50.0,"Ore reaches the mill and Steel the treasury: %d steel, %.0f ore" % [game.economy.stockpiles.steel,game.mining.ore_delivered])
+	check(game.mining.steel_made >= 1 and game.mining.ore_delivered >= 50.0,"Ore reaches the mill and becomes Steel: %d steel, %.0f ore" % [game.mining.steel_made,game.mining.ore_delivered])
 	game._refresh()
 	check(game.treasury.text.contains("Steel %d" % game.economy.stockpiles.steel),"The treasury shows the Steel: %s" % game.treasury.text)
 

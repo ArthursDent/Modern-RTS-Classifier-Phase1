@@ -60,6 +60,20 @@ func _run() -> void:
 	check(Save.restore(game,destroyed_save)=="","Destroyed state restores")
 	parity(f,f._units[id],"Destroyed save")
 	check(not f.in_bunker(f._units[id]),"Load does not restore destroyed bunker protection")
+	# SA-7 infantry enters a bunker even when the building engineer stands outside the pad in the same cell.
+	var at_sa7 := work_spot(f,"bunker",Vector2(440,350))
+	check(at_sa7.is_finite() and f.field.place("bunker",at_sa7),"Placed second bunker for SA-7 check")
+	var eng_id := f.add_product("engineer",open_point(at_sa7+Vector2(3.0,0.0)))
+	var sa7_id := f.add_product("infantry",open_point(at_sa7+Vector2(-20,15)))
+	check(eng_id != "" and sa7_id != "" and f.equip_sa7(sa7_id),"Spawned engineer beside bunker and SA-7 infantry")
+	game.select_unit(sa7_id)
+	check(game.order_to_point(at_sa7),"SA-7 infantry ordered into bunker")
+	for i in 240:
+		game._physics_process(0.1)
+		game._process(0.1)
+		if f._units[sa7_id].destination == null: break
+	var sa7_unit: Dictionary = f._units[sa7_id]
+	check(f.in_bunker(sa7_unit) and sa7_unit.position.is_equal_approx(at_sa7) and game.production_view.bunker_of(sa7_unit) == Field.cell_at(at_sa7),"SA-7 infantry enters bunker despite engineer in same cell")
 	game.free()
 	current_scene = null
 	await process_frame

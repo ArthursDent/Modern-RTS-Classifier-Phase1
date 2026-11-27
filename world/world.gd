@@ -123,7 +123,7 @@ var rock_count := 0
 @export var ridge_outcrops_enabled := true # Authoring comparison; render-only, not save state.
 var cover_count := 0
 var tree_spots: Array[Transform3D] = [] # Ground transforms; headless renderers keep no multimesh data.
-const TREE_SPACING := 11.3 # Metres; 16 / sqrt(2), twice the trees in a wood (user, 2026-11-26).
+const TREE_SPACING := 8.0 # Metres; 11.3 / sqrt(2), twice the trees again (user, 2026-11-26).
 const EDGE_REACH := 0.3 # Fraction of a wood's radius that lone trees may stray beyond it.
 const TREE_CULL := 3000.0
 const TOWN_HOUSES := 5
@@ -193,8 +193,8 @@ const ORDER_KEYS := {KEY_M:"move", KEY_T:"attack", KEY_F:"suppress", KEY_C:"capt
 const ORDER_HINTS := {"move":"Move: left-click ground","attack":"Attack: left-click an observed enemy",
 	"suppress":"Suppress: left-click a point to fire on, seen or not","breach":"Breach: left-click a river, trench or minefield · R turns the bridge","capture":"Capture: left-click a gold deposit (infantry only)",
 	"call_fire":"Call for Fire: left-click an enemy your infantry can see; artillery must finish Lay Guns; artillery for infantry, jets for armor, both for mixed groups within 100 m",
-	"freight_pickup":"Pick up: left-click a friendly Construction Center or Rail Station",
-	"freight_deliver":"Deliver: left-click a friendly Construction Center or Rail Station",
+	"freight_pickup":"Pick up: left-click a friendly Logistics Center or Rail Station",
+	"freight_deliver":"Deliver: left-click a friendly Logistics Center or Rail Station",
 	"train_move":"Move Train: left-click a connected friendly Rail Station",
 	"train_pickup":"Train Pick up: left-click a connected friendly Rail Station",
 	"train_deliver":"Train Deliver: left-click a connected friendly Rail Station"}
@@ -206,6 +206,7 @@ const LiveCommander = preload("res://campaign/commander/live_commander.gd")
 const DuelCommander = preload("res://campaign/commander/duel_commander.gd")
 var commander = null
 var spectator_mode := false
+var auto_haul := true # Tests of other systems turn logistics off: materials and trade then move instantly.
 var duel_paused := false
 var duel_speed := 1.0
 var duel_settings := {}
@@ -622,9 +623,6 @@ func _build_scenery() -> void:
 					if deepest != owner or depth > 1.0+EDGE_REACH:
 						continue
 					if depth <= 1.0 and World.terrain_at(World.from_metres(m)) == "Woods":
-						# Thinner toward the rim so the wood has no hard wall of trees.
-						if rng.randf() > lerpf(1.0,0.25,smoothstep(0.6,1.0,depth)):
-							continue
 						var size := rng.randf_range(0.8,1.35)
 						spots.append(Transform3D(Basis.from_euler(Vector3(0,rng.randf()*TAU,0)).scaled(Vector3.ONE*size),Vector3(m.x,height_at(m),m.y)))
 					elif depth > 1.0 and World.terrain_at(World.from_metres(m)) in ["Open","Hills"]:
@@ -925,7 +923,7 @@ func _build_hud() -> void:
 	status.clip_text = true
 	hud.add_child(status)
 	var help := controls_help
-	help.tooltip_text = "Select all across the theatre:\nCtrl+I Infantry · Ctrl+C Armor · Ctrl+D Drones\nCtrl+R Artillery · Ctrl+H Aviation"
+	help.tooltip_text = "Select all at this site:\nCtrl+I Infantry · Ctrl+C Armor · Ctrl+D Drones\nCtrl+R Artillery · Ctrl+H Aviation · Ctrl+B Dozers"
 	help.text = "Click or drag to select · Right-click move/target · M T F C orders · Wheel zoom · Middle-drag pan · Ctrl+middle-drag tilt · F6 balance"
 	help.position = Vector2(10,720)
 	help.size = Vector2(footer_width-20,22)
@@ -1035,7 +1033,7 @@ func _build_stock_panel(Minimap) -> void:
 
 func player_bulldozers() -> Array[String]:
 	var ids: Array[String] = []
-	for unit: Dictionary in player_units().values():
+	for unit: Dictionary in site_units().values():
 		if unit.get("builder",false):
 			ids.append(unit.id)
 	ids.sort()
@@ -1836,9 +1834,9 @@ func select_unit(id: String) -> void:
 		follow_selection()
 	if range_rings != null: range_rings.sync(ranges_held)
 
-# Global category selection uses deployed friendly units, independent of camera
-# or visibility. Drone operators intentionally also belong to their ground class.
-const CATEGORY_KEYS := {KEY_I:"infantry",KEY_C:"armor",KEY_D:"drones",KEY_R:"artillery",KEY_H:"aviation"}
+# Category selection uses deployed friendly units at the active site (north or south),
+# independent of camera or visibility. Drone operators intentionally also belong to their ground class.
+const CATEGORY_KEYS := {KEY_I:"infantry",KEY_C:"armor",KEY_D:"drones",KEY_R:"artillery",KEY_H:"aviation",KEY_B:"dozers"}
 
 static func unit_in_category(unit: Dictionary, category: String) -> bool:
 	match category:
@@ -1847,12 +1845,14 @@ static func unit_in_category(unit: Dictionary, category: String) -> bool:
 		"drones": return unit.get("has_drone",false) or unit.get("drone_role","") != ""
 		"artillery": return unit.has("artillery")
 		"aviation": return unit.get("aircraft",false)
+		"dozers": return unit.get("builder",false)
 	return false
 
 func select_category(category: String) -> void:
 	if spectator_mode: return
 	var chosen: Array[String] = []
-	for unit: Dictionary in player_snapshot():
+	var pool: Array = site_units().values() if registry != null else player_snapshot()
+	for unit: Dictionary in pool:
 		if float(unit.get("hp",0.0)) > 0.0 and unit_in_category(unit,category): chosen.append(unit.id)
 	production_view.cancel_placing()
 	cancel_order()
@@ -2015,8 +2015,24 @@ func _each_site(step: Callable) -> void:
 	registry.activate(self,shown)
 	registry.refresh_buildings()
 
+# The site's first finished Logistics Center arrives with its own Cargo Trucks; a rebuilt one does not.
+const FREE_CARGO_TRUCKS := 2
+func _grant_logistics_trucks() -> void:
+	var production: ProductionView.Production = production_view.production
+	for building: Dictionary in production.buildings.values():
+		if building.kind != "logistics_center" or production.free_trucks_granted or not production.operational(building.id):
+			continue
+		production.free_trucks_granted = true
+		var door := ProductionView.Production.bay_point(building.kind,building.position)
+		for i in FREE_CARGO_TRUCKS:
+			var at: Vector2 = door+Vector2((i-0.5)*6.0,0.0)
+			forces.add_controlled_product("cargo_truck",at if World.passable(at,"technical") else _free_spawn(at))
+
 # One economy's work before units move: income, mining, trade, production and builders.
 func _step_site(delta: float, first: bool) -> void:
+	# The player's sites haul their materials; spectator games, like the enemy commander, stay instant.
+	production_view.production.hauled = auto_haul and not spectator_mode
+	forces.hauling = auto_haul and not spectator_mode
 	for vehicle in economy.advance_imports(delta,forces.raiding):
 		forces.add_unit("armored_car",_free_spawn(Forces.ASSEMBLY_POINTS[1]))
 		_notify("Armored car ready at the workshop")
@@ -2031,6 +2047,7 @@ func _step_site(delta: float, first: bool) -> void:
 	_clear_road_trees()
 	for message: String in diplomacy.step(delta,forces,economy,production_view.production):
 		_notify(message)
+	_grant_logistics_trucks()
 	for done: Dictionary in production_view.production.step(delta,builder_workers(),economy):
 		var bay: Vector2 = done.at if World.passable(done.at,"technical") else _free_spawn(done.at)
 		var id := forces.add_controlled_product(done.product,bay)
@@ -2048,10 +2065,11 @@ func _step_site(delta: float, first: bool) -> void:
 		if id != "" and (done.rally_set or not (player_units()[id].get("miner",false) or player_units()[id].get("aircraft",false))): # Aircraft stay on the pad until sent.
 			if not forces.submit_move(id,_rally_slot(done.rally,id)):
 				forces.submit_move(id,done.rally)
+			player_units()[id].erase("haul") # Rolling out to the rally point is not a player's order.
 		if id == "":
 			if not done.get("free",false): # A mine's included Miner was never paid for.
 				economy.gold += ProductionView.Data.PRODUCTS[done.product].cost
-				economy.refund_stockpile(done.get("inputs",{}))
+				production_view.production.refund_materials(done.building,done.get("inputs",{}),economy)
 			_notify("No room to deploy %s; refunded" % ProductionView.Data.PRODUCTS[done.product].name)
 		else:
 			_notify("%s ready: %s" % [ProductionView.Data.PRODUCTS[done.product].name,id])
@@ -2896,10 +2914,10 @@ func carry_out_order(screen: Vector2) -> bool:
 			if not done: _notify("Click a river, trench or minefield")
 		"freight_pickup":
 			done = freight_at_screen(screen,"pickup")
-			if not done: _notify("Click a friendly Construction Center or Rail Station")
+			if not done: _notify("Click a friendly Logistics Center or Rail Station")
 		"freight_deliver":
 			done = freight_at_screen(screen,"deliver")
-			if not done: _notify("Click a friendly Construction Center or Rail Station")
+			if not done: _notify("Click a friendly Logistics Center or Rail Station")
 		"train_move":
 			done = train_at_screen(screen,"move")
 			if not done: _notify("Click a friendly Rail Station")
@@ -2976,7 +2994,10 @@ func freight_at_screen(screen: Vector2, forced_action := "") -> bool:
 	var point: Variant = screen_to_theatre(screen)
 	if point == null:
 		return false
-	var ep: Dictionary = forces.freight_endpoint_at(point,12.0)
+	var tid: String = rail_view.pick_train(screen)
+	var ep: Dictionary = forces.freight_endpoint("train:" + tid) if tid != "" else forces.freight_endpoint_at(point,12.0)
+	if ep.is_empty() and tid != "":
+		ep = forces.freight_endpoint_at(point,12.0)
 	if ep.is_empty():
 		return false
 	var sent := 0
@@ -3383,6 +3404,10 @@ func order_to_screen(screen: Vector2, facing := Vector2.ZERO) -> bool:
 	if selected_units().is_empty():
 		return false
 	var target: Variant = screen_to_theatre(screen)
+	if facing == Vector2.ZERO and production_view != null:
+		var work_cell: Variant = production_view.pick_work(screen)
+		if work_cell != null and forces.field.structures.get(work_cell,"") == "bunker":
+			target = forces.field.structure_position(work_cell)
 	if target == null:
 		_notify("No route to that point")
 		return false
@@ -3393,15 +3418,20 @@ func order_to_point(target: Vector2, facing := Vector2.ZERO) -> bool:
 	var units := selected_units()
 	if units.is_empty():
 		return false
-	# Right-click on a bunker: the first infantry company in the selection moves into it
+	# Right-click on a bunker: the first combat infantry company (else first rifle) moves into it
 	# (one company per bunker); the rest of the group forms up around it as usual.
 	var cell: Vector2i = Field.cell_at(target)
 	var occupant := ""
 	if forces.field.structures.get(cell,"") == "bunker":
 		for id in units:
-			if player_units().has(id) and player_units()[id].kind == "rifle":
+			if player_units().has(id) and player_units()[id].kind == "rifle" and not player_units()[id].get("engineer",false):
 				occupant = id
 				break
+		if occupant == "":
+			for id in units:
+				if player_units().has(id) and player_units()[id].kind == "rifle":
+					occupant = id
+					break
 	forces.set_group_script(units,"") # A plain click-move ends any formation script.
 	var shape := "line"
 	if facing != Vector2.ZERO:
@@ -3431,6 +3461,20 @@ func _place_group(units: Array, target: Vector2, facing: Vector2, shape: String,
 	if facing != Vector2.ZERO:
 		offsets = formation_slots(units,facing,shape)
 		if not Formations.is_template(shape) and not Formations.is_flank(shape) and not Formations.is_trained(shape): order = formation_order(units,facing)
+	var cohort_id := forces.alloc_move_cohort() if facing != Vector2.ZERO and units.size() > 1 else 0
+	var start_center := Vector2.ZERO
+	var start_count := 0
+	for uid in units:
+		if player_units().has(uid):
+			start_center += player_units()[uid].position
+			start_count += 1
+	if start_count > 0:
+		start_center /= float(start_count)
+	var travel: Vector2 = target - start_center
+	var travel_dist: float = travel.length()
+	var travel_dir: Vector2 = travel / travel_dist if travel_dist > 0.001 else Vector2.ZERO
+	var fwd: Vector2 = facing.normalized() if facing != Vector2.ZERO else Vector2.ZERO
+	var right_dir := Vector2(-fwd.y, fwd.x)
 	for i in units.size():
 		var slot := Vector2(i%columns-(columns-1)*0.5,floori(i/float(columns))-(ceili(units.size()/float(columns))-1)*0.5)*GROUP_SPACING
 		if facing != Vector2.ZERO: slot = offsets[order.find(i)] # order[slot] = unit index
@@ -3442,5 +3486,12 @@ func _place_group(units: Array, target: Vector2, facing: Vector2, shape: String,
 		if forces.in_trench(mover) and forces.field.piece_at(target) == "trench" and forces.field.piece_at(target+slot) != "trench":
 			slot = Vector2.ZERO # A click on a trench keeps its company in the trench.
 		if forces.submit_move_facing(units[i],target+slot,facing) or forces.submit_move_facing(units[i],target,facing):
+			if cohort_id > 0 and units[i] != occupant:
+				var early := Vector2.INF
+				if not mover.is_empty() and travel_dist > GROUP_SPACING * 2.0 and absf((mover.position - start_center).dot(right_dir) - slot.dot(right_dir)) > GROUP_SPACING * 0.4:
+					early = start_center + travel_dir * minf(travel_dist * 0.35, GROUP_SPACING * 2.0) + slot
+				forces.shift_formation_route(units[i], slot, early)
+				if player_units().has(units[i]) and player_units()[units[i]].destination != null:
+					player_units()[units[i]]["move_cohort"] = cohort_id
 			moved += 1
 	return moved

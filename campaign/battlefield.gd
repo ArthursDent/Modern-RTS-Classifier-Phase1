@@ -123,11 +123,18 @@ static func in_woods(point: Vector2) -> bool:
 	return terrain_at(point) == "Woods"
 
 
+static func _landform_at(point: Vector2) -> String:
+	if Map.enabled:
+		var k := Map.terrain_at(point)
+		return k if k in ["Mountain","River"] else ""
+	return Landforms.kind_at(point)
+
+
 static func passable(point: Vector2, kind: String) -> bool:
 	_sync_definition()
 	if not point.is_finite() or not BOUNDS.has_point(point) or kind == "rifle":
 		return point.is_finite() and BOUNDS.has_point(point)
-	var landform := Landforms.kind_at(point)
+	var landform := _landform_at(point)
 	return landform.is_empty() or (landform == "Mountain" and road_cells.has(fine_key(point))) \
 		or (landform == "River" and bridge_cells.has(fine_key(point)))
 
@@ -156,7 +163,7 @@ static func road_error(key: Vector2i, pending: Dictionary = {}) -> String:
 		return "Outside the Stonecross district"
 	if road_cells.has(key):
 		return "Already a road"
-	var landform := Landforms.kind_at(centre)
+	var landform := _landform_at(centre)
 	if landform == "River":
 		return "Roads cannot cross a river"
 	if landform != "Mountain":
@@ -166,7 +173,7 @@ static func road_error(key: Vector2i, pending: Dictionary = {}) -> String:
 		if road_cells.has(other) or pending.has(other):
 			return ""
 		var other_centre := key_center(other)
-		if BOUNDS.has_point(other_centre) and Landforms.kind_at(other_centre) == "":
+		if BOUNDS.has_point(other_centre) and _landform_at(other_centre) == "":
 			return ""
 	return "A mountain road must start beside open ground or another road"
 
@@ -179,7 +186,7 @@ static func pave_pad(point: Vector2) -> void:
 	for dx in range(-2,2):
 		for dy in range(-2,2):
 			var key := origin+Vector2i(dx,dy)
-			if Landforms.kind_at(key_center(key)) == "Mountain":
+			if _landform_at(key_center(key)) == "Mountain":
 				road_cells[key] = true
 
 
@@ -190,7 +197,7 @@ static func road_drivable(start: Vector2, end: Vector2) -> bool:
 	var steps := maxi(1,ceili(start.distance_to(end)/(FINE*0.5)))
 	for i in steps+1:
 		var point := start.lerp(end,float(i)/steps)
-		var landform := Landforms.kind_at(point)
+		var landform := _landform_at(point)
 		if (landform == "Mountain" and not road_cells.has(fine_key(point))) or (landform == "River" and not bridge_cells.has(fine_key(point))):
 			return false
 	return true
@@ -198,7 +205,7 @@ static func road_drivable(start: Vector2, end: Vector2) -> bool:
 
 # The road pieces inside each coarse cell, rebuilt when the set grows.
 func _roads_by_cell() -> Dictionary:
-	var pieces := road_cells.keys()+bridge_cells.keys().filter(func(k): return Landforms.kind_at(key_center(k)) == "River")
+	var pieces := road_cells.keys()+bridge_cells.keys().filter(func(k): return _landform_at(key_center(k)) == "River")
 	if _coarse_roads_size != pieces.size():
 		_coarse_roads.clear()
 		for key: Vector2i in pieces:
@@ -464,7 +471,7 @@ func _fine_route(a: Vector2, b: Vector2, vehicle: bool) -> PackedVector2Array:
 			for y in range(origin.y,origin.y+size.y):
 				for x in range(origin.x,origin.x+size.x):
 					var at := (Vector2(x,y)+Vector2(0.5,0.5))*FINE
-					if Landforms.kind_at(at) != "" and not _crossing(Vector2i(x+FINE_BASE,y)):
+					if _landform_at(at) != "" and not _crossing(Vector2i(x+FINE_BASE,y)):
 						grid.set_point_solid(Vector2i(x,y))
 		var from_cell := Vector2i((a/FINE).floor())
 		var to_cell := Vector2i((b/FINE).floor())

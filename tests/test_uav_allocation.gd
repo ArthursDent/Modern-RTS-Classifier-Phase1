@@ -58,6 +58,7 @@ func allocation_rules() -> void:
 func _run() -> void:
 	allocation_rules()
 	game = load(ProjectSettings.get_setting("application/run/main_scene")).instantiate()
+	game.auto_haul = false # Instant stock; logistics is covered by test_logistics_step3.
 	root.add_child(game)
 	current_scene = game
 	game.set_physics_process(false)

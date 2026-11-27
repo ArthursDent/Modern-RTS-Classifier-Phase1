@@ -4,7 +4,7 @@ extends RefCounted
 const BOUNDS := Rect2(0,0,1440,1440)
 const METRES_PER_UNIT := 4000.0/960.0
 const TRANSLATION := Vector2(1585,1250)
-const REVISION := "two_site_slice_2a_v1"
+const REVISION := "two_site_slice_2b_v1"
 static var enabled := false
 static var generation := 0
 static var _definition: Dictionary = {}
@@ -14,6 +14,10 @@ static var _woods: Array = []
 static var _mountain_boxes: Array[Rect2] = []
 static var _hill_ellipses: Array = []
 static var _wood_ellipses: Array = []
+static var _wood_shapes: Array = [] # [bounding box, outline] for the drawn woods.
+static var _clear_rects: Array[Rect2] = [] # No drawn woods in build clearings or on Export Hub sites,
+static var _clear_points: Array[Vector2] = [] # nor within CLEAR_M of a mineral, well or mine entrance.
+const CLEAR_M := 100.0
 
 static func configure(value: bool) -> void:
 	enabled = value
@@ -24,6 +28,9 @@ static func configure(value: bool) -> void:
 	_mountain_boxes.clear()
 	_hill_ellipses.clear()
 	_wood_ellipses.clear()
+	_wood_shapes.clear()
+	_clear_rects.clear()
+	_clear_points.clear()
 
 static func definition() -> Dictionary:
 	if _definition.is_empty():
@@ -55,6 +62,7 @@ static func _prepare() -> void:
 		if node.kind == "rare_earth": outcrops.append(node)
 	for pair: Array in placement.starting_rare_earth_relocation_option.edge_outcrops_by_site.values():
 		outcrops.append_array(pair)
+	outcrops.append_array(placement.map_edit_20261126.mountains)
 	for node: Dictionary in outcrops:
 		var extent: Array = node.proposed_mountain_extent_m
 		_mountains.append([point([extent[0],extent[1]]),point([extent[2],extent[1]]),point([extent[2],extent[3]]),point([extent[0],extent[3]])])
@@ -66,6 +74,45 @@ static func _prepare() -> void:
 		for wood: Dictionary in area.woodland_patches:
 			_woods.append(_ellipse(wood))
 			_wood_ellipses.append([point(wood.center),Vector2(wood.radii[0],wood.radii[1])/METRES_PER_UNIT])
+	_prepare_drawn_woods(placement)
+
+static func _rect(extent: Array) -> Rect2:
+	var from := point([extent[0],extent[1]])
+	return Rect2(from,point([extent[2],extent[3]])-from)
+
+static func _prepare_drawn_woods(placement: Dictionary) -> void:
+	var edit: Dictionary = placement.map_edit_20261126
+	for outline: Array in edit.woods_m:
+		var polygon := PackedVector2Array()
+		for vertex: Array in outline: polygon.append(point(vertex))
+		var box := Rect2(polygon[0],Vector2.ZERO)
+		for vertex: Vector2 in polygon: box = box.expand(vertex)
+		_woods.append(Array(polygon))
+		_wood_shapes.append([box,polygon])
+	for hub: Dictionary in edit.export_hubs: _clear_rects.append(_rect(hub.extent_m))
+	var layout: Dictionary = definition().layout
+	var half := float(layout.build_area_side)*0.5
+	var minerals: Array = placement.neutral_nodes.duplicate()
+	for pair: Array in placement.starting_rare_earth_relocation_option.edge_outcrops_by_site.values(): minerals.append_array(pair)
+	for node: Dictionary in minerals:
+		_clear_points.append(point(node.position_m))
+		if node.has("open_approach_m"): _clear_points.append(point(node.open_approach_m))
+	for site: Dictionary in layout.sites:
+		_clear_rects.append(_rect([site.center[0]-half,site.center[1]-half,site.center[0]+half,site.center[1]+half]))
+		var relatives: Array = edit.added_base_oil_m[site.id].map(func(r): return Vector2(r[0],r[1]))
+		for id: String in ["CEN-1","CEN-2","CEN-3","IRN-B1","OIL-7"]: relatives.append(base_relative(id,site.id))
+		for relative: Vector2 in relatives:
+			_clear_points.append(site_anchor(site.id)+relative/METRES_PER_UNIT)
+
+static func _in_drawn_woods(at: Vector2) -> bool:
+	for shape: Array in _wood_shapes:
+		if not shape[0].has_point(at) or not Geometry2D.is_point_in_polygon(at,shape[1]): continue
+		for rect: Rect2 in _clear_rects:
+			if rect.has_point(at): return false
+		for clear: Vector2 in _clear_points:
+			if at.distance_to(clear)*METRES_PER_UNIT < CLEAR_M: return false
+		return true
+	return false
 
 static func mountains() -> Array:
 	_prepare()
@@ -104,7 +151,10 @@ static func height_at(metres: Vector2) -> float:
 	for box: Rect2 in _mountain_boxes:
 		if box.has_point(at):
 			var edge := minf(minf(at.x-box.position.x,box.end.x-at.x),minf(at.y-box.position.y,box.end.y-at.y))
-			relief = maxf(relief,smoothstep(0.0,30.0,edge*METRES_PER_UNIT)*90.0)
+			# The large mountains rise gently (under 45 degrees), so a mine on a north face is not hidden
+			# from the camera, which always looks north.
+			var ramp := 150.0 if box.size.x*METRES_PER_UNIT > 500.0 else 30.0
+			relief = maxf(relief,smoothstep(0.0,ramp,edge*METRES_PER_UNIT)*90.0)
 	return relief
 
 static func terrain_at(at: Vector2) -> String:
@@ -113,6 +163,7 @@ static func terrain_at(at: Vector2) -> String:
 	for ellipse: Array in _wood_ellipses:
 		var offset: Vector2 = (at-ellipse[0])/ellipse[1]
 		if offset.length_squared() <= 1.0: return "Woods"
+	if _in_drawn_woods(at): return "Woods"
 	return "Hills" if on_hill(at) else "Open"
 
 static func excluded(at: Vector2, radius_m := 0.0) -> bool:
@@ -129,6 +180,17 @@ static func excluded_rect(footprint: Rect2) -> bool:
 		# Inclusive boundary; 1mm covers float32 coordinate precision over 6km.
 		if flag.distance_to(nearest)*METRES_PER_UNIT <= 50.001: return true
 	return false
+
+# A base mineral or well, metres from `site_id`'s centre: Blue South's layout, mirrored into each quarter.
+static func base_relative(source_id: String, site_id: String) -> Vector2:
+	var master: String = definition().placement.map_edit_20261126.base_mirror_pairs.get(source_id,source_id)
+	for source: Dictionary in definition().source_audit.deposits+definition().source_audit.oil:
+		if source.id != master: continue
+		var relative: Array = source.relative_blue_m
+		return Vector2(-relative[0] if site_id.begins_with("red") else relative[0],
+			-relative[1] if site_id.ends_with("_north") else relative[1])
+	push_error("Unknown base resource "+source_id)
+	return Vector2.ZERO
 
 # True when `at` (map units) lies inside `site_id`'s fixed 1,000 x 1,000 m home territory.
 static func in_territory(site_id: String, at: Vector2) -> bool:

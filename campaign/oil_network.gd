@@ -58,13 +58,18 @@ func _seed_scenario() -> void:
 	for node: Dictionary in definition.placement.neutral_nodes:
 		if node.kind == "oil":
 			reservoirs.append({"id":node.id,"bundle_id":node.area,"home_site_id":"","credited_site_id":"","position":Map.point(node.position_m),"known":false})
+	var edit: Dictionary = definition.placement.map_edit_20261126
 	for site: String in ["blue_north","blue_south","red_north","red_south"]:
 		var side := site.get_slice("_",0)
 		var ids: Array = ["OIL-1","OIL-6","OIL-7"] if side == "blue" else ["OIL-2","OIL-8","OIL-9"]
 		for source: Dictionary in definition.source_audit.oil:
-			if not ids.has(source.id): continue
-			var relative: Array = source["relative_"+side+"_m"]
+			if not ids.has(source.id) or source.id in edit.removed_base_resources: continue
 			reservoirs.append({"id":site+":"+source.id,"source_id":source.id,"home_site_id":site,"credited_site_id":site,
+				"position":Map.site_anchor(site)+Map.base_relative(source.id,site)/World.METRES_PER_UNIT,"known":false})
+		var number := 0
+		for relative: Array in edit.added_base_oil_m[site]: # The farther wells.
+			number += 1
+			reservoirs.append({"id":"%s:OIL-N%d" % [site,number],"source_id":"OIL-N%d" % number,"home_site_id":site,"credited_site_id":site,
 				"position":Map.site_anchor(site)+Vector2(relative[0],relative[1])/World.METRES_PER_UNIT,"known":false})
 
 static func cell(at: Vector2) -> Vector2i:
@@ -235,10 +240,7 @@ func prepare_base(production, home: Vector2) -> void:
 		var sites := reservoirs.duplicate()
 		if Map.enabled:
 			sites = sites.filter(func(s): return s.get("home_site_id","") == production.home_site_id)
-		# A translated prepared well already names its audited source position. Preserve
-		# that source rather than choosing another reservoir nearest the new Center.
-		var origin: Vector2 = well.position if Map.enabled else home
-		sites.sort_custom(func(a,b): return a.position.distance_squared_to(origin) < b.position.distance_squared_to(origin))
+		sites.sort_custom(func(a,b): return a.position.distance_squared_to(home) < b.position.distance_squared_to(home))
 		for site: Dictionary in sites:
 			if production.buildings.values().any(func(b): return b.id != well.id and b.position.distance_to(site.position) < 14.0): continue
 			well.position = site.position

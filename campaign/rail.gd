@@ -20,7 +20,8 @@ const SLOPE_SAMPLE_M := 5.0
 const DUBINS_STEP_M := 5.0
 const HYBRID_STEP_M := 25.0
 const HYBRID_HEADINGS := 32 # 11.25 deg/step -> 25 m / (TAU/32) = 127.32 m radius >= 120 m.
-const HYBRID_MAX_POPS := 4000
+const HYBRID_MAX_POPS := 2000
+const HYBRID_BUDGET_USEC := 50000
 const WORK_REACH := 16.0 # Map units (~67 m) for a Bulldozer to build/rebuild a section.
 
 var nodes := {} # id -> {"id", "position": Vector2, "station_id": String}
@@ -89,24 +90,35 @@ static func station_axis_dir(axis: Vector2i) -> Vector2:
 static func default_inventory() -> Dictionary:
 	return {"gold": 0, "steel": 0, "semiconductor_chips": 0, "fuel": 0, "advanced_munitions": 0}
 
-const CARGO_GOODS: Array[String] = ["gold", "fuel", "steel", "semiconductor_chips", "advanced_munitions"]
+const UAV_GOODS: Array[String] = ["uas_small_isr", "uas_small_attack", "uas_medium_isr", "uas_medium_attack", "uas_large_isr", "uas_large_attack"]
+const CARGO_GOODS: Array[String] = ["gold", "fuel", "steel", "semiconductor_chips", "advanced_munitions",
+	"uas_small_isr", "uas_small_attack", "uas_medium_isr", "uas_medium_attack", "uas_large_isr", "uas_large_attack"]
 const CARGO_LABELS := {
 	"gold": "Gold",
 	"fuel": "Fuel",
 	"steel": "Steel",
 	"semiconductor_chips": "Chips",
 	"advanced_munitions": "Munitions",
+	"uas_small_isr": "Small ISR",
+	"uas_small_attack": "Small Attack",
+	"uas_medium_isr": "Medium ISR",
+	"uas_medium_attack": "Medium Attack",
+	"uas_large_isr": "Large ISR",
+	"uas_large_attack": "Large Attack",
 }
 const CARGO_EPS := 0.00001
 const CARGO_HANDOFF_MARGIN := 12.0 # Map units outside a building footprint for Cargo Truck load/unload.
 
 static func cargo_truck_boxcars() -> float:
-	return maxf(0.1, float(Data.SETTINGS.get("cargo_truck_boxcars", 2.0)))
+	return maxf(0.1, float(Data.SETTINGS.get("cargo_truck_boxcars", 5.0)))
 
 static func cargo_handling_seconds() -> float:
 	return maxf(0.1, float(Data.SETTINGS.get("cargo_handling_seconds", 10.0)))
 
 static func boxcar_capacity(good: String) -> float:
+	if good in UAV_GOODS: # "uas_<size>_<role>"
+		var size := good.get_slice("_", 1)
+		return maxf(0.01, float(Data.SETTINGS.get("boxcar_uav_" + size, Data.DEFAULT_SETTINGS["boxcar_uav_" + size])))
 	match good:
 		"gold": return maxf(0.01, float(Data.SETTINGS.get("boxcar_gold", 50.0)))
 		"fuel": return maxf(0.01, float(Data.SETTINGS.get("boxcar_fuel", 5.0)))
@@ -693,8 +705,57 @@ func _direct_curve_m(start_m: Vector2, dir_a: Vector2, end_m: Vector2, dir_b: Ve
 		return rev
 	return _dubins_path(start_m, dir_a, end_m, dir_b, r)
 
+func _coarse_polyline_blocked(pts_m: PackedVector2Array, buildings: Dictionary) -> bool:
+	var n := pts_m.size()
+	if n < 2:
+		return true
+	var step := maxi(1, n / 12)
+	var idx := 0
+	while idx < n:
+		var at := World.from_metres(pts_m[idx])
+		if _terrain_error(at) != "":
+			return true
+		if idx > 0 and idx < n - 1 and _building_blocks_track(at, buildings):
+			return true
+		idx += step
+	return false
+
+static func _heap_push(heap: Array, item: Array) -> void:
+	heap.append(item)
+	var i := heap.size() - 1
+	while i > 0:
+		var p := (i - 1) >> 1
+		if float(heap[i][0]) >= float(heap[p][0]):
+			break
+		var tmp = heap[i]
+		heap[i] = heap[p]
+		heap[p] = tmp
+		i = p
+
+static func _heap_pop(heap: Array) -> Array:
+	var top: Array = heap[0]
+	var last = heap.pop_back()
+	if not heap.is_empty():
+		heap[0] = last
+		var i := 0
+		var n := heap.size()
+		while true:
+			var l := i * 2 + 1
+			if l >= n:
+				break
+			var r := l + 1
+			var best := r if (r < n and float(heap[r][0]) < float(heap[l][0])) else l
+			if float(heap[best][0]) >= float(heap[i][0]):
+				break
+			var tmp = heap[i]
+			heap[i] = heap[best]
+			heap[best] = tmp
+			i = best
+	return top
+
 # Hybrid A* around hills > 4%, water, mountains, and buildings.
 func _hybrid_route_m(start_m: Vector2, dir_a: Vector2, end_m: Vector2, dir_b: Vector2, height_fn: Callable, buildings: Dictionary) -> PackedVector2Array:
+	var started_us := Time.get_ticks_usec()
 	var r := min_curve_m() + 2.0
 	var init_headings: Array[int] = []
 	if dir_a != Vector2.ZERO:
@@ -703,23 +764,20 @@ func _hybrid_route_m(start_m: Vector2, dir_a: Vector2, end_m: Vector2, dir_b: Ve
 		var base_h := posmod(roundi((end_m - start_m).angle() / TAU * HYBRID_HEADINGS), HYBRID_HEADINGS)
 		for dh: int in [0, -1, 1, -2, 2, -4, 4]:
 			init_headings.append(posmod(base_h + dh, HYBRID_HEADINGS))
-	var open: Array = [] # [f, g, idx]
+	var open: Array = [] # min-heap of [f, g, idx]
 	var states: Array = [] # {"pos": Vector2, "h": int, "g": float, "parent": int, "pts": PackedVector2Array}
 	var visited := {}
 	for h_idx in init_headings:
 		var idx := states.size()
 		states.append({"pos": start_m, "h": h_idx, "g": 0.0, "parent": -1, "pts": PackedVector2Array([start_m])})
-		open.append([start_m.distance_to(end_m), 0.0, idx])
+		_heap_push(open, [start_m.distance_to(end_m), 0.0, idx])
 	var pops := 0
 	var step_ang := TAU / float(HYBRID_HEADINGS)
 	var arc_r := HYBRID_STEP_M / step_ang # 127.32 m >= 120 m
 	while not open.is_empty() and pops < HYBRID_MAX_POPS:
-		var best_i := 0
-		for k in range(1, open.size()):
-			if open[k][0] < open[best_i][0]:
-				best_i = k
-		var current: Array = open[best_i]
-		open.remove_at(best_i)
+		if Time.get_ticks_usec() - started_us >= HYBRID_BUDGET_USEC:
+			return PackedVector2Array()
+		var current := _heap_pop(open)
 		var idx: int = current[2]
 		var st: Dictionary = states[idx]
 		var pos: Vector2 = st.pos
@@ -730,9 +788,9 @@ func _hybrid_route_m(start_m: Vector2, dir_a: Vector2, end_m: Vector2, dir_b: Ve
 			continue
 		visited[cell_key] = true
 		pops += 1
-		# Try direct closure to goal from this heading state.
+		# Try direct closure to goal from this heading state (coarse prefilter before full sample).
 		var finish := _direct_curve_m(pos, dir, end_m, dir_b, r)
-		if not finish.is_empty() and validate_polyline_m(finish, height_fn, buildings) == "":
+		if not finish.is_empty() and not _coarse_polyline_blocked(finish, buildings) and validate_polyline_m(finish, height_fn, buildings) == "":
 			return _assemble_hybrid(states, idx, finish)
 		for turn: int in [0, -1, 1]:
 			var next_h := posmod(h_idx + turn, HYBRID_HEADINGS)
@@ -756,7 +814,7 @@ func _hybrid_route_m(start_m: Vector2, dir_a: Vector2, end_m: Vector2, dir_b: Ve
 			var next_g := float(st.g) + HYBRID_STEP_M
 			var n_idx := states.size()
 			states.append({"pos": next_pos, "h": next_h, "g": next_g, "parent": idx, "pts": seg})
-			open.append([next_g + next_pos.distance_to(end_m) * 1.05, next_g, n_idx])
+			_heap_push(open, [next_g + next_pos.distance_to(end_m) * 1.05, next_g, n_idx])
 	return PackedVector2Array()
 
 static func _assemble_hybrid(states: Array, idx: int, finish: PackedVector2Array) -> PackedVector2Array:

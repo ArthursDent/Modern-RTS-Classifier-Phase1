@@ -126,7 +126,7 @@ func _world_case(faction: String) -> void:
 	records()[north].production.add_building("antiair_battery",aa_spot,true)
 	records()[north].production.add_building("barracks",unfinished_spot,false)
 	game.registry.refresh_buildings()
-	check(CapturePoints.eligible_buildings(records()[north].production) == 8,faction+" B counts only the 8 operational non-defensive buildings")
+	check(CapturePoints.eligible_buildings(records()[north].production) == 9,faction+" B counts only the 9 operational non-defensive buildings")
 
 	# Move north Infantry onto central -> mid-capture save replay -> complete capture.
 	var inf_list: Array = game.player_units().values().filter(func(u): return u.get("variant","") == "infantry" and u.home_site_id == north)
@@ -178,9 +178,9 @@ func _world_case(faction: String) -> void:
 	game._refresh()
 	check(game.treasury.text.contains("+0.0/min") and game.population_label.text.contains("+20/min"),faction+" south HUD shows no capture bonus")
 	await step(30.0)
-	# B = 7 remaining operational non-defensive buildings after removing gold_mine (8 -> 7).
-	check(is_equal_approx(records()[north].economy.gold,1000.0+10.0*7.0*0.5),faction+" north earned exact 10B gold/min while vacated and south viewed")
-	check(is_equal_approx(records()[north].economy.population,100.0+(20.0+7.0)*0.5),faction+" north earned exact B population/min")
+	# B = 8 remaining operational non-defensive buildings after removing gold_mine (9 -> 8).
+	check(is_equal_approx(records()[north].economy.gold,1000.0+10.0*8.0*0.5),faction+" north earned exact 10B gold/min while vacated and south viewed")
+	check(is_equal_approx(records()[north].economy.population,100.0+(20.0+8.0)*0.5),faction+" north earned exact B population/min")
 	check(records()[south].economy.gold == 1000.0 and is_equal_approx(records()[south].economy.population,100.0+20.0*0.5),faction+" south earned no capture bonus")
 
 	# Stack a second point (north_pair) to verify 2x bonus in HUD and simulation.
@@ -189,7 +189,7 @@ func _world_case(faction: String) -> void:
 	check(north_pt.owner == faction and north_pt.credited_site_id == north,faction+" north_pair captured by north")
 	press_tab()
 	game._refresh()
-	check(game.treasury.text.contains("+140.0/min") and game.population_label.text.contains("+34/min"),faction+" north HUD shows stacked 2-point bonus (+140 gold/min, +34 pop/min)")
+	check(game.treasury.text.contains("+160.0/min") and game.population_label.text.contains("+36/min"),faction+" north HUD shows stacked 2-point bonus (+160 gold/min, +36 pop/min)")
 
 	# Opposing vehicle contests central while north keeps earning; opposing infantry flips it after 30s.
 	var opp_id: String = game.forces.add_product("technical",central_pt.position) if faction == "red" else game.forces.add_enemy_product("technical",central_pt.position)

@@ -40,7 +40,7 @@ func _rules() -> void:
 	e.gold = 500.0
 	e.working_age = 100.0
 	e.stockpiles["steel"] = 1
-	var vf_id := p.add_building("vehicle_factory", Vector2(20, 20), true)
+	var vf_id := p.add_building("logistics_center", Vector2(20, 20), true)
 	check(p.queue_error(vf_id, "cargo_truck", e.gold, e.stockpiles, p.available_population(e)) != "", "Cargo Truck cannot queue with only 1 Steel")
 	e.stockpiles["steel"] = 2
 	check(p.queue(vf_id, "cargo_truck", e), "Cargo Truck queues cleanly with 100g and 2 Steel")
@@ -68,12 +68,12 @@ func _rules() -> void:
 	check(is_equal_approx(Rail.boxcar_capacity("gold"), 50.0) and is_equal_approx(Rail.boxcar_capacity("fuel"), 5.0)
 		and is_equal_approx(Rail.boxcar_capacity("steel"), 2.0) and is_equal_approx(Rail.boxcar_capacity("semiconductor_chips"), 10.0)
 		and is_equal_approx(Rail.boxcar_capacity("advanced_munitions"), 5.0), "Boxcar capacities match agreed table")
-	var mixed := {"gold": 25, "steel": 1, "fuel": 5}
-	check(is_equal_approx(Rail.freight_boxcars(mixed), 2.0), "Mixed goods add accurately to 2.00 boxcars")
+	var mixed := {"gold": 100, "steel": 2, "fuel": 10}
+	check(is_equal_approx(Rail.freight_boxcars(mixed), 5.0), "Mixed goods add accurately to 5.00 boxcars")
 	for g: String in Rail.CARGO_GOODS:
-		check(Rail.max_addable(mixed, g) == 0, "Full 2-boxcar load rejects extra whole " + g)
-	var almost_full := {"steel": 3} # 1.5 boxcars (0.5 free -> max 2 Fuel = 0.4, not 3 = 0.6).
-	check(Rail.max_addable(almost_full, "fuel") == 2 and Rail.max_addable(almost_full, "steel") == 1, "Half-boxcar remaining fits whole goods without exceeding 2.0")
+		check(Rail.max_addable(mixed, g) == 0, "Full 5-boxcar load rejects extra whole " + g)
+	var almost_full := {"steel": 9} # 4.5 boxcars (0.5 free -> max 2 Fuel = 0.4, not 3 = 0.6).
+	check(Rail.max_addable(almost_full, "fuel") == 2 and Rail.max_addable(almost_full, "steel") == 1, "Half-boxcar remaining fits whole goods without exceeding 5.0")
 
 	# Isolated two-site Fuel test: Cargo Truck charges 1x Technical Fuel to its permanent home_site_id.
 	var f_fuel := Forces.new()
@@ -129,29 +129,36 @@ func _world_slice5() -> void:
 	var bn := Map.site_anchor("blue_north")
 	var bs := Map.site_anchor("blue_south")
 
-	# Build a Vehicle Factory via normal world and produce a Cargo Truck via normal queue + build.
-	var vf_id: String = north_prod.add_building("vehicle_factory", bn + Vector2(-28.0, 26.0), true)
-	view.select(vf_id)
+	# Buy a Cargo Truck at the starting Logistics Center via normal queue + build.
+	await step(0.5)
+	var center_id := ""
+	for bid: String in north_prod.buildings:
+		if north_prod.buildings[bid].kind == "logistics_center":
+			center_id = bid
+	view.select(center_id)
 	game._refresh()
 	await process_frame
-	check(view.product_buttons.has("cargo_truck"), "Vehicle Factory HUD exposes Cargo Truck card")
+	check(view.product_buttons.has("cargo_truck"), "Logistics Center HUD exposes Cargo Truck card")
+	var existing: Array = f._units.keys()
+	# This suite drives trucks by hand; test_logistics_center covers automatic hauling.
+	for uid: String in f._units.keys():
+		f.set_hauling(uid, false)
 	view.queue_product("cargo_truck")
-	check(north_prod.buildings[vf_id].queue.size() == 1 and north_prod.buildings[vf_id].queue[0].product == "cargo_truck", "Normal queue_product queues Cargo Truck")
+	check(north_prod.buildings[center_id].queue.size() == 1 and north_prod.buildings[center_id].queue[0].product == "cargo_truck", "Normal queue_product queues Cargo Truck")
 	check(int(north_econ.stockpiles["steel"]) == 8, "Queuing Cargo Truck through HUD debits 2 Steel from home site")
 
-	var trucks_before: int = game.player_units().size()
+	var truck_id := ""
 	for i in 80:
 		await step(0.5)
-		if game.player_units().size() > trucks_before:
+		for uid: String in f._units:
+			if uid not in existing and f._units[uid].get("cargo_truck", false):
+				truck_id = uid
+		if truck_id != "":
 			break
-	var truck_id := ""
-	for uid: String in f._units:
-		if f._units[uid].get("cargo_truck", false):
-			truck_id = uid
-			break
-	check(truck_id != "", "Vehicle Factory produces a live Cargo Truck in world")
+	check(truck_id != "", "Logistics Center produces a live Cargo Truck in world")
 	var truck: Dictionary = f._units[truck_id]
 	check(truck.get("home_site_id", "") == "blue_north", "Cargo Truck home_site_id stays fixed on producing site")
+	f.set_hauling(truck_id, false)
 
 	# Verify 3D model, CT_Wheel* nodes, CT_Cargo hidden initially, and Fuel charged to blue_north.
 	game._sync_units(0.0)
@@ -297,7 +304,7 @@ func _world_slice5() -> void:
 
 	# Verify Station goods are NEVER spendable for production/construction at either site!
 	south_econ.gold = 90.0
-	check(north_prod.queue_error(vf_id, "cargo_truck", 90.0, {"steel": 0}, 50) != "", "Station Gold/Steel cannot fund factory production")
+	check(north_prod.queue_error(center_id, "cargo_truck", 90.0, {"steel": 0}, 50) != "", "Station Gold/Steel cannot fund factory production")
 	check(view.production.buildings.has(st_id), "Station selected checks live station inventory in HUD")
 	view.select(st_id)
 	game.select_unit("")
@@ -330,17 +337,17 @@ func _world_slice5() -> void:
 	var south_center := {}
 	for bid: String in f.route_buildings():
 		var b: Dictionary = f.route_buildings()[bid]
-		if b.kind == "construction_center" and b.get("home_site_id", "") == "blue_south":
+		if b.kind == "logistics_center" and b.get("home_site_id", "") == "blue_south":
 			south_center = b
 			break
-	check(not south_center.is_empty(), "blue_south Construction Center present")
+	check(not south_center.is_empty(), "blue_south Logistics Center present")
 	check(game.begin_order("freight_deliver") and game.pending_order == "freight_deliver", "Deliver card arms freight_deliver cursor mode")
 	var south_g0 := south_econ.gold
 	var south_s0 := int(south_econ.stockpiles["steel"])
 	game.focus = World.to_metres(south_center.position)
 	game.altitude = 320.0
 	game._update_camera()
-	check(game.carry_out_order(aim(south_center.position)), "Clicking blue_south Construction Center issues Deliver order")
+	check(game.carry_out_order(aim(south_center.position)), "Clicking blue_south Logistics Center issues Deliver order")
 	for i in 400:
 		await step(0.5)
 		if not truck.has("freight_order"):
@@ -374,15 +381,13 @@ func _world_slice5() -> void:
 		and int(south_econ.stockpiles.get("fuel", 0)) > south_fuel, "Truck shuttle makes repeated trips and keeps running")
 	f.cancel_freight(truck_id)
 
-	# Destroyed Construction Center fallback: destroy blue_north Center, verify endpoint survives at site anchor!
+	# Without its Logistics Center a site has no loading point.
 	for bid: String in north_prod.buildings.keys():
-		if north_prod.buildings[bid].kind == "construction_center":
+		if north_prod.buildings[bid].kind == "logistics_center":
 			north_prod.buildings.erase(bid)
 	registry.refresh_buildings()
 	f.set_world_buildings(game.all_buildings())
-	var north_ep := f.freight_endpoint("site:blue_north")
-	check(not north_ep.is_empty() and not north_ep.has_center and north_ep.position.distance_to(bn) < 1.0,
-		"With Construction Center destroyed, blue_north endpoint survives at site anchor (ep=%s bn=%s)" % [north_ep, bn])
+	check(f.freight_endpoint("site:blue_north").is_empty(), "No Logistics Center, no site loading point")
 
 	# Destruction of loaded truck mid-transit loses cargo permanently without duplication.
 	check(f.order_freight_pickup(truck_id, "station:" + st_id, [{"good": "semiconductor_chips", "amount": 8}]) == "", "Ordered pickup of remaining 8 Chips")
@@ -417,7 +422,7 @@ func run() -> void:
 	await _world_slice5()
 	check(rules_done and world_done, "Both rule and world Cargo Truck suites completed without abort")
 	if failures == 0:
-		print("PASS: slice 5 Cargo Truck production, speeds/fuel, 2-boxcar mixed capacity, manual 2-way transfers, station isolation, destruction/cancel, HUD and save %d" % Save.VERSION)
+		print("PASS: slice 5 Cargo Truck production, speeds/fuel, 5-boxcar mixed capacity, manual 2-way transfers, station isolation, destruction/cancel, HUD and save %d" % Save.VERSION)
 	else:
 		printerr("FAIL COUNT: %d" % failures)
 	quit(0 if failures == 0 else 1)

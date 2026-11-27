@@ -56,6 +56,29 @@ func _run() -> void:
 	expect_ids([ids.drone_infantry,ids.uas_team_medium,ids.uas_team_large,uav],"Ctrl+D selects operators and deployed UAVs, excluding crewed aviation")
 	chord(KEY_R)
 	expect_ids([ids.artillery_105,ids.artillery_155],"Ctrl+R selects all artillery")
+	chord(KEY_B)
+	expect_ids([ids.bulldozer],"Ctrl+B selects Construction Bulldozers")
+	# Active site scoping: when a SiteRegistry is attached, category selection picks only units at the active site.
+	var mock_site_a := {"id":ids.infantry,"home_site_id":"blue_north"}
+	f._units[ids.infantry]["home_site_id"] = "blue_north"
+	f._units[ids.sa7_infantry]["home_site_id"] = "blue_south"
+	f._units[ids.engineer]["home_site_id"] = "blue_north"
+	f._units[ids.drone_infantry]["home_site_id"] = "blue_south"
+	f._units[far]["home_site_id"] = "blue_south"
+	var reg = load("res://world/site_registry.gd").new()
+	reg.active = "blue_north"
+	f.site_fuel["blue_north"] = {"seconds":0.0,"empty":false}
+	game.registry = reg
+	chord(KEY_I)
+	expect_ids([ids.infantry,ids.engineer],"Site-scoped Ctrl+I selects only active site blue_north infantry (%s)" % str(mock_site_a.id))
+	f._units[ids.bulldozer]["home_site_id"] = "blue_south"
+	chord(KEY_B)
+	check(game.selected_units().is_empty(),"Site-scoped Ctrl+B excludes south Bulldozer when north site active")
+	check(game.player_bulldozers().is_empty() and game.cycle_bulldozer() == "","Site-scoped Bulldozer shortcut also excludes south Bulldozer when north site active")
+	f._units[ids.bulldozer]["home_site_id"] = "blue_north"
+	check(game.cycle_bulldozer() == ids.bulldozer,"Bulldozer shortcut cycles active north site Bulldozer cleanly")
+	f.site_fuel.clear()
+	game.registry = null
 	chord(KEY_H)
 	expect_ids([ids.apache,ids.chinook,ids.f18],"Ctrl+H selects crewed aviation, including landed aircraft")
 	var saved := WorldSave.snapshot(game)

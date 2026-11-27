@@ -11,6 +11,7 @@ const Battlefield = preload("res://campaign/battlefield.gd")
 const OilNetwork = preload("res://campaign/oil_network.gd")
 const Rail = preload("res://campaign/rail.gd")
 const Map = preload("res://shared/two_site_map.gd")
+const Hauling = preload("res://campaign/hauling.gd")
 const EPSILON := 0.00000001
 const SPACING := 14.0 # Minimum distance between buildings, in map units.
 const OUTPOST := Vector2(240,285) # Centre of the build area.
@@ -26,10 +27,41 @@ var id_prefix := "" # "R" for the enemy commander's base, so its ids never clash
 var home_site_id := ""
 var side := "blue"
 var oil := OilNetwork.new()
+# True for the player's sites (planning/logistics-center.md): factories use only their own stores and producers hold
+# their output for Cargo Trucks. False (the enemy commander, spectator games, rule tests) keeps instant site stock.
+var hauled := false
+var free_trucks_granted := false # Only the site's first Logistics Center brings free Cargo Trucks.
+
+# Whether this building's materials come out of its own store.
+func uses_store(building: Dictionary) -> bool:
+	return hauled and not Hauling.materials(building.get("kind","")).is_empty()
+
+# The material counts an order at building `id` is checked against.
+func materials_for(id: String, stockpiles: Dictionary) -> Dictionary:
+	var building: Dictionary = buildings.get(id,{})
+	return building.get("stores",{}) if uses_store(building) else stockpiles
+
+func _spend_materials(id: String, inputs: Dictionary, economy) -> bool:
+	if not uses_store(buildings[id]):
+		return economy.spend_stockpile(inputs)
+	for good: String in inputs:
+		if Hauling.stored(buildings[id],good) < int(inputs[good]):
+			return false
+	for good: String in inputs:
+		Hauling.add_store(buildings[id],good,-int(inputs[good]))
+	return true
+
+# Cancelled or undeployable orders return their materials where they came from.
+func refund_materials(id: String, inputs: Dictionary, economy) -> void:
+	if not buildings.has(id) or not uses_store(buildings[id]):
+		economy.refund_stockpile(inputs)
+		return
+	for good: String in inputs:
+		Hauling.add_store(buildings[id],good,int(inputs[good]))
 var neighbours: Array = [] # Other site registries sharing the map; their buildings also block placement.
 
 func export_state() -> Dictionary:
-	return {"buildings":buildings.duplicate(true),"next":_next_number,"oil":oil.export_state(),"home_site_id":home_site_id,"side":side,"id_prefix":id_prefix}
+	return {"buildings":buildings.duplicate(true),"next":_next_number,"oil":oil.export_state(),"home_site_id":home_site_id,"side":side,"id_prefix":id_prefix,"free_trucks_granted":free_trucks_granted}
 
 func import_state(state: Dictionary) -> void:
 	buildings = state.buildings.duplicate(true)
@@ -37,6 +69,7 @@ func import_state(state: Dictionary) -> void:
 	home_site_id = state.get("home_site_id","")
 	side = state.get("side","blue")
 	id_prefix = state.get("id_prefix",id_prefix)
+	free_trucks_granted = state.get("free_trucks_granted",false)
 	oil.import_state(state.oil)
 
 static func staff_required() -> int:
@@ -158,6 +191,8 @@ func placement_error(kind: String, at: Vector2, mining = null, working_age: floa
 	var requirement: String = requirement_error(kind)
 	if requirement != "":
 		return requirement
+	if kind == "logistics_center" and buildings.values().any(func(b): return b.kind == kind):
+		return "One Logistics Center per site"
 	if working_age < float(staff_required()):
 		return "Needs %d workers" % staff_required()
 	if not at.is_finite() or not World.BOUNDS.has_point(at):
@@ -250,6 +285,12 @@ func decommission(id: String, economy) -> bool:
 	while not buildings[id].queue.is_empty():
 		cancel(id,0,economy)
 	var workers := int(buildings[id].get("workers",staff_required()))
+	# What it still holds goes back to the site's stock.
+	if economy != null and economy.has_method("refund_stockpile"):
+		economy.refund_stockpile(buildings[id].get("stores",{}))
+		economy.refund_stockpile(buildings[id].get("held",{}))
+		if Hauling.output(buildings[id]) > 0:
+			economy.refund_stockpile({Hauling.PRODUCERS[buildings[id].kind]:Hauling.output(buildings[id])})
 	buildings.erase(id)
 	if economy != null and economy.has_method("refund_working_age"):
 		economy.refund_working_age(workers,self)
@@ -385,10 +426,11 @@ func queue_error(id: String, product: String, gold: float, stockpiles: Dictionar
 	if population < crew:
 		return "Needs %d population" % crew
 	var material_costs := Diplomacy.production_inputs(building.kind,product)
+	var held := materials_for(id,stockpiles)
 	for resource: String in material_costs:
 		var required: int = material_costs[resource]
-		if int(stockpiles.get(resource,0)) < required:
-			return "Needs %d %s" % [required,Diplomacy.SUPPLIERS[resource].resource]
+		if int(held.get(resource,0)) < required:
+			return "Needs %d %s%s" % [required,Diplomacy.SUPPLIERS[resource].resource," in store" if uses_store(building) else ""]
 	return ""
 
 func queue(id: String, product: String, economy) -> bool:
@@ -396,7 +438,7 @@ func queue(id: String, product: String, economy) -> bool:
 	var inputs: Dictionary = Diplomacy.production_inputs(building.get("kind",""),product)
 	if queue_error(id,product,economy.gold,economy.stockpiles,population_of(economy)) != "" or not economy.spend(Data.PRODUCTS[product].cost):
 		return false
-	if not economy.spend_stockpile(inputs):
+	if not _spend_materials(id,inputs,economy):
 		economy.gold += Data.PRODUCTS[product].cost
 		return false
 	var crew := _take_crew(product,economy,self)
@@ -458,7 +500,7 @@ func queue_javelin_infantry(id: String, economy) -> bool:
 	var total_cost := float(base.cost)+float(upgrade.cost)
 	if not economy.spend(total_cost):
 		return false
-	if not economy.spend_stockpile(inputs):
+	if not _spend_materials(id,inputs,economy):
 		economy.gold += total_cost
 		return false
 	var profile := training_profile(id,"infantry")
@@ -475,8 +517,8 @@ func sa7_queue_error(id: String, gold: float, stockpiles: Dictionary = {}, popul
 	var error := queue_error(id,"infantry",maxf(gold,base_cost),stockpiles,population)
 	if error != "":
 		return error
-	if int(stockpiles.get("advanced_munitions",0)) < 1:
-		return "Needs 1 Advanced Munitions"
+	if int(materials_for(id,stockpiles).get("advanced_munitions",0)) < 1:
+		return "Needs 1 Advanced Munitions%s" % (" in store" if uses_store(building) else "")
 	var total_cost: float = base_cost+Data.SA7_UPGRADE.cost
 	if gold < total_cost:
 		return "Needs %dg" % ceili(total_cost)
@@ -492,7 +534,7 @@ func queue_sa7_infantry(id: String, economy) -> bool:
 	var total_cost := float(base.cost)+float(upgrade.cost)
 	if not economy.spend(total_cost):
 		return false
-	if not economy.spend_stockpile(inputs):
+	if not _spend_materials(id,inputs,economy):
 		economy.gold += total_cost
 		return false
 	var profile := training_profile(id,"infantry")
@@ -507,7 +549,7 @@ func cancel(id: String, index: int, economy) -> bool:
 	var item: Dictionary = buildings[id].queue[index]
 	buildings[id].queue.remove_at(index)
 	economy.gold += float(item.get("gold_cost",Data.PRODUCTS[item.product].cost))
-	economy.refund_stockpile(item.get("inputs",{}))
+	refund_materials(id,item.get("inputs",{}),economy)
 	if economy.has_method("refund_working_age"):
 		economy.refund_working_age(int(item.get("personnel",0)),self)
 	elif economy.has_method("refund_population"):
@@ -628,16 +670,42 @@ func _step_munitions(delta: float, economy) -> void:
 	for building: Dictionary in buildings.values():
 		if building.kind != "munitions_foundry" or not operational(building.id):
 			continue
-		building["munitions_running"] = recipe.keys().all(func(key): return economy.stockpiles.get(key,0) >= recipe[key])
+		building["munitions_running"] = _foundry_ready(building,recipe,economy)
 		if not building.munitions_running:
 			continue
 		building["munitions_remaining"] = float(building.get("munitions_remaining",seconds))-delta*staff_speed(building)
-		while building.munitions_remaining <= EPSILON and economy.spend_stockpile(recipe):
-			economy.add_stock("advanced_munitions",1)
+		while building.munitions_remaining <= EPSILON and _foundry_ready(building,recipe,economy):
+			for good: String in recipe:
+				if hauled and good != "fuel": # Fuel stays site-wide.
+					Hauling.add_store(building,good,-int(recipe[good]))
+				else:
+					economy.spend_stockpile({good:recipe[good]})
+			if hauled:
+				building["output"] = Hauling.output(building)+1
+			else:
+				economy.add_stock("advanced_munitions",1)
 			building.munitions_remaining += seconds
-			if not recipe.keys().all(func(key): return economy.stockpiles.get(key,0) >= recipe[key]):
+			if not _foundry_ready(building,recipe,economy):
 				building.munitions_remaining = seconds
 				break
+
+# The player's Embassy that trade goods pass through; empty for instant stock or when there is none.
+func trade_embassy() -> Dictionary:
+	if not hauled:
+		return {}
+	var ids := buildings.keys()
+	ids.sort()
+	for id: String in ids:
+		if buildings[id].kind == "embassy" and operational(id):
+			return buildings[id]
+	return {}
+
+# A hauled foundry draws Steel and Chips from its store and pauses when its output is full.
+func _foundry_ready(building: Dictionary, recipe: Dictionary, economy) -> bool:
+	if hauled and Hauling.output(building) >= Hauling.output_cap():
+		return false
+	return recipe.keys().all(func(good):
+		return int(Hauling.stored(building,good) if hauled and good != "fuel" else economy.stockpiles.get(good,0)) >= int(recipe[good]))
 
 func javelin_training_error(unit_id: String, forces, gold: float) -> String:
 	var unit: Dictionary = forces.controlled_units().get(unit_id,{})
@@ -826,9 +894,16 @@ func _produce_uavs(building: Dictionary, delta: float, economy) -> void:
 			if rates[size] <= 0.0: continue # Idle capacity earns no credit; partial units stay with their size.
 			var key := Data.uav_stock_key(size,role)
 			var progress_key := key+"_progress"
+			# A hauled UAV Factory holds its output for collection and pauses a type that is full.
+			var room := Hauling.uav_cap()-Hauling.held(building,key) if hauled else 1000000
+			if room <= 0:
+				continue
 			var progress := float(building.get(progress_key,0.0))+delta*float(rates[size])/60.0
 			var produced := floori(progress+EPSILON)
 			if produced > 0:
-				economy.add_stock(key,produced)
+				if hauled:
+					Hauling.add_held(building,key,mini(produced,room))
+				else:
+					economy.add_stock(key,produced)
 				progress -= produced
 			building[progress_key] = maxf(0.0,progress)

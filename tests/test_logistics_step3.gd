@@ -1,0 +1,121 @@
+extends "res://tests/test_world_two_site_access.gd"
+
+# Logistics Center, step 3 (planning/logistics-center.md): imports and export goods pass through the Embassy, the UAV
+# Factory holds ten of a type until collected, and Center trucks ferry goods to and from a Rail Station.
+const Production = preload("res://campaign/production.gd")
+const Rail = preload("res://campaign/rail.gd")
+const Hauling = preload("res://campaign/hauling.gd")
+var done := false
+
+func _of(kind: String) -> Dictionary:
+	var found: Array = game.production_view.production.buildings.values().filter(func(b): return b.kind == kind)
+	return found[0] if not found.is_empty() else {}
+
+func _trucks() -> Array:
+	return game.forces.controlled_units().values().filter(func(u): return u.get("cargo_truck", false))
+
+func _haul(on: bool) -> void:
+	for truck: Dictionary in _trucks():
+		game.forces.set_hauling(truck.id, on)
+
+func _until(ready: Callable, seconds: float) -> bool:
+	for i in int(seconds / 0.5):
+		if ready.call():
+			return true
+		await step(0.5)
+	return ready.call()
+
+func run() -> void:
+	await open("blue_north", "prepared")
+	await step(0.5)
+	var view = game.production_view
+	var production = view.production
+	var embassy := _of("embassy")
+	var uavs := _of("uav_factory")
+	check(production.hauled and not embassy.is_empty() and not uavs.is_empty() and _trucks().size() == 2, "Prepared site with Embassy, UAV Factory and two trucks")
+	_haul(false)
+	_of("vehicle_factory")["haul_priority"] = 0 # It would otherwise take the Steel this test follows.
+	game.economy.gold = 3000.0
+	game.economy.stockpiles.steel = 0
+
+	# Imports wait at the Embassy until a Cargo Truck brings them to the Center.
+	check(game.diplomacy.negotiate("steel", game.economy) == "" and game.diplomacy.order_import("steel", 10, game.economy, game.forces) == "", "Steel import ordered")
+	check(await _until(func(): return game.diplomacy.orders.is_empty(), 400.0), "The delivery truck reaches the Embassy")
+	check(Hauling.held(embassy, "steel") == 10 and game.economy.stockpiles.steel == 0, "The import waits at the Embassy (%s)" % str(embassy.get("held", {})))
+	view.select(embassy.id)
+	game._refresh()
+	await process_frame
+	check(view.mode() == "embassy" and view.detail.text.contains("Awaiting pickup: 10 Steel") and view.haul_button.visible, "Embassy panel shows the goods and priority: " + view.detail.text)
+	_haul(true)
+	check(await _until(func(): return game.economy.stockpiles.steel == 10, 200.0) and Hauling.held(embassy, "steel") == 0, "A truck brings the import to the Center")
+
+	# Export goods are taken to the Embassy, and the delivery truck collects them there.
+	check(game.diplomacy.negotiate_export("steel", game.economy) == "" and game.diplomacy.order_export("steel", 10, game.economy, game.forces) == "", "Steel export ordered")
+	check(await _until(func(): return Hauling.held(embassy, "steel") == 10, 200.0) and game.economy.stockpiles.steel == 0,
+		"A truck takes the export goods to the Embassy (%s, %s)" % [str(embassy.get("held", {})), str(embassy.get("wanted", {}))])
+	var gold: float = game.economy.gold
+	check(await _until(func(): return game.diplomacy.orders.is_empty(), 500.0) and game.economy.gold > gold and Hauling.held(embassy, "steel") == 0,
+		"The export is collected and paid")
+
+	# The UAV Factory holds ten of a type, pauses, and is emptied by trucks.
+	_haul(false)
+	var key := "uas_small_isr"
+	var stock: int = game.economy.stockpiles[key]
+	check(await _until(func(): return Hauling.held(uavs, key) == Hauling.uav_cap(), 90.0), "The factory fills to ten")
+	await step(15.0)
+	check(Hauling.held(uavs, key) == 10 and game.economy.stockpiles[key] == stock, "A full type pauses and adds nothing to stock")
+	check(is_equal_approx(Rail.boxcar_capacity(key), 20.0) and is_equal_approx(Rail.boxcar_capacity("uas_medium_isr"), 10.0)
+		and is_equal_approx(Rail.boxcar_capacity("uas_large_attack"), 5.0), "UAV boxcar sizes 20 / 10 / 5")
+	view.select(uavs.id)
+	game._refresh()
+	await process_frame
+	check(view.uav_stock_cards[key].text.contains("10 here"), "The UAV card shows what waits: " + view.uav_stock_cards[key].text)
+	_haul(true)
+	check(await _until(func(): return game.economy.stockpiles[key] >= stock + 10, 200.0), "A truck brings the UAVs to the Center")
+	uavs["haul_priority"] = 0
+	for role: String in ["isr", "attack"]:
+		production.set_uav_allocation(uavs.id, role, {"small": 0, "medium": 0, "large": 0})
+
+	# Station ferrying, set per good from the station's panel.
+	check(await _until(func(): return _trucks().all(func(t): return not t.has("freight_order") and t.freight.is_empty()), 200.0), "Trucks finish their runs")
+	var at := Vector2.INF
+	var home: Vector2 = _of("construction_center").position
+	for ring in range(44, 160, 8):
+		for turn in 16:
+			var spot: Vector2 = home + Vector2.from_angle(TAU * turn / 16.0) * ring
+			if at == Vector2.INF and production.placement_error("rail_station", spot, null, INF, Vector2i.DOWN, game.height_at) == "":
+				at = spot
+	var station_id: String = production.add_building("rail_station", at, true)
+	game.forces.set_world_buildings(game.all_buildings())
+	await step(0.5)
+	game.economy.stockpiles.steel = 10
+	view.select(station_id)
+	game._sync_units(0.0)
+	game._refresh()
+	await process_frame
+	var button: Button = view.ferry_buttons.steel
+	check(button.visible and button.text == "Steel\nNot ferried", "The station offers ferry settings")
+	button.pressed.emit()
+	check(button.text == "Steel\nTo station", "First click sends to the station")
+	var inventory: Dictionary = game.forces.rail.stations[station_id].inventory
+	check(await _until(func(): return int(inventory.steel) == 10, 200.0) and game.economy.stockpiles.steel == 0, "Steel is ferried to the station (%s)" % str(inventory))
+	view.cycle_ferry("steel")
+	check(await _until(func(): return game.economy.stockpiles.steel == 10, 200.0) and int(inventory.steel) == 0, "Set to Center, it is ferried back")
+	view.cycle_ferry("steel")
+	check(view.ferry_buttons.steel.text == "Steel\nNot ferried", "A third click stops ferrying")
+
+	# Saves keep the holds and ferry settings.
+	view.cycle_ferry("uav")
+	embassy["held"] = {"semiconductor_chips": 3}
+	_haul(false)
+	check(game.save_game("user://logistics3.dat") and game.load_game("user://logistics3.dat"), "Save and load")
+	var station: Dictionary = game.production_view.production.buildings[station_id]
+	check(Hauling.held(_of("embassy"), "semiconductor_chips") == 3 and Hauling.ferry(station, "uas_large_isr") == 1, "Holds and ferry settings load")
+
+	done = true
+	game.queue_free()
+	await process_frame
+	check(done, "Step 3 suite completed")
+	if failures == 0:
+		print("PASS: Embassy holds, export staging, UAV Factory limit and freight, station ferrying")
+	quit(1 if failures else 0)

@@ -27,10 +27,11 @@ func pair_case(faction: String) -> void:
 	var north := faction+"_north"
 	var south := faction+"_south"
 	await open(north,"prepared_pair")
+	game.auto_haul = false # Instant stock; logistics is covered by test_logistics_step3.
 	check(game.registry != null and game.registry.active == north,faction+" pair starts at the requested site")
 	if game.registry == null: return
 	for site: String in [north,south]:
-		check(records()[site].production.buildings.size() == 8,site+" has its eight prepared buildings")
+		check(records()[site].production.buildings.size() == 9,site+" has its nine prepared buildings")
 		check(records()[site].economy.gold == 600,site+" has its own 600 gold")
 		var p = records()[site].production
 		check(p.oil.connected(p,building(site,"refinery").id),site+" prepared oil connection")
@@ -77,7 +78,7 @@ func pair_case(faction: String) -> void:
 	north_center = building(north,"construction_center")
 	south_center = building(south,"construction_center")
 	await step(90)
-	var made: Array = game.player_units().keys().filter(func(id): return not before.has(id))
+	var made: Array = game.player_units().keys().filter(func(id): return not before.has(id) and not game.player_units()[id].get("cargo_truck",false)) # Not the Center's free trucks.
 	var homes: Array = made.map(func(id): return game.player_units()[id].home_site_id)
 	check(north_center.queue.is_empty() and south_center.queue.is_empty(),"Both queues finished while one site was viewed")
 	check(homes.count(north) == 1 and homes.count(south) == 1,faction+" each new unit belongs to its producing site: "+str(homes))
@@ -238,6 +239,11 @@ func pair_case(faction: String) -> void:
 	records()[north].production.buildings.erase(building(north,"refinery").id)
 	game.registry.refresh_buildings()
 	records()[north].economy.stockpiles.fuel = 50
+	# South's idle free trucks burn a little Fuel of their own; take them out of this check.
+	for id: String in game.player_units().keys():
+		var u: Dictionary = game.player_units()[id]
+		if u.get("cargo_truck",false) and u.home_site_id == south: game.forces.controlled_units().erase(id)
+	records()[south].fuel.burned_debt = 0.0
 	records()[south].economy.stockpiles.fuel = 50
 	n_burned_0 = records()[north].fuel.fuel_burned
 	s_burned_0 = records()[south].fuel.fuel_burned
@@ -277,7 +283,7 @@ func pair_case(faction: String) -> void:
 	await step(1)
 	check(Save.restore(game,single) == "" and game.registry == null and game.forces.site_fuel.is_empty(),"Single-site save clears the pair")
 	await step(1)
-	check(game.production_view.production.buildings.size() == 8,"Single site restored")
+	check(game.production_view.production.buildings.size() == 9,"Single site restored")
 	game.free()
 	current_scene = null
 	await process_frame

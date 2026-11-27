@@ -66,7 +66,7 @@ func _run() -> void:
 				var at := Map.point(patch.center)*Map.METRES_PER_UNIT
 				var delta: Vector2 = (tree-at)/Vector2(patch.radii[0],patch.radii[1])
 				if delta.length_squared() <= 1: patches[str(patch.center)] = true
-	check(tree_ok and patches.size() == 24,"Trees stay inside all 24 approved woods")
+	check(tree_ok and patches.size() == 16,"Trees stay inside every wood, all 16 round patches planted")
 	var first_trees := view.tree_positions.duplicate()
 	var child_count := view.get_child_count()
 	fixture.map_site_id = "red_north"

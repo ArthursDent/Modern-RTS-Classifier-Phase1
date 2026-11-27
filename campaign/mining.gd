@@ -4,6 +4,7 @@ extends RefCounted
 # Gold Mine, and the Gold Mine's slow baseline income. Design agreed 2026-11-13:
 # a Gold Mine can go anywhere, so haul distance is the only reason to build it close.
 # Deposits are finite (user, 2026-11-26). All numbers are provisional playtest values.
+const Hauling = preload("res://campaign/hauling.gd")
 const World = preload("res://shared/world.gd")
 const Battlefield = preload("res://campaign/battlefield.gd")
 const Landforms = preload("res://shared/landforms.gd")
@@ -208,9 +209,9 @@ func _seed_scenario() -> void:
 		var letter := side.substr(0,1).to_upper()
 		var rare_index := 0
 		for source: Dictionary in definition.source_audit.deposits:
+			if source.id in placement.map_edit_20261126.removed_base_resources: continue
 			if not ((source.resource == "gold" and source.id.begins_with("CEN-" if side == "blue" else "RED-")) or source.id.begins_with("IRN-"+letter) or source.id.begins_with("REE-"+letter)): continue
-			var relative: Array = source["relative_"+side+"_m"]
-			var position := Map.site_anchor(site)+Vector2(relative[0],relative[1])/World.METRES_PER_UNIT
+			var position := Map.site_anchor(site)+Map.base_relative(source.id,site)/World.METRES_PER_UNIT
 			var deposit := {"id":site+":"+source.id,"source_id":source.id,"home_site_id":site,"credited_site_id":site,"district":"central",
 				"position":position,"owner":source.owner,"capture":0.0,"resource":source.resource}
 			if source.resource == "rare_earth":
@@ -283,14 +284,23 @@ func _step_captures(delta: float, forces) -> void:
 					if unit.get("capture","") == deposit.id:
 						unit.erase("capture")
 
+static func _productions(production) -> Array:
+	var list := [production]
+	if production != null and "neighbours" in production:
+		for other in production.neighbours:
+			if other != null:
+				list.append(other)
+	return list
+
 # The operational building of `kind` nearest `from`, or an empty dictionary.
 func nearest_operational(production, kind: String, from: Vector2) -> Dictionary:
 	var best := {}
-	for building: Dictionary in production.buildings.values():
-		if building.kind != kind or not production.operational(building.id):
-			continue
-		if best.is_empty() or building.position.distance_to(from) < best.position.distance_to(from):
-			best = building
+	for prod in _productions(production):
+		for building: Dictionary in prod.buildings.values():
+			if building.kind != kind or not prod.operational(building.id):
+				continue
+			if best.is_empty() or building.position.distance_to(from) < best.position.distance_to(from):
+				best = building
 	return best
 
 # Where a Miner of `resource` delivers: a Gold Mine for gold, otherwise its processor (Steel Mill, Chip Factory).
@@ -384,18 +394,21 @@ func _step_mills(delta: float, production, economy) -> void:
 		var chips: bool = building.kind == CHIP_FACTORY
 		var per: float = REE_PER_CHIP if chips else ORE_PER_STEEL
 		var seconds: float = CHIP_SECONDS if chips else STEEL_SECONDS
-		if building.get("ore",0.0) < per - 0.000001:
+		var full: bool = production.hauled and Hauling.output(building) >= Hauling.output_cap()
+		if full or building.get("ore",0.0) < per - 0.000001:
 			building["refining"] = 0.0
 			continue
 		building["refining"] = building.get("refining",0.0)+delta*_staff_speed(building)
 		if building.refining >= seconds - 0.000001:
 			building.refining = 0.0
 			building.ore -= per
+			if production.hauled: # Held at the mill until a Cargo Truck collects it.
+				building["output"] = Hauling.output(building)+1
+			else:
+				economy.add_stock("semiconductor_chips" if chips else "steel",1)
 			if chips:
-				economy.add_stock("semiconductor_chips",1)
 				chips_made += 1
 			else:
-				economy.add_stock("steel",1)
 				steel_made += 1
 
 # Miner state machine: idle -> to_deposit -> loading -> to_mine -> (deliver) -> idle.
@@ -469,6 +482,13 @@ func deliver_early(unit: Dictionary, forces, production) -> String:
 	_haul(unit,unit.mining,forces,production)
 	return "" if unit.mining.state == "to_mine" else "Cannot reach the delivery point"
 
+static func _has_operational_mine(production, mine_kind: String, at: Vector2) -> bool:
+	for prod in _productions(production):
+		for b: Dictionary in prod.buildings.values():
+			if b.kind == mine_kind and b.position.distance_to(at) <= 1.0 and prod.operational(b.id):
+				return true
+	return false
+
 func assignment_error(unit: Dictionary, deposit: Dictionary, forces, production) -> String:
 	if not unit.get("miner",false): return "Select a Miner"
 	if deposit.is_empty(): return "Click a deposit"
@@ -477,7 +497,7 @@ func assignment_error(unit: Dictionary, deposit: Dictionary, forces, production)
 		return "This Miner hauls %s" % RESOURCE_NAMES[resource]
 	if deposit.owner != _side_of(unit,forces): return "You do not own this deposit"
 	if remaining(deposit) <= 0.0: return "This deposit is mined out"
-	if resource != "gold" and production.buildings.values().all(func(b): return b.kind != mine_of(resource) or b.position.distance_to(deposit.position) > 1.0 or not production.operational(b.id)):
+	if resource != "gold" and not _has_operational_mine(production,mine_of(resource),deposit.position):
 		return "Build a %s on this deposit" % {"iron":"Iron Mine","rare_earth":"Rare Earth Mine"}[resource]
 	if nearest_sink(production,resource,unit.position).is_empty():
 		return "No %s to deliver to" % SINK_NAMES[resource]
@@ -521,7 +541,7 @@ func _worked_deposit(production, resource: String, from: Vector2, side: String) 
 	for deposit: Dictionary in deposits:
 		if deposit.get("resource","gold") != resource or deposit.owner != side or remaining(deposit) <= 0.0:
 			continue
-		if production.buildings.values().all(func(b): return b.kind != mine_kind or b.position.distance_to(deposit.position) > 1.0 or not production.operational(b.id)):
+		if not _has_operational_mine(production,mine_kind,deposit.position):
 			continue
 		if best.is_empty() or deposit.position.distance_to(from) < best.position.distance_to(from):
 			best = deposit

@@ -14,20 +14,30 @@ const Diplomacy = preload("res://campaign/diplomacy.gd")
 const FIXTURE := "user://test_balance_fixture.xlsx"
 const COMBAT_KEYS := ["hill_accuracy","hill_cover","vehicle_suppression_weight","artillery_rate_scale",
 	"moving_target_accuracy","max_hit_chance","near_miss_m","miss_scatter_m","suppression_window",
-	"infantry_suppression_cap","infantry_suppression_build","infantry_suppression_recover",
-	"general_suppression_cap","general_suppression_build","general_suppression_recover"]
+	"infantry_suppression_cap","infantry_suppression_build","infantry_l2_suppression_build","infantry_l3_suppression_build","infantry_suppression_recover",
+	"general_suppression_cap","general_suppression_build","general_suppression_recover",
+	"woods_edge_sight_m","woods_fire_reveal_seconds","fortified_drone_hit","fortified_apache_gun_hit",
+	"fortified_apache_missile_hit","fortified_air_damage_scale","air_suppression_weight"]
 var failures := 0
 
 func live_combat_settings() -> Dictionary:
 	var combat = Forces.Combat
 	var infantry: Dictionary = combat.profile({"xp":0.0})
+	var infantry_l2: Dictionary = combat.profile({"xp":100.0})
+	var infantry_l3: Dictionary = combat.profile({"xp":300.0})
 	var general: Dictionary = combat.profile({})
 	return {"hill_accuracy":combat.HILL_ACCURACY,"hill_cover":combat.COVER.Hills,
 		"vehicle_suppression_weight":combat.VEHICLE_SUPPRESSION_WEIGHT,"artillery_rate_scale":Data.SETTINGS.artillery_rate_scale,
 		"moving_target_accuracy":combat.MOVING_TARGET,"max_hit_chance":combat.MAX_HIT_CHANCE,
 		"near_miss_m":combat.NEAR_MISS_M,"miss_scatter_m":combat.MISS_SCATTER_M,"suppression_window":combat.EFFECTIVE_WINDOW,
-		"infantry_suppression_cap":infantry.cap,"infantry_suppression_build":infantry.build,"infantry_suppression_recover":infantry.recover,
-		"general_suppression_cap":general.cap,"general_suppression_build":general.build,"general_suppression_recover":general.recover}
+		"infantry_suppression_cap":infantry.cap,"infantry_suppression_build":infantry.build,
+		"infantry_l2_suppression_build":infantry_l2.build,"infantry_l3_suppression_build":infantry_l3.build,
+		"infantry_suppression_recover":infantry.recover,
+		"general_suppression_cap":general.cap,"general_suppression_build":general.build,"general_suppression_recover":general.recover,
+		"woods_edge_sight_m":combat.WOODS_EDGE_SIGHT_M,"woods_fire_reveal_seconds":combat.WOODS_FIRE_REVEAL_SECONDS,
+		"fortified_drone_hit":combat.FORTIFIED_DRONE_HIT,"fortified_apache_gun_hit":combat.FORTIFIED_APACHE_GUN_HIT,
+		"fortified_apache_missile_hit":combat.FORTIFIED_APACHE_MISSILE_HIT,"fortified_air_damage_scale":combat.FORTIFIED_AIR_DAMAGE_SCALE,
+		"air_suppression_weight":combat.AIR_SUPPRESSION_WEIGHT}
 
 func check_combat_settings(expected: Dictionary, context: String) -> void:
 	var live := live_combat_settings()
@@ -178,6 +188,8 @@ const SETTING_HOME := {
 	"miner_load_rate":"Vehicle Information Sheet","miner_capacity":"Vehicle Information Sheet","ore_load_rate":"Vehicle Information Sheet",
 	"ew_pair_baseline":"Vehicle Information Sheet","ew_origin_radius":"Vehicle Information Sheet","ew_report_seconds":"Vehicle Information Sheet",
 	"apc_capacity":"Vehicle Information Sheet","air_chinook_fuel":"Vehicle Information Sheet","chinook_capacity":"Vehicle Information Sheet",
+	"uav_output_cap":"Vehicle Information Sheet","boxcar_uav_small":"Vehicle Information Sheet","boxcar_uav_medium":"Vehicle Information Sheet","boxcar_uav_large":"Vehicle Information Sheet",
+	"factory_store_cap":"Vehicle Information Sheet","producer_output_cap":"Vehicle Information Sheet",
 	"cargo_truck_boxcars":"Vehicle Information Sheet","cargo_handling_seconds":"Vehicle Information Sheet",
 	"boxcar_gold":"Vehicle Information Sheet","boxcar_fuel":"Vehicle Information Sheet","boxcar_steel":"Vehicle Information Sheet",
 	"boxcar_chips":"Vehicle Information Sheet","boxcar_munitions":"Vehicle Information Sheet",

@@ -169,6 +169,12 @@ func _build_references(layout: Dictionary) -> void:
 		_square(id+"Territory",center,float(layout.fixed_territory_side),color.darkened(0.25))
 		_square(id+"Clearing",center,float(layout.build_area_side),color)
 		_label(id+"Label",id.replace("_"," ").capitalize()+ (" • ACTIVE" if selected else " • reference"),center+Vector2(0,-340),color)
+	for hub: Dictionary in Map.definition().placement.map_edit_20261126.export_hubs:
+		var from := Map.point([hub.extent_m[0],hub.extent_m[1]])*METRES_PER_UNIT
+		var to := Map.point([hub.extent_m[2],hub.extent_m[3]])*METRES_PER_UNIT
+		var hub_color := Color(0.4,0.65,1.0)
+		_line(str(hub.site)+"ExportHub",PackedVector2Array([from,Vector2(to.x,from.y),to,Vector2(from.x,to.y),from]),hub_color)
+		_label(str(hub.site)+"ExportHubLabel","Export Hub site",(from+to)*0.5,hub_color)
 	for point in layout.capture_sites:
 		var center := Map.point(point.center)*METRES_PER_UNIT
 		var circle := PackedVector2Array()
@@ -247,13 +253,23 @@ func _build_trees(layout: Dictionary) -> void:
 		for patch in area.woodland_patches:
 			var center := Map.point(patch.center)*METRES_PER_UNIT
 			var radii := Vector2(patch.radii[0],patch.radii[1])
-			for i in range(64):
-				var offset := Vector2.from_angle(rng.randf()*TAU)*sqrt(rng.randf())*0.92
+			for i in range(128):
+				var offset := Vector2.from_angle(rng.randf()*TAU)*sqrt(rng.randf())*0.98
 				var m := center+offset*radii
 				if Map.terrain_at(m/METRES_PER_UNIT) != "Woods": continue
 				tree_positions.append(m)
 				var size := rng.randf_range(13,22)
 				transforms.append(Transform3D(Basis(Vector3.UP,rng.randf()*TAU).scaled(Vector3.ONE*size),_position(m)))
+	# The drawn woods: one tree to about 400 square metres.
+	for outline: Array in Map.definition().placement.map_edit_20261126.woods_m:
+		var box := Rect2(Map.point(outline[0])*METRES_PER_UNIT,Vector2.ZERO)
+		for vertex: Array in outline: box = box.expand(Map.point(vertex)*METRES_PER_UNIT)
+		for i in int(box.get_area()/400.0):
+			var m := box.position+Vector2(rng.randf(),rng.randf())*box.size
+			if Map.terrain_at(m/METRES_PER_UNIT) != "Woods": continue
+			tree_positions.append(m)
+			var size := rng.randf_range(13,22)
+			transforms.append(Transform3D(Basis(Vector3.UP,rng.randf()*TAU).scaled(Vector3.ONE*size),_position(m)))
 	var instances := MultiMeshInstance3D.new()
 	instances.name = "ApprovedWoodlandTrees"
 	var multimesh := MultiMesh.new()
