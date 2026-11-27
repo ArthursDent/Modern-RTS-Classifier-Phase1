@@ -87,13 +87,13 @@ Values come from the design sheets in [planning/production.md](planning/producti
 
 ### Checks
 
-Each test prints `PASS:` on success. Tests with a render mode accept `-- render` (without `--headless`) to save screenshots to `planning/media`.
+Each test prints `PASS:` on success. Always run headless suites (even a single focused test) through `tools/run_regression.py` so script errors and timeouts terminate cleanly instead of hanging:
 
 ```powershell
-godot --headless --path . --script res://tests/test_world_theatre.gd
+python tools/run_regression.py test_world_theatre
 ```
 
-To run suites in parallel with logs and timeouts, use `python tools/run_regression.py` (all suites), `--smoke`, or name them.
+Use `python tools/run_regression.py` for all suites, `--smoke` for the quick set, or `--fail-fast` to stop early on `FAIL:`. Tests with a render mode accept `-- render` (without `--headless`) to save screenshots to `planning/media`.
 
 | Area | Tests |
 | --- | --- |

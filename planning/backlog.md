@@ -4,6 +4,16 @@ Preserved from the 2026-11-25 handoff. Historical status notes and completed ite
 
 ## Backlog
 
+### Optional commander decision predictor (user direction, 2026-11-27)
+
+- After the identification comparison works, predict order types from the current
+  situation, legal choices, and prior decision history using the same recordings.
+  Prepare separate inputs/targets so current chosen orders cannot leak into inputs;
+  support multi-order and empty responses. Full executable-order prediction is
+  deferred. Scope, evaluation and acceptance are in
+  [the research plan](school-project.md#optional-decision-predictor-agreed-november-27-2026).
+  This does not select new gameplay work or authorize collection/training.
+
 ### Tactical formations (user direction, 2026-11-21)
 
 - **Done:** selected-group HUD icons, with individual selection/removal, health and large-group scrolling; see current handoff.
