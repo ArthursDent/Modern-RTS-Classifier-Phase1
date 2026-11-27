@@ -4,7 +4,6 @@ const World = preload("res://shared/world.gd")
 const Map = preload("res://shared/two_site_map.gd")
 const Data = preload("res://campaign/production_data.gd")
 const SECTION := 5.0/(4000.0/960.0) # One pipe piece: 5 m (user, 2026-11-26).
-const PRICED_LENGTH := 20.0 # Map units (83 m) that the workbook's section cost buys.
 const SEED_GRID := 20.0 # Reservoir positions snap to this grid.
 const SNAP := 8.0
 const WELLS_PER_BASIN := 3 # Wells cluster in each area (user, 2026-11-22)...
@@ -79,7 +78,7 @@ static func centre(at: Vector2i) -> Vector2:
 	return (Vector2(at)+Vector2.ONE*0.5)*SECTION
 
 static func section_cost() -> float:
-	return maxf(0.0,float(Data.SETTINGS.get("pipeline_section_cost",5.0)))*SECTION/PRICED_LENGTH
+	return maxf(0.0,float(Data.SETTINGS.get("pipeline_section_cost",5.0))) # One 5 m piece (user, 2026-11-26).
 
 func export_state() -> Dictionary:
 	return {"seed":map_seed,"reservoirs":reservoirs.duplicate(true),"pipes":pipes.duplicate()}

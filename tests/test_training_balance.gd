@@ -25,7 +25,7 @@ func check_live(expected: Dictionary, context: String) -> void:
 	check(Training.upgrade_seconds(1) == expected.barracks_l2_seconds and Training.upgrade_seconds(2) == expected.barracks_l3_seconds,context+": upgrade duration")
 	check(is_equal_approx(Training.bonus(3),2.0*expected.training_bonus_per_extra),context+": training bonus")
 	var Oil = preload("res://campaign/oil_network.gd")
-	check(is_equal_approx(Oil.section_cost(),expected.pipeline_section_cost*Oil.SECTION/Oil.PRICED_LENGTH),context+": live pipeline cost")
+	check(is_equal_approx(Oil.section_cost(),expected.pipeline_section_cost),context+": live pipeline cost")
 	var trade = preload("res://campaign/diplomacy.gd")
 	check(is_equal_approx(trade.export_fee(),expected.export_agreement_cost) and is_equal_approx(trade.price_options("advanced_munitions")[0],expected.munitions_export_price),context+": live export agreement and Munitions price")
 	var prices: Array = trade.price_options("fuel")

@@ -45,7 +45,7 @@ func rules() -> void:
 	var incomplete := path.duplicate()
 	incomplete.erase(gap)
 	var gold: float = bank.gold
-	check(p.oil.build(incomplete,bank) == "" and absf(bank.gold-(gold-incomplete.size()*Oil.section_cost())) < 0.001 and is_equal_approx(Oil.section_cost(),0.3),"Every new 5 m section costs 0.3g, the old price per metre")
+	check(p.oil.build(incomplete,bank) == "" and absf(bank.gold-(gold-incomplete.size()*Oil.section_cost())) < 0.001 and is_equal_approx(Oil.section_cost(),5.0),"Every new 5 m section costs 5g")
 	check(not p.oil.connected(p,well),"A gap disconnects supply")
 	gold = bank.gold
 	check(p.oil.build(path,bank) == "" and absf(bank.gold-(gold-Oil.section_cost())) < 0.001,"Connecting the gap charges only the missing section")
@@ -62,9 +62,9 @@ func rules() -> void:
 	for i in 100: fuel.step(0.1,p,bank,0.0)
 	check(fuel.crude_pumped == pumped and Fuel.production_per_minute(p) == 0,"Removing a section stops replenishment")
 	var poor := Economy.new()
-	poor.gold = 0.2
+	poor.gold = 4.0
 	var count: int = p.oil.pipes.size()
-	check(p.oil.build([gap],poor) != "" and poor.gold == 0.2 and p.oil.pipes.size() == count,"Unaffordable route is atomic")
+	check(p.oil.build([gap],poor) != "" and poor.gold == 4.0 and p.oil.pipes.size() == count,"Unaffordable route is atomic")
 	var copy := Production.new()
 	copy.import_state(p.export_state())
 	check(copy.oil.export_state() == p.oil.export_state() and copy.buildings[refinery].get("crude",0) == p.buildings[refinery].get("crude",0),"Production state preserves seed, discovery, pipes and per-refinery crude")
