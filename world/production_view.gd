@@ -623,42 +623,19 @@ func hover(screen: Vector2) -> void:
 		target = Production.OilNetwork.centre(cell)
 		ok = not pipe_preview.is_empty() and production.oil.placement_error(cell) == "" and world.economy.gold >= production.oil.quote(pipe_preview)
 		ghost_label.text = "Pipe · %.1fg (%d new 5 m sections)\nClick to lay (a Bulldozer builds it) · Shift-click remove · Esc ends" % [production.oil.quote(pipe_preview),roundi(production.oil.quote(pipe_preview)/maxf(0.01,Production.OilNetwork.section_cost()))]
-	elif placing == "wall":
+	elif placing in LINE_PROMPT and (placing == "wall" or wall_anchor != null):
 		var cell := Field.fine_key(target)
 		wall_preview = world.forces.wall_cells(cell if wall_anchor == null else wall_anchor,cell)
-		var axis := work_facing if wall_preview.size() == 1 else (Vector2i.RIGHT if wall_preview[0].y == wall_preview[-1].y else Vector2i.DOWN)
-		var error := _wall_error(wall_preview,axis)
+		var axis := _line_axis(wall_preview)
+		var error := _line_error(placing,wall_preview,axis)
 		ok = error == ""
-		_wall_ghost(wall_preview,axis)
+		var pieces: Array[Vector2i] = world.forces.road_line_pieces(wall_preview).pieces if placing == "road" and ok else wall_preview
+		_wall_ghost(pieces,axis if placing in ["wall","trench"] else Vector2i.RIGHT,placing)
 		target = Field.key_center(wall_preview[0])
-		ghost_label.text = "Wall · %d pieces (%d m) · %dg\n%s" % [wall_preview.size(),wall_preview.size()*5,ceili(world.forces.wall_line_cost(wall_preview)),("Click start" if wall_anchor == null else "Click end to build") if ok else error]
-	elif placing == "trench" and wall_anchor != null:
-		wall_preview = world.forces.wall_cells(wall_anchor,Field.fine_key(target))
-		var axis := Vector2i.RIGHT if wall_preview.size() == 1 or wall_preview[0].y == wall_preview[-1].y else Vector2i.DOWN
-		var error: String = world.forces.trench_line_error(wall_preview)
-		if error == "" and world.economy.gold < world.forces.trench_line_cost(wall_preview): error = "Not enough Gold for this trench"
-		ok = error == ""
-		_wall_ghost(wall_preview,axis,"trench")
-		target = Field.key_center(wall_preview[0])
-		ghost_label.text = "Trench · %d pieces (%d m) · %dg
-%s" % [wall_preview.size(),wall_preview.size()*5,ceili(world.forces.trench_line_cost(wall_preview)),"Click end to dig" if ok else error]
-	elif placing == "road" and wall_anchor != null:
-		wall_preview = world.forces.wall_cells(wall_anchor,Field.fine_key(target))
-		var error: String = world.forces.road_line_error(wall_preview)
-		var plan: Dictionary = world.forces.road_line_pieces(wall_preview)
-		if error == "" and world.economy.gold < world.forces.road_line_cost(wall_preview): error = "Not enough Gold for this road"
-		ok = error == ""
-		_wall_ghost(plan.pieces if ok else wall_preview,Vector2i.RIGHT,"road")
-		target = Field.key_center(wall_preview[0])
-		ghost_label.text = "Road · %d pieces (%d m) · %sg\n%s" % [plan.pieces.size(),plan.pieces.size()*5,String.num(world.forces.road_line_cost(wall_preview),1),"Release to build" if ok else error]
-	elif placing == "minefield" and wall_anchor != null:
-		wall_preview = world.forces.wall_cells(wall_anchor,Field.fine_key(target))
-		var error: String = world.forces.mine_line_error(wall_preview)
-		if error == "" and world.economy.gold < world.forces.mine_line_cost(wall_preview): error = "Not enough Gold for this minefield"
-		ok = error == ""
-		_wall_ghost(wall_preview,Vector2i.RIGHT,"minefield")
-		target = Field.key_center(wall_preview[0])
-		ghost_label.text = "Minefield · %d pieces (%d m) · %dg\n%s" % [wall_preview.size(),wall_preview.size()*5,ceili(world.forces.mine_line_cost(wall_preview)),"Release to lay" if ok else error]
+		var cost: float = world.forces.line_cost(placing,wall_preview)
+		var prompt: String = "Click start" if wall_anchor == null else LINE_PROMPT[placing]
+		ghost_label.text = "%s · %d pieces (%d m) · %sg\n%s" % [Data.WORKS[placing].name,pieces.size(),pieces.size()*5,
+			String.num(cost,1) if placing == "road" else str(ceili(cost)),prompt if ok else error]
 	elif placing == "rail_track":
 		var snap: Dictionary = world.forces.rail.snap_point(target)
 		var prev_pt: Vector2 = rail_hover_snap.get("point",Vector2.INF)
@@ -776,7 +753,7 @@ func try_place(screen: Vector2, queued := false, remove_pipe := false) -> bool:
 	if placing == "wall":
 		var cell := Field.fine_key(target)
 		if wall_anchor == null:
-			var error := _wall_error([cell],Vector2i.RIGHT)
+			var error := _line_error("wall",[cell],Vector2i.RIGHT)
 			if error != "":
 				world.notify(error)
 				return false
@@ -785,9 +762,8 @@ func try_place(screen: Vector2, queued := false, remove_pipe := false) -> bool:
 			refresh()
 			return false
 		var cells: Array[Vector2i] = world.forces.wall_cells(wall_anchor,cell)
-		var axis := work_facing if cells.size() == 1 else (Vector2i.RIGHT if cells[0].y == cells[-1].y else Vector2i.DOWN)
-		var error := _wall_error(cells,axis)
-		if error == "": error = world.forces.order_wall_line(world.selected_id,wall_anchor,cell,world.economy,work_facing)
+		var error := _line_error("wall",cells,_line_axis(cells))
+		if error == "": error = world.forces.order_line("wall",world.selected_id,wall_anchor,cell,world.economy,work_facing)
 		if error != "":
 			world.notify(error)
 			return false
@@ -1040,13 +1016,21 @@ func cancel_site() -> void:
 
 # ---------------------------------------------------------------- engineer works
 
-func _wall_error(cells: Array[Vector2i], axis: Vector2i) -> String:
-	for cell in cells:
-		if world.forces.field.structures.get(cell) == "wall": continue
-		var error := _work_error("wall",Field.key_center(cell))
-		if error != "": return error
-	var error: String = world.forces.wall_line_error(cells,axis)
-	if error == "" and world.economy.gold < world.forces.wall_line_cost(cells): return "Not enough Gold for this wall line"
+# Line works the player draws from a start piece to an end piece, and what the hover asks for once a start is set.
+const LINE_PROMPT := {"wall":"Click end to build","trench":"Click end to dig","road":"Release to build","minefield":"Release to lay"}
+
+# A one-piece line faces the player's chosen way; a longer one runs along its row or column.
+func _line_axis(cells: Array[Vector2i]) -> Vector2i:
+	return work_facing if cells.size() == 1 else (Vector2i.RIGHT if cells[0].y == cells[-1].y else Vector2i.DOWN)
+
+func _line_error(kind: String, cells: Array[Vector2i], axis: Vector2i) -> String:
+	if kind == "wall":
+		for cell in cells:
+			if world.forces.field.structures.get(cell) == "wall": continue
+			var error := _work_error("wall",Field.key_center(cell))
+			if error != "": return error
+	var error: String = world.forces.line_error(kind,cells,axis)
+	if error == "" and world.economy.gold < world.forces.line_cost(kind,cells): return "Not enough Gold for this %s" % ("wall line" if kind == "wall" else kind)
 	return error
 
 # Fit placement to the actual visible model, including narrow wall/road strips.
@@ -1238,24 +1222,8 @@ func finish_drag(screen: Vector2) -> void:
 		return
 	var finish := Field.fine_key(target) if drag_from.distance_to(screen) > DRAG_PIXELS else anchor
 	var cells: Array[Vector2i] = world.forces.wall_cells(anchor,finish)
-	var axis := work_facing if cells.size() == 1 else (Vector2i.RIGHT if cells[0].y == cells[-1].y else Vector2i.DOWN)
-	var error := ""
-	match placing:
-		"wall":
-			error = _wall_error(cells,axis)
-			if error == "": error = world.forces.order_wall_line(world.selected_id,anchor,finish,world.economy,work_facing,true)
-		"trench":
-			error = world.forces.trench_line_error(cells)
-			if error == "" and world.economy.gold < world.forces.trench_line_cost(cells): error = "Not enough Gold for this trench"
-			if error == "": error = world.forces.order_trench_line(world.selected_id,anchor,finish,world.economy,true)
-		"road":
-			error = world.forces.road_line_error(cells)
-			if error == "" and world.economy.gold < world.forces.road_line_cost(cells): error = "Not enough Gold for this road"
-			if error == "": error = world.forces.order_road_line(world.selected_id,anchor,finish,world.economy,true)
-		"minefield":
-			error = world.forces.mine_line_error(cells)
-			if error == "" and world.economy.gold < world.forces.mine_line_cost(cells): error = "Not enough Gold for this minefield"
-			if error == "": error = world.forces.order_mine_line(world.selected_id,anchor,finish,world.economy,true)
+	var error := _line_error(placing,cells,_line_axis(cells)) if placing in LINE_PROMPT else ""
+	if error == "" and placing in LINE_PROMPT: error = world.forces.order_line(placing,world.selected_id,anchor,finish,world.economy,work_facing,true)
 	if error != "":
 		world.notify(error)
 	else:

@@ -31,38 +31,68 @@ class ResumeTests(unittest.TestCase):
             self.assertNotEqual(before["sha256"], after["sha256"])
             self.assertIn("campaign/rules.gd", before["source_sha256"])
 
-    def test_rerun_archives_originals_and_appends_replacement(self):
+    PLAN = {"name": "sample", "models": ["test/model"], "conditions": ["advanced"],
+            "model_sides": ["blue", "red"], "repetitions": 1, "seed_base": 100,
+            "time_limit_s": 1500, "decision_interval_s": 10, "mission": "test",
+            "opponent": {"personality": "aggressive"}, "pilot": {"condition": "advanced", "model_side": "blue", "time_limit_s": 450},
+            "budget": {"request_timeout_s": {"test/model": 100}}}
+
+    def run_main(self, root, flags, execute):
+        plan_path = root / "plan.json"
+        plan_path.write_text(json.dumps(self.PLAN))
+        with patch.object(runner, "ROOT", root), patch.object(runner, "godot_path", return_value="godot"), \
+             patch.object(runner, "git_revision", return_value="test"), \
+             patch.object(runner, "start_helpers", return_value=({"test/model": {"port": 8771, "info": {}}}, [])), \
+             patch.object(runner.subprocess, "run", side_effect=execute) as run, \
+             patch.object(runner.sys, "argv", ["runner", str(plan_path)] + flags):
+            runner.main()
+        return run
+
+    def check_rerun(self, flag, prefix, results_name):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            plan = {"name": "sample", "models": ["test/model"], "conditions": ["advanced"],
-                    "model_sides": ["blue", "red"], "repetitions": 1, "seed_base": 100,
-                    "time_limit_s": 1500, "decision_interval_s": 10, "mission": "test",
-                    "opponent": {"personality": "aggressive"}}
-            plan_path = root / "plan.json"
-            plan_path.write_text(json.dumps(plan))
-            runs = runner.runs_of(plan)
-            rows = [dict(run, result="timeout", decisions={"blue": 10, "red": 10},
+            runs = runner.runs_of(self.PLAN)
+            if flag == "--pilot":
+                runs = [r for r in runs if r["model_side"] == "blue"]
+            rows = [dict(run, match_id=prefix + run["match_id"], result="timeout", decisions={"blue": 10, "red": 10},
                          model_errors=8 if run["model_side"] == "blue" else 0) for run in runs]
-            results = root / "results.jsonl"
+            results = root / results_name
             original = "".join(json.dumps(row) + "\n" for row in rows)
             results.write_text(original)
-            recording = root / "data/matches" / runs[0]["match_id"]
+            recording = root / "data/matches" / (prefix + runs[0]["match_id"])
             recording.mkdir(parents=True)
             (recording / "decisions.jsonl").write_text("original\n")
             def execute(*args, **kwargs):
                 (recording / "decisions.jsonl").write_text("replacement\n")
                 return SimpleNamespace(stdout='RESULT_JSON {"result":"timeout","model_errors":0}\n', stderr="", returncode=0)
-            with patch.object(runner, "ROOT", root), patch.object(runner, "godot_path", return_value="godot"), \
-                 patch.object(runner, "git_revision", return_value="test"), \
-                 patch.object(runner, "start_helpers", return_value=({"test/model": {"port": 8771, "info": {}}}, [])), \
-                 patch.object(runner.subprocess, "run", side_effect=execute) as run, \
-                 patch.object(runner.sys, "argv", ["runner", str(plan_path), "--paid", "--rerun-errors-over", "0.2"]):
-                runner.main()
+            run = self.run_main(root, [flag, "--rerun-errors-over", "0.2"], execute)
             self.assertEqual(run.call_count, 1)
             archived = next((root / "reruns").iterdir())
-            self.assertEqual((archived / "results.jsonl").read_text(), original)
-            self.assertEqual((archived / runs[0]["match_id"] / "decisions.jsonl").read_text(), "original\n")
-            self.assertEqual(len(results.read_text().splitlines()), 3)
+            self.assertEqual((archived / results_name).read_text(), original)
+            self.assertEqual((archived / (prefix + runs[0]["match_id"]) / "decisions.jsonl").read_text(), "original\n")
+            self.assertEqual(len(results.read_text().splitlines()), len(rows) + 1)
+
+    def test_rerun_archives_originals_and_appends_replacement(self):
+        self.check_rerun("--paid", "", "results.jsonl")
+
+    def test_rerun_finds_prefixed_pilot_matches(self):
+        self.check_rerun("--pilot", "pilot-", "pilot-results.jsonl")
+
+    def test_hung_match_is_stopped_and_recorded_for_retry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            seen = {}
+            def execute(command, **kwargs):
+                seen["timeout"] = kwargs.get("timeout")
+                seen["config"] = json.loads(Path(command[-1]).read_text())
+                raise runner.subprocess.TimeoutExpired(command, kwargs.get("timeout"))
+            self.run_main(root, ["--dry-run", "--limit", "1"], execute)
+            # The game waits out two 100 s requests plus their rate-limit waits; the match timeout covers every decision.
+            self.assertEqual(seen["config"]["timeout_ms"], 235000)
+            self.assertGreaterEqual(seen["timeout"], 150 * 235)
+            row = json.loads((root / "dry-run-results.jsonl").read_text().splitlines()[0])
+            self.assertIn("match stopped", row["error"])
+            self.assertNotIn("result", row)
 
 
 if __name__ == "__main__":

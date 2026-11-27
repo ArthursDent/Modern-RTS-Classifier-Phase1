@@ -82,6 +82,19 @@ func _rules() -> void:
 	check(p.buildings[id].queue.size() == 1 and absf(p.buildings[id].queue[0].remaining-20.0) < 0.0001,"The next job starts only now")
 	check(p.cancel(id,0,economy) and economy.gold == 50.0 and p.buildings[id].queue.is_empty(),"Cancel refunds the order")
 	check(not p.cancel(id,0,economy),"Nothing left to cancel")
+	# A price change after ordering (an F6 workbook reload) refunds what was paid, not today's price.
+	economy.gold = 50.0
+	var price: float = Data.PRODUCTS.infantry.cost
+	check(p.queue(id,"infantry",economy),"Ordered at the old price")
+	Data.PRODUCTS.infantry.cost = price+30.0
+	check(p.cancel(id,0,economy) and economy.gold == 50.0,"Cancel refunds the price paid: %.0f" % economy.gold)
+	Data.PRODUCTS.infantry.cost = price
+	economy.gold = 100.0
+	var site := p.place("barracks",open_spot(p),economy)
+	var building_price: float = Data.BUILDINGS.barracks.cost
+	Data.BUILDINGS.barracks.cost = building_price+40.0
+	check(site != "" and p.cancel_site(site,economy) and economy.gold == 100.0,"Cancelling a site refunds the price paid: %.0f" % economy.gold)
+	Data.BUILDINGS.barracks.cost = building_price
 	# Large steps finish several jobs in order; the queue holds five.
 	economy.gold = 1000.0
 	for i in 5:

@@ -20,12 +20,12 @@ func _run() -> void:
 	var line_end := line_start+Vector2i(6,0)
 	var cells := Forces.wall_cells(line_start,line_end)
 	check(cells.size() == 7 and cells.all(func(c): return Field.is_fine(c)),"A line is seven adjacent pieces")
-	check(is_equal_approx(f.wall_line_cost(cells),7.0*Data.WORKS.wall.cost*Field.PIECE_FRACTION),"A line costs per piece: %.2f" % f.wall_line_cost(cells))
+	check(is_equal_approx(f.line_cost("wall",cells),7.0*Data.WORKS.wall.cost*Field.PIECE_FRACTION),"A line costs per piece: %.2f" % f.line_cost("wall",cells))
 
 	# A wall line is built piece by piece by one engineer and blocks passage at piece precision.
 	var gold := GoldBank.new(500.0)
-	var line_cost := f.wall_line_cost(cells)
-	check(f.order_wall_line(sappers,line_start,line_end,gold) == "","The engineer takes the wall line")
+	var line_cost := f.line_cost("wall",cells)
+	check(f.order_line("wall",sappers,line_start,line_end,gold) == "","The engineer takes the wall line")
 	check(f.work_sites.size() == 7 and is_equal_approx(gold.gold,500.0-line_cost),"Seven sites placed, charged once")
 	for i in 60*60:
 		if f.work_sites.is_empty(): break
@@ -57,7 +57,7 @@ func _run() -> void:
 	var dig := Field.fine_key(at+Vector2(-40,30))
 	var trench_gold := GoldBank.new(100.0)
 	var diggers := f.add_product("engineer",at+Vector2(-60,30))
-	check(f.order_trench_line(diggers,dig,dig+Vector2i(3,0),trench_gold) == "","Four trench pieces ordered")
+	check(f.order_line("trench",diggers,dig,dig+Vector2i(3,0),trench_gold) == "","Four trench pieces ordered")
 	until_idle(f,diggers)
 	var dig_spot: Vector2 = f._units[diggers].position
 	var wandered := 0.0

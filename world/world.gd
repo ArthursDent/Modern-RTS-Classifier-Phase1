@@ -2095,7 +2095,7 @@ func _step_site(delta: float, first: bool) -> void:
 			player_units()[id].erase("haul") # Rolling out to the rally point is not a player's order.
 		if id == "":
 			if not done.get("free",false): # A mine's included Miner was never paid for.
-				economy.gold += ProductionView.Data.PRODUCTS[done.product].cost
+				economy.gold += float(done.get("gold_cost",ProductionView.Data.PRODUCTS[done.product].cost))
 				production_view.production.refund_materials(done.building,done.get("inputs",{}),economy)
 			_notify("No room to deploy %s; refunded" % ProductionView.Data.PRODUCTS[done.product].name)
 		else:

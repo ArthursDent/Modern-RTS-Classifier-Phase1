@@ -2,7 +2,8 @@
 
 Run inside Blender through the MCP `execute_blender_code` tool:
 
-    exec(open(r"C:/Users/Andrew/OneDrive/Documents/ChatGPT/Modern Drone RTS/art_source/pipeline/atlas_pipeline.py").read())
+    ROOT = "<this repo's folder>/"
+    exec(open(ROOT + "art_source/pipeline/atlas_pipeline.py").read())
     result = unwrap_atlas("Abrams", body_mats=["M_AB_Body"])
     result = bake_textures("Abrams", "Abrams_Root", "AB", body_mats=["M_AB_Body"], soot=[(0, 3.5, 2.0)])
     result = finalize("Abrams", "AB")

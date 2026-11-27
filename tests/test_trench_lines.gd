@@ -105,7 +105,7 @@ func _run() -> void:
 
 	# Re-ordering over a finished length is refused without charge; plain click stays single.
 	gold = game.economy.gold
-	check(f.order_trench_line(eng,cells[0],cells[2],game.economy) == "This trench is already dug" and is_equal_approx(game.economy.gold,gold),"Existing trench is not charged twice")
+	check(f.order_line("trench",eng,cells[0],cells[2],game.economy) == "This trench is already dug" and is_equal_approx(game.economy.gold,gold),"Existing trench is not charged twice")
 	var other := Vector2i(-1,-1)
 	for dy in [-60,60,-90,90]:
 		var candidate := Field.fine_key(Field.key_center(start)+Vector2(0,dy))

@@ -8,7 +8,7 @@
 #        export_glb("Rifle", "Rifle_Root", {"RF_Rifle": ("RF_Receiver", <all RF_ meshes>)},
 #                   B + "assets/models/infantry/rifle.glb", animations=False)
 import bpy
-B = "C:/Users/Andrew/OneDrive/Documents/ChatGPT/Modern Drone RTS/"
+B = globals()["B"]  # The repo folder ending in "/", set in the Blender session before step 1.
 bpy.ops.import_scene.gltf(filepath=B + "assets/third_party/toolbench_squad/figure.glb")
 for n in ("Figure", "Icosphere"):          # keep only the CC0 rig, its sockets and its 53 actions
     o = bpy.data.objects.get(n)

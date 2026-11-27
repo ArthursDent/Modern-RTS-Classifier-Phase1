@@ -17,7 +17,7 @@ func find_line(f) -> Array[Vector2i]:
 		for x in range(10,25):
 			var base := Field.fine_key(Field.center_of(Vector2i(x,y)))
 			var cells: Array[Vector2i] = Forces.wall_cells(base,base+Vector2i(2,0))
-			if cells.all(func(c): return World.passable(Field.key_center(c),"technical")) and f.wall_line_error(cells,Vector2i.RIGHT) == "" and World.passable(Field.key_center(cells[0])+Vector2(0,20),"technical"):
+			if cells.all(func(c): return World.passable(Field.key_center(c),"technical")) and f.line_error("wall",cells,Vector2i.RIGHT) == "" and World.passable(Field.key_center(cells[0])+Vector2(0,20),"technical"):
 				return cells
 	return []
 
@@ -37,16 +37,16 @@ func rule_edges() -> void:
 		for cell in cells: f.field.structures.erase(cell)
 		if cells.any(func(c): return f.work_error("wall",Field.key_center(c),"blue",false) != ""): continue
 		var before: Dictionary = f.field.structures.duplicate()
-		check(f.wall_line_error(cells,axis).contains("seal"),"Whole line cannot close the last two gaps even when each section is valid alone")
+		check(f.line_error("wall",cells,axis).contains("seal"),"Whole line cannot close the last two gaps even when each section is valid alone")
 		check(f.field.structures == before,"Line validation restores structures after checking combined barrier")
 		f.work_sites[cells[1]] = {"kind":"wall","side":"blue","axis":axis}
-		check(f.wall_line_error([cells[0]],axis).contains("seal"),"Pending paid walls count toward the no-seal check")
+		check(f.line_error("wall",[cells[0]],axis).contains("seal"),"Pending paid walls count toward the no-seal check")
 		verified = true
 		break
 	check(verified,"Tested a real two-gap outpost barrier")
 	f.field.structures.clear()
 	f.work_sites.clear()
-	check(f.wall_line_error([Field.fine_key(Vector2(-5,-5))],Vector2i.RIGHT).contains("Stonecross"),"Out-of-district section rejected")
+	check(f.line_error("wall",[Field.fine_key(Vector2(-5,-5))],Vector2i.RIGHT).contains("Stonecross"),"Out-of-district section rejected")
 
 func _run() -> void:
 	rule_edges()
@@ -132,13 +132,13 @@ func _run() -> void:
 	check(slant.size() == 8 and slant[0] == Vector2i(2,3) and slant[-1] == Vector2i(6,6) and range(1,8).all(func(i): return (slant[i]-slant[i-1]).length_squared() == 1),"An angled drag is an edge-connected chain: %s" % [slant])
 	check(Forces.line_poses(slant).size() == 8 and Forces.line_poses(north_south).is_empty(),"Only angled lines are posed")
 	var vertical: Array[Vector2i] = Forces.wall_cells(cells[0]+Vector2i(5,0),cells[0]+Vector2i(5,2))
-	if f.wall_line_error(vertical,Vector2i.DOWN) == "":
-		check(f.order_wall_line(id,vertical[0],vertical[-1],game.economy) == "","Vertical line accepted")
+	if f.line_error("wall",vertical,Vector2i.DOWN) == "":
+		check(f.order_line("wall",id,vertical[0],vertical[-1],game.economy) == "","Vertical line accepted")
 		check(f.work_sites[vertical[1]].axis == Vector2i.DOWN,"Vertical site direction recorded")
 		game._sync_units(0.0)
 		check(is_equal_approx(view.work_nodes[vertical[1]].root.rotation.y,PI/2.0),"Vertical sites rotate to line direction")
 		var cost: float = game.economy.gold
-		check(f.order_wall_line(id,vertical[0],vertical[-1],game.economy) == "" and game.economy.gold == cost,"Rejoining unfinished line does not charge again")
+		check(f.order_line("wall",id,vertical[0],vertical[-1],game.economy) == "" and game.economy.gold == cost,"Rejoining unfinished line does not charge again")
 		check(f.submit_move(id,open_point(start+Vector2(0,40))) and not f._units[id].has("work_queue"),"Manual movement stops automatic wall queue")
 		check(f.work_sites.size() == 3,"Moving away preserves paid unfinished sites")
 	else: check(false,"Vertical fixture remains buildable")

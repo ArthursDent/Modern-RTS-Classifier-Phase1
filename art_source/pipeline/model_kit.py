@@ -1,6 +1,7 @@
 """bmesh shape helpers for unit models (art pass 2026-11-21). Run inside Blender:
 
-    exec(open(r"C:/Users/Andrew/OneDrive/Documents/ChatGPT/Modern Drone RTS/art_source/pipeline/model_kit.py").read())
+    ROOT = "<this repo's folder>/"
+    exec(open(ROOT + "art_source/pipeline/model_kit.py").read())
     kit_begin("Chinook", "CH")          # collection + <Unit>_Root empty, materials made on demand
     loft("CH_Hull", [(y, half_width, z_bottom, z_top), ...], "Body")
     ...

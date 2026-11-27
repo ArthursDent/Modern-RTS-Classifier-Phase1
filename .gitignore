@@ -27,3 +27,7 @@ __pycache__/
 /experiments/commander-comparison-v2/dry-run-results.jsonl
 /experiments/commander-comparison-v2/helper-*.log
 /experiments/model-variance/reruns/
+/experiments/model-variance/helper-*.log
+
+# Per-machine editor settings (the Godot path holds the Windows user folder).
+/.vscode/settings.json

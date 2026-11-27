@@ -82,12 +82,12 @@ func _initialize() -> void:
 	# A straight line of pieces: priced per piece, built in order, and the finished road carries vehicles the whole way.
 	var finish := key+inward*7
 	var cells := Forces.wall_cells(key+inward,finish)
-	check(forces.road_line_error(cells) == "","a line growing from the road is accepted")
+	check(forces.line_error("road",cells) == "","a line growing from the road is accepted")
 	var expected := 7*float(Data.WORKS.road.cost)*Field.PIECE_FRACTION
-	check(is_equal_approx(forces.road_line_cost(cells),expected),"line cost is per piece: %.2fg" % forces.road_line_cost(cells))
+	check(is_equal_approx(forces.line_cost("road",cells),expected),"line cost is per piece: %.2fg" % forces.line_cost("road",cells))
 	var wallet := Wallet.new()
 	wallet.gold = 100.0
-	check(forces.order_road_line(dozer,key+inward,finish,wallet) == "","the bulldozer takes the line")
+	check(forces.order_line("road",dozer,key+inward,finish,wallet) == "","the bulldozer takes the line")
 	check(is_equal_approx(wallet.gold,100.0-expected),"the line is paid up front: %.2f" % wallet.gold)
 	for _i in 600:
 		forces.step(0.1)
@@ -104,7 +104,7 @@ func _initialize() -> void:
 
 	# A line may also be drawn from the mountain side toward open ground.
 	var reversed := Forces.wall_cells(Field.fine_key(Field.key_center(finish+inward*3)),finish+inward)
-	check(forces.road_line_error(reversed) == "","a line drawn from inland back to the road is accepted (%s)" % forces.road_line_error(reversed))
+	check(forces.line_error("road",reversed) == "","a line drawn from inland back to the road is accepted (%s)" % forces.line_error("road",reversed))
 
 	# A new game starts without roads.
 	var fresh := Forces.new()

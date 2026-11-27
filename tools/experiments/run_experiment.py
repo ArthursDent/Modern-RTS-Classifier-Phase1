@@ -189,16 +189,16 @@ def main():
             if row.get("result") and not row.get("error"):
                 done.add(row["match_id"])
                 latest[row["match_id"]] = row
+    prefix = "pilot-" if args.pilot else "" if args.paid else "dry-"
     reruns = set()
     if args.rerun_errors_over is not None:
         for run in runs:
-            row = latest.get(run["match_id"], {})
+            row = latest.get(prefix + run["match_id"], {})
             decisions = row.get("decisions", {})
             count = decisions.get(run["model_side"], 0) if isinstance(decisions, dict) else decisions
             if count and row.get("model_errors", 0) / count > args.rerun_errors_over:
-                reruns.add(run["match_id"])
+                reruns.add(prefix + run["match_id"])
         done -= reruns
-    prefix = "pilot-" if args.pilot else "" if args.paid else "dry-"
     todo = [r for r in runs if prefix + r["match_id"] not in done][: args.limit or None]
     if not todo:
         print("nothing to run: every match in the plan has a result in", results_path.name)
@@ -225,12 +225,23 @@ def main():
             config["collection"] = collection_manifest(plan, revision)
             config["fire_support_start"] = bool(plan.get("fire_support_start", False))
             config["rules"] = rules_text({**plan, "time_limit_s": config["time_limit_s"]}, run["model_side"])
+            # The game must outlast the helper's worst case for one decision: two requests plus a rate-limit wait each.
+            # Waiting less loses a reply already paid for and lets the next decision overlap the old one.
+            request_timeout = float(plan.get("budget", {}).get("request_timeout_s", {}).get(run["model"], 180))
+            config["timeout_ms"] = int((2 * request_timeout + 35) * 1000)
+            # A Godot script error never quits a --script run: stop the match after every decision could have timed out.
+            decisions = float(config["time_limit_s"]) / float(plan["decision_interval_s"])
+            match_timeout = 600 + 4 * float(config["time_limit_s"]) + decisions * config["timeout_ms"] / 1000
             config_path = folder / "configs" / (match_id + ".json")
             config_path.write_text(json.dumps(config, indent=2), encoding="utf-8")
             print("[%d/%d] %s" % (n, len(todo), match_id), flush=True)
             started = time.time()
-            completed = subprocess.run([godot, "--headless", "--path", str(ROOT), "--script", "res://tools/experiments/run_match.gd",
-                                        "--", "--config", str(config_path)], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace")
+            try:
+                completed = subprocess.run([godot, "--headless", "--path", str(ROOT), "--script", "res://tools/experiments/run_match.gd",
+                                            "--", "--config", str(config_path)], cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
+                                           errors="replace", timeout=match_timeout)
+            except subprocess.TimeoutExpired:
+                completed = subprocess.CompletedProcess([], -1, "", "match stopped after %.0f s (hung?)" % match_timeout)
             result = next((json.loads(line.split(" ", 1)[1]) for line in completed.stdout.splitlines() if line.startswith("RESULT_JSON ")),
                           {"error": "no result (exit %d): %s" % (completed.returncode, (completed.stderr or completed.stdout)[-400:])})
             row = dict(run)

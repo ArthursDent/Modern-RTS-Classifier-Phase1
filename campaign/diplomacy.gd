@@ -239,11 +239,12 @@ func export_arrived(id: String, truck: String, economy) -> void:
 
 # Loads whose truck is gone are lost; a truck given other orders keeps its goods and the amount waits again.
 func _check_hub_loads(forces) -> void:
+	var link = null # The station joined to the hub: a track search, so found at most once per step.
 	for index in range(orders.size()-1,-1,-1):
 		var order: Dictionary = orders[index]
 		if not order.get("hub",false): continue
 		if order.get("train",false): # Goods moved off the station no longer wait there for a train.
-			var link: String = forces.rail_link(side,home_site_id)
+			if link == null: link = forces.rail_link(side,home_site_id)
 			order.staged = mini(int(order.get("staged",0)),int(forces.rail.stations.get(link,{}).get("inventory",{}).get(order.resource,0)) if link != "" else 0)
 		for id: String in order.carried.keys():
 			if forces.rail.trains.has(id): # A train given other orders keeps the goods; the amount waits again.

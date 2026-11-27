@@ -194,11 +194,6 @@ static func footprint_rect(kind: String, at: Vector2, axis := Vector2i.DOWN) -> 
 	var half := Vector2(size.x,size.z)*0.5/World.METRES_PER_UNIT
 	return Rect2(at-half,half*2.0)
 
-# Four jets to an Air Factory, each with its own slot on the apron east of the hangar (user, 2026-11-27).
-const AIR_SLOTS := Data.AIR_SLOTS
-static func airfield_rect(at: Vector2) -> Rect2:
-	return Data.airfield_rect(at)
-
 # Empty string when `kind` may be placed at `at`, otherwise the reason. A resource mine (a building with
 # a "deposit") goes on a free deposit of its resource anywhere a Bulldozer can reach, so it needs `mining`.
 func placement_error(kind: String, at: Vector2, mining = null, working_age: float = INF, axis := Vector2i.DOWN, height_fn := Callable()) -> String:
@@ -245,7 +240,7 @@ func placement_error(kind: String, at: Vector2, mining = null, working_age: floa
 		var max_s := Rail.max_slope()+0.002
 		if Rail.local_slope(World.to_metres(at),height_fn) > max_s or Rail.local_slope(start_m,height_fn) > max_s or Rail.local_slope(end_m,height_fn) > max_s:
 			return "Slope exceeds 4% maximum"
-	var field := airfield_rect(at) if kind == "air_factory" else Rect2()
+	var field := Data.airfield_rect(at) if kind == "air_factory" else Rect2()
 	if kind == "air_factory":
 		for corner: Vector2 in [field.position,Vector2(field.end.x,field.position.y),field.end,Vector2(field.position.x,field.end.y)]:
 			if World.terrain_at(corner) not in ["Open","Hills"] or (Map.enabled and Map.excluded_rect(field)):
@@ -256,7 +251,7 @@ func placement_error(kind: String, at: Vector2, mining = null, working_age: floa
 				return "Too close to another building"
 			if kind == "air_factory" and field.intersects(footprint_rect(other.kind,other.position,other.get("axis",Vector2i.DOWN))):
 				return "The airfield would cover another building"
-			if other.kind == "air_factory" and rect.intersects(airfield_rect(other.position)):
+			if other.kind == "air_factory" and rect.intersects(Data.airfield_rect(other.position)):
 				return "The Air Factory's airfield is there"
 			if (kind == "rail_station" or other.kind == "rail_station") and rect.intersects(footprint_rect(other.kind,other.position,other.get("axis",Vector2i.DOWN))):
 				return "Too close to another building"
@@ -280,7 +275,9 @@ func place(kind: String, at: Vector2, economy, mining = null, side := "blue", ax
 			Battlefield.pave_pad(at) # The mine's own pad: vehicles may drive onto it.
 	if kind == "oil_well": at = oil.site_at(at,true).position
 	if kind == "antiair_battery": economy.spend_stockpile({"advanced_munitions":1})
-	return add_building(kind,at,false,axis)
+	var id := add_building(kind,at,false,axis)
+	buildings[id]["gold_cost"] = float(Data.BUILDINGS[kind].cost)
+	return id
 
 func cancel_site(id: String, economy) -> bool:
 	if not buildings.has(id) or operational(id):
@@ -290,7 +287,7 @@ func cancel_site(id: String, economy) -> bool:
 	if kind == "antiair_battery": economy.refund_stockpile({"advanced_munitions":1})
 	var workers := int(building.get("workers",staff_required()))
 	buildings.erase(id)
-	economy.gold += Data.BUILDINGS[kind].cost
+	economy.gold += paid_cost(building)
 	if economy.has_method("refund_working_age"):
 		economy.refund_working_age(workers,self)
 	return true
@@ -448,8 +445,8 @@ func queue_error(id: String, product: String, gold: float, stockpiles: Dictionar
 	if spec.get("sim",{}).get("commander",false) and commander_check.is_valid() \
 			and (commander_check.call() or buildings.values().any(func(b): return b.queue.any(func(item): return item.product == product))):
 		return "One Commander per site"
-	if building.kind == "air_factory" and (homed_aircraft.call(id) if homed_aircraft.is_valid() else 0)+building.queue.size() >= AIR_SLOTS:
-		return "Airfield full: %d aircraft" % AIR_SLOTS
+	if building.kind == "air_factory" and (homed_aircraft.call(id) if homed_aircraft.is_valid() else 0)+building.queue.size() >= Data.AIR_SLOTS:
+		return "Airfield full: %d aircraft" % Data.AIR_SLOTS
 	if building.queue.size() >= Data.MAX_QUEUE:
 		return "Queue full"
 	if gold < spec.cost:
@@ -476,7 +473,7 @@ func queue(id: String, product: String, economy) -> bool:
 	var crew := _take_crew(product,economy,self)
 	var profile := training_profile(id,product)
 	buildings[id].queue.append({"product":product,"remaining":profile.duration,"duration":profile.duration,
-		"training":profile.bonus,"inputs":inputs,"personnel":crew})
+		"training":profile.bonus,"gold_cost":float(Data.PRODUCTS[product].cost),"inputs":inputs,"personnel":crew})
 	return true
 
 # Total Working-Age + staffed building workers available for recruitment; INF for isolated callers without population.
@@ -575,12 +572,17 @@ func queue_sa7_infantry(id: String, economy) -> bool:
 		"duration":duration,"training":profile.bonus,"gold_cost":total_cost,"inputs":inputs,"personnel":_take_crew("infantry",economy,self)})
 	return true
 
+# The gold charged when a queue item or building site was ordered (refunds return this, not today's catalogue price).
+static func paid_cost(item: Dictionary) -> float:
+	if item.has("gold_cost"): return float(item.gold_cost)
+	return float(Data.PRODUCTS[item.product].cost) if item.has("product") else float(Data.BUILDINGS[item.kind].cost)
+
 func cancel(id: String, index: int, economy) -> bool:
 	if not buildings.has(id) or index < 0 or index >= buildings[id].queue.size():
 		return false
 	var item: Dictionary = buildings[id].queue[index]
 	buildings[id].queue.remove_at(index)
-	economy.gold += float(item.get("gold_cost",Data.PRODUCTS[item.product].cost))
+	economy.gold += paid_cost(item)
 	refund_materials(id,item.get("inputs",{}),economy)
 	if economy.has_method("refund_working_age"):
 		economy.refund_working_age(int(item.get("personnel",0)),self)
@@ -680,7 +682,7 @@ func step(delta: float, builders: Variant = null, economy = null) -> Array:
 			building.queue.pop_front()
 			finished.append({"building":building.id,"kind":building.kind,"product":item.product,"at":bay_point(building.kind,building.position),
 				"rally":building.rally,"rally_set":building.rally_set,"inputs":item.get("inputs",{}),
-				"upgrade":item.get("upgrade",""),"training":item.get("training",0.0)})
+				"upgrade":item.get("upgrade",""),"training":item.get("training",0.0),"gold_cost":paid_cost(item)})
 	return finished
 
 func munitions_supply_running() -> bool:

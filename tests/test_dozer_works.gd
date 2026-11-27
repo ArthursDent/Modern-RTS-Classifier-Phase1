@@ -78,7 +78,7 @@ func _run() -> void:
 	check(f.order_work(infantry,"trench",spot) != "","Ordinary infantry still cannot build works")
 	var engineer := f.add_product("engineer",open_point(spot+Vector2(20,-40)))
 	check(f.order_work(engineer,"road",spot) == "Only Bulldozers build roads","Engineers still cannot build roads")
-	check(f.order_wall_line(infantry,Field.fine_key(a),Field.fine_key(a),game.economy).contains("engineer"),"Infantry cannot order wall lines")
+	check(f.order_line("wall",infantry,Field.fine_key(a),Field.fine_key(a),game.economy).contains("engineer"),"Infantry cannot order wall lines")
 	view.set_build_category("military")
 	game.free()
 	if failures == 0: print("PASS: Bulldozer Defense tab builds walls, trenches, bunkers and minefields; roads and infantry rules unchanged")

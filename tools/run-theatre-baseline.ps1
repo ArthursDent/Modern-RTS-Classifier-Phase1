@@ -7,7 +7,7 @@ param(
     [switch]$ObserverComparison,
     [switch]$BuildingComparison,
     [ValidatePattern('^[a-z0-9-]*$')][string]$TagSuffix = '',
-    [string]$Godot = 'C:/Users/Andrew/AppData/Local/Microsoft/WinGet/Packages/GodotEngine.GodotEngine_Microsoft.Winget.Source_8wekyb3d8bbwe/Godot_v4.7.2-stable_win64_console.exe'
+    [string]$Godot = "$env:LOCALAPPDATA/Microsoft/WinGet/Packages/GodotEngine.GodotEngine_Microsoft.Winget.Source_8wekyb3d8bbwe/Godot_v4.7.2-stable_win64_console.exe"
 )
 $ErrorActionPreference = 'Stop'
 if (@($BunkerComparison,$TargetComparison,$SightComparison,$ObserverComparison,$BuildingComparison).Where({ $_.IsPresent }).Count -gt 1) { throw 'Choose one comparison per run' }
