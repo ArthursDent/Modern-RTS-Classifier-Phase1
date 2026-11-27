@@ -31,7 +31,7 @@ func pair_case(faction: String) -> void:
 	check(game.registry != null and game.registry.active == north,faction+" pair starts at the requested site")
 	if game.registry == null: return
 	for site: String in [north,south]:
-		check(records()[site].production.buildings.size() == 9,site+" has its nine prepared buildings")
+		check(records()[site].production.buildings.size() == 10,site+" has its nine prepared buildings and its Export Hub")
 		check(records()[site].economy.gold == 600,site+" has its own 600 gold")
 		var p = records()[site].production
 		check(p.oil.connected(p,building(site,"refinery").id),site+" prepared oil connection")
@@ -285,7 +285,7 @@ func pair_case(faction: String) -> void:
 	await step(1)
 	check(Save.restore(game,single) == "" and game.registry == null and game.forces.site_fuel.is_empty(),"Single-site save clears the pair")
 	await step(1)
-	check(game.production_view.production.buildings.size() == 9,"Single site restored")
+	check(game.production_view.production.buildings.size() == 10,"Single site restored")
 	game.free()
 	current_scene = null
 	await process_frame

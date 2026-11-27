@@ -209,7 +209,10 @@ const LiveCommander = preload("res://campaign/commander/live_commander.gd")
 const DuelCommander = preload("res://campaign/commander/duel_commander.gd")
 var commander = null
 var spectator_mode := false
-var auto_haul := true # Tests of other systems turn logistics off: materials and trade then move instantly.
+var auto_haul := true: # Tests of other systems turn logistics off: materials and trade then move instantly.
+	set(value):
+		auto_haul = value
+		if forces != null: forces.hauling = value and not spectator_mode
 var duel_paused := false
 var duel_speed := 1.0
 var duel_settings := {}
@@ -2153,6 +2156,9 @@ func _physics_process(delta: float) -> void:
 		commander.advance(delta,self)
 	_each_site(func(first: bool): _step_site(delta,first))
 	forces.pipe_network = production_view.production.oil
+	forces.trade_books = {"":diplomacy}
+	if registry != null:
+		for site: String in registry.records: forces.trade_books[site] = registry.records[site].diplomacy
 	forces.step(delta)
 	if Map.enabled:
 		# Discovery is authoritative state and advances even when no cosmetic frame

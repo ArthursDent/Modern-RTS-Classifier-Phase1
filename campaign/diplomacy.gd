@@ -54,6 +54,7 @@ var export_agreements: Dictionary:
 	get: return team.export_agreements
 	set(value): team.export_agreements = value
 var export_prices := {} # Player choice; every shipment snapshots its own price.
+var _notices: Array[String] = [] # Hub deliveries since the last step.
 var orders: Array[Dictionary] = []
 var _next_order := 1
 # Standing orders (user, 2026-11-21): repeat a chosen quantity whenever stock/Gold allow, rather than
@@ -169,19 +170,71 @@ func negotiate_export(resource: String, economy) -> String:
 
 func available_export_stock(resource: String, economy) -> int:
 	var reserved := 0
+	var hub_reserved := 0
 	for order: Dictionary in orders:
-		if order.get("direction","") == "export" and order.resource == resource and not order.loaded: reserved += int(order.quantity)
-	return maxi(0,int(economy.stockpiles.get(resource,0))-maxi(0,reserved-int(_staged.get(resource,0))))
+		if order.get("direction","") != "export" or order.resource != resource: continue
+		if order.get("hub",false): hub_reserved += hub_waiting(order)
+		elif not order.loaded: reserved += int(order.quantity)
+	return maxi(0,int(economy.stockpiles.get(resource,0))-maxi(0,reserved-int(_staged.get(resource,0)))-hub_reserved)
+
+# ------------------------------------------------------------ Export Hub (user, 2026-11-26)
+# Where the map gives a site an Export Hub, its exports are hauled there by the player's own Cargo Trucks instead of
+# leaving on delivery trucks. Each load is paid when it arrives; a destroyed truck loses its load. An order's
+# "quantity" is what is still unpaid and "carried" is the part of it now on trucks, {truck id: amount}.
+static func carried(order: Dictionary) -> int:
+	var total := 0
+	for amount: int in order.get("carried",{}).values(): total += amount
+	return total
+
+static func hub_waiting(order: Dictionary) -> int:
+	return maxi(0,int(order.quantity)-carried(order))
+
+func hub_order(id: String) -> Dictionary:
+	for order: Dictionary in orders:
+		if order.id == id and order.get("hub",false): return order
+	return {}
+
+func export_loaded(id: String, truck: String, amount: int) -> void:
+	var order := hub_order(id)
+	if not order.is_empty() and amount > 0: order.carried[truck] = int(order.carried.get(truck,0))+amount
+
+func export_arrived(id: String, truck: String, economy) -> void:
+	var order := hub_order(id)
+	if order.is_empty() or not order.carried.has(truck): return
+	var amount: int = order.carried[truck]
+	var payment := float(amount)*float(order.unit_price)
+	economy.gold += payment
+	order.carried.erase(truck)
+	order.quantity = int(order.quantity)-amount
+	_notices.append("%s: %d %s reached the Export Hub; received %dg" % [id,amount,order.product_name,roundi(payment)])
+	if order.quantity <= 0: orders.erase(order)
+
+# Loads whose truck is gone are lost; a truck given other orders keeps its goods and the amount waits again.
+func _check_hub_loads(forces) -> void:
+	for index in range(orders.size()-1,-1,-1):
+		var order: Dictionary = orders[index]
+		if not order.get("hub",false): continue
+		for id: String in order.carried.keys():
+			var truck: Dictionary = forces.controlled_units().get(id,{})
+			if truck.is_empty() and not forces.aboard_train(id):
+				_notices.append("%s: %d %s lost with its Cargo Truck, no payment" % [order.id,order.carried[id],order.product_name])
+				order.quantity = int(order.quantity)-int(order.carried[id])
+				order.carried.erase(id)
+			elif truck.get("freight_order",{}).get("export","") != order.id:
+				order.carried.erase(id)
+		if order.quantity <= 0: orders.remove_at(index)
 
 func order_export(resource: String, quantity: int, economy, forces) -> String:
 	if price_options(resource).is_empty(): return "This resource cannot be exported"
 	if not export_agreements.get(resource,false): return "Open an export agreement first"
 	if quantity < MIN_ORDER: return "Minimum order is %d units" % MIN_ORDER
-	if trucks(forces).is_empty(): return "No delivery trucks available"
+	var by_hub: bool = forces.hauling and not forces.export_hub(side,home_site_id).is_empty() # Logistics off: the old way.
+	if not by_hub and trucks(forces).is_empty(): return "No delivery trucks available"
 	if available_export_stock(resource,economy) < quantity: return "Needs %d unreserved %s" % [quantity,SUPPLIERS[resource].resource]
 	orders.append({"id":"EXP-%03d" % _next_order,"direction":"export","supplier":resource,"resource":resource,
 		"product_name":SUPPLIERS[resource].resource,"quantity":quantity,"unit_price":export_price(resource),
 		"cost":0.0,"truck":"","route_error":false,"loaded":false})
+	if by_hub: orders[-1].merge({"hub":true,"carried":{}})
 	_next_order += 1
 	return ""
 
@@ -193,6 +246,12 @@ func cancel_export_pickups(resource: String, forces) -> int:
 	for index in range(orders.size()-1,-1,-1):
 		var order: Dictionary = orders[index]
 		if order.get("direction","") != "export" or order.resource != resource or order.loaded:
+			continue
+		if order.get("hub",false):
+			if hub_waiting(order) > 0:
+				order.quantity = carried(order) # What is already on trucks still goes.
+				if order.quantity <= 0: orders.remove_at(index)
+				cancelled += 1
 			continue
 		if order.truck != "" and trucks(forces).has(order.truck):
 			var truck: Dictionary = trucks(forces)[order.truck]
@@ -363,6 +422,9 @@ func step(delta: float, forces, economy, production) -> Array[String]:
 	if delta <= 0.0 or not is_finite(delta):
 		return notices
 	clock += delta
+	_check_hub_loads(forces)
+	notices.append_array(_notices)
+	_notices.clear()
 	for truck: Dictionary in trucks(forces).values(): forces.configure_truck_speed(truck)
 	var embassy := _note_embassy(production)
 	var completed_orders := []
@@ -376,7 +438,7 @@ func step(delta: float, forces, economy, production) -> Array[String]:
 	if trucks(forces).is_empty():
 		for index in range(orders.size()-1,-1,-1):
 			var order: Dictionary = orders[index]
-			if order.truck == "":
+			if order.truck == "" and not order.get("hub",false):
 				economy.gold += float(order.cost)
 				notices.append("%s canceled; no delivery trucks remain%s" % [order.id,"" if order.get("direction","") == "export" else ", import payment refunded"])
 				orders.remove_at(index)
@@ -469,7 +531,7 @@ func _note_embassy(production) -> Dictionary:
 	if not embassy.is_empty():
 		var wanted := {}
 		for order: Dictionary in orders:
-			if order.get("direction","") == "export" and not order.loaded and order.resource != "fuel":
+			if order.get("direction","") == "export" and not order.loaded and not order.get("hub",false) and order.resource != "fuel":
 				wanted[order.resource] = int(wanted.get(order.resource,0))+int(order.quantity)
 		embassy["wanted"] = wanted
 	return embassy
@@ -487,7 +549,7 @@ func _dispatch(forces, production, notices: Array[String]) -> void:
 	else:
 		return
 	for order: Dictionary in orders:
-		if order.truck != "":
+		if order.truck != "" or order.get("hub",false):
 			continue
 		var available: Dictionary = {}
 		for truck: Dictionary in trucks(forces).values():

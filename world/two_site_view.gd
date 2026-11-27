@@ -174,7 +174,7 @@ func _build_references(layout: Dictionary) -> void:
 		var to := Map.point([hub.extent_m[2],hub.extent_m[3]])*METRES_PER_UNIT
 		var hub_color := Color(0.4,0.65,1.0)
 		_line(str(hub.site)+"ExportHub",PackedVector2Array([from,Vector2(to.x,from.y),to,Vector2(from.x,to.y),from]),hub_color)
-		_label(str(hub.site)+"ExportHubLabel","Export Hub site",(from+to)*0.5,hub_color)
+		_label(str(hub.site)+"ExportHubLabel","Export Hub",(from+to)*0.5+Vector2(0,-90),hub_color)
 	for point in layout.capture_sites:
 		var center := Map.point(point.center)*METRES_PER_UNIT
 		var circle := PackedVector2Array()

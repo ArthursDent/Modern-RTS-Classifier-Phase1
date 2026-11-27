@@ -213,7 +213,9 @@ func _world_slice4() -> void:
 	await open("blue_north", "prepared_pair")
 	var view = game.production_view
 	var f: Forces = game.forces
-	check(f.rail.sections.is_empty() and f.rail.stations.is_empty(), "Prepared two-site dev map starts with zero rail")
+	var hubs: Array = f.route_buildings().values().filter(func(b): return b.get("export_hub", false)).map(func(b): return b.id)
+	check(f.rail.stations.size() == 2 and f.rail.stations.keys().all(func(id): return id in hubs) and f.rail.sections.values().all(func(s): return s.station_id in hubs),
+		"Prepared two-site dev map starts with no track beyond the two Export Hubs")
 
 	# Prepare north economy & Bulldozer
 	var north_econ = game.registry.records["blue_north"].economy

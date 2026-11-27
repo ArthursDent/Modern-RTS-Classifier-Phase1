@@ -61,3 +61,16 @@ Each step finishes with world input and display, workbook values, save version a
 - UAVs are cargo (20 / 10 / 5 per boxcar). Trucks and trains loading "Auto" can take them; the manual amount rows do not list them.
 - Station ferrying is set per station and per good (Steel, Chips, Munitions, Fuel, Gold, all UAVs): not ferried, to station, or to Center. It has no target amount, and runs after factories and producers of the same priority.
 - Factories and the Embassy of equal priority are served by need, then distance, so an export can wait behind a factory. Raise the Embassy to High to put it first.
+
+## Export Hub (playtest item 19, 2026-11-26)
+
+Agreed: every Embassy export is hauled to the hub by the player's idle Cargo Trucks. It counts on arrival, waits if no truck is free, and is lost if the truck is destroyed. The hub is a train station that accepts Cargo Trucks, on the ground the map marks as `export_hubs`.
+
+As built (choices made while building; change if wrong):
+
+- Every two-site start gets one finished Rail Station per site, track east-west. It needs no staff, cannot be decommissioned or destroyed, and earns no capture reward. Single-site maps without a marked hub keep the old delivery-truck exports.
+- Goods leave from the Logistics Center's stock, so without a Center exports wait. Fuel exports are hauled too.
+- "Idle" means hauling on and no job. Exports rank by the Embassy's haul priority (Off stops them) and, within it, like a half-full producer.
+- Payment is per truckload on arrival. A destroyed truck loses its load. A truck given other orders keeps its goods and the amount waits again. Cancel drops only what no truck carries.
+- Only automatic hauling counts as an export. Goods a train or a manually ordered truck unloads at the hub stay in its inventory like at any station.
+- Delivery trucks still bring imports.

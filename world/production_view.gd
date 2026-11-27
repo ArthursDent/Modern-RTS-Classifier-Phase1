@@ -2174,7 +2174,7 @@ func sync(_delta: float) -> void:
 				state = " · %d%%" % roundi(owner_production.progress(id)*100) if building.get("attended",true) else " · waiting for Bulldozer"
 		elif not building.queue.is_empty():
 			state = " · %d queued" % building.queue.size()
-		view.label.text = spec.name+state
+		view.label.text = Production.display_name(building)+state
 		_sync_bay(view,building,spec)
 	_sync_pads()
 	_sync_works()
@@ -2983,7 +2983,7 @@ func _embassy_export(supplier: String) -> void:
 	var error: String
 	if trade.diplomacy.export_agreements.get(supplier,false):
 		error = trade.diplomacy.order_export(supplier,roundi(diplomacy_controls[supplier].export_quantity.value),trade.economy,world.forces)
-		if error == "": world.notify("Export ordered; paid when cargo reaches the map edge")
+		if error == "": world.notify("Export ordered; paid as your Cargo Trucks reach the Export Hub" if not world.forces.export_hub(trade.diplomacy.side,trade.diplomacy.home_site_id).is_empty() else "Export ordered; paid when cargo reaches the map edge")
 	else:
 		error = trade.diplomacy.negotiate_export(supplier,trade.economy)
 		if error == "": world.notify("Export agreement opened for %s" % Diplomacy.SUPPLIERS[supplier].resource)
@@ -3047,8 +3047,14 @@ func _update_embassy() -> void:
 	for truck: Dictionary in trade.diplomacy.trucks(world.forces).values(): # This site's own trucks.
 		if truck.get("delivery_state","") == "idle":
 			available_trucks += 1
+	var hub: Dictionary = world.forces.export_hub(trade.diplomacy.side,trade.diplomacy.home_site_id)
 	detail.text = "%s\nTrucks ready: %d/%d · Shipments: %d" % [_staff_text(building),available_trucks,Diplomacy.TRUCK_COUNT,trade.diplomacy.orders.size()]
 	detail.tooltip_text = "Separate import and export agreements. Exports pay at the map edge; cargo can be lost."
+	if not hub.is_empty():
+		detail.tooltip_text = "Separate import and export agreements. Your Cargo Trucks haul exports from the Logistics Center to the Export Hub; each load is paid on arrival and lost with its truck."
+		if trade.diplomacy.orders.any(func(order): return order.get("hub",false) and Diplomacy.hub_waiting(order) > 0):
+			var blocker := _export_blocker(trade)
+			if blocker != "": detail.text += "\nExport waiting: "+blocker
 	if trade_site_button != null:
 		trade_site_button.visible = trade.id != ""
 		trade_site_button.text = "Orders for: %s" % trade.id.replace("_"," ").capitalize()
@@ -3079,7 +3085,10 @@ func _update_embassy() -> void:
 			var loaded := 0
 			for order: Dictionary in trade.diplomacy.orders:
 				if order.get("direction","") == "export" and order.resource == supplier:
-					if order.loaded: loaded += int(order.quantity)
+					if order.get("hub",false):
+						loaded += Diplomacy.carried(order)
+						waiting += Diplomacy.hub_waiting(order)
+					elif order.loaded: loaded += int(order.quantity)
 					else: waiting += int(order.quantity)
 			control.stock.text = "Stock %d · Free %d\nPickup %d · Cargo %d" % [trade.economy.stockpiles[supplier],free_stock,waiting,loaded]
 			control.cancel_button.visible = waiting > 0
@@ -3092,8 +3101,8 @@ func _update_embassy() -> void:
 			var unit_gold: float = trade.diplomacy.export_price(supplier)
 			control.export_quantity.tooltip_text = "Steps of %d, up to %d (unreserved stock %d)" % [Diplomacy.MIN_ORDER,most,free_stock]
 			control.export_button.text = "Export · %dg" % roundi(selling*unit_gold) if export_agreed else "Exports · %dg" % roundi(Diplomacy.export_fee())
-			control.export_button.disabled = (free_stock < selling or trade.diplomacy.trucks(world.forces).is_empty()) if export_agreed else trade.economy.gold < Diplomacy.export_fee()
-			control.export_button.tooltip_text = "Export %d at %dg each = %dg. Up to %d now (unreserved stock %d).\nStock leaves at pickup. Paid at the map edge; destroyed cargo earns nothing. If production uses reserved stock first, pickup waits." % [selling,roundi(unit_gold),roundi(selling*unit_gold),free_stock/Diplomacy.MIN_ORDER*Diplomacy.MIN_ORDER,free_stock] if export_agreed else "One-time export agreement, separate from imports"
+			control.export_button.disabled = (free_stock < selling or (hub.is_empty() and trade.diplomacy.trucks(world.forces).is_empty())) if export_agreed else trade.economy.gold < Diplomacy.export_fee()
+			control.export_button.tooltip_text = "Export %d at %dg each = %dg. Up to %d now (unreserved stock %d).\n%s If production uses reserved stock first, the rest waits." % [selling,roundi(unit_gold),roundi(selling*unit_gold),free_stock/Diplomacy.MIN_ORDER*Diplomacy.MIN_ORDER,free_stock,"Stock leaves when a Cargo Truck loads it. Paid at the Export Hub; a destroyed truck's load earns nothing." if not hub.is_empty() else "Stock leaves at pickup. Paid at the map edge; destroyed cargo earns nothing."] if export_agreed else "One-time export agreement, separate from imports"
 		if supplier == "fuel":
 			control.standing.visible = agreed
 			control.summary.text = "Standing order: %d Fuel/min (%dg/min)" % [
@@ -4111,7 +4120,19 @@ func _update_repair(building: Dictionary) -> void:
 	repair_button.text = "Repairing…" if building.get("repairing",false) else "Repair · %dg · %ds" % [ceili(missing*rates.y-0.001),ceili(missing/rates.x-0.001)]
 	repair_button.tooltip_text = "Assigns the nearest Bulldozer to repair this building while stopped within reach. Replaces its construction queue."
 
+# Why a waiting export is not moving, when the player can do something about it.
+func _export_blocker(trade: Dictionary) -> String:
+	var site: String = trade.diplomacy.home_site_id
+	if world.forces.freight_endpoint("site:"+site).is_empty():
+		return "needs a Logistics Center"
+	var trucks: Array = world.player_units().values().filter(func(u): return u.get("cargo_truck",false) and (site == "" or u.get("home_site_id","") == site))
+	if not trucks.any(func(u): return u.get("haul",true)):
+		return "needs a Cargo Truck with hauling on"
+	return ""
+
 static func _staff_text(building: Dictionary) -> String:
+	if building.get("export_hub",false):
+		return "Fixed · Cargo Trucks deliver exports here"
 	var req := Production.staff_required()
 	var workers := int(building.get("workers",req))
 	return "%d/%d workers · %d%% speed" % [workers,req,roundi(Production.staff_speed(building)*100.0)]
@@ -4129,7 +4150,7 @@ func _update_building_staff_actions(building: Dictionary) -> void:
 			subsidize_button.text = "Subsidize Birthrate\n%dg · %ds" % [ceili(world.economy.subsidize_cost()),roundi(world.economy.subsidize_duration())]
 			subsidize_button.disabled = sub_err != ""
 			subsidize_button.tooltip_text = sub_err if sub_err != "" else "Doubles this site's population growth for 3 minutes."
-	decommission_button.visible = operational_now and building.kind != "construction_center"
+	decommission_button.visible = operational_now and building.kind != "construction_center" and not building.get("export_hub",false)
 	if decommission_button.visible:
 		var workers := int(building.get("workers",Production.staff_required()))
 		decommission_button.text = "Decommission\n+%d workers" % workers
@@ -4156,7 +4177,7 @@ func _update_building() -> void:
 	var building: Dictionary = production.buildings[selected]
 	var spec: Dictionary = Data.BUILDINGS[building.kind]
 	upgrade_button.visible = building.kind in ["uav_factory","training_complex"] and production.operational(selected)
-	title.text = "%s  (%s)" % [spec.name,selected]
+	title.text = "%s  (%s)" % [Production.display_name(building),selected]
 	if not production.operational(selected) or building.kind == "antiair_battery":
 		haul_button.visible = false
 	var staff := _staff_text(building)

@@ -77,6 +77,8 @@ static func eligible_buildings(production) -> int:
 			continue
 		if not production.operational(building.id):
 			continue
+		if building.get("export_hub",false):
+			continue # Fixed map infrastructure, not something the site built.
 		if building.kind == "rail_station":
 			var site_id: String = String(building.get("credited_site_id",production.home_site_id))
 			if site_id == "" or not Map.in_territory(site_id,building.position):

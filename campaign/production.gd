@@ -82,6 +82,11 @@ static func staff_required() -> int:
 static func staff_speed(building: Dictionary) -> float:
 	return clampf(float(building.get("workers",staff_required()))/float(staff_required()),0.0,1.0)
 
+# The fixed Export Hub (playtest item 19): a Rail Station on the map's marked ground. It needs no staff and cannot
+# be decommissioned or destroyed, since nobody could build another.
+static func display_name(building: Dictionary) -> String:
+	return "Export Hub" if building.get("export_hub",false) else String(Data.BUILDINGS[building.kind].name)
+
 func staffed_workers() -> int:
 	var total := 0
 	for building: Dictionary in buildings.values():
@@ -122,7 +127,7 @@ func refill_workers(economy) -> int:
 	if economy == null or not economy.has_method("working_age_count"):
 		return 0
 	var req := staff_required()
-	var list: Array = buildings.values()
+	var list: Array = buildings.values().filter(func(b): return not b.get("export_hub",false))
 	list.sort_custom(func(a,b): return String(a.id) < String(b.id))
 	var filled := 0
 	while economy.working_age_count() >= 1:
@@ -280,6 +285,8 @@ func decommission_error(id: String) -> String:
 		return "Unknown building"
 	if not operational(id):
 		return "Under construction"
+	if buildings[id].get("export_hub",false):
+		return "The Export Hub is fixed"
 	if buildings[id].kind == "construction_center":
 		return "Cannot decommission a Construction Center"
 	return ""

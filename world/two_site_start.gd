@@ -154,9 +154,27 @@ static func _setup_site(game, site: String, template: String, oil = null) -> voi
 	if template == "prepared":
 		production.oil.prepare_base(production,anchor)
 		_add_logistics_center(game,production,anchor)
+	_add_export_hub(game,production,site)
 	game.fuel = Fuel.new()
 	game.focus = World.to_metres(anchor)
 	game.forces.set_world_buildings(production.buildings)
+
+# The site's fixed Export Hub (user, 2026-11-26): a finished Rail Station, track east-west, on the ground the map
+# marks for it (`export_hubs`), at the middle or the nearest clear spot to it.
+static func _add_export_hub(game, production: Production, site: String) -> void:
+	for hub: Dictionary in Map.definition().placement.map_edit_20261126.export_hubs:
+		if hub.site != site: continue
+		var middle: Vector2 = (Map.point([hub.extent_m[0],hub.extent_m[1]])+Map.point([hub.extent_m[2],hub.extent_m[3]]))*0.5
+		for ring in range(0,30,3):
+			for step in (1 if ring == 0 else 16):
+				var at := middle+Vector2.from_angle(TAU*step/16.0)*ring
+				if production.placement_error("rail_station",at,null,INF,Vector2i.RIGHT) != "": continue
+				var id := production.add_building("rail_station",at,true,Vector2i.RIGHT)
+				production.buildings[id]["export_hub"] = true
+				production.buildings[id]["workers"] = 0
+				game.forces.set_world_buildings(production.buildings)
+				return
+		push_error("No room for the Export Hub of "+site)
 
 # Prepared starts include a finished Logistics Center on the nearest clear ground behind the base.
 static func _add_logistics_center(game, production: Production, anchor: Vector2) -> void:

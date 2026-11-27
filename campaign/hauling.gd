@@ -123,11 +123,56 @@ static func assign(forces, side: String, roster: Dictionary, blocked: Dictionary
 				# An interrupted run: take the load back to the Center.
 				forces._begin_freight_order(truck,side,"deliver","",center.id,[])
 				continue
-			for job: Dictionary in _jobs(forces,local,trucks,bank,truck.position,center.id,blocked):
+			var jobs := _jobs(forces,local,trucks,bank,truck.position,center.id,blocked)
+			_add_export_jobs(jobs,forces,side,site,trucks,bank,truck.position,center.id,blocked)
+			for job: Dictionary in jobs:
 				if forces._begin_freight_order(truck,side,"trip",job.source,job.dest,job.manifest) == "":
 					truck.freight_order["haul"] = job.building
+					if job.has("export"): truck.freight_order["export"] = job.export
 					break
 				blocked[job.building] = RETRY
+
+# Waiting exports, taken from the Center to the site's Export Hub. They rank by the Embassy's haul priority and,
+# within it, like a half-full producer: urgent factories go first, but a steady trickle of small pickups cannot
+# keep an export waiting for ever. Station ferrying still comes last.
+const EXPORT_NEED := 0.5
+static func _add_export_jobs(jobs: Array, forces, side: String, site: String, trucks: Array, bank, from: Vector2, center_id: String, blocked: Dictionary) -> void:
+	var book = forces.trade_book(site)
+	var hub: Dictionary = forces.export_hub(side,site)
+	if book == null or hub.is_empty() or blocked.has(hub.id):
+		return
+	var rank := NORMAL
+	for building: Dictionary in forces.route_buildings().values():
+		if building.kind == "embassy" and building.get("side","blue") == side and (site == "" or building.get("home_site_id","") == site):
+			rank = priority(building)
+			break
+	if rank == 0:
+		return
+	var coming := {} # Order id -> amount trucks are on their way to load.
+	var taken := {} # Good -> amount other trucks are about to take from stock.
+	for truck: Dictionary in trucks:
+		var order: Dictionary = truck.get("freight_order",{})
+		if order.get("source","") != center_id or order.get("phase","") not in ["move_load","load"]:
+			continue
+		for line: Dictionary in order.manifest:
+			taken[line.good] = int(taken.get(line.good,0))+int(line.amount)
+			if order.has("export"):
+				coming[order.export] = int(coming.get(order.export,0))+int(line.amount)
+	for entry: Dictionary in book.orders:
+		if not entry.get("hub",false):
+			continue
+		var good: String = entry.resource
+		var stock: int = int(bank.stockpiles.get(good,0))-int(taken.get(good,0))
+		var amount := mini(mini(book.hub_waiting(entry)-int(coming.get(entry.id,0)),stock),Rail.max_addable({},good))
+		if amount <= 0:
+			continue
+		var job := {"building":hub.id,"source":center_id,"dest":"station:"+String(hub.id),"manifest":[{"good":good,"amount":amount}],
+			"rank":rank,"need":EXPORT_NEED,"far":from.distance_to(hub.position),"export":entry.id}
+		var at := 0 # Keep the list's order: ahead of anything ranked or needed less.
+		while at < jobs.size() and (jobs[at].rank > rank or (jobs[at].rank == rank and jobs[at].need > EXPORT_NEED)):
+			at += 1
+		jobs.insert(at,job)
+		break # One export load is offered per truck; the oldest order first.
 
 # Open jobs, best first: higher priority, then the emptier factory or fuller producer, then the nearer.
 # Station ferrying comes after factories and producers of the same priority.

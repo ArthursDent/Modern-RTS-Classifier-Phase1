@@ -64,7 +64,8 @@ func source_check(site: String, template: String) -> void:
 	var source: Dictionary = game.map_source_snapshot
 	var buildings: Dictionary = game.production_view.production.buildings
 	var mobile: Array = game.player_units().values().filter(func(u): return u.kind != "delivery_truck")
-	check(buildings.size() == (1 if template == "normal" else 9),site+" building count")
+	check(buildings.size() == (2 if template == "normal" else 10),site+" building count") # Including its Export Hub.
+	check(buildings.values().filter(func(b): return b.get("export_hub",false)).size() == 1,site+" Export Hub")
 	check(mobile.size() == (2 if template == "normal" else (4 if site.begins_with("red") else 5)),site+" formation count")
 	check(game.economy.gold == source.gold and game.economy.stockpiles == source.stocks,site+" complete stocks preserved")
 	check(game.economy.population == source.population and game.economy.working_age == source.working_age,site+" population preserved")

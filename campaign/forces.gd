@@ -3018,6 +3018,8 @@ func _site_economy_ref(site_id: String, side := ""):
 	return red_drone_economy if who == "red" else drone_economy
 
 func _endpoint_label(kind: String, id: String, site_id: String) -> String:
+	if kind == "station" and route_buildings().get(id,{}).get("export_hub",false):
+		return "%sExport Hub" % ("North " if site_id.ends_with("north") else ("South " if site_id.ends_with("south") else ""))
 	if kind == "station":
 		var prefix := "North" if site_id.ends_with("north") else ("South" if site_id.ends_with("south") else "Field")
 		return "%s Station %s" % [prefix, id.get_slice("-", id.get_slice_count("-") - 1)]
@@ -3380,6 +3382,27 @@ func _unload_truck_to_endpoint(unit: Dictionary, ep: Dictionary, side: String) -
 			_give_to_endpoint(ep, side, good, qty)
 	unit["freight"] = {}
 
+# Export Hubs (playtest item 19). The world supplies each site's trade book so hauling can see its export orders.
+var trade_books := {} # site id (or "") -> Diplomacy
+
+func trade_book(site: String):
+	return trade_books.get(site,trade_books.get(""))
+
+func export_hub(side: String, site: String) -> Dictionary:
+	for building: Dictionary in route_buildings().values():
+		if building.get("export_hub",false) and building.get("side","blue") == side and (site == "" or building.get("home_site_id","") == site):
+			return building
+	return {}
+
+func aboard_train(unit_id: String) -> bool:
+	return rail.trains.values().any(func(t): return t.get("passengers",[]).any(func(p): return p.get("id","") == unit_id))
+
+# What an export truck may still load; 0 once its order is cancelled or filled by others.
+func _export_room(unit: Dictionary) -> int:
+	var book = trade_book(unit.get("home_site_id",""))
+	var entry: Dictionary = {} if book == null else book.hub_order(unit.freight_order.export)
+	return 0 if entry.is_empty() else book.hub_waiting(entry)
+
 func _step_freight(delta: float) -> void:
 	if delta <= 0.0:
 		return
@@ -3422,7 +3445,19 @@ func _step_freight(delta: float) -> void:
 						continue
 					order.timer = maxf(0.0, float(order.get("timer", 0.0)) - delta)
 					if float(order.timer) <= 0.000001:
+						if order.has("export"):
+							var room := _export_room(unit)
+							if room <= 0:
+								_abort_freight(unit)
+								continue
+							order.manifest = [{"good":order.manifest[0].good,"amount":mini(int(order.manifest[0].amount),room)}]
 						_load_truck_from_endpoint(unit, ep, side, order)
+						if order.has("export"):
+							var loaded := int(unit.freight.get(order.manifest[0].good,0))
+							if loaded <= 0:
+								_abort_freight(unit)
+								continue
+							trade_book(unit.get("home_site_id","")).export_loaded(order.export,unit.id,loaded)
 						var dest_id := String(order.get("dest", ""))
 						if String(order.get("action", "")) == "trip" and dest_id != "":
 							var dest_ep := freight_endpoint(dest_id, side)
@@ -3467,7 +3502,12 @@ func _step_freight(delta: float) -> void:
 						continue
 					order.timer = maxf(0.0, float(order.get("timer", 0.0)) - delta)
 					if float(order.timer) <= 0.000001:
-						_unload_truck_to_endpoint(unit, dest_ep, side)
+						var book = trade_book(unit.get("home_site_id","")) if order.has("export") else null
+						if book != null and not book.hub_order(order.export).is_empty():
+							book.export_arrived(order.export,unit.id,_site_economy_ref(unit.get("home_site_id",""),side))
+							unit["freight"] = {} # Sold.
+						else:
+							_unload_truck_to_endpoint(unit, dest_ep, side)
 						if order.get("auto", false):
 							_reverse_shuttle(order)
 						else:
@@ -4678,6 +4718,9 @@ func _remove_world_building(id: String) -> void:
 	var building: Dictionary = _world_buildings.get(id,{})
 	if building.is_empty():
 		return
+	if building.get("export_hub",false):
+		building.hp = building.max_hp # The Export Hub cannot be destroyed: nobody could build another.
+		return
 	destroyed_buildings.append(building.get("kind","building"))
 	destroyed_building_events.append({"id":id,"kind":building.get("kind","building"),"side":building.get("side","blue"),
 		"workers":int(building.get("workers",ProductionData.SETTINGS.get("building_staff",20.0))),"home_site_id":building.get("home_site_id","")})
@@ -4693,6 +4736,9 @@ func _remove_controlled_building(id: String) -> void:
 	if controlled_side != "red" or not controlled_buildings.has(id):
 		return
 	var building: Dictionary = controlled_buildings[id]
+	if building.get("export_hub",false):
+		building.hp = building.max_hp
+		return
 	destroyed_buildings.append(building.get("kind","building"))
 	destroyed_building_events.append({"id":id,"kind":building.get("kind","building"),"side":building.get("side","red"),
 		"workers":int(building.get("workers",ProductionData.SETTINGS.get("building_staff",20.0))),"home_site_id":building.get("home_site_id","")})

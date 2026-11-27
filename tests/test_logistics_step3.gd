@@ -49,7 +49,9 @@ func run() -> void:
 	_haul(true)
 	check(await _until(func(): return game.economy.stockpiles.steel == 10, 200.0) and Hauling.held(embassy, "steel") == 0, "A truck brings the import to the Center")
 
-	# Export goods are taken to the Embassy, and the delivery truck collects them there.
+	# Export goods are taken to the Embassy, and the delivery truck collects them there. That is the rule where the map
+	# has no Export Hub (test_export_hub covers the sites that have one).
+	for building: Dictionary in production.buildings.values(): building.erase("export_hub")
 	check(game.diplomacy.negotiate_export("steel", game.economy) == "" and game.diplomacy.order_export("steel", 10, game.economy, game.forces) == "", "Steel export ordered")
 	check(await _until(func(): return Hauling.held(embassy, "steel") == 10, 200.0) and game.economy.stockpiles.steel == 0,
 		"A truck takes the export goods to the Embassy (%s, %s)" % [str(embassy.get("held", {})), str(embassy.get("wanted", {}))])
