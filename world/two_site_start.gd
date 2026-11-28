@@ -35,7 +35,54 @@ static func setup(game, site: String, template: String) -> void:
 	lay_hub_roads(game.forces)
 	if template == "fronts":
 		game.map_template = template
+		_add_rear_hub(game,site.get_slice("_",0))
 		_place_front_armies(game,site.get_slice("_",0))
+
+# Project 1 slice 2 rear base (three-projects.md): Barracks, Logistics Center, Construction Center with 1 Bulldozer,
+# Gold Mine with 1 Miner, Vehicle Factory, and 1 Oil Well with its Refinery and pipeline, laid out like the
+# prepared Blue base round its Center (mirrored for Red). Offsets are map units from the hub centre.
+const HUB_BUILDINGS := [["construction_center",Vector2(0,0)],["barracks",Vector2(-10,-18)],["vehicle_factory",Vector2(10,-18)],
+	["gold_mine",Vector2(50,0)],["oil_well",Vector2(-42,-3)],["refinery",Vector2(-42,22)]]
+const HUB_UNITS := [["bulldozer",Vector2(23,-3)],["miner",Vector2(50,17)]]
+static func _add_rear_hub(game, side: String) -> void:
+	var registry = game.registry
+	var hub: String = side+"_hub"
+	var anchor := Map.hub_anchor(side)
+	var flip := Vector2(-1,1) if side == "red" else Vector2.ONE
+	var shared = registry.records[side+"_north"].economy
+	var production := Production.new()
+	production.home_site_id = hub
+	production.side = side
+	production.id_prefix = hub+"_"
+	production.oil = registry.records[side+"_north"].production.oil
+	game.mining.deposits.append({"id":hub+":GOLD","source_id":"HUB-GOLD","home_site_id":hub,"credited_site_id":hub,"district":"central",
+		"position":anchor+HUB_BUILDINGS[3][1]*flip,"owner":side,"capture":0.0,"resource":"gold"})
+	production.oil.reservoirs.append({"id":hub+":OIL","source_id":"HUB-OIL","home_site_id":hub,"credited_site_id":hub,
+		"position":anchor+HUB_BUILDINGS[4][1]*flip,"known":true})
+	for spec: Array in HUB_BUILDINGS:
+		var id := production.add_building(spec[0],anchor+spec[1]*flip,true)
+		production.buildings[id]["home_site_id"] = hub
+		production.buildings[id]["credited_site_id"] = hub
+	production.oil.prepare_base(production,anchor)
+	var diplomacy := Diplomacy.new()
+	diplomacy.side = side
+	# The hub goes first: it steps the shared economy, and Tab runs hub, north, south.
+	var records: Dictionary = registry.records.duplicate()
+	registry.records.clear()
+	registry.add(hub,shared,production,diplomacy,Fuel.new())
+	registry.records.merge(records)
+	for id: String in registry.records: registry.records[id].economy = shared
+	registry.shared_economy = true
+	registry.attach(game.forces)
+	registry.activate(game,hub)
+	_add_logistics_center(game,production,anchor)
+	for spec: Array in HUB_UNITS:
+		var at: Vector2 = anchor+spec[1]*flip
+		var id: String = game.forces.add_enemy_product(spec[0],at) if side == "red" else game.forces.add_product(spec[0],at)
+		(game.forces._enemies if side == "red" else game.forces._units)[id]["home_site_id"] = hub
+	registry.activate(game,game.map_site_id)
+	registry.refresh_buildings()
+	game.forces.set_world_buildings(registry.buildings)
 
 # Project 1 (2026-11-27): finished roads from each side's hub to both of its forward sites, in a V.
 # Drawn turned along the true line, like a dragged road.

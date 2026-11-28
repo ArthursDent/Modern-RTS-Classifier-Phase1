@@ -8,7 +8,8 @@ func run() -> void:
 	for faction: String in ["blue","red"]:
 		await open(faction+"_north","prepared_pair")
 		game.auto_haul = false # Trade, Fuel and Center checks count exact stock; hauling is covered by test_logistics_center.
-		var edge: float = World.BOUNDS.end.x-1.0 if faction == "red" else World.BOUNDS.position.x+1.0
+		var old_edge: float = Map.point([4415.0 if faction == "red" else -1585.0,0.0]).x # The rear edge before the hub strips (two_site_start TRADE_EDGE_M).
+		var edge: float = old_edge-1.0 if faction == "red" else old_edge+1.0
 		for site: String in records():
 			var record: Dictionary = records()[site]
 			var trucks: Dictionary = record.diplomacy.trucks(game.forces)
@@ -62,7 +63,8 @@ func run() -> void:
 		game.auto_haul = false # Trade, Fuel and Center checks count exact stock; hauling is covered by test_logistics_center.
 		var d = game.diplomacy
 		var e = game.economy
-		var edge: float = World.BOUNDS.end.x-1.0 if start[0].begins_with("red") else World.BOUNDS.position.x+1.0
+		var red: bool = start[0].begins_with("red")
+		var edge: float = Map.point([4415.0 if red else -1585.0,0.0]).x+(-1.0 if red else 1.0) # The old rear edge.
 		check(d.trucks(game.forces).values().all(func(t): return t.position.x == edge),str(start)+" trucks on the rear edge")
 		e.gold = 1000.0
 		e.stockpiles.steel = 20

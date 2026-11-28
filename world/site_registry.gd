@@ -12,9 +12,13 @@ const Production = preload("res://campaign/production.gd")
 var records := {} # site id -> {"economy","production","diplomacy","fuel"}, in fixed step order.
 var active := ""
 var buildings := {} # Every site's building records, for the simulation's sensors, targets and views.
+# Project 1 (fronts start): the side's rear hub and both forward sites share one economy object, stepped once
+# a tick (gold, income, population, imports); each location keeps its own buildings, trade and Fuel works.
+var shared_economy := false
 
-static func site_ids(faction: String) -> Array:
-	return [faction+"_north",faction+"_south"]
+# The fronts start adds the side's rear hub, first: Tab goes hub, north, south.
+static func site_ids(faction: String, template := "") -> Array:
+	return ([faction+"_hub"] if template == "fronts" else [])+[faction+"_north",faction+"_south"]
 
 func add(id: String, economy, production, diplomacy, fuel) -> void:
 	diplomacy.home_site_id = id
@@ -84,11 +88,11 @@ func export_state(fuel_state: Dictionary) -> Dictionary:
 		var record: Dictionary = records[id]
 		others[id] = {"economy":economy_state(record.economy),"production":record.production.export_state(),
 			"diplomacy":record.diplomacy.export_state(),"fuel":record.fuel.export_state()}
-	return {"active":active,"others":others,"fuel":fuel_state.duplicate(true)}
+	return {"active":active,"others":others,"fuel":fuel_state.duplicate(true),"shared_economy":shared_economy}
 
-static func error(value: Variant, faction: String) -> String:
-	if not value is Dictionary or value.get("active","") not in site_ids(faction): return "Save is missing its site registry"
-	for id: String in site_ids(faction):
+static func error(value: Variant, faction: String, template := "") -> String:
+	if not value is Dictionary or value.get("active","") not in site_ids(faction,template): return "Save is missing its site registry"
+	for id: String in site_ids(faction,template):
 		if id == value.active: continue
 		var record: Variant = value.get("others",{}).get(id)
 		if not record is Dictionary or ["economy","production","diplomacy","fuel"].any(func(key): return not record.has(key)):
@@ -96,15 +100,17 @@ static func error(value: Variant, faction: String) -> String:
 	return ""
 
 # Fresh records for a load; `restore_others` fills the inactive ones and the ordinary load fills the active one.
-static func blank(game, faction: String):
+static func blank(game, faction: String, template := ""):
 	var registry = load("res://world/site_registry.gd").new()
 	var oil := Production.OilNetwork.new()
-	for id: String in site_ids(faction):
+	registry.shared_economy = template == "fronts"
+	var shared := Economy.new()
+	for id: String in site_ids(faction,template):
 		var production := Production.new()
 		production.oil = oil
 		var diplomacy := Diplomacy.new()
 		diplomacy.side = faction
-		registry.add(id,Economy.new(),production,diplomacy,Fuel.new())
+		registry.add(id,shared if registry.shared_economy else Economy.new(),production,diplomacy,Fuel.new())
 	registry.attach(game.forces)
 	return registry
 

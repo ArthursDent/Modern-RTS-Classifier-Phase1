@@ -83,23 +83,6 @@ func _run() -> void:
 		check(kinds == ["engineer","engineer_technical","infantry","infantry","technical","technical"],"%s starts with the agreed army: %s" % [site,kinds])
 		check(army.all(func(u): return metres(u.position,Map.site_anchor(site)) < 300.0 and Field.passable(u.position,"technical")),"%s's army stands in its clearing" % site)
 	check(game.registry != null,"Both forward sites are in play together (Tab moves between them)")
-	# Viewing north, a pipeline laid by south's Bulldozer is paid by south (selecting it makes south active).
-	var south_dozer: String = ""
-	for unit: Dictionary in game.forces.controlled_units().values():
-		if unit.get("builder",false) and unit.get("home_site_id","") == "blue_south": south_dozer = unit.id
-	var books: Dictionary = game.registry.records
-	var north_gold: float = books.blue_north.economy.gold
-	var south_gold: float = books.blue_south.economy.gold
-	var pipe_at := Map.site_anchor("blue_north")+Vector2(30,30)
-	game.select_unit(south_dozer)
-	game.production_view.begin_placing("pipeline")
-	for at: Vector2 in [pipe_at,pipe_at+Vector2(12,0)]:
-		game.focus = World.to_metres(at)
-		game.altitude = 850.0
-		game._update_camera()
-		game.production_view.try_place(game.screen_position(at))
-	check(south_dozer != "" and books.blue_south.economy.gold < south_gold and books.blue_north.economy.gold == north_gold,"South's Bulldozer laying pipe at north is paid by south (north %.0f->%.0f, south %.0f->%.0f)" % [north_gold,books.blue_north.economy.gold,south_gold,books.blue_south.economy.gold])
-	game.production_view.cancel_placing()
 	# A Technical really drives the north road through the normal world, hub to front.
 	var road := Map.hub_road("blue_north")
 	var driver: String = game.forces.add_product("technical",road[0])

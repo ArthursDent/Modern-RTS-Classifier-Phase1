@@ -2059,10 +2059,11 @@ func _step_site(delta: float, first: bool) -> void:
 	production_view.production.hauled = auto_haul and not spectator_mode
 	forces.hauling = auto_haul and not spectator_mode
 	_apply_player_limits()
-	for vehicle in economy.advance_imports(delta,forces.raiding):
-		forces.add_unit("armored_car",_free_spawn(Forces.ASSEMBLY_POINTS[1]))
-		_notify("Armored car ready at the workshop")
-	economy.step(delta,production_view.production)
+	if first or registry == null or not registry.shared_economy: # A shared economy accrues once a tick, at the hub.
+		for vehicle in economy.advance_imports(delta,forces.raiding):
+			forces.add_unit("armored_car",_free_spawn(Forces.ASSEMBLY_POINTS[1]))
+			_notify("Armored car ready at the workshop")
+		economy.step(delta,production_view.production)
 	mining.step(delta,forces,production_view.production,economy,player_side(),forces.home_site_id if registry != null else "",first)
 	for deposit_id: String in (mining.captured if first else []):
 		_notify("Gold deposit %s captured: Miners can work it" % deposit_id)
@@ -2436,7 +2437,7 @@ func restore_scenario(value: Dictionary) -> void:
 	forces.set_drone_economy(economy)
 	forces.red_drone_economy = economy if player_side() == "red" else null
 	if MapStart.paired(map_template):
-		registry = Registry.blank(self,player_side())
+		registry = Registry.blank(self,player_side(),map_template)
 	capture_points.reset(value.id == "two_site_map_dev")
 
 func _build_geography() -> void:

@@ -36,7 +36,8 @@ Recorded from the brief; order agreed. Fire and maneuver is closed (2026-11-27):
 - **Terrain in the added strips:** woodline covers at least 50% of each added strip. Roads run from the hub to each forward site in a V. A clear corridor beside each road arm is kept free of woods for a later railroad.
 - **Slice order:** (1) the wider map, the hubs, the V roads and the starting armies placed; (2) forward-site income and build rules, plus the rear base; (3) the win when both enemy forward sites are taken, plus the AI side.
 - **Moving between locations:** Tab moves the player between their hub and their two forward sites. All economy is shared by the side.
-- **Forward-site income:** each held forward site raises the side's current gold rate per minute by 10% (two sites taken as +20%, not compounded; assumption) and adds +10 population per minute.
+- **Forward-site income (user, 2026-11-27):** each held forward site adds the larger of 10 gold a minute and 10% of the side's current gold rate per minute (read as max(10, 10%); two sites add twice that, not compounded, confirmed) and +10 population per minute.
+- **Shared economy start (user, 2026-11-27):** the side's one economy starts with one site's gold and stock.
 - **Forward sites become outposts:** the current forward bases are replaced by a 50 m trench with a bunker at each end and a Logistics Center. Game change: all rearmament can happen at a Logistics Center.
 - **Two-minute rule:** each hub is 3.5 km from each of its forward sites in a straight line; driving the road may take longer.
 

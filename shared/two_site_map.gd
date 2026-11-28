@@ -59,6 +59,7 @@ static func hub_road(site_id: String) -> Array:
 	return []
 
 static func site_anchor(site_id: String) -> Vector2:
+	if site_id.ends_with("_hub"): return hub_anchor(site_id.get_slice("_",0))
 	for site: Dictionary in definition().layout.sites:
 		if site.id == site_id: return point(site.center)
 	return Vector2(INF,INF)
