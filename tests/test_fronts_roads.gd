@@ -1,7 +1,7 @@
 extends SceneTree
 
-# Fronts roads (user, 2026-11-28): 24 m wide, an export road to the rear edge, vehicles route along them, and
-# they come back after a load.
+# Fronts roads (user, 2026-11-28): 24 m wide hub-to-front roads that vehicles route along and that come back after a
+# load. No road to the Export Hub until the player builds one.
 
 const World = preload("res://world/world.gd")
 const Field = preload("res://campaign/battlefield.gd")
@@ -26,7 +26,7 @@ func _run() -> void:
 	root.add_child(world)
 	await process_frame
 	var forces = world.forces
-	check(Field.main_roads.size() == 6,"Two V roads and an export road on each side")
+	check(Field.main_roads.size() == 4,"Two hub-to-front roads on each side and no export road")
 	var road: Array = Field.main_roads[0]
 	var middle: Vector2 = road[0].lerp(road[1],0.5)
 	var across: Vector2 = (road[1]-road[0]).normalized().orthogonal()
@@ -46,13 +46,6 @@ func _run() -> void:
 	check(riding >= 2,"A vehicle routes along the road from the hub to a forward site (%d road points, %.1f ms)" % [riding,cost_ms])
 	check(cost_ms < 50.0,"Road routing is cheap (%.1f ms)" % cost_ms)
 
-	var trucks: Array = forces._neutrals.values().filter(func(u): return u.kind == "delivery_truck" and u.position.x < hub.x)
-	check(not trucks.is_empty(),"Blue's trade trucks wait on the rear edge")
-	if not trucks.is_empty():
-		var truck: Dictionary = trucks[0]
-		var trip: PackedVector2Array = forces._compute_route(truck,truck.position,hub+Vector2(40,0))
-		check(Array(trip).any(_on_road),"A trade truck comes in along the export road")
-
 	var infantry := {"id":"foot","kind":"rifle","position":unit.position}
 	var walk: PackedVector2Array = forces._compute_route(infantry,infantry.position,site)
 	check(Array(walk).filter(_on_road).size() < riding,"Infantry does not detour to the road")
@@ -62,9 +55,9 @@ func _run() -> void:
 	Field.paved_cells.clear()
 	check(world.load_game("user://test_fronts_roads.dat"),"Loaded")
 	await process_frame
-	check(Field.main_roads.size() == 6 and not Field.paved_cells.is_empty(),"The wide roads come back after a load")
+	check(Field.main_roads.size() == 4 and not Field.paved_cells.is_empty(),"The wide roads come back after a load")
 	world.production_view._sync_works()
-	check(world.production_view.main_road_node.get_child_count() == 6,"Each wide road is drawn as one ribbon")
+	check(world.production_view.main_road_node.get_child_count() == 4,"Each wide road is drawn as one ribbon")
 	check(not world.production_view.work_nodes.keys().any(func(cell): return Field.paved_cells.has(cell)),"No per-piece models on the wide roads")
 	DirAccess.remove_absolute("user://test_fronts_roads.dat")
 

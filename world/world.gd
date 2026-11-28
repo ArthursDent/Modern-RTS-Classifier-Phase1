@@ -1182,6 +1182,7 @@ func _update_camera() -> void:
 	focus = focus.clamp(start,start+extent)
 	var back := altitude/tan(pitch())
 	var base := height_at(focus)
+	camera.near = clampf(altitude*0.02,0.5,20.0) # Depth precision at height: roads and ground decals z-fought.
 	camera.position = Vector3(focus.x,base+altitude,focus.y+back)
 	camera.look_at(Vector3(focus.x,base,focus.y),Vector3.UP)
 	_apply_detail()
@@ -2458,7 +2459,7 @@ func restore_scenario(value: Dictionary) -> void:
 		# Leaving a pair: keep one site's objects as the single economy the load then overwrites.
 		Registry.detach(self)
 		registry = null
-	Map.configure(value.id == "two_site_map_dev")
+	Map.configure(value.id == "two_site_map_dev",map_template == "fronts")
 	Field.terrain_at(Vector2.ZERO) # Reset definition-dependent road caches before restoring saved roads.
 	forces.controlled_side = player_side()
 	forces.home_site_id = map_site_id

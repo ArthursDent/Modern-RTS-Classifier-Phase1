@@ -6,6 +6,7 @@ const METRES_PER_UNIT := 4000.0/960.0
 const TRANSLATION := Vector2(3585,1250)
 const REVISION := "two_site_hub_resources_v1"
 static var enabled := false
+static var fronts := false # The fronts start: no deposits or rock outcrops round the forward outposts.
 static var generation := 0
 static var _definition: Dictionary = {}
 static var _mountains: Array = []
@@ -20,8 +21,9 @@ static var _clear_points: Array[Vector2] = [] # nor within CLEAR_M of a mineral,
 static var _clear_lines: Array = [] # nor along the hub roads, rail corridors and Export Hub links: [from, to, radius] in map units.
 const CLEAR_M := 100.0
 
-static func configure(value: bool) -> void:
+static func configure(value: bool, fronts_start := false) -> void:
 	enabled = value
+	fronts = fronts_start
 	generation += 1
 	_mountains.clear()
 	_hills.clear()
@@ -41,6 +43,10 @@ static func definition() -> Dictionary:
 
 static func point(value: Array) -> Vector2:
 	return (Vector2(value[0],value[1])+TRANSLATION)/METRES_PER_UNIT
+
+# A deposit of the old map's forward sites (playtest 2026-11-28 second batch #5: the fronts start drops them).
+static func forward_resource(id: String) -> bool:
+	return id.begins_with("neutral_west_") or id.begins_with("neutral_east_") or (id.get_slice("_",0) in ["blue","red"] and (id.contains("_north:") or id.contains("_south:")))
 
 # Project 1's rear hubs, V roads, rail corridors and rear-strip woods (shared/two_site_map.json).
 static func hub_edit() -> Dictionary:
@@ -78,9 +84,10 @@ static func _prepare() -> void:
 	var placement: Dictionary = definition().placement
 	var outcrops: Array = []
 	for node: Dictionary in placement.neutral_nodes:
-		if node.kind == "rare_earth": outcrops.append(node)
-	for pair: Array in placement.starting_rare_earth_relocation_option.edge_outcrops_by_site.values():
-		outcrops.append_array(pair)
+		if node.kind == "rare_earth" and not (fronts and forward_resource(node.id)): outcrops.append(node)
+	if not fronts:
+		for pair: Array in placement.starting_rare_earth_relocation_option.edge_outcrops_by_site.values():
+			outcrops.append_array(pair)
 	outcrops.append_array(placement.map_edit_20261126.mountains)
 	outcrops.append_array(hub_edit().resources.filter(func(r): return r.kind == "rare_earth"))
 	for node: Dictionary in outcrops:

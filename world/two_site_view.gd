@@ -43,10 +43,10 @@ func setup(game) -> void:
 	var definition: Dictionary = Map.definition()
 	var layout: Dictionary = definition.layout
 	_build_ground(layout,definition.placement)
-	_build_references(layout)
+	_build_references(layout,str(game.get("map_template")) == "fronts")
 	_build_trees(layout)
 	_build_rocks()
-	_build_hub_links()
+	if str(game.get("map_template")) != "fronts": _build_hub_links()
 
 func _position(m: Vector2, lift := 0.0) -> Vector3:
 	return Vector3(m.x,Map.height_at(m)+lift,m.y)
@@ -167,7 +167,7 @@ func _label(id: String, text: String, at: Vector2, color: Color) -> void:
 	label.no_depth_test = true
 	add_child(label)
 
-func _build_references(layout: Dictionary) -> void:
+func _build_references(layout: Dictionary, fronts: bool) -> void:
 	for site in layout.sites:
 		var id := str(site.id)
 		var center := Map.site_anchor(id)*METRES_PER_UNIT
@@ -177,22 +177,19 @@ func _build_references(layout: Dictionary) -> void:
 		_square(id+"Territory",center,float(layout.fixed_territory_side),color.darkened(0.25))
 		_square(id+"Clearing",center,float(layout.build_area_side),color)
 		_label(id+"Label",id.replace("_"," ").capitalize()+ (" • ACTIVE" if selected else " • reference"),center+Vector2(0,-340),color)
-	for hub: Dictionary in Map.definition().placement.map_edit_20261126.export_hubs:
+	for hub: Dictionary in ([] if fronts else Map.definition().placement.map_edit_20261126.export_hubs):
 		var from := Map.point([hub.extent_m[0],hub.extent_m[1]])*METRES_PER_UNIT
 		var to := Map.point([hub.extent_m[2],hub.extent_m[3]])*METRES_PER_UNIT
 		var hub_color := Color(0.4,0.65,1.0)
 		_line(str(hub.site)+"ExportHub",PackedVector2Array([from,Vector2(to.x,from.y),to,Vector2(from.x,to.y),from]),hub_color)
 		_label(str(hub.site)+"ExportHubLabel","Export Hub",(from+to)*0.5+Vector2(0,-90),hub_color)
-	# Project 1 rear hubs (2026-11-27): the clearing, and the corridor kept for a later railroad beside each road arm.
+	# Project 1 rear hubs (2026-11-27): the clearing. The rail corridor beside each road arm is kept clear but not drawn:
+	# its thin line read as the road (playtest 2026-11-28).
 	for hub: Dictionary in Map.hub_edit().hubs:
 		var hub_color := Color(0.35,0.65,1.0) if hub.side == "blue" else Color(1.0,0.4,0.35)
 		var center := Map.point(hub.center)*METRES_PER_UNIT
 		_square(str(hub.id)+"Clearing",center,float(hub.clearing_side),hub_color)
 		_label(str(hub.id)+"Label","%s logistics hub" % str(hub.side).capitalize(),center+Vector2(0,-340),hub_color)
-	for corridor: Dictionary in Map.hub_edit().rail_corridors_m:
-		var from := Map.point(corridor.line_m[0])*METRES_PER_UNIT
-		var to := Map.point(corridor.line_m[1])*METRES_PER_UNIT
-		_line(str(corridor.site)+"RailCorridor",PackedVector2Array([from,to]),Color(0.62,0.6,0.55))
 	for point in layout.capture_sites:
 		var center := Map.point(point.center)*METRES_PER_UNIT
 		var circle := PackedVector2Array()

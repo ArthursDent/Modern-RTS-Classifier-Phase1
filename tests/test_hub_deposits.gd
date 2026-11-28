@@ -41,9 +41,17 @@ func _run() -> void:
 				"%s's entrance can be driven to from the hub" % node.id)
 			var extent: Array = node.proposed_mountain_extent_m
 			check(Map.terrain_at(Map.point([(extent[0]+extent[2])*0.5,node.position_m[1]])) == "Mountain","%s sits at a rock outcrop" % node.id)
+	# Second batch 2026-11-28: the forward sites keep no deposits or outcrops; each rear hub has a built Export Hub.
+	check(not game.mining.deposits.any(func(d): return Map.forward_resource(d.id)) and not oil.reservoirs.any(func(r): return Map.forward_resource(r.id)),"No deposits or wells round the forward outposts")
+	check(Map.terrain_at(Map.point([-832.5,375.0])) != "Mountain","No rock outcrop over the north road")
+	var exports: Array = game.registry.records["blue_hub"].production.buildings.values().filter(func(b): return b.get("export_hub",false))
+	check(exports.size() == 1 and Map.hub_anchor("blue").x-exports[0].position.x > 40.0,"Blue has a built Export Hub behind its logistics hub")
+	check(not game.forces.export_hub("blue","blue_hub").is_empty(),"Blue trade uses it")
+	check(game.find_children("*ExportHub","",true,false).is_empty() and game.find_children("*EdgeLink","",true,false).is_empty(),"No forward Export Hub markings")
 	var saved := Save.snapshot(game)
 	check(Save.restore(game,saved) == "" and not game.mining.deposit_by_id("red_hub:REE-2").is_empty() and not game.mining.deposit_by_id("blue_hub:GOLD-1").is_empty(),
 		"The deposits come back after a load")
+	check(Map.fronts and not game.mining.deposits.any(func(d): return Map.forward_resource(d.id)),"The forward sites stay clear after a load")
 	print("hub deposits: %d failures" % failures)
 	game.free()
 	quit(1 if failures else 0)

@@ -33,6 +33,9 @@ static func setup(game, site: String, template: String) -> void:
 		_setup_pair(game,site)
 	else:
 		_setup_site(game,site,template)
+	if template == "fronts":
+		Map.configure(true,true) # Before roads and works, which read the ground.
+		Field.terrain_at(Vector2.ZERO) # Reset the road caches now, or the next read would drop the roads laid below.
 	lay_hub_roads(game.forces,template)
 	if template == "fronts":
 		game.map_template = template
@@ -41,6 +44,15 @@ static func setup(game, site: String, template: String) -> void:
 		_place_front_armies(game,site.get_slice("_",0))
 		_add_enemy_side(game,"red")
 		_add_outpost_records(game,"blue")
+		_drop_forward_resources(game)
+
+# The old forward sites' deposits and wells go; each rear hub keeps its copy of the set.
+static func _drop_forward_resources(game) -> void:
+	var oil = game.production_view.production.oil
+	for list: Array in [game.mining.deposits,oil.reservoirs]:
+		for i in range(list.size()-1,-1,-1):
+			if Map.forward_resource(str(list[i].id)): list.remove_at(i)
+	oil._cache.clear()
 
 # Project 1 slice 2b: each forward base becomes an outpost, a 50 m trench across the front with a bunker at each end and
 # a Logistics Center, building defensive works only. The base's other buildings, units and pipes go; its trade trucks
@@ -125,6 +137,7 @@ const HUB_UNITS := [["bulldozer",Vector2(23,-3)],["miner",Vector2(50,17)]]
 # Project 1 slice 3c (user, 2026-11-28): a free iron deposit at each hub, mirrored, so either side can build the Iron Mine,
 # Steel Mill and Helo Factory chain (iron otherwise lies only at the outposts, where only works may be built).
 const HUB_IRON := Vector2(40,45)
+const EXPORT_HUB_OFFSET := Vector2(-80,0) # Map units from the hub centre, towards the rear edge (mirrored for Red).
 static func _add_hub_deposits(game, side: String, oil) -> void:
 	var hub := side+"_hub"
 	# The old base deposit set round the hub (playtest 2026-11-28 #3): more gold, rare earth and undiscovered oil.
@@ -175,6 +188,8 @@ static func _add_rear_hub(game, side: String) -> void:
 	registry.attach(game.forces)
 	registry.activate(game,hub)
 	_add_logistics_center(game,production,anchor)
+	# The Export Hub starts built behind the logistics hub (playtest 2026-11-28 second batch #3), with no road.
+	_place_export_hub(game,production,anchor+EXPORT_HUB_OFFSET*flip,hub)
 	for spec: Array in HUB_UNITS:
 		var at: Vector2 = anchor+spec[1]*flip
 		var id: String = game.forces.add_enemy_product(spec[0],at) if side == "red" else game.forces.add_product(spec[0],at)
@@ -195,20 +210,14 @@ static func lay_hub_roads(forces: Forces, template := "") -> void:
 		for cell: Vector2i in cells: Field.road_cells[cell] = true
 		forces.piece_poses.merge(Forces.line_poses(cells))
 
-# The fronts roads are 24 m wide (user, 2026-11-28): each hub's V to its forward sites, and an export road from the
-# hub's clearing to the map's rear edge, where the trade trucks wait. Derived from the map, so a load calls this too.
+# The fronts roads are 24 m wide (user, 2026-11-28): each hub's V to its forward sites. The Export Hub behind the hub
+# gets no road until the player builds one (user, same day). Derived from the map, so a load calls this too.
 const MAIN_ROAD_HALF := 12.0/(4000.0/960.0) # Map units.
-const HUB_CLEARING_HALF := 300.0/(4000.0/960.0)
 static func register_main_roads() -> void:
 	Field.main_roads.clear()
 	Field.paved_cells.clear()
 	for road: Dictionary in Map.hub_edit().roads_m:
 		Field.main_roads.append([Map.point(road.line_m[0]),Map.point(road.line_m[1]),str(road.side)])
-	for side: String in ["blue","red"]:
-		var toward := 1.0 if side == "red" else -1.0
-		var start := Map.hub_anchor(side)+Vector2(toward*HUB_CLEARING_HALF,0.0)
-		var edge: float = Map.BOUNDS.end.x-1.0 if side == "red" else Map.BOUNDS.position.x+1.0
-		Field.main_roads.append([start,Vector2(edge,start.y),side])
 	for road: Array in Field.main_roads:
 		var box := Rect2(road[0],Vector2.ZERO).expand(road[1]).grow(MAIN_ROAD_HALF)
 		var low := Field.fine_key(box.position)
@@ -382,17 +391,19 @@ static func _setup_site(game, site: String, template: String, oil = null) -> voi
 static func _add_export_hub(game, production: Production, site: String) -> void:
 	for hub: Dictionary in Map.definition().placement.map_edit_20261126.export_hubs:
 		if hub.site != site: continue
-		var middle: Vector2 = (Map.point([hub.extent_m[0],hub.extent_m[1]])+Map.point([hub.extent_m[2],hub.extent_m[3]]))*0.5
-		for ring in range(0,30,3):
-			for step in (1 if ring == 0 else 16):
-				var at := middle+Vector2.from_angle(TAU*step/16.0)*ring
-				if production.placement_error("rail_station",at,null,INF,Vector2i.RIGHT) != "": continue
-				var id := production.add_building("rail_station",at,true,Vector2i.RIGHT)
-				production.buildings[id]["export_hub"] = true
-				production.buildings[id]["workers"] = 0
-				game.forces.set_world_buildings(production.buildings)
-				return
-		push_error("No room for the Export Hub of "+site)
+		_place_export_hub(game,production,(Map.point([hub.extent_m[0],hub.extent_m[1]])+Map.point([hub.extent_m[2],hub.extent_m[3]]))*0.5,site)
+
+static func _place_export_hub(game, production: Production, middle: Vector2, site: String) -> void:
+	for ring in range(0,30,3):
+		for step in (1 if ring == 0 else 16):
+			var at := middle+Vector2.from_angle(TAU*step/16.0)*ring
+			if production.placement_error("rail_station",at,null,INF,Vector2i.RIGHT) != "": continue
+			var id := production.add_building("rail_station",at,true,Vector2i.RIGHT)
+			production.buildings[id]["export_hub"] = true
+			production.buildings[id]["workers"] = 0
+			game.forces.set_world_buildings(production.buildings)
+			return
+	push_error("No room for the Export Hub of "+site)
 
 # Prepared starts include a finished Logistics Center on the nearest clear ground behind the base.
 static func _add_logistics_center(game, production: Production, anchor: Vector2) -> void:

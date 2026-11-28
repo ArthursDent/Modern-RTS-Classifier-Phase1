@@ -152,8 +152,8 @@ static func rare_earth_cells() -> Array:
 	if Map.enabled:
 		var result: Array = []
 		var placement: Dictionary = Map.definition().placement
-		var nodes: Array = placement.neutral_nodes.filter(func(n): return n.kind == "rare_earth")
-		for pair: Array in placement.starting_rare_earth_relocation_option.edge_outcrops_by_site.values(): nodes.append_array(pair)
+		var nodes: Array = placement.neutral_nodes.filter(func(n): return n.kind == "rare_earth" and not (Map.fronts and Map.forward_resource(n.id)))
+		for pair: Array in ([] if Map.fronts else placement.starting_rare_earth_relocation_option.edge_outcrops_by_site.values()): nodes.append_array(pair)
 		for node: Dictionary in nodes:
 			var position := Map.point(node.position_m)
 			result.append({"cell":Battlefield.cell_at(position),"access":Battlefield.cell_at(Map.point(node.open_approach_m)),"position":position})

@@ -7,7 +7,7 @@ const Map = preload("res://shared/two_site_map.gd")
 const World = preload("res://shared/world.gd")
 const Save = preload("res://world/world_save.gd")
 const Mining = preload("res://campaign/mining.gd")
-const KINDS := ["barracks","construction_center","gold_mine","logistics_center","oil_well","refinery","vehicle_factory"]
+const KINDS := ["barracks","construction_center","gold_mine","logistics_center","oil_well","rail_station","refinery","vehicle_factory"]
 var failures := 0
 var game
 
