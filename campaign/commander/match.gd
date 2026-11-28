@@ -382,6 +382,8 @@ func _step_economy(delta: float) -> void:
 		if id == "":
 			continue
 		_built.red += 1
+		if done.product == "miner":
+			forces._enemies[id]["resource"] = Mining.resource_of_mine(done.get("kind","gold_mine")) # As the world's: mined by its Mine's resource.
 		if not (forces._enemies[id].get("miner",false) or forces._enemies[id].get("aircraft",false)): # Aircraft wait on the pad.
 			forces._assign_route(forces._enemies[id],done.rally)
 		orders.unit_built(done.building,id,time())

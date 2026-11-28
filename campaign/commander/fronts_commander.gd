@@ -15,13 +15,16 @@ const ORDER := ["blue_north","blue_south","red_north","red_south"] # Tie order f
 # Fronts tuning over the old personalities (my reading of "skirmish according to the personality"): all but turtle
 # push the staging outpost's starting army (about 1000 HP of infantry and Technicals) after a minute; turtle keeps its
 # armies at their outposts and pushes only late (attack_at 1400 HP, push_after 420 s). The old map's named works sites
-# do not exist here, so no works or garrisons yet. The air personality is not offered: its chain needs an Iron Mine,
-# and no iron deposit lies near Red's hub (open issue).
+# do not exist here, so no works or garrisons yet. Air (slice 3c, user 2026-11-28: an iron deposit at each hub) is the
+# old air commander: its Bulldozer builds Iron Mine, Steel Mill and Helo Factory at the hub (the hub has its Oil Well
+# and Refinery), and Apaches and a Chinook join a balanced infantry-and-Technical force.
 const FRONTS := {
 	"balanced": {"name":"balanced","push_after":60.0,"works":[],"garrison":[],"expand":""},
 	"infantry_technical": {"name":"infantry_technical","builds":3,"miners":2,"attack_at":600.0,"push_after":60.0,"withdraw_at":0.4,
 		"mix":{"infantry":3,"technical":2}},
 	"armor": {"name":"armor","focus":"armor","builds":3,"miners":2,"attack_at":800.0,"push_after":60.0,"withdraw_at":0.5},
+	"air": {"name":"air","air":true,"builds":3,"miners":2,"attack_at":600.0,"push_after":60.0,"withdraw_at":0.5,
+		"mix":{"infantry":3,"technical":1}},
 	"turtle": {"name":"turtle","works":[],"garrison":[]},
 }
 

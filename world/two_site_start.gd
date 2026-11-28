@@ -122,6 +122,14 @@ static func _dig_outpost(forces: Forces, front: Vector2, side: String) -> void:
 const HUB_BUILDINGS := [["construction_center",Vector2(0,0)],["barracks",Vector2(-10,-18)],["vehicle_factory",Vector2(10,-18)],
 	["gold_mine",Vector2(50,0)],["oil_well",Vector2(-42,-3)],["refinery",Vector2(-42,22)]]
 const HUB_UNITS := [["bulldozer",Vector2(23,-3)],["miner",Vector2(50,17)]]
+# Project 1 slice 3c (user, 2026-11-28): a free iron deposit at each hub, mirrored, so either side can build the Iron Mine,
+# Steel Mill and Helo Factory chain (iron otherwise lies only at the outposts, where only works may be built).
+const HUB_IRON := Vector2(40,45)
+static func _add_hub_iron(game, side: String) -> void:
+	var hub := side+"_hub"
+	var flip := Vector2(-1,1) if side == "red" else Vector2.ONE
+	game.mining.deposits.append({"id":hub+":IRON","source_id":"HUB-IRON","home_site_id":hub,"credited_site_id":hub,"district":"central",
+		"position":Map.hub_anchor(side)+HUB_IRON*flip,"owner":"","capture":0.0,"resource":"iron"})
 static func _add_rear_hub(game, side: String) -> void:
 	var registry = game.registry
 	var hub: String = side+"_hub"
@@ -135,6 +143,7 @@ static func _add_rear_hub(game, side: String) -> void:
 	production.oil = registry.records[side+"_north"].production.oil
 	game.mining.deposits.append({"id":hub+":GOLD","source_id":"HUB-GOLD","home_site_id":hub,"credited_site_id":hub,"district":"central",
 		"position":anchor+HUB_BUILDINGS[3][1]*flip,"owner":side,"capture":0.0,"resource":"gold"})
+	_add_hub_iron(game,side)
 	production.oil.reservoirs.append({"id":hub+":OIL","source_id":"HUB-OIL","home_site_id":hub,"credited_site_id":hub,
 		"position":anchor+HUB_BUILDINGS[4][1]*flip,"known":true})
 	for spec: Array in HUB_BUILDINGS:
@@ -382,6 +391,7 @@ static func _add_enemy_side(game, side: String) -> void:
 	_add_enemy_building(game,"logistics_center",_free_spot(game,_scratch(hub,side),"logistics_center",anchor),hub,side)
 	game.mining.deposits.append({"id":hub+":GOLD","source_id":"HUB-GOLD","home_site_id":hub,"credited_site_id":hub,"district":"central",
 		"position":anchor+HUB_BUILDINGS[3][1]*flip,"owner":side,"capture":0.0,"resource":"gold"})
+	_add_hub_iron(game,side)
 	for spec: Array in HUB_UNITS:
 		var id: String = forces.add_enemy_product(spec[0],anchor+spec[1]*flip)
 		forces._enemies[id]["home_site_id"] = hub

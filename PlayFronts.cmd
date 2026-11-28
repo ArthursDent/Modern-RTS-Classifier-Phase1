@@ -1,6 +1,6 @@
 @echo off
 setlocal
-rem Red commander: balanced, infantry_technical, armor or turtle (e.g. PlayFronts.cmd turtle); "none" leaves Red standing.
+rem Red commander: balanced, infantry_technical, armor, air or turtle (e.g. PlayFronts.cmd turtle); "none" leaves Red standing.
 set RED=%~1
 if "%RED%"=="" set RED=balanced
 set REDARG=--red=%RED%

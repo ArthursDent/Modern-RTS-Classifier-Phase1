@@ -106,7 +106,7 @@ func turtle() -> void:
 
 func _run() -> void:
 	create_timer(900.0).timeout.connect(func(): printerr("FAIL: timed out"); quit(2))
-	check(FrontsCommander.names() == ["balanced","infantry_technical","armor","turtle"],"Fronts personalities: %s" % [FrontsCommander.names()])
+	check(FrontsCommander.names() == ["balanced","infantry_technical","armor","air","turtle"],"Fronts personalities: %s" % [FrontsCommander.names()])
 	await balanced()
 	await turtle()
 	print("PASS test_fronts_commander" if failures == 0 else "FAILED test_fronts_commander (%d)" % failures)
