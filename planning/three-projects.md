@@ -29,6 +29,14 @@ Recorded from the brief; order agreed. Fire and maneuver is closed (2026-11-27):
 - Roads connect the hub to each front in a V. Reinforcements move along them; infantry can ride in Cargo Trucks; railroads are faster.
 - Players can cycle control between a side's 3 slots; an occupied slot needs its player's permission to take over.
 
+### Agreed for the one-player version (design interview, 2026-11-27)
+
+- **Who plays:** one human controls their side's rear logistics hub and both of its forward sites. One AI controls the enemy hub and both enemy forward sites. No slot cycling yet.
+- **Map extension:** the map grows on both the left and right; the current sites, capture points and terrain stay where they are. Each hub sits about 3,030 m behind the midpoint of its two forward sites (Blue about x -3,030, Red about x 5,860, y 1,750 in map metres), which is 3.5 km (120 s at 29.2 m/s) from each. That makes the map about 10 km wide.
+- **Terrain in the added strips:** woodline covers at least 50% of each added strip. Roads run from the hub to each forward site in a V. A clear corridor beside each road arm is kept free of woods for a later railroad.
+- **Slice order:** (1) the wider map, the hubs, the V roads and the starting armies placed; (2) forward-site income and build rules, plus the rear base; (3) the win when both enemy forward sites are taken, plus the AI side.
+- **Still open, to be settled when slice 2 starts:** what "+10% gold per minute" is a percentage of; whether the current forward-site bases are removed or kept when only defensive works can be built there; whether road drive time or straight-line distance sets the 2 minutes.
+
 ## 2. Micro-intensive logistics (separate project)
 
 - Roads get more use: route planning inside the base speeds up logistics, and economic expansion becomes a deliberate choice.
