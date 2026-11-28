@@ -35,7 +35,10 @@ Recorded from the brief; order agreed. Fire and maneuver is closed (2026-11-27):
 - **Map extension:** the map grows on both the left and right; the current sites, capture points and terrain stay where they are. Each hub sits about 3,030 m behind the midpoint of its two forward sites (Blue about x -3,030, Red about x 5,860, y 1,750 in map metres), which is 3.5 km (120 s at 29.2 m/s) from each. That makes the map about 10 km wide.
 - **Terrain in the added strips:** woodline covers at least 50% of each added strip. Roads run from the hub to each forward site in a V. A clear corridor beside each road arm is kept free of woods for a later railroad.
 - **Slice order:** (1) the wider map, the hubs, the V roads and the starting armies placed; (2) forward-site income and build rules, plus the rear base; (3) the win when both enemy forward sites are taken, plus the AI side.
-- **Still open, to be settled when slice 2 starts:** what "+10% gold per minute" is a percentage of; whether the current forward-site bases are removed or kept when only defensive works can be built there; whether road drive time or straight-line distance sets the 2 minutes.
+- **Moving between locations:** Tab moves the player between their hub and their two forward sites. All economy is shared by the side.
+- **Forward-site income:** each held forward site raises the side's current gold rate per minute by 10% (two sites taken as +20%, not compounded; assumption) and adds +10 population per minute.
+- **Forward sites become outposts:** the current forward bases are replaced by a 50 m trench with a bunker at each end and a Logistics Center. Game change: all rearmament can happen at a Logistics Center.
+- **Two-minute rule:** each hub is 3.5 km from each of its forward sites in a straight line; driving the road may take longer.
 
 ## 2. Micro-intensive logistics (separate project)
 
