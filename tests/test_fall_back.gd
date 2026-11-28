@@ -158,6 +158,66 @@ func _run() -> void:
 	game._update_camera()
 	check(game.begin_order("fall_back") and game.carry_out_order(game.screen_position(AT+Vector2(-20,0))),"Click sets the rally point")
 	check(game.forces.retro_drills.size() == 1 and game.pending_order == "","The click starts the drill")
+	# A spotted enemy far beyond either side's reach is no pursuer: no smoke, no area fire at it (audit 2026-11-27, item 4).
+	Data.SETTINGS.unit_smoke = 1.0
+	f = game.forces
+	ids = setup()
+	f.shell_effects.clear()
+	var distant: Dictionary = f._enemies.values()[0]
+	distant.position = AT+Vector2(f.direct_reach(distant)*2.5,0)
+	for id: String in ids: f._units[id].sight = 400.0
+	f._update_observations()
+	check(f._visible.has(distant.id),"The distant enemy is seen")
+	f.start_fall_back(ids,rally)
+	for i in 20: f.step(0.05)
+	check(f.shell_effects.is_empty() and ids.all(func(id): return not f._units[id].has("smoke_used") and not f._units[id].has("suppress_at")) and not f.retro_drills[0].has("threat"),"No smoke or area fire at a far-off enemy")
+	ids = setup() # The same enemy within its reach of one covering squad still draws smoke.
+	f.shell_effects.clear()
+	f.start_fall_back(ids,rally)
+	check(f.shell_effects.size() == 2,"A close pursuer still draws smoke")
+
+	# Playing Red (two-site development mode): the drill runs on Red's roster against Blue (audit item 2).
+	setup()
+	f._units.clear() # setup's armed Blue squads would stand on the Red squads and shoot them.
+	f._enemies.clear()
+	f.shell_effects.clear()
+	f.controlled_side = "red"
+	var reds: Array = []
+	for i in 4: reds.append(f.add_enemy_product("infantry",AT+Vector2(0,i*4-6)))
+	var blue: Dictionary = f._units[f.add_product("infantry",AT+Vector2(20,0))]
+	blue.unarmed = true
+	blue.hp = 100000.0
+	blue.max_hp = 100000.0
+	f._update_observations()
+	check(f.start_fall_back(reds,rally) == "","Red can start the drill")
+	var red_drill: Dictionary = f.retro_drills[0] if not f.retro_drills.is_empty() else {}
+	check(f.shell_effects.size() == 2 and reds.filter(func(id): return f._enemies[id].has("smoke_used")).size() == 2,"Red's covering half throws smoke at the Blue pursuer")
+	var thrower: Array = reds.filter(func(id): return f._enemies[id].has("smoke_used"))
+	var red_squad: Dictionary = f._enemies[thrower[0]] if not thrower.is_empty() else {}
+	for i in 4000:
+		f.step(0.05)
+		if f.retro_drills.is_empty(): break
+	check(f.retro_drills.is_empty() and red_drill.get("leg",0) >= 3 and reds.all(func(id): return f._enemies[id].position.distance_to(red_drill.goals[id]) < 2.0 and not f._enemies[id].has("retro")),"Red's halves bound back to the rally point")
+	check(blue.hp < blue.max_hp,"Red's cover fires on the pursuer")
+	f.set_world_buildings({"red_barracks":{"id":"red_barracks","kind":"barracks","position":red_squad.position+Vector2(-40,0),"hp":1000.0,"max_hp":1000.0}})
+	for i in 20: f.step(0.05)
+	check(f.smoke_left(f._enemies[red_squad.id]) == 1,"A stopped Red squad refills at a Red Barracks")
+	# Red through the world's order card and a click.
+	var site: String = game.map_site_id
+	game.map_site_id = "red_north"
+	f.retro_drills.clear()
+	reds.clear()
+	for i in 4: reds.append(f.add_enemy_product("infantry",AT+Vector2(0,i*4-6)))
+	game.select_unit(reds[0])
+	game.selected_group.assign(reds)
+	game.production_view.refresh()
+	check(game.production_view.order_buttons.has("fall_back"),"Playing Red, the order bar offers Fall Back")
+	game.focus = AT
+	game._update_camera()
+	check(game.begin_order("fall_back") and game.carry_out_order(game.screen_position(AT+Vector2(-20,0))),"Playing Red, the click sets the rally point")
+	check(f.retro_drills.size() == 1 and f.retro_drills[0].side == "red" and reds.all(func(id): return f._enemies[id].has("retro")),"Playing Red, the click starts a Red drill")
+	game.map_site_id = site
+	f.controlled_side = "blue"
 	game.free()
 	current_scene = null
 	await process_frame

@@ -2064,8 +2064,9 @@ func _script_bombard(host: Dictionary, record: Dictionary, sizes: Array, jets: b
 # Fall Back, the retrograde drill (user, 2026-11-27). The group splits into a left and a right half that take
 # turns: one stands and covers while the other bounds back toward the rally point, each bound passing the other
 # half. All cover aims at the nearest pursuer (aimed fire hits twice as often as area fire and suppresses as well);
-# with nothing in sight it area-suppresses where an enemy was last seen. Each covering unit that carries smoke throws
-# it halfway to a seen pursuer; smoke blocks sight and fire both ways. A unit carries a few (workbook, `smoke_used`)
+# with nothing in sight it area-suppresses where an enemy was last seen. A pursuer is a seen ground enemy within its
+# reach or the group's. Each covering unit that carries smoke throws it halfway to a pursuer that can reach that unit;
+# smoke blocks sight and fire both ways. Works for whichever side the player controls (`drill.side`). A unit carries a few (workbook, `smoke_used`)
 # and refills stopped near the kind of building that makes it. Ends when both are there; any other order takes that unit out (`unit.retro`).
 # A drill: {number, halves:[ids,ids], mover, leg, longest, starts:{id}, goals:{id}, threat (once an enemy was seen)}.
 const RETRO_PERIOD := 0.5
@@ -2080,25 +2081,26 @@ func can_fall_back(unit: Dictionary) -> bool:
 func start_fall_back(ids: Array, point: Vector2) -> String:
 	if not _in_bounds(point):
 		return "Outside the theatre"
-	var members: Array = ids.filter(func(id): return can_fall_back(_units.get(id,{})))
+	var roster := controlled_units() # Either faction's player (Red in the two-site development mode).
+	var members: Array = ids.filter(func(id): return can_fall_back(roster.get(id,{})))
 	if members.size() < 2:
 		return "Fall Back needs two or more armed ground units"
 	var centre := Vector2.ZERO
 	for id: String in members:
-		centre += _units[id].position/members.size()
+		centre += roster[id].position/members.size()
 	if centre.distance_to(point) < 1.0:
 		return "Pick a rally point away from the group"
 	var across: Vector2 = centre.direction_to(point).orthogonal()
-	members.sort_custom(func(a,b): return _units[a].position.dot(across) < _units[b].position.dot(across))
+	members.sort_custom(func(a,b): return roster[a].position.dot(across) < roster[b].position.dot(across))
 	var number := 1
 	for drill: Dictionary in retro_drills:
 		number = maxi(number,int(drill.number)+1)
 	var half := ceili(members.size()/2.0)
-	var drill := {"number":number,"halves":[members.slice(0,half),members.slice(half)],"mover":1,"leg":0,"longest":0.0,"starts":{},"goals":{}}
+	var drill := {"number":number,"side":controlled_side,"halves":[members.slice(0,half),members.slice(half)],"mover":1,"leg":0,"longest":0.0,"starts":{},"goals":{}}
 	set_group_script(members,"")
 	end_flank(members)
 	for id: String in members:
-		var unit: Dictionary = _units[id]
+		var unit: Dictionary = roster[id]
 		submit_stop(id)
 		unit.erase("capture")
 		var goal: Vector2 = point+(unit.position-centre) # Everyone keeps their place in the group.
@@ -2122,7 +2124,7 @@ func smoke_left(unit: Dictionary) -> int:
 	return maxi(0,int(ProductionData.SETTINGS.get("unit_smoke",1.0))-int(unit.get("smoke_used",0)))
 
 func _refill_smoke() -> void:
-	for unit: Dictionary in _units.values():
+	for unit: Dictionary in _units.values()+_enemies.values():
 		if not unit.has("smoke_used") or unit.destination != null or unit.has("retro"): continue
 		var maker: String = ProductionData.PRODUCTS.get(unit.get("variant",""),{}).get("building","")
 		for building: Dictionary in _own_buildings(unit).values():
@@ -2130,30 +2132,35 @@ func _refill_smoke() -> void:
 				unit.erase("smoke_used")
 				break
 
+# The drill's own roster (saves from before the side was kept are Blue).
+func _drill_roster(drill: Dictionary) -> Dictionary:
+	return _enemies if drill.get("side","blue") == "red" else _units
+
 # Moves one drill along. False once it is over.
 func _step_drill(drill: Dictionary) -> bool:
+	var roster := _drill_roster(drill)
 	for i in 2:
-		drill.halves[i] = drill.halves[i].filter(func(id): return _units.has(id) and _units[id].get("retro",0) == drill.number)
+		drill.halves[i] = drill.halves[i].filter(func(id): return roster.has(id) and roster[id].get("retro",0) == drill.number)
 	var members: Array = drill.halves[0]+drill.halves[1]
 	if members.is_empty():
 		return false
 	if drill.halves[0].is_empty() or drill.halves[1].is_empty(): # Nobody left to cover: just get back.
 		for id: String in members:
-			_units[id].erase("suppress_at")
-			_units[id].erase("focus")
+			roster[id].erase("suppress_at")
+			roster[id].erase("focus")
 			_retro_move(drill,id,drill.goals[id])
-			_units[id].erase("retro")
+			roster[id].erase("retro")
 		return false
 	var bound: float = ProductionData.SETTINGS.get("retro_bound_m",30.0)/World.METRES_PER_UNIT
 	var pursuer := _retro_pursuer(drill,members)
-	if drill.leg > 0 and drill.halves[drill.mover].any(func(id): return _units[id].destination != null):
+	if drill.leg > 0 and drill.halves[drill.mover].any(func(id): return roster[id].destination != null):
 		_retro_cover(drill,drill.halves[1-drill.mover],pursuer)
 		return true
 	if drill.leg > 0 and (drill.leg-1)*bound >= drill.longest: # Both halves have made their last bound.
 		for id: String in members:
-			_units[id].erase("suppress_at")
-			_units[id].erase("focus")
-			_units[id].erase("retro")
+			roster[id].erase("suppress_at")
+			roster[id].erase("focus")
+			roster[id].erase("retro")
 		return false
 	drill.leg += 1
 	drill.mover = 1-int(drill.mover)
@@ -2163,42 +2170,60 @@ func _step_drill(drill: Dictionary) -> bool:
 	return true
 
 func _retro_move(drill: Dictionary, id: String, to: Vector2) -> void:
-	var unit: Dictionary = _units[id]
-	if unit.position.distance_to(to) > 0.5 and not submit_move(id,to): # An impassable bound: head for the goal.
-		submit_move(id,drill.goals[id])
+	var unit: Dictionary = _drill_roster(drill)[id]
+	if unit.position.distance_to(to) > 0.5 and not _retro_route(drill,unit,to): # An impassable bound: head for the goal.
+		_retro_route(drill,unit,drill.goals[id])
 	unit["retro"] = drill.number
 
-# The seen ground enemy nearest the group, or {}. Remembers where it was.
+# submit_move works on the controlled roster only; a drill keeps running if control changes side.
+func _retro_route(drill: Dictionary, unit: Dictionary, to: Vector2) -> bool:
+	if controlled_units().has(unit.id): return submit_move(unit.id,to)
+	if not _assign_route(unit,to): return false
+	unit.erase("focus")
+	unit.erase("suppress_at")
+	return true
+
+func _drill_sees(drill: Dictionary, enemy: Dictionary) -> bool:
+	return red_sees(enemy) if drill.get("side","blue") == "red" else _visible.has(enemy.id)
+
+# The seen ground enemy nearest the group that is close enough to matter, or {}: within its own reach or the
+# group's of some member (audit 2026-11-27: one spotted far off drew all the smoke). Remembers where it was.
 func _retro_pursuer(drill: Dictionary, members: Array) -> Dictionary:
+	var roster := _drill_roster(drill)
 	var centre := Vector2.ZERO
+	var reach := 0.0
 	for id: String in members:
-		centre += _units[id].position/members.size()
+		centre += roster[id].position/members.size()
+		reach = maxf(reach,direct_reach(roster[id]))
 	var pursuer := {}
 	var nearest := INF
-	for enemy: Dictionary in _enemies.values():
-		if enemy.hp > 0.0 and _visible.has(enemy.id) and not is_air(enemy) and not is_building(enemy) \
-				and enemy.position.distance_to(centre) < nearest:
+	for enemy: Dictionary in (_units if is_same(roster,_enemies) else _enemies).values():
+		if enemy.hp <= 0.0 or is_air(enemy) or is_building(enemy) or enemy.get("structure",false) or enemy.position.distance_to(centre) >= nearest: continue
+		var close := maxf(reach,direct_reach(enemy))
+		if members.any(func(id): return roster[id].position.distance_to(enemy.position) <= close) and _drill_sees(drill,enemy):
 			nearest = enemy.position.distance_to(centre)
 			pursuer = enemy
 	if not pursuer.is_empty():
 		drill["threat"] = pursuer.position
 	return pursuer
 
-func _throw_smoke(ids: Array, at: Vector2) -> bool:
+# Each unit with smoke left throws it, but only at a pursuer that can reach it.
+func _throw_smoke(drill: Dictionary, ids: Array, pursuer: Dictionary) -> bool:
 	var thrown := false
 	for id: String in ids:
-		var unit: Dictionary = _units[id]
-		if smoke_left(unit) == 0: continue
+		var unit: Dictionary = _drill_roster(drill)[id]
+		if smoke_left(unit) == 0 or unit.position.distance_to(pursuer.position) > direct_reach(pursuer): continue
 		unit["smoke_used"] = int(unit.get("smoke_used",0))+1
-		shell_effects.append({"type":"smoke","position":unit.position.lerp(at,0.5),"remaining":SMOKE_SECONDS,"radius":SMOKE_RADIUS})
+		shell_effects.append({"type":"smoke","position":unit.position.lerp(pursuer.position,0.5),"remaining":SMOKE_SECONDS,"radius":SMOKE_RADIUS})
 		thrown = true
 	if thrown: _update_observations()
 	return thrown
 
 func _retro_cover(drill: Dictionary, ids: Array, pursuer: Dictionary) -> void:
 	if not drill.has("threat"): return
-	if not pursuer.is_empty() and _throw_smoke(ids,pursuer.position) and not _visible.has(pursuer.id):
+	if not pursuer.is_empty() and _throw_smoke(drill,ids,pursuer) and not _drill_sees(drill,pursuer):
 		pursuer = {}
+	if drill.get("side","blue") == "red": return # Red formations always fire on the nearest enemy they can engage.
 	for id: String in ids:
 		var unit: Dictionary = _units[id]
 		var reach := direct_reach(unit)

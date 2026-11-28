@@ -1,6 +1,6 @@
 # Three projects (user brief, 2026-11-27)
 
-Recorded from the brief; order agreed. Fire and maneuver is under way: rules 1-4, 6 and 7 are built; rule 5 is not yet shown beyond one 4v4 split.
+Recorded from the brief; order agreed. Fire and maneuver is closed (2026-11-27): all seven rules built; the user accepted rule 5.
 
 ## Fire and maneuver rules agreed (2026-11-27, numbers are placeholders)
 
@@ -33,6 +33,15 @@ Recorded from the brief; order agreed. Fire and maneuver is under way: rules 1-4
 
 - Roads get more use: route planning inside the base speeds up logistics, and economic expansion becomes a deliberate choice.
 - Build roads to speed up plans; pipes block movement; player-planned routes can beat the automatic ones.
+
+### Agreed (2026-11-27)
+
+- **Scope:** Full design for Project 2 inside the main RTS (stays in the backlog behind Fire and Maneuver and the active playtest batch).
+- **Road & off-road speeds:** Cargo Trucks and Miners move **+50% faster** (`1.5x`) on built roads and **20% slower** (`0.8x`) off-road. Bulldozers keep their current speed off-road (`1.0x`) and move **+50% faster** (`1.5x`) on built roads.
+- **Traffic & congestion (lightweight):** Each 5 m road piece handles **1 truck cleanly** at full road speed; when **2+ trucks** share the same 5 m cell (or queue at a single building's loading bay), speed drops sharply. Solved by loops, bypasses, twin lanes, rail offloading, and bay spacing rather than one-way/signal rules.
+- **Load & route planning:** Reward full/planned loads, bypass routes, and direct/dedicated hauling over congested single-stem paths so logistics throughput directly fuels battlefield tempo (UAVs, munitions, armor/air readiness).
+- **Specialization & upgrades:** Individual building upgrades based on resource allocation for now (city-wide doctrines not used yet).
+- **World Market:** Postponed for now (keep current Embassy / Export Hub trade until the road/traffic/upgrade loop is in place).
 
 ## 3. Fire and maneuver (separate project)
 
