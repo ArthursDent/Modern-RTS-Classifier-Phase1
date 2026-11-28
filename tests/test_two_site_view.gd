@@ -25,7 +25,7 @@ func _run() -> void:
 	check(view.name == "TwoSiteView","Named development view")
 	var ground: MeshInstance3D = view.get_node("ContinuousGround")
 	var bounds := ground.mesh.get_aabb()
-	check(bounds.position.x == 0 and bounds.position.z == 0 and bounds.size.x == 6000 and bounds.size.z == 6000,"Visible ground covers the complete 6000m square")
+	check(bounds.position.x == 0 and bounds.position.z == 0 and bounds.size.x == 10000 and bounds.size.z == 6000,"Visible ground covers the complete 10 x 6 km map")
 	var normals: PackedVector3Array = ground.mesh.surface_get_arrays(0)[Mesh.ARRAY_NORMAL]
 	check(not normals.is_empty() and normals[0].y > 0.99,"Ground front faces and lighting normals point upward")
 	var peak := 0.0

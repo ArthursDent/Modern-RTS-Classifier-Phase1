@@ -2423,7 +2423,7 @@ func scenario_error(value: Variant) -> String:
 func restore_scenario(value: Dictionary) -> void:
 	map_site_id = str(value.get("site",""))
 	map_template = str(value.get("template",""))
-	if registry != null or map_template == "prepared_pair": production_view.reset()
+	if registry != null or MapStart.paired(map_template): production_view.reset()
 	if registry != null:
 		# Leaving a pair: keep one site's objects as the single economy the load then overwrites.
 		Registry.detach(self)
@@ -2435,7 +2435,7 @@ func restore_scenario(value: Dictionary) -> void:
 	diplomacy.side = player_side()
 	forces.set_drone_economy(economy)
 	forces.red_drone_economy = economy if player_side() == "red" else null
-	if map_template == "prepared_pair":
+	if MapStart.paired(map_template):
 		registry = Registry.blank(self,player_side())
 	capture_points.reset(value.id == "two_site_map_dev")
 

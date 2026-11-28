@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def build():
-    result = {"schema_version": 1, "revision": "two_site_slice_2b_v1", "translation_m": [1585, 1250], "metres_per_unit": 4000 / 960}
+    result = {"schema_version": 1, "revision": "two_site_slice_3a_v1", "translation_m": [3585, 1250], "metres_per_unit": 4000 / 960}
     result["provenance"] = {}
     for key, filename in (("layout", "two-site-layout.json"), ("placement", "two-site-placement-draft.json")):
         raw = (ROOT / "planning" / filename).read_bytes()

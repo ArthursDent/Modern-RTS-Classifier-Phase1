@@ -57,11 +57,12 @@ func _process(delta: float) -> void:
 
 func _bake_terrain_texture() -> void:
 	if Map.enabled:
-		var image := Image.create(192,192,false,Image.FORMAT_RGBA8)
+		var pixels := Vector2i(roundi(192.0*World.BOUNDS.size.x/World.BOUNDS.size.y),192) # The map's own shape.
+		var image := Image.create(pixels.x,pixels.y,false,Image.FORMAT_RGBA8)
 		var colors := {"Open":SURFACE_COLORS[0],"Hills":Color("#68744f"),"Woods":SURFACE_COLORS[3],"Mountain":SURFACE_COLORS[2],"Road":SURFACE_COLORS[1]}
-		for y in 192:
-			for x in 192:
-				image.set_pixel(x,y,colors.get(World.terrain_at(Vector2(x+0.5,y+0.5)/192.0*World.BOUNDS.size),SURFACE_COLORS[0]))
+		for y in pixels.y:
+			for x in pixels.x:
+				image.set_pixel(x,y,colors.get(World.terrain_at(Vector2(x+0.5,y+0.5)/Vector2(pixels)*World.BOUNDS.size),SURFACE_COLORS[0]))
 		terrain_texture = ImageTexture.create_from_image(image)
 		queue_redraw()
 		return

@@ -4,8 +4,8 @@
   "units": "metres",
   "north_is_negative_y": true,
   "bounds": {
-    "x_min": -1585,
-    "x_max": 4415,
+    "x_min": -3585,
+    "x_max": 6415,
     "y_min": -1250,
     "y_max": 4750
   },

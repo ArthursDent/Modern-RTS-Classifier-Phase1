@@ -22,7 +22,7 @@ void fragment() {
 """
 var ground_material: ShaderMaterial
 const METRES_PER_UNIT := 4000.0/960.0
-const SHIFT := Vector2(1585,1250)
+const SHIFT := Map.TRANSLATION
 const GRID_M := 20.0
 const GROUND_COLORS := {"Open": Color(0.32,0.39,0.22), "Woods": Color(0.18,0.29,0.14), "Hills": Color(0.43,0.44,0.27), "Mountain": Color(0.43,0.41,0.36)}
 var tree_positions := PackedVector2Array()
@@ -63,9 +63,9 @@ func _material(color: Color, unshaded := false) -> StandardMaterial3D:
 func _axes(layout: Dictionary, placement: Dictionary) -> Array:
 	var xs: Array[float] = []
 	var zs: Array[float] = []
-	for i in range(301):
-		xs.append(i*GRID_M)
-		zs.append(i*GRID_M)
+	var extent := Map.BOUNDS.size*METRES_PER_UNIT
+	for i in range(roundi(extent.x/GRID_M)+1): xs.append(i*GRID_M)
+	for i in range(roundi(extent.y/GRID_M)+1): zs.append(i*GRID_M)
 	for area in layout.capture_area_terrain:
 		for hill in area.hilltops:
 			xs.append(float(hill.center[0])+SHIFT.x)
@@ -87,9 +87,9 @@ func _collect_edges(value, xs: Array[float], zs: Array[float]) -> void:
 			var extent: Array = value.proposed_mountain_extent_m
 			# Canonical extents are [xmin,ymin,xmax,ymax].
 			for edge in [float(extent[0])+SHIFT.x,float(extent[2])+SHIFT.x]:
-				for offset in [-1.0,0.0,1.0]: xs.append(clampf(edge+offset,0,6000))
+				for offset in [-1.0,0.0,1.0]: xs.append(clampf(edge+offset,0,Map.BOUNDS.size.x*METRES_PER_UNIT))
 			for edge in [float(extent[1])+SHIFT.y,float(extent[3])+SHIFT.y]:
-				for offset in [-1.0,0.0,1.0]: zs.append(clampf(edge+offset,0,6000))
+				for offset in [-1.0,0.0,1.0]: zs.append(clampf(edge+offset,0,Map.BOUNDS.size.y*METRES_PER_UNIT))
 		for child in value.values(): _collect_edges(child,xs,zs)
 	elif value is Array:
 		for child in value: _collect_edges(child,xs,zs)
@@ -133,7 +133,7 @@ func _build_ground(layout: Dictionary, placement: Dictionary) -> void:
 	ground.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(ground)
 	terrain_vertices = vertices
-	set_meta("ground_extent_m",Vector2(6000,6000))
+	set_meta("ground_extent_m",Map.BOUNDS.size*METRES_PER_UNIT)
 
 func _line(id: String, points: PackedVector2Array, color: Color) -> MeshInstance3D:
 	var surface := SurfaceTool.new()
@@ -183,6 +183,16 @@ func _build_references(layout: Dictionary) -> void:
 		var hub_color := Color(0.4,0.65,1.0)
 		_line(str(hub.site)+"ExportHub",PackedVector2Array([from,Vector2(to.x,from.y),to,Vector2(from.x,to.y),from]),hub_color)
 		_label(str(hub.site)+"ExportHubLabel","Export Hub",(from+to)*0.5+Vector2(0,-90),hub_color)
+	# Project 1 rear hubs (2026-11-27): the clearing, and the corridor kept for a later railroad beside each road arm.
+	for hub: Dictionary in Map.hub_edit().hubs:
+		var hub_color := Color(0.35,0.65,1.0) if hub.side == "blue" else Color(1.0,0.4,0.35)
+		var center := Map.point(hub.center)*METRES_PER_UNIT
+		_square(str(hub.id)+"Clearing",center,float(hub.clearing_side),hub_color)
+		_label(str(hub.id)+"Label","%s logistics hub" % str(hub.side).capitalize(),center+Vector2(0,-340),hub_color)
+	for corridor: Dictionary in Map.hub_edit().rail_corridors_m:
+		var from := Map.point(corridor.line_m[0])*METRES_PER_UNIT
+		var to := Map.point(corridor.line_m[1])*METRES_PER_UNIT
+		_line(str(corridor.site)+"RailCorridor",PackedVector2Array([from,to]),Color(0.62,0.6,0.55))
 	for point in layout.capture_sites:
 		var center := Map.point(point.center)*METRES_PER_UNIT
 		var circle := PackedVector2Array()
@@ -260,7 +270,8 @@ const HUB_ROAD_WIDTH := 8.0
 func _build_hub_links() -> void:
 	for hub: Dictionary in Map.definition().placement.map_edit_20261126.export_hubs:
 		var middle := (Map.point([hub.extent_m[0],hub.extent_m[1]])+Map.point([hub.extent_m[2],hub.extent_m[3]]))*0.5*METRES_PER_UNIT
-		var edge_x := 0.0 if middle.x < 3000.0 else 6000.0
+		var width := Map.BOUNDS.size.x*METRES_PER_UNIT
+		var edge_x := 0.0 if middle.x < width*0.5 else width
 		var out := signf(edge_x-middle.x)
 		var link := Node3D.new()
 		link.name = str(hub.site)+"EdgeLink"
@@ -362,7 +373,7 @@ func _build_trees(layout: Dictionary) -> void:
 				var size := rng.randf_range(13,22)
 				transforms.append(Transform3D(Basis(Vector3.UP,rng.randf()*TAU).scaled(Vector3.ONE*size),_position(m)))
 	# The drawn woods: one tree to about 400 square metres.
-	for outline: Array in Map.definition().placement.map_edit_20261126.woods_m:
+	for outline: Array in Map.definition().placement.map_edit_20261126.woods_m+Map.hub_edit().woods_m:
 		var box := Rect2(Map.point(outline[0])*METRES_PER_UNIT,Vector2.ZERO)
 		for vertex: Array in outline: box = box.expand(Map.point(vertex)*METRES_PER_UNIT)
 		for i in int(box.get_area()/400.0):

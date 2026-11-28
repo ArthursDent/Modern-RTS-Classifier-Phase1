@@ -1,10 +1,10 @@
 extends RefCounted
 
 # This leaf definition deliberately depends on no terrain/World consumer.
-const BOUNDS := Rect2(0,0,1440,1440)
+const BOUNDS := Rect2(0,0,2400,1440) # 10 x 6 km: a 2 km rear strip with a hub added to each side (2026-11-27).
 const METRES_PER_UNIT := 4000.0/960.0
-const TRANSLATION := Vector2(1585,1250)
-const REVISION := "two_site_slice_2b_v1"
+const TRANSLATION := Vector2(3585,1250)
+const REVISION := "two_site_slice_3a_v1"
 static var enabled := false
 static var generation := 0
 static var _definition: Dictionary = {}
@@ -16,7 +16,8 @@ static var _hill_ellipses: Array = []
 static var _wood_ellipses: Array = []
 static var _wood_shapes: Array = [] # [bounding box, outline] for the drawn woods.
 static var _clear_rects: Array[Rect2] = [] # No drawn woods in build clearings or on Export Hub sites,
-static var _clear_points: Array[Vector2] = [] # nor within CLEAR_M of a mineral, well or mine entrance.
+static var _clear_points: Array[Vector2] = [] # nor within CLEAR_M of a mineral, well or mine entrance,
+static var _clear_lines: Array = [] # nor along the hub roads, rail corridors and Export Hub links: [from, to, radius] in map units.
 const CLEAR_M := 100.0
 
 static func configure(value: bool) -> void:
@@ -31,6 +32,7 @@ static func configure(value: bool) -> void:
 	_wood_shapes.clear()
 	_clear_rects.clear()
 	_clear_points.clear()
+	_clear_lines.clear()
 
 static func definition() -> Dictionary:
 	if _definition.is_empty():
@@ -39,6 +41,22 @@ static func definition() -> Dictionary:
 
 static func point(value: Array) -> Vector2:
 	return (Vector2(value[0],value[1])+TRANSLATION)/METRES_PER_UNIT
+
+# Project 1's rear hubs, V roads, rail corridors and rear-strip woods (shared/two_site_map.json).
+static func hub_edit() -> Dictionary:
+	return definition().placement.map_edit_20261127
+
+# A side's logistics hub centre, map units.
+static func hub_anchor(side: String) -> Vector2:
+	for hub: Dictionary in hub_edit().hubs:
+		if hub.side == side: return point(hub.center)
+	return Vector2(INF,INF)
+
+# The road from a side's hub to one forward site, map units: [hub end, site end].
+static func hub_road(site_id: String) -> Array:
+	for road: Dictionary in hub_edit().roads_m:
+		if road.site == site_id: return [point(road.line_m[0]),point(road.line_m[1])]
+	return []
 
 static func site_anchor(site_id: String) -> Vector2:
 	for site: Dictionary in definition().layout.sites:
@@ -82,7 +100,7 @@ static func _rect(extent: Array) -> Rect2:
 
 static func _prepare_drawn_woods(placement: Dictionary) -> void:
 	var edit: Dictionary = placement.map_edit_20261126
-	for outline: Array in edit.woods_m:
+	for outline: Array in edit.woods_m+hub_edit().woods_m:
 		var polygon := PackedVector2Array()
 		for vertex: Array in outline: polygon.append(point(vertex))
 		var box := Rect2(polygon[0],Vector2.ZERO)
@@ -90,6 +108,11 @@ static func _prepare_drawn_woods(placement: Dictionary) -> void:
 		_woods.append(Array(polygon))
 		_wood_shapes.append([box,polygon])
 	for hub: Dictionary in edit.export_hubs: _clear_rects.append(_rect(hub.extent_m))
+	for hub: Dictionary in hub_edit().hubs:
+		var side := float(hub.clearing_side)*0.5
+		_clear_rects.append(_rect([hub.center[0]-side,hub.center[1]-side,hub.center[0]+side,hub.center[1]+side]))
+	for line: Dictionary in hub_edit().clear_lines:
+		_clear_lines.append([point(line.line_m[0]),point(line.line_m[1]),float(line.clear_m)/METRES_PER_UNIT])
 	var layout: Dictionary = definition().layout
 	var half := float(layout.build_area_side)*0.5
 	# The approved friendly corridor between each side's two bases stays drivable (user, 2026-11-26).
@@ -119,6 +142,8 @@ static func _in_drawn_woods(at: Vector2) -> bool:
 			if rect.has_point(at): return false
 		for clear: Vector2 in _clear_points:
 			if at.distance_to(clear)*METRES_PER_UNIT < CLEAR_M: return false
+		for line: Array in _clear_lines:
+			if at.distance_to(Geometry2D.get_closest_point_to_segment(at,line[0],line[1])) <= line[2]: return false
 		return true
 	return false
 

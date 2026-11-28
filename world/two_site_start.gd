@@ -12,20 +12,61 @@ const Diplomacy = preload("res://campaign/diplomacy.gd")
 const Production = preload("res://campaign/production.gd")
 const Data = preload("res://campaign/production_data.gd")
 const Registry = preload("res://world/site_registry.gd")
+const Field = preload("res://campaign/battlefield.gd")
 const REVISION := 1
+const TRADE_EDGE_M := {"blue":-1585.0,"red":4415.0} # The map's x edges before the rear-hub strips (metres).
 
 static func error(site: String, template: String) -> String:
 	if site not in ["blue_north","blue_south","red_north","red_south"]:
 		return "Unknown development site: "+site
-	if template not in ["normal","prepared","prepared_pair"] or (site.begins_with("red") and template == "normal"):
-		return "Supported starts: normal Blue, prepared Blue or Red, or a prepared same-team pair"
+	if template not in ["normal","prepared","prepared_pair","fronts"] or (site.begins_with("red") and template == "normal"):
+		return "Supported starts: normal Blue, prepared Blue or Red, a prepared same-team pair, or both fronts"
 	return ""
 
+# Both of a side's sites in one game, switched with Tab.
+static func paired(template: String) -> bool:
+	return template in ["prepared_pair","fronts"]
+
 static func setup(game, site: String, template: String) -> void:
-	if template == "prepared_pair":
+	if paired(template):
 		_setup_pair(game,site)
 	else:
 		_setup_site(game,site,template)
+	lay_hub_roads(game.forces)
+	if template == "fronts":
+		game.map_template = template
+		_place_front_armies(game,site.get_slice("_",0))
+
+# Project 1 (2026-11-27): finished roads from each side's hub to both of its forward sites, in a V.
+# Drawn turned along the true line, like a dragged road.
+static func lay_hub_roads(forces: Forces) -> void:
+	for road: Dictionary in Map.hub_edit().roads_m:
+		var cells := Forces.wall_cells(Field.fine_key(Map.point(road.line_m[0])),Field.fine_key(Map.point(road.line_m[1])))
+		for cell: Vector2i in cells: Field.road_cells[cell] = true
+		forces.piece_poses.merge(Forces.line_poses(cells))
+
+# The project 1 starting army at each of the player's forward sites, in place of the prepared start's fighting units.
+const FRONT_ARMY := ["infantry","infantry","technical","technical","engineer","engineer_technical"]
+const FIGHTING := ["infantry","technical","drone_infantry","anti_armor","engineer","engineer_technical","commander"]
+static func _place_front_armies(game, side: String) -> void:
+	var forces: Forces = game.forces
+	var roster: Dictionary = forces._enemies if side == "red" else forces._units
+	for id: String in roster.keys():
+		if roster[id].get("variant","") in FIGHTING: roster.erase(id)
+	var toward := -1.0 if side == "red" else 1.0
+	for site: String in Registry.site_ids(side):
+		var anchor := Map.site_anchor(site)
+		var placed := 0
+		for step in 400:
+			if placed == FRONT_ARMY.size(): break
+			# Rows of three, a little in front of the base towards the enemy.
+			var at := anchor+Vector2(toward*(40.0+floorf(step/3.0)*6.0),((step%3)-1)*6.0)
+			if not Field.passable(at,"technical") or game.all_buildings().values().any(func(b): return Production.footprint_rect(b.kind,b.position).grow(2.0).has_point(at)):
+				continue
+			var id := forces.add_enemy_product(FRONT_ARMY[placed],at) if side == "red" else forces.add_product(FRONT_ARMY[placed],at)
+			roster[id]["home_site_id"] = site
+			placed += 1
+		if placed < FRONT_ARMY.size(): push_error("No room for the starting army at "+site)
 
 # Both same-team prepared starts at once, each built by the single-site constructor, then merged into
 # one movement simulation with separate site records. `viewed` is the site shown first.
@@ -138,8 +179,10 @@ static func _setup_site(game, site: String, template: String, oil = null) -> voi
 			if unit.has("home_position"): unit.home_position += offset
 			unit["home_site_id"] = site
 			if unit.kind == "delivery_truck":
-				# Wait on the team's rear edge, level with the Center. Just inside: nothing drives off this map.
-				unit.position = Vector2(Map.BOUNDS.end.x-1.0 if red else Map.BOUNDS.position.x+1.0,anchor.y+16.0*trucks)
+				# Wait on the team's old rear edge (before the hub strips), level with the Center, so trade times are
+				# unchanged. Just inside: nothing drives off this map. Slice 2 moves trade to the rear hub.
+				var edge: float = Map.point([TRADE_EDGE_M.red if red else TRADE_EDGE_M.blue,0.0]).x
+				unit.position = Vector2(edge-1.0 if red else edge+1.0,anchor.y+16.0*trucks)
 				unit.home_position = unit.position
 				trucks += 1
 			translated[unit.id] = unit

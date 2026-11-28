@@ -17,8 +17,8 @@ func _initialize() -> void:
 	for key: String in ["layout","placement"]:
 		var source: String = definition.provenance[key].source
 		check(definition[key] == JSON.parse_string(FileAccess.get_file_as_string("res://"+source)),"Complete packaged "+key+" equals approved source")
-	check(World.BOUNDS == Map.BOUNDS and Field.BOUNDS == Map.BOUNDS,"Both consumers use continuous 1440 square")
-	check(Map.hills().size() == 6 and Map.woods().size() == 32 and Map.mountains().size() == 18,"Six hills, thirty-two woods, eighteen mountains")
+	check(World.BOUNDS == Map.BOUNDS and Field.BOUNDS == Map.BOUNDS,"Both consumers use the continuous map bounds")
+	check(Map.hills().size() == 6 and Map.woods().size() == 32+Map.hub_edit().woods_m.size() and Map.mountains().size() == 18,"Six hills, thirty-two woods plus the rear-hub strips' woods, eighteen mountains")
 	var field := Field.new()
 	for area: Dictionary in definition.layout.capture_area_terrain:
 		check(World.terrain_at(Map.point(area.center)) == "Open","Flag area stays Open")
@@ -55,11 +55,18 @@ func _initialize() -> void:
 	var centre := Map.point([1415,1750])
 	var reflect := func(at: Vector2): return [Vector2(2*centre.x-at.x,at.y),Vector2(at.x,2*centre.y-at.y)]
 	var unlike := 0
+	var old_edge := Map.point([-1585,0]).x # The original 6 km square; the rear-hub strips lie outside it.
 	for i in 6000:
-		var at := Vector2(fposmod(i*97.137,centre.x),fposmod(i*53.771,centre.y))
+		var at := Vector2(old_edge+fposmod(i*97.137,centre.x-old_edge),fposmod(i*53.771,centre.y))
 		for other: Vector2 in reflect.call(at):
 			if World.terrain_at(other) != World.terrain_at(at): unlike += 1
 	check(unlike <= 6,"Ground mirrors across both axes (%d of 12000 samples differ)" % unlike)
+	# The rear-hub strips are drawn for Blue and mirrored left to right for Red.
+	unlike = 0
+	for i in 6000:
+		var at := Vector2(fposmod(i*97.137,old_edge),fposmod(i*53.771,Map.BOUNDS.size.y))
+		if World.terrain_at(Vector2(2*centre.x-at.x,at.y)) != World.terrain_at(at): unlike += 1
+	check(unlike <= 6,"The rear-hub strips mirror left to right (%d of 6000 samples differ)" % unlike)
 	var things: Array = []
 	for deposit: Dictionary in preload("res://campaign/mining.gd").new().deposits: things.append([deposit.resource,deposit.position])
 	for well: Dictionary in preload("res://campaign/oil_network.gd").new().reservoirs: things.append(["oil",well.position])
