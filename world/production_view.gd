@@ -888,7 +888,7 @@ func _update_jammer(lead: Dictionary) -> void:
 	var error := "" if fitted else production.kit_training_error("jammer",lead.id,world.forces,world.economy.gold)
 	jammer_button.text = ("Jammer ON" if lead.get("jamming",false) else "Jammer OFF") if fitted else ("Jammer training · %ds" % ceili(remaining) if remaining > 0.0 else "Add Jammer · %dg %ds" % [Production.kit_cost("jammer"),Production.kit_seconds("jammer")])
 	jammer_button.disabled = error != "" or remaining > 0.0
-	jammer_button.tooltip_text = "Enemy drones cannot see anything within %d map units while it is on. Click to switch." % roundi(world.forces.jam_radius()) if fitted else (error if error != "" else "Rearm while stopped near a Barracks. Exclusive equipment upgrade. Blinds enemy drones nearby.")
+	jammer_button.tooltip_text = "Enemy drones cannot see anything within %d map units while it is on. Click to switch." % roundi(world.forces.jam_radius()) if fitted else (error if error != "" else "Rearm while stopped near a Barracks or Logistics Center. Exclusive equipment upgrade. Blinds enemy drones nearby.")
 
 func press_jammer() -> void:
 	var lead := _lead()
@@ -909,7 +909,7 @@ func _update_sa7(lead: Dictionary) -> void:
 	var error := production.sa7_training_error(lead.id,world.forces,world.economy.gold,world.economy.stockpiles)
 	sa7_button.text = "SA-7 equipped" if lead.get("sa7",false) else ("SA-7 rearm · %ds" % ceili(remaining) if remaining > 0.0 else "Add SA-7 · %dg %ds" % [Data.SA7_UPGRADE.cost,Data.SA7_UPGRADE.seconds])
 	sa7_button.disabled = error != "" or remaining > 0.0
-	sa7_button.tooltip_text = error if error != "" else "Consumes 1 Advanced Munition. Rearm while stopped near a Barracks. Exclusive equipment upgrade. All UAV sizes; largest first."
+	sa7_button.tooltip_text = error if error != "" else "Consumes 1 Advanced Munition. Rearm while stopped near a Barracks or Logistics Center. Exclusive equipment upgrade. All UAV sizes; largest first."
 
 func _update_transport(lead: Dictionary) -> void:
 	var capacity: int = world.forces.transport_capacity(lead)

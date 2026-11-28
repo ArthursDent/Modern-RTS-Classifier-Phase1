@@ -130,6 +130,8 @@ const SETTING_LABELS := {
 	"fullaccuracyshareofweaponrange":"full_accuracy_range", "accuracyatmaximumrangemultiplier":"max_range_accuracy",
 	"ewpairbaselinedistance":"ew_pair_baseline", "eworiginreportradius":"ew_origin_radius",
 	"eworiginreportlifetimes":"ew_report_seconds",
+	"frontsstartbaseincomegmin":"fronts_base_income", "outpostincomefloorgmin":"outpost_gold_floor",
+	"outpostincomeshareofbasegoldrate":"outpost_gold_share", "outpostpopulationpermin":"outpost_population",
 }
 const WORK_NAMES := {"wall":"wall", "walls":"wall", "bunker":"bunker", "bunkers":"bunker", "duginbunker":"bunker",
 	"duginbunkers":"bunker", "minefield":"minefield", "minefields":"minefield"}

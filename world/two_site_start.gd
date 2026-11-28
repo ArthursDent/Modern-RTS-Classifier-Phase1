@@ -35,8 +35,76 @@ static func setup(game, site: String, template: String) -> void:
 	lay_hub_roads(game.forces)
 	if template == "fronts":
 		game.map_template = template
+		_make_outposts(game,site.get_slice("_",0))
 		_add_rear_hub(game,site.get_slice("_",0))
 		_place_front_armies(game,site.get_slice("_",0))
+
+# Project 1 slice 2b: each forward base becomes an outpost, a 50 m trench across the front with a bunker at each end and
+# a Logistics Center, building defensive works only. The base's other buildings, units and pipes go; its trade trucks
+# move to the hub and wait on the map's true rear edge level with it.
+const TRENCH_AHEAD := 25.0 # Map units in front of the old Center, towards the enemy.
+static func _make_outposts(game, side: String) -> void:
+	var forces: Forces = game.forces
+	var toward := -1.0 if side == "red" else 1.0
+	var hub: String = side+"_hub"
+	var trucks: Dictionary = forces._enemies if side == "red" else forces._neutrals
+	var roster: Dictionary = forces._enemies if side == "red" else forces._units
+	var moved := 0
+	for id: String in trucks.keys():
+		var truck: Dictionary = trucks[id]
+		if truck.kind != "delivery_truck" or truck.get("home_site_id","") != side+"_north": continue
+		trucks.erase(id)
+		truck.id = hub+"_"+id.trim_prefix(side+"_north_")
+		truck.home_site_id = hub
+		truck.position = _hub_truck_home(side,moved)
+		truck.home_position = truck.position
+		trucks[truck.id] = truck
+		moved += 1
+	for site: String in Registry.site_ids(side):
+		for list: Dictionary in [roster,trucks]:
+			for id: String in list.keys():
+				if list[id].get("home_site_id","") == site: list.erase(id)
+		var production: Production = game.registry.records[site].production
+		production.buildings.clear()
+		_add_logistics_center(game,production,Map.site_anchor(site))
+		production.outpost = true
+		_dig_outpost(forces,Map.site_anchor(site)+Vector2(toward*TRENCH_AHEAD,0.0))
+	game.registry.records[side+"_north"].production.oil.pipes.clear() # The hub lays its own.
+	game.registry.refresh_buildings()
+	forces.set_world_buildings(game.registry.buildings)
+
+# On the map's rear edge, just inside, level with the hub; the nearest passable ground along the edge.
+static func _hub_truck_home(side: String, index: int) -> Vector2:
+	var x: float = Map.BOUNDS.end.x-1.0 if side == "red" else Map.BOUNDS.position.x+1.0
+	var y: float = Map.hub_anchor(side).y+16.0*index
+	for step in 200:
+		for sign in [1.0,-1.0]:
+			var at := Vector2(x,y+sign*step*2.0)
+			if World.passable(at,"technical"): return at
+	push_error("No passable rear edge for the hub's trucks")
+	return Vector2(x,y)
+
+# The trench runs north-south, centred on a coarse cell boundary so each end bunker has its own cell.
+static func _dig_outpost(forces: Forces, front: Vector2) -> void:
+	var field = forces.field
+	var boundary := roundf(front.y/Field.CELL_SIZE)*Field.CELL_SIZE
+	var half := 25.0/World.METRES_PER_UNIT
+	var top := Field.fine_key(Vector2(front.x,boundary-half+Field.FINE*0.5))
+	var cells := Forces.wall_cells(top,top+Vector2i(0,9))
+	for cell: Vector2i in cells:
+		var error := forces.work_error("trench",Field.key_center(cell),forces.controlled_side,false)
+		if error != "": push_error("Outpost trench: "+error)
+		field.structures[cell] = "trench"
+		forces.wall_axes[cell] = Vector2i.DOWN
+	forces.piece_poses.merge(Forces.line_poses(cells))
+	for end in [-1.0,1.0]:
+		var at: Vector2 = forces.work_position("bunker",Vector2(front.x,boundary+end*(half+10.0/World.METRES_PER_UNIT)))
+		var error := forces.work_error("bunker",at,forces.controlled_side,false)
+		if error != "": push_error("Outpost bunker: "+error)
+		var cell := Field.work_key("bunker",at)
+		field.structures[cell] = "bunker"
+		field.structure_positions[cell] = at
+	forces.replan_vehicles()
 
 # Project 1 slice 2 rear base (three-projects.md): Barracks, Logistics Center, Construction Center with 1 Bulldozer,
 # Gold Mine with 1 Miner, Vehicle Factory, and 1 Oil Well with its Refinery and pipeline, laid out like the
@@ -73,6 +141,7 @@ static func _add_rear_hub(game, side: String) -> void:
 	registry.records.merge(records)
 	for id: String in registry.records: registry.records[id].economy = shared
 	registry.shared_economy = true
+	shared.income_per_minute = float(Production.Data.SETTINGS.get("fronts_base_income",10.0)) # Outposts add theirs each tick.
 	registry.attach(game.forces)
 	registry.activate(game,hub)
 	_add_logistics_center(game,production,anchor)

@@ -2067,7 +2067,7 @@ func _script_bombard(host: Dictionary, record: Dictionary, sizes: Array, jets: b
 # with nothing in sight it area-suppresses where an enemy was last seen. A pursuer is a seen ground enemy within its
 # reach or the group's. Each covering unit that carries smoke throws it halfway to a pursuer that can reach that unit;
 # smoke blocks sight and fire both ways. Works for whichever side the player controls (`drill.side`). A unit carries a few (workbook, `smoke_used`)
-# and refills stopped near the kind of building that makes it. Ends when both are there; any other order takes that unit out (`unit.retro`).
+# and refills stopped near the kind of building that makes it, or any Logistics Center. Ends when both are there; any other order takes that unit out (`unit.retro`).
 # A drill: {number, halves:[ids,ids], mover, leg, longest, starts:{id}, goals:{id}, threat (once an enemy was seen)}.
 const RETRO_PERIOD := 0.5
 const SMOKE_REFILL_REACH := 100.0 # Map units; the same reach as a Barracks rearm.
@@ -2128,7 +2128,7 @@ func _refill_smoke() -> void:
 		if not unit.has("smoke_used") or unit.destination != null or unit.has("retro"): continue
 		var maker: String = ProductionData.PRODUCTS.get(unit.get("variant",""),{}).get("building","")
 		for building: Dictionary in _own_buildings(unit).values():
-			if building.get("kind","") == maker and _usable_factory(building) and unit.position.distance_to(building.position) <= SMOKE_REFILL_REACH:
+			if building.get("kind","") in [maker,"logistics_center"] and _usable_factory(building) and unit.position.distance_to(building.position) <= SMOKE_REFILL_REACH:
 				unit.erase("smoke_used")
 				break
 

@@ -2064,6 +2064,7 @@ func _step_site(delta: float, first: bool) -> void:
 			forces.add_unit("armored_car",_free_spawn(Forces.ASSEMBLY_POINTS[1]))
 			_notify("Armored car ready at the workshop")
 		economy.step(delta,production_view.production)
+		if registry != null and registry.shared_economy: economy.step_outposts(delta,registry.held_outposts(),production_view.production)
 	mining.step(delta,forces,production_view.production,economy,player_side(),forces.home_site_id if registry != null else "",first)
 	for deposit_id: String in (mining.captured if first else []):
 		_notify("Gold deposit %s captured: Miners can work it" % deposit_id)

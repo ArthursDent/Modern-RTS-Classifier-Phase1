@@ -32,6 +32,7 @@ var oil := OilNetwork.new()
 # their output for Cargo Trucks. False (the enemy commander, spectator games, rule tests) keeps instant site stock.
 var hauled := false
 var free_trucks_granted := false # Only the site's first Logistics Center brings free Cargo Trucks.
+var outpost := false # Project 1 fronts start: a forward outpost builds defensive works only, no buildings.
 # Player sites only (the world sets both each step; rule tests and the enemy commander keep the defaults).
 var commander_check := Callable() # True while this site has a Commander on the map. Unset: no limit.
 var homed_aircraft := Callable() # (factory id) -> aircraft parked there or away from it. Unset: none.
@@ -66,7 +67,7 @@ func refund_materials(id: String, inputs: Dictionary, economy) -> void:
 var neighbours: Array = [] # Other site registries sharing the map; their buildings also block placement.
 
 func export_state() -> Dictionary:
-	return {"buildings":buildings.duplicate(true),"next":_next_number,"oil":oil.export_state(),"home_site_id":home_site_id,"side":side,"id_prefix":id_prefix,"free_trucks_granted":free_trucks_granted}
+	return {"buildings":buildings.duplicate(true),"next":_next_number,"oil":oil.export_state(),"home_site_id":home_site_id,"side":side,"id_prefix":id_prefix,"free_trucks_granted":free_trucks_granted,"outpost":outpost}
 
 func import_state(state: Dictionary) -> void:
 	buildings = state.buildings.duplicate(true)
@@ -75,6 +76,7 @@ func import_state(state: Dictionary) -> void:
 	side = state.get("side","blue")
 	id_prefix = state.get("id_prefix",id_prefix)
 	free_trucks_granted = state.get("free_trucks_granted",false)
+	outpost = state.get("outpost",false)
 	oil.import_state(state.oil)
 
 static func staff_required() -> int:
@@ -199,6 +201,8 @@ static func footprint_rect(kind: String, at: Vector2, axis := Vector2i.DOWN) -> 
 func placement_error(kind: String, at: Vector2, mining = null, working_age: float = INF, axis := Vector2i.DOWN, height_fn := Callable()) -> String:
 	if not Data.BUILDINGS.has(kind):
 		return "Unknown building"
+	if outpost:
+		return "Only defensive works can be built at a forward outpost"
 	var requirement: String = requirement_error(kind)
 	if requirement != "":
 		return requirement
@@ -507,7 +511,7 @@ func set_training_factor(id: String, factor: float) -> bool:
 	building["training_factor"] = factor
 	return true
 
-# Infantry kits (Javelin, SA-7, Jammer): one per squad, recruited with it or fitted near a Barracks.
+# Infantry kits (Javelin, SA-7, Jammer): one per squad, recruited with it or fitted near a Barracks or Logistics Center.
 static func kit_cost(kit: String) -> float:
 	if kit == "jammer": return float(Data.SETTINGS.jammer_cost)
 	return float((Data.JAVELIN_UPGRADE if kit == "javelin" else Data.SA7_UPGRADE).cost)
@@ -754,7 +758,7 @@ func kit_training_error(kit: String, unit_id: String, forces, gold: float, stock
 	if gold < kit_cost(kit):
 		return "Needs %dg" % ceili(kit_cost(kit))
 	if _nearest_javelin_barracks(unit.position) == "":
-		return "Needs an operational Barracks within %d" % roundi(JAVELIN_RADIUS)
+		return "Needs an operational Barracks or Logistics Center within %d" % roundi(JAVELIN_RADIUS)
 	return ""
 
 func start_kit_training(kit: String, unit_id: String, forces, economy) -> String:
@@ -778,7 +782,7 @@ func step_kit_training(kit: String, delta: float, forces) -> void:
 		if remaining <= EPSILON:
 			continue
 		var barracks := _rearm_barracks(unit,kit+"_barracks")
-		if barracks.is_empty() or barracks.kind != "barracks" or not operational(barracks.id):
+		if barracks.is_empty() or barracks.kind not in REARM_KINDS or not operational(barracks.id):
 			continue
 		if unit.get("destination") != null or unit.position.distance_to(barracks.position) > JAVELIN_RADIUS:
 			continue
@@ -818,14 +822,16 @@ func _rearm_barracks(unit: Dictionary, key: String) -> Dictionary:
 			unit[key] = id
 	return buildings.get(id,{})
 
-# Any friendly Barracks rearms (user, 2026-11-25); the Barracks' own site steps the rearm.
+# Any friendly Barracks rearms (user, 2026-11-25), and so does any Logistics Center (project 1, all rearmament);
+# the building's own site steps the rearm.
+const REARM_KINDS := ["barracks","logistics_center"]
 func _nearest_javelin_barracks(at: Vector2) -> String:
 	var best := ""
 	var nearest := JAVELIN_RADIUS
 	for site in [self]+neighbours:
 		for id: String in site.buildings:
 			var building: Dictionary = site.buildings[id]
-			if building.kind != "barracks" or not site.operational(id):
+			if building.kind not in REARM_KINDS or not site.operational(id):
 				continue
 			var distance: float = at.distance_to(building.position)
 			if distance <= nearest:

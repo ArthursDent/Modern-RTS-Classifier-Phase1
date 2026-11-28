@@ -67,6 +67,7 @@ func _run() -> void:
 	var gold: float = economy.gold
 	for i in 20: game._physics_process(0.05)
 	var gained: float = economy.gold-gold
+	baseline += game.registry.held_outposts()*economy.outpost_gold_rate()/60.0 # Slice 2c: each held outpost pays too.
 	check(absf(gained-(1.0+baseline)) < 0.2,"Income accrues once a second, not once per location (gained %.2f, expected %.2f)" % [gained,1.0+baseline])
 	# The hub's Miner works the hub's deposit.
 	var deposit: Dictionary = game.mining.deposit_by_id("blue_hub:GOLD")

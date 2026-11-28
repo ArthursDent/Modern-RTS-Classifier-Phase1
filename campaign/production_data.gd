@@ -250,6 +250,7 @@ const DEFAULT_SETTINGS := {
 	"jammer_cost":50.0, "jammer_seconds":30.0, "jammer_radius":95.0,
 	"flank_side_damage":1.5, "flank_rear_damage":2.0, "flank_turn_rate":45.0, "retro_bound_m":30.0, "unit_smoke":1.0,
 	"full_accuracy_range":0.25, "max_range_accuracy":0.5,
+	"fronts_base_income":10.0, "outpost_gold_floor":10.0, "outpost_gold_share":0.1, "outpost_population":10.0,
 	"ew_pair_baseline":20.0, "ew_origin_radius":40.0, "ew_report_seconds":30.0,
 	"barracks_l2_kills":5.0, "barracks_l3_kills":15.0,
 	"barracks_l2_cost":250.0, "barracks_l3_cost":500.0,

@@ -62,6 +62,10 @@ func refresh_buildings() -> void:
 	for id: String in records:
 		buildings.merge(records[id].production.buildings)
 
+# Fronts start: forward outposts that still have a finished Logistics Center. Slice 3 decides how a site is taken.
+func held_outposts() -> int:
+	return records.values().filter(func(r): return r.production.outpost and r.production.has_operational("logistics_center")).size()
+
 func owner_of(building_id: String) -> String:
 	for id: String in records:
 		if records[id].production.buildings.has(building_id): return id
