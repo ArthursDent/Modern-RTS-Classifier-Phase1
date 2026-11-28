@@ -2221,6 +2221,10 @@ func _retro_cover(drill: Dictionary, ids: Array, pursuer: Dictionary) -> void:
 # line, and attacks. `record.flank` = {side, flankers, point (engage point), waypoints {id: [Vector2]}, go}.
 const FLANK_ARC_STEP := 0.45 # radians between arc waypoints
 const FLANK_END := 1.75 # radians past the engaging line's bearing, i.e. onto the enemy's flank
+# After the arc a flanker holds near maximum range (user, 2026-11-27): closer than the pinning part it draws every
+# defender's fire. It moves in only from beyond FLANK_CLOSE of its range, to FLANK_HOLD of it.
+const FLANK_CLOSE := 0.95
+const FLANK_HOLD := 0.9
 func _script_flank(host: Dictionary, record: Dictionary) -> void:
 	var plan: Dictionary = record.get("flank",{})
 	if plan.is_empty(): return
@@ -2290,8 +2294,8 @@ func _script_flank(host: Dictionary, record: Dictionary) -> void:
 		if _enemies.has(String(unit.get("focus",""))): continue
 		var strike := foe
 		var own := direct_reach(unit) if FIRE_RANGE.has(unit.kind) else 0.0
-		if unit.position.distance_to(strike.position) > own*0.8 and own > 0.0:
-			submit_move(unit.id,strike.position+(unit.position-strike.position).normalized()*own*0.6)
+		if unit.position.distance_to(strike.position) > own*FLANK_CLOSE and own > 0.0:
+			submit_move(unit.id,strike.position+(unit.position-strike.position).normalized()*own*FLANK_HOLD)
 		submit_attack(unit.id,strike.id)
 
 # Order a move that ends facing `direction` (a unit that cannot move there keeps its old facing).

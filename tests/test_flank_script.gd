@@ -106,6 +106,7 @@ func _run() -> void:
 	var pinned := false
 	var area := false
 	var struck := false
+	var stand := INF # Nearest a flanker stands, as a share of its range, while attacking after the arc.
 	var radius := enemy_reach*1.2+15.0
 	var widest := 0.0
 	var flankers: Array = record.flank.flankers.duplicate()
@@ -130,7 +131,10 @@ func _run() -> void:
 			var u: Dictionary = f._units[id]
 			if not record.flank.waypoints.get(id,[]).is_empty() and u.destination != null:
 				closest = minf(closest,u.position.distance_to(f._enemies[foe].position))
-			if f._units[id].get("focus","") == foe: struck = true
+			if f._units[id].get("focus","") == foe:
+				struck = true
+				if u.destination == null and record.flank.waypoints.get(id,[]).is_empty():
+					stand = minf(stand,u.position.distance_to(f._enemies[foe].position)/f.direct_reach(u))
 		for id: String in ids:
 			if not f._units.has(id) or record.flank.flankers.has(id): continue
 			pinned = pinned or f._units[id].get("focus","") == foe
@@ -138,6 +142,7 @@ func _run() -> void:
 	check(pinned and not area,"The engaging part pins with aimed fire, not area fire")
 	check(closest > enemy_reach,"The flankers arc outside the enemy's range (closest %d > %d)" % [closest,enemy_reach])
 	check(struck,"After the arc the flankers attack, though two holders died")
+	check(stand >= 0.8 and stand <= 1.0,"Flankers hold near maximum range instead of closing in (%.2f of range)" % stand)
 	check(widest > 0.0 and widest <= radius*1.05,"The flankers circle just outside reach (widest %d, radius %d)" % [widest,radius])
 	var saved := Save.snapshot(game)
 	check(Save.restore(game,saved) == "" and game.forces._units.values().any(func(u): return u.get("orphan_script",{}).get("script","") == "right_flank"),"Flank script survives save/load")
