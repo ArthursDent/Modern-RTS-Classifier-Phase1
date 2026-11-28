@@ -173,7 +173,7 @@ const DEFAULT_PRODUCTS := {
 		"sim":{"kind":"technical","breacher":true}, "members":1, "health":500.0, "personnel":2,
 		"sheet":{"weapon":"None","damage":"None","attack":0,"rate":"none","shots_per_second":0.0,"armor":"heavy armor","range":0,"observation":600,"targets":"None (breaches)","armor_pen":0,"movement":[150,150,10]}},
 	"cargo_truck": {"name":"Cargo Truck", "cost":100.0, "seconds":30.0, "building":"logistics_center", "requires":[], "steel":2,
-		"sim":{"kind":"technical","cargo_truck":true}, "members":1, "health":200.0, "personnel":2,
+		"sim":{"kind":"technical","cargo_truck":true}, "capacity":12, "members":1, "health":200.0, "personnel":2,
 		"sheet":{"weapon":"None","damage":"None","attack":0,"rate":"none","shots_per_second":0.0,"armor":"unarmored","range":0,"observation":500,"suppression":0,"targets":"None","armor_pen":0,"movement":[150,150,10],"firing":"None"}},
 	"miner": {"name":"Miner Vehicle", "cost":100.0, "seconds":30.0, "building":"gold_mine", "buildings":["gold_mine","iron_mine","rare_earth_mine"], "requires":[],
 		"sim":{"kind":"technical","miner":true}, "members":1, "health":300.0, "personnel":2,

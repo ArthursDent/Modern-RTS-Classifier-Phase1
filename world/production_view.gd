@@ -929,7 +929,7 @@ func _update_transport(lead: Dictionary) -> void:
 	unload_button.text = "Unload\n%d/%d carried" % [used,capacity]
 	unload_button.disabled = used == 0
 	_sync_cargo_cards(lead)
-	unload_button.tooltip_text = "Right-click the APC with infantry selected to board. Passengers cannot fire or be hit; if it is destroyed they spill out wounded."
+	unload_button.tooltip_text = "Right-click the transport with infantry selected to board. Passengers cannot fire or be hit; if it is destroyed they spill out wounded."
 
 # A card for every carried company: strength, type and a click to unload just that company.
 func _sync_cargo_cards(lead: Dictionary) -> void:
@@ -1860,6 +1860,7 @@ func _cut_ground() -> bool:
 	var trenches: Array[Vector2i] = []
 	var angled := {} # Angled trench pieces, cell -> pose.
 	for key: Vector2i in field.road_cells:
+		if field.paved_cells.has(key): continue
 		wanted[key] = [World.to_metres(Field.key_center(key)),RoadCut.HALF]
 	for key: Vector2i in field.structures:
 		if field.structures[key] == "trench":
@@ -1970,6 +1971,38 @@ func _pad(building: Dictionary) -> MeshInstance3D:
 	world.add_child(node)
 	return node
 
+# The fronts map's wide roads: one ribbon each, draped on the ground.
+var main_road_node: Node3D
+var _main_road_stamp := 0
+func _sync_main_roads() -> void:
+	var roads: Array = world.forces.field.main_roads
+	var stamp := roads.hash() if not roads.is_empty() else 0
+	if stamp == _main_road_stamp and (stamp == 0 or is_instance_valid(main_road_node)): return
+	_main_road_stamp = stamp
+	if is_instance_valid(main_road_node): main_road_node.queue_free()
+	main_road_node = Node3D.new()
+	main_road_node.name = "MainRoads"
+	add_child(main_road_node)
+	for road: Array in roads:
+		var a: Vector2 = World.to_metres(road[0])
+		var b: Vector2 = World.to_metres(road[1])
+		var across := (b-a).normalized().orthogonal()*12.0
+		var steps := ceili(a.distance_to(b)/10.0)
+		var tool := SurfaceTool.new()
+		tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for i in steps:
+			var near := a.lerp(b,float(i)/steps)
+			var far := a.lerp(b,float(i+1)/steps)
+			for corner: Vector2 in [near-across,far-across,near+across,far-across,far+across,near+across]:
+				tool.set_uv(corner/5.0)
+				tool.add_vertex(world.ground(corner/World.METRES_PER_UNIT)+Vector3(0,0.2,0))
+		tool.generate_normals()
+		var mesh := MeshInstance3D.new()
+		mesh.mesh = tool.commit()
+		mesh.material_override = _road_material("bed")
+		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		main_road_node.add_child(mesh)
+
 func _sync_works() -> void:
 	var forces = world.forces
 	var present := {}
@@ -1982,7 +2015,9 @@ func _sync_works() -> void:
 				work_nodes.erase(cell)
 	for cell: Vector2i in forces.field.structures:
 		present[cell] = {"kind":forces.field.structures[cell],"site":false}
+	_sync_main_roads()
 	for cell: Vector2i in forces.field.road_cells:
+		if forces.field.paved_cells.has(cell): continue
 		present[cell] = {"kind":"road","site":false}
 	for cell: Vector2i in forces.field.bridge_cells:
 		present[cell] = {"kind":"bridge","site":false}
@@ -3842,6 +3877,7 @@ func _cargo_toggle_haul() -> void:
 
 func _update_cargo_truck() -> void:
 	var lead := _lead()
+	_update_transport(lead)
 	title.text = "Cargo Truck  (%s)" % lead.id
 	var freight: Dictionary = Rail.clean_freight(lead.get("freight",{}))
 	var cars: float = Rail.freight_boxcars(freight)

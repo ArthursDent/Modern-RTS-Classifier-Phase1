@@ -219,6 +219,8 @@ static func type_factor(targets: Array, victim: Dictionary) -> float:
 
 func _init() -> void:
 	Battlefield.road_cells.clear() # Built roads belong to one game.
+	Battlefield.main_roads.clear()
+	Battlefield.paved_cells.clear()
 	Battlefield.bridge_cells.clear()
 	Battlefield.pipe_cells.clear()
 	super(false)
@@ -524,8 +526,14 @@ func boarding_error(passenger_id: String, apc_id: String) -> String:
 		return "The Chinook must land first"
 	if passenger.kind != "rifle" or passenger.get("has_drone",false) or not passenger.drones.is_empty():
 		return "Only infantry can board"
+	if apc.get("cargo_truck",false):
+		# A Cargo Truck carries infantry or goods, never both (user, 2026-11-28: squads ride in trucks).
+		if is_commander(passenger_id):
+			return "A Commander cannot ride in a Cargo Truck"
+		if not Rail.clean_freight(apc.get("freight",{})).is_empty():
+			return "The truck is carrying goods"
 	if transport_load(apc)+Combat.alive_members(passenger) > capacity:
-		return "APC full (%d/%d)" % [transport_load(apc),capacity]
+		return "%s full (%d/%d)" % ["Truck" if apc.get("cargo_truck",false) else "APC",transport_load(apc),capacity]
 	return ""
 
 # Order a company to board: it walks to the APC and boards on arrival (instantly when already in reach).
@@ -536,6 +544,8 @@ func submit_board(passenger_id: String, apc_id: String) -> String:
 	var roster := _roster_of(passenger_id)
 	var passenger: Dictionary = roster[passenger_id]
 	var apc: Dictionary = roster[apc_id]
+	if apc.get("cargo_truck",false):
+		submit_stop(apc_id) # Wait for the squad: ends automatic hauling and any empty run.
 	if passenger.position.distance_to(apc.position) <= BOARD_REACH:
 		_board(passenger_id,apc_id)
 		return ""
@@ -1695,7 +1705,10 @@ func _compute_route(unit: Dictionary, from: Vector2, target: Vector2) -> PackedV
 	elif movement_kind != "large_drone":
 		# Outpost and Stonecross share the battlefield router, including built walls.
 		if theatre:
-			if (_is_road_hauler(unit) or unit.get("builder",false)) and not field.road_cells.is_empty():
+			var by_road := _main_road_route(from, target, movement_kind) if movement_kind != "rifle" else PackedVector2Array()
+			if not by_road.is_empty():
+				points = by_road
+			elif (_is_road_hauler(unit) or unit.get("builder",false)) and not field.road_cells.is_empty():
 				points = field.road_preferred_route(from, target, ROAD_SEARCH_CELLS)
 				if points.is_empty() and from != target:
 					points = World.route(from, target, movement_kind, field)
@@ -1709,6 +1722,41 @@ func _compute_route(unit: Dictionary, from: Vector2, target: Vector2) -> PackedV
 		return PackedVector2Array()
 	if movement_kind != "large_drone" and along_trench.is_empty():
 		points = avoid_buildings(from,points)
+	return points
+
+# Vehicles ride the wide roads when that is cheaper than the straight line, off-road distance counting
+# OFF_ROAD_COST times as much (user, 2026-11-28). Roads of one side meet at the hub. Empty: take the ordinary route.
+const MIN_ROAD_RIDE := 25.0 # Map units; shorter rides are not worth the turn.
+func _main_road_route(from: Vector2, target: Vector2, movement_kind: String) -> PackedVector2Array:
+	var off := Battlefield.OFF_ROAD_COST
+	var best := from.distance_to(target)*off
+	var ride: Array = []
+	for entry: Array in Battlefield.main_roads:
+		var on := Geometry2D.get_closest_point_to_segment(from,entry[0],entry[1])
+		for exit: Array in Battlefield.main_roads:
+			if entry[2] != exit[2]: continue
+			var leave := Geometry2D.get_closest_point_to_segment(target,exit[0],exit[1])
+			var same: bool = entry == exit
+			var length: float = on.distance_to(leave) if same else on.distance_to(entry[0])+exit[0].distance_to(leave)
+			var between: float = 0.0 if same else entry[0].distance_to(exit[0])
+			var cost: float = length+off*(from.distance_to(on)+target.distance_to(leave)+between)
+			if length >= MIN_ROAD_RIDE and cost < best:
+				best = cost
+				ride = [on,leave] if same else [on,entry[0],exit[0],leave]
+	var points := PackedVector2Array()
+	if ride.is_empty(): return points
+	var at: Vector2 = from
+	if from.distance_to(ride[0]) > 1.0:
+		points = World.route(from,ride[0],movement_kind,field)
+		if points.is_empty(): return points
+	at = ride[0]
+	for i in range(1,ride.size()):
+		points.append_array(field._detour_walls(at,PackedVector2Array([ride[i]]),true))
+		at = ride[i]
+	if at.distance_to(target) > 0.1:
+		var leg := World.route(at,target,movement_kind,field)
+		if leg.is_empty(): return PackedVector2Array()
+		points.append_array(leg)
 	return points
 
 func _assign_route(unit: Dictionary, target: Vector2) -> bool:

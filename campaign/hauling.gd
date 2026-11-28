@@ -117,7 +117,7 @@ static func assign(forces, side: String, roster: Dictionary, blocked: Dictionary
 			and float(b.get("hp",0.0)) > 0.0 and float(b.get("build_remaining",0.0)) <= 0.000001)
 		var trucks: Array = roster.values().filter(func(u): return u.get("cargo_truck",false) and (site == "" or u.get("home_site_id","") == site))
 		for truck: Dictionary in trucks:
-			if not truck.get("haul",true) or truck.has("freight_order") or truck.destination != null:
+			if not truck.get("haul",true) or truck.has("freight_order") or truck.destination != null or not truck.get("cargo",[]).is_empty():
 				continue
 			if not Rail.clean_freight(truck.get("freight",{})).is_empty():
 				# An interrupted run: take the load back to the Center.

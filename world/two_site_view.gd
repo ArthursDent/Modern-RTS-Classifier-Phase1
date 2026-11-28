@@ -266,7 +266,7 @@ func sync_capture_points(points: Array) -> void:
 # Road and rail leading from each Export Hub off the map (user, 2026-11-27). Scenery only: no speed bonus,
 # no trains and nothing to damage.
 const HUB_ROAD_OFFSET := 16.0 # Metres south of the track, clear of the station.
-const HUB_ROAD_WIDTH := 8.0
+const HUB_ROAD_WIDTH := 24.0
 func _build_hub_links() -> void:
 	for hub: Dictionary in Map.definition().placement.map_edit_20261126.export_hubs:
 		var middle := (Map.point([hub.extent_m[0],hub.extent_m[1]])+Map.point([hub.extent_m[2],hub.extent_m[3]]))*0.5*METRES_PER_UNIT

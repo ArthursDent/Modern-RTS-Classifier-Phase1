@@ -8,6 +8,10 @@ Preserved from the 2026-11-25 handoff. Historical status notes and completed ite
 
 - Multi-player on a modified two-site map, micro-intensive logistics, and fire and maneuver: [brief and starting point](three-projects.md). Order agreed 2026-11-27: fire and maneuver first.
 
+### Fronts playtest (user, 2026-11-28)
+
+- Seven items (wider roads, road auto-routing, old deposits, contact alert, export road, Ctrl+right-click waypoints, infantry in Cargo Trucks): [playtest-2026-11-28.md](playtest-2026-11-28.md).
+
 ### Optional commander decision predictor (user direction, 2026-11-27)
 
 - After the identification comparison works, predict order types from the current

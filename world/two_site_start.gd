@@ -33,7 +33,7 @@ static func setup(game, site: String, template: String) -> void:
 		_setup_pair(game,site)
 	else:
 		_setup_site(game,site,template)
-	lay_hub_roads(game.forces)
+	lay_hub_roads(game.forces,template)
 	if template == "fronts":
 		game.map_template = template
 		_make_outposts(game,site.get_slice("_",0))
@@ -174,11 +174,40 @@ static func _add_rear_hub(game, side: String) -> void:
 
 # Project 1 (2026-11-27): finished roads from each side's hub to both of its forward sites, in a V.
 # Drawn turned along the true line, like a dragged road.
-static func lay_hub_roads(forces: Forces) -> void:
+static func lay_hub_roads(forces: Forces, template := "") -> void:
+	if template == "fronts":
+		register_main_roads()
+		for cell: Vector2i in Field.paved_cells: Field.road_cells[cell] = true
+		return
 	for road: Dictionary in Map.hub_edit().roads_m:
 		var cells := Forces.wall_cells(Field.fine_key(Map.point(road.line_m[0])),Field.fine_key(Map.point(road.line_m[1])))
 		for cell: Vector2i in cells: Field.road_cells[cell] = true
 		forces.piece_poses.merge(Forces.line_poses(cells))
+
+# The fronts roads are 24 m wide (user, 2026-11-28): each hub's V to its forward sites, and an export road from the
+# hub's clearing to the map's rear edge, where the trade trucks wait. Derived from the map, so a load calls this too.
+const MAIN_ROAD_HALF := 12.0/(4000.0/960.0) # Map units.
+const HUB_CLEARING_HALF := 300.0/(4000.0/960.0)
+static func register_main_roads() -> void:
+	Field.main_roads.clear()
+	Field.paved_cells.clear()
+	for road: Dictionary in Map.hub_edit().roads_m:
+		Field.main_roads.append([Map.point(road.line_m[0]),Map.point(road.line_m[1]),str(road.side)])
+	for side: String in ["blue","red"]:
+		var toward := 1.0 if side == "red" else -1.0
+		var start := Map.hub_anchor(side)+Vector2(toward*HUB_CLEARING_HALF,0.0)
+		var edge: float = Map.BOUNDS.end.x-1.0 if side == "red" else Map.BOUNDS.position.x+1.0
+		Field.main_roads.append([start,Vector2(edge,start.y),side])
+	for road: Array in Field.main_roads:
+		var box := Rect2(road[0],Vector2.ZERO).expand(road[1]).grow(MAIN_ROAD_HALF)
+		var low := Field.fine_key(box.position)
+		var high := Field.fine_key(box.end)
+		for y in range(low.y,high.y+1):
+			for x in range(low.x,high.x+1):
+				var cell := Vector2i(x,y)
+				var at := Field.key_center(cell)
+				if Map.BOUNDS.has_point(at) and at.distance_to(Geometry2D.get_closest_point_to_segment(at,road[0],road[1])) <= MAIN_ROAD_HALF:
+					Field.paved_cells[cell] = true
 
 # The project 1 starting army at each of the player's forward sites, in place of the prepared start's fighting units.
 const FRONT_ARMY := ["infantry","infantry","technical","technical","engineer","engineer_technical"]

@@ -45,6 +45,10 @@ static var _road_generation := 0 # Legacy startup must not discard a fixture's e
 # piece (a fine key) is a vehicle-passable Road; a road is a chain of orthogonally touching pieces that starts at
 # open ground. Global like the terrain it edits; Forces clears it for a new game.
 static var road_cells: Dictionary = {} # fine Vector2i -> true
+# The fronts map's wide roads (user, 2026-11-28): [hub end, far end, side] in map units. Their road cells are also in
+# `paved_cells`, which the view draws as one ribbon per road instead of a model per piece.
+static var main_roads: Array = []
+static var paved_cells: Dictionary = {}
 # Bridged river and trench pieces: fine key -> bridge number. One river span shares a number. Global like roads.
 static var bridge_cells: Dictionary = {}
 # Built oil pipeline pieces: fine key -> true (synced from OilNetwork.pipes). Pipes block vehicles unless a road or bridge crosses them.
@@ -631,6 +635,8 @@ static func _obstacles() -> Array:
 static func _sync_definition() -> void:
 	if _road_generation != Map.generation:
 		road_cells.clear()
+		main_roads.clear()
+		paved_cells.clear()
 		bridge_cells.clear()
 		pipe_cells.clear()
 		_road_generation = Map.generation

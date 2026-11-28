@@ -394,6 +394,8 @@ func _send_to_freight_endpoint(unit: Dictionary, ep: Dictionary) -> bool:
 func _begin_freight_order(unit: Dictionary, side: String, action: String, source_id: String, dest_id: String, manifest: Array) -> String:
 	if unit.is_empty() or not unit.get("cargo_truck",false):
 		return "Select a Cargo Truck"
+	if not unit.get("cargo",[]).is_empty():
+		return "Unload the infantry first"
 	var first_id := dest_id if action == "deliver" else source_id
 	var first_ep := freight_endpoint(first_id, side)
 	if first_ep.is_empty():

@@ -2457,6 +2457,11 @@ func restore_scenario(value: Dictionary) -> void:
 	forces.red_drone_economy = economy if player_side() == "red" else null
 	if MapStart.paired(map_template):
 		registry = Registry.blank(self,player_side(),map_template)
+	if map_template == "fronts":
+		MapStart.register_main_roads()
+	else:
+		Field.main_roads.clear()
+		Field.paved_cells.clear()
 	capture_points.reset(value.id == "two_site_map_dev")
 
 func _build_geography() -> void:
@@ -3220,7 +3225,7 @@ func capture_at_screen(screen: Vector2) -> bool:
 	_sync_units(0.0)
 	return sent > 0
 
-# Right-click on a friendly APC: every selected infantry company boards it while capacity lasts.
+# Right-click on a friendly APC or Cargo Truck: every selected infantry company boards it while capacity lasts.
 func board_at_screen(screen: Vector2) -> bool:
 	var apc_id := pick_unit(screen)
 	if apc_id == "" or not player_units().has(apc_id) or forces.transport_capacity(player_units()[apc_id]) <= 0:
