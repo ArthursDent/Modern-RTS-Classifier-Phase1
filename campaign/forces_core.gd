@@ -2292,7 +2292,9 @@ func _script_flank(host: Dictionary, record: Dictionary) -> void:
 				continue
 		unit.erase("flank_leg")
 		if _enemies.has(String(unit.get("focus",""))): continue
-		var strike := foe
+		var strike := foe # Nearest the flanker itself: measured from another, it would stand closer to this one than the pinners do.
+		for enemy: Dictionary in foes:
+			if unit.position.distance_squared_to(enemy.position) < unit.position.distance_squared_to(strike.position): strike = enemy
 		var own := direct_reach(unit) if FIRE_RANGE.has(unit.kind) else 0.0
 		if unit.position.distance_to(strike.position) > own*FLANK_CLOSE and own > 0.0:
 			submit_move(unit.id,strike.position+(unit.position-strike.position).normalized()*own*FLANK_HOLD)

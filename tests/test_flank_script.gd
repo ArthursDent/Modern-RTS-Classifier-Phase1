@@ -24,6 +24,8 @@ func _run() -> void:
 	var flanker := halves.find(true)
 	var engager := halves.find(false)
 	check(left[flanker].y < left[engager].y and right[flanker].y > right[engager].y,"Left flank sits to the left of the engaging line, right flank to the right")
+	var four := Formations.flank_offsets("right_flank",["infantry","infantry","infantry","infantry"],Vector2.RIGHT)
+	check(range(1,4).all(func(i): return four[i].is_equal_approx(four[i-1]+Vector2(0,Formations.FLANK_SPACING))),"Four squads form one close line, the flanker at its end")
 
 	game = load(ProjectSettings.get_setting("application/run/main_scene")).instantiate()
 	root.add_child(game)
@@ -146,6 +148,16 @@ func _run() -> void:
 	check(widest > 0.0 and widest <= radius*1.05,"The flankers circle just outside reach (widest %d, radius %d)" % [widest,radius])
 	var saved := Save.snapshot(game)
 	check(Save.restore(game,saved) == "" and game.forces._units.values().any(func(u): return u.get("orphan_script",{}).get("script","") == "right_flank"),"Flank script survives save/load")
+	f = game.forces
+	f._units.clear()
+	f._enemies.clear()
+	var near_point: String = f.add_enemy_product("infantry",at)
+	var near_flanker: String = f.add_enemy_product("infantry",at+Vector2(0,12))
+	var lone: String = f.add_product("infantry",at+Vector2(0,32))
+	f._units[lone].sight = 400.0
+	f._update_observations()
+	f._script_flank(f._units[lone],{"group":[],"flank":{"side":1,"flankers":[lone],"point":at+Vector2(-30,0),"waypoints":{},"go":true}})
+	check(f._units[lone].get("focus","") == near_flanker and near_flanker != near_point,"A flanker takes the enemy nearest itself, not nearest the engage point")
 	game.free()
 	if failures == 0: print("PASS: Left/Right Flank split, arc and strike")
 	quit(1 if failures else 0)

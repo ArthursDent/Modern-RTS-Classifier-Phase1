@@ -176,8 +176,10 @@ static func flank_halves(roles: Array) -> Array:
 		for k in range(members.size()-give[role],members.size()): out[members[k]] = true
 	return out
 
-# Engaging half in a line across the order point; flanking half a gap off to `side`, a little behind.
-static func flank_offsets(shape: String, roles: Array, facing: Vector2, spacing: float) -> Array[Vector2]:
+# Engaging part in a line across the order point; flanking part carries the same line on to `side`. Tighter than the
+# other formations: spread out, the defenders all pile onto the middle pinner.
+const FLANK_SPACING := 4.0 # Map units.
+static func flank_offsets(shape: String, roles: Array, facing: Vector2, spacing := FLANK_SPACING) -> Array[Vector2]:
 	var forward := facing.normalized() if facing.length() > 0.0001 else Vector2.LEFT
 	var right := Vector2(-forward.y,forward.x)
 	var halves := flank_halves(roles)
@@ -187,17 +189,17 @@ static func flank_offsets(shape: String, roles: Array, facing: Vector2, spacing:
 		(flank if halves[i] else engage).append(i)
 	var columns_e := mini(maxi(engage.size(),1),6)
 	var columns_f := mini(maxi(flank.size(),1),6)
-	var gap := (columns_e-1)*0.5+(columns_f-1)*0.5+3.0
+	var gap := (columns_e-1)*0.5+(columns_f-1)*0.5+1.0
 	var out: Array[Vector2] = []
 	out.resize(roles.size())
-	for half in [[engage,columns_e,0.0,0.0],[flank,columns_f,flank_side(shape)*gap,-2.0]]:
+	for half in [[engage,columns_e,0.0],[flank,columns_f,flank_side(shape)*gap]]:
 		var list: Array = half[0]
 		var columns: int = half[1]
 		for k in list.size():
 			var row := k/columns
 			var in_row := mini(columns,list.size()-row*columns)
 			var lateral: float = half[2]+(k%columns-(in_row-1)*0.5)
-			out[list[k]] = forward*(half[3]-row)*spacing+right*lateral*spacing
+			out[list[k]] = forward*-row*spacing+right*lateral*spacing
 	return out
 
 static func unlocked_level(advisors: int, complex_level: int, best_kills: int) -> int:

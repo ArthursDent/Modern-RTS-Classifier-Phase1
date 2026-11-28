@@ -92,7 +92,7 @@ func fight(game, mode: String, seed_number: int, totals: Dictionary) -> void:
 		roles.fill("infantry")
 		var halves: Array = Formations.flank_halves(roles)
 		if mode == "built-in no flank": halves.fill(false)
-		var offsets: Array = Formations.flank_offsets("right_flank",roles,Vector2.RIGHT,game.GROUP_SPACING)
+		var offsets: Array = Formations.flank_offsets("right_flank",roles,Vector2.RIGHT)
 		for i in attackers: f.submit_move(ids[i],line+offsets[i])
 		f._units[ids[0]]["commander"] = {"id":"CDR","hp":200.0,"max_hp":200.0,"kills":0,"group":ids.duplicate(),"site":""}
 		f.set_group_script(ids,"right_flank",{"side":1,"flankers":ids.filter(func(id): return halves[ids.find(id)]),"point":line,"waypoints":{},"go":false})

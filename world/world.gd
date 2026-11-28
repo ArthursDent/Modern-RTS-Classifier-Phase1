@@ -3488,7 +3488,7 @@ func active_formation(units: Array, announce := true) -> String:
 # Offsets for the group: role-slot layouts give one per unit in selection order; the rest are in slot order.
 func formation_slots(units: Array, facing: Vector2, shape: String) -> Array[Vector2]:
 	if Formations.is_flank(shape):
-		return Formations.flank_offsets(shape,units.map(func(id): return Formations.role_of(player_units().get(id,{}))),facing,GROUP_SPACING)
+		return Formations.flank_offsets(shape,units.map(func(id): return Formations.role_of(player_units().get(id,{}))),facing)
 	if Formations.is_trained(shape):
 		var i := Formations.TRAINED.find(shape)
 		if i < trained_formations.size(): return Formations.layout_offsets(trained_formations[i].slots,units.map(func(id): return Formations.role_of(player_units().get(id,{}))),facing,GROUP_SPACING)
