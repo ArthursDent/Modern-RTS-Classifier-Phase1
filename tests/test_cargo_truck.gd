@@ -60,10 +60,10 @@ func _rules() -> void:
 	check(truck.speed == miner.speed and truck.terrain_speed == miner.terrain_speed,
 		"Cargo Truck moves like the Miner (%s vs %s)" % [truck.terrain_speed, miner.terrain_speed])
 	check(f.burns_fuel(truck) and is_equal_approx(float(truck.fuel_scale), 1.0) and f.burns_fuel(tech), "Cargo Truck uses 1x Technical fuel rules")
-	check(f.transport_capacity(truck) == 0, "Cargo Truck has zero unit transport capacity")
+	check(f.transport_capacity(truck) == 12, "Cargo Truck carries 12 infantry")
 	var inf_id := f.add_product("infantry", Vector2(52, 50))
 	var cdr_id := f.add_product("commander", Vector2(52, 52))
-	check(f.boarding_error(inf_id, truck_id) != "" and f.commander_board_error(cdr_id, truck_id) != "", "Infantry and Commander cannot board Cargo Truck")
+	check(f.boarding_error(inf_id, truck_id) == "" and f.commander_board_error(cdr_id, truck_id) != "", "Infantry can board a Cargo Truck; the Commander cannot")
 
 	# Boxcar math: 25g + 1 Steel + 5 Fuel = 0.5 + 0.5 + 1.0 = 2.00 boxcars.
 	check(is_equal_approx(Rail.boxcar_capacity("gold"), 50.0) and is_equal_approx(Rail.boxcar_capacity("fuel"), 5.0)

@@ -2435,6 +2435,210 @@
         "clearing_side": 600
       }
     ],
+    "resources": [
+      {
+        "id": "blue_hub:GOLD-1",
+        "side": "blue",
+        "kind": "gold",
+        "position_m": [
+          -2664,
+          1321.0
+        ]
+      },
+      {
+        "id": "blue_hub:GOLD-2",
+        "side": "blue",
+        "kind": "gold",
+        "position_m": [
+          -3164,
+          1612.0
+        ]
+      },
+      {
+        "id": "blue_hub:OIL-1",
+        "side": "blue",
+        "kind": "oil",
+        "position_m": [
+          -3220,
+          1071.0
+        ]
+      },
+      {
+        "id": "blue_hub:OIL-2",
+        "side": "blue",
+        "kind": "oil",
+        "position_m": [
+          -2983,
+          1206.0
+        ]
+      },
+      {
+        "id": "blue_hub:OIL-3",
+        "side": "blue",
+        "kind": "oil",
+        "position_m": [
+          -2847,
+          1121.0
+        ]
+      },
+      {
+        "id": "blue_hub:OIL-4",
+        "side": "blue",
+        "kind": "oil",
+        "position_m": [
+          -3186,
+          2425.0
+        ]
+      },
+      {
+        "id": "blue_hub:OIL-5",
+        "side": "blue",
+        "kind": "oil",
+        "position_m": [
+          -3296,
+          2568.0
+        ]
+      },
+      {
+        "id": "blue_hub:REE-1",
+        "side": "blue",
+        "kind": "rare_earth",
+        "position_m": [
+          -3231,
+          650.0
+        ],
+        "proposed_mountain_extent_m": [
+          -3486,
+          525.0,
+          -3236,
+          775.0
+        ],
+        "open_approach_m": [
+          -3216,
+          650.0
+        ]
+      },
+      {
+        "id": "blue_hub:REE-2",
+        "side": "blue",
+        "kind": "rare_earth",
+        "position_m": [
+          -3231,
+          2850.0
+        ],
+        "proposed_mountain_extent_m": [
+          -3486,
+          2725.0,
+          -3236,
+          2975.0
+        ],
+        "open_approach_m": [
+          -3216,
+          2850.0
+        ]
+      },
+      {
+        "id": "red_hub:GOLD-1",
+        "side": "red",
+        "kind": "gold",
+        "position_m": [
+          5494,
+          1321.0
+        ]
+      },
+      {
+        "id": "red_hub:GOLD-2",
+        "side": "red",
+        "kind": "gold",
+        "position_m": [
+          5994,
+          1612.0
+        ]
+      },
+      {
+        "id": "red_hub:OIL-1",
+        "side": "red",
+        "kind": "oil",
+        "position_m": [
+          6050,
+          1071.0
+        ]
+      },
+      {
+        "id": "red_hub:OIL-2",
+        "side": "red",
+        "kind": "oil",
+        "position_m": [
+          5813,
+          1206.0
+        ]
+      },
+      {
+        "id": "red_hub:OIL-3",
+        "side": "red",
+        "kind": "oil",
+        "position_m": [
+          5677,
+          1121.0
+        ]
+      },
+      {
+        "id": "red_hub:OIL-4",
+        "side": "red",
+        "kind": "oil",
+        "position_m": [
+          6016,
+          2425.0
+        ]
+      },
+      {
+        "id": "red_hub:OIL-5",
+        "side": "red",
+        "kind": "oil",
+        "position_m": [
+          6126,
+          2568.0
+        ]
+      },
+      {
+        "id": "red_hub:REE-1",
+        "side": "red",
+        "kind": "rare_earth",
+        "position_m": [
+          6061,
+          650.0
+        ],
+        "proposed_mountain_extent_m": [
+          6066,
+          525.0,
+          6316,
+          775.0
+        ],
+        "open_approach_m": [
+          6046,
+          650.0
+        ]
+      },
+      {
+        "id": "red_hub:REE-2",
+        "side": "red",
+        "kind": "rare_earth",
+        "position_m": [
+          6061,
+          2850.0
+        ],
+        "proposed_mountain_extent_m": [
+          6066,
+          2725.0,
+          6316,
+          2975.0
+        ],
+        "open_approach_m": [
+          6046,
+          2850.0
+        ]
+      }
+    ],
     "roads_m": [
       {
         "side": "blue",

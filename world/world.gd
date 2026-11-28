@@ -154,6 +154,8 @@ var neutral_nodes := {} # delivery trucks, visible and targetable while observed
 var target_marks := {} # enemy id -> Label3D "TARGET" over an observed enemy a selected unit was ordered to attack
 var stale_symbols := {} # id -> Label3D at the last observed position
 const EWReports = preload("res://world/ew_reports.gd")
+const ContactAlert = preload("res://world/contact_alert.gd")
+var contact_alert := ContactAlert.new()
 var ew_view
 var projectiles := ProjectileVisuals.new()
 var show_projectiles := true # Off only to compare combat with and without effects.
@@ -797,6 +799,7 @@ func _left_text(deposit: Dictionary) -> String:
 
 func _build_hud() -> void:
 	add_child(hud)
+	hud.add_child(contact_alert)
 	var bar := Panel.new()
 	bar.theme = SteelTheme.build()
 	bar.position = Vector2.ZERO
@@ -2189,6 +2192,7 @@ func _physics_process(delta: float) -> void:
 	forces.pipe_network = production_view.production.oil
 	forces.trade_books = _trade_books()
 	forces.step(delta)
+	_check_contacts(delta)
 	if Map.enabled:
 		# Discovery is authoritative state and advances even when no cosmetic frame
 		# is drawn between physics ticks (headless runs or a rendering backlog).
@@ -2263,6 +2267,11 @@ func _free_spawn(origin: Vector2) -> Vector2:
 			if free and World.passable(point,"technical") and forces.field.structures.get(forces.field.cell_at(point)) != "wall":
 				return point
 	return origin
+
+func _check_contacts(delta: float) -> void:
+	var minimap := hud.get_node_or_null("WorldMinimap")
+	if spectator_mode or minimap == null: return
+	if contact_alert.check(minimap.visible_enemy_positions(),delta) and notice_time <= 0.0: _notify("Enemy contact") # Never over another message; the flash always shows.
 
 func _notify(message: String) -> void:
 	notice = message
@@ -2410,6 +2419,7 @@ func load_game(path := WorldSave.PATH) -> bool:
 	if error != "":
 		_notify("Load failed: "+error)
 		return false
+	contact_alert.seen.clear()
 	_notify("Game loaded")
 	return true
 

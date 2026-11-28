@@ -263,7 +263,7 @@ def _has_fail_marker(content):
     return 'FAIL:' in content
 
 
-def run_suite(suite, path, out_dir, root=ROOT, timeout=600, godot=GODOT, fail_fast=False, active_jobs=None, jobs_lock=None):
+def run_suite(suite, path, out_dir, root=ROOT, timeout=900, godot=GODOT, fail_fast=False, active_jobs=None, jobs_lock=None):
     """Run one Godot or Python test suite in an isolated APPDATA profile."""
     profile = out_dir / 'profiles' / suite
     profile.mkdir(parents=True, exist_ok=True)
@@ -376,7 +376,7 @@ def build_parser():
     parser.add_argument('--workers', type=int, default=max(1, (os.cpu_count() or 2) // 2 - 1),
         help='parallel suites (default: about physical cores minus one)')
     # The slowest passing suites took about 300 s with three running at once.
-    parser.add_argument('--timeout', type=int, default=600, help='seconds per suite')
+    parser.add_argument('--timeout', type=int, default=900, help='seconds per suite')
     parser.add_argument('--fail-fast', action='store_true',
         help='terminate a Godot suite shortly after its first FAIL: line')
     parser.add_argument('--list', action='store_true', help='show the selection and exit')

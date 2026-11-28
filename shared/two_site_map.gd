@@ -4,7 +4,7 @@ extends RefCounted
 const BOUNDS := Rect2(0,0,2400,1440) # 10 x 6 km: a 2 km rear strip with a hub added to each side (2026-11-27).
 const METRES_PER_UNIT := 4000.0/960.0
 const TRANSLATION := Vector2(3585,1250)
-const REVISION := "two_site_slice_3a_v1"
+const REVISION := "two_site_hub_resources_v1"
 static var enabled := false
 static var generation := 0
 static var _definition: Dictionary = {}
@@ -82,6 +82,7 @@ static func _prepare() -> void:
 	for pair: Array in placement.starting_rare_earth_relocation_option.edge_outcrops_by_site.values():
 		outcrops.append_array(pair)
 	outcrops.append_array(placement.map_edit_20261126.mountains)
+	outcrops.append_array(hub_edit().resources.filter(func(r): return r.kind == "rare_earth"))
 	for node: Dictionary in outcrops:
 		var extent: Array = node.proposed_mountain_extent_m
 		_mountains.append([point([extent[0],extent[1]]),point([extent[2],extent[1]]),point([extent[2],extent[3]]),point([extent[0],extent[3]])])
@@ -126,6 +127,7 @@ static func _prepare_drawn_woods(placement: Dictionary) -> void:
 		_clear_rects.append(_rect([north[0]-lane,north[1],south[0]+lane,south[1]]))
 	var minerals: Array = placement.neutral_nodes.duplicate()
 	for pair: Array in placement.starting_rare_earth_relocation_option.edge_outcrops_by_site.values(): minerals.append_array(pair)
+	minerals.append_array(hub_edit().resources)
 	for node: Dictionary in minerals:
 		_clear_points.append(point(node.position_m))
 		if node.has("open_approach_m"): _clear_points.append(point(node.open_approach_m))

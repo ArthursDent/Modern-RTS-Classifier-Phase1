@@ -18,7 +18,7 @@ func _initialize() -> void:
 		var source: String = definition.provenance[key].source
 		check(definition[key] == JSON.parse_string(FileAccess.get_file_as_string("res://"+source)),"Complete packaged "+key+" equals approved source")
 	check(World.BOUNDS == Map.BOUNDS and Field.BOUNDS == Map.BOUNDS,"Both consumers use the continuous map bounds")
-	check(Map.hills().size() == 6 and Map.woods().size() == 32+Map.hub_edit().woods_m.size() and Map.mountains().size() == 18,"Six hills, thirty-two woods plus the rear-hub strips' woods, eighteen mountains")
+	check(Map.hills().size() == 6 and Map.woods().size() == 32+Map.hub_edit().woods_m.size() and Map.mountains().size() == 22,"Six hills, thirty-two woods plus the rear-hub strips' woods, eighteen mountains plus four hub outcrops")
 	var field := Field.new()
 	for area: Dictionary in definition.layout.capture_area_terrain:
 		check(World.terrain_at(Map.point(area.center)) == "Open","Flag area stays Open")

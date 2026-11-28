@@ -22,6 +22,12 @@ RAIL_OFFSET = 60  # Rail corridor centre, towards the inside of the V.
 RAIL_CLEAR = 20
 EXPORT_CLEAR = 40  # Round the existing Export Hub links that run to the map edge.
 DRIVE_M = 3500
+# The old base deposit set round each hub (playtest 2026-11-28 #3), metres from the hub centre, Blue's side. The hub's
+# starting gold, iron and oil well are one each of the set. Gold and oil keep Blue South's old offsets; the rare earth
+# outcrops move north and south of the hub, because the old ones lay farther back than a hub's 550 m rear.
+HUB_GOLD = [(367, -429), (-133, -138)]
+HUB_OIL = [(-189, -679), (48, -544), (184, -629), (-155, 675), (-265, 818)]
+HUB_RARE_EARTH = [(-200, -1100), (-200, 1100)]  # Entrances on the east face (Blue) of a 250 m square outcrop.
 
 
 def hub(side):
@@ -120,12 +126,30 @@ def coverage(edit, side):
     return woods / total
 
 
+def hub_resources(side, h):
+    def place(dx, dy):
+        x = hub("blue")[0] + dx
+        return [x if side == "blue" else MIRROR_X - x, h[1] + dy]
+
+    result = []
+    for kind, short, offsets in (("gold", "GOLD", HUB_GOLD), ("oil", "OIL", HUB_OIL), ("rare_earth", "REE", HUB_RARE_EARTH)):
+        for number, (dx, dy) in enumerate(offsets, 1):
+            node = {"id": "%s_hub:%s-%d" % (side, short, number), "side": side, "kind": kind, "position_m": place(dx, dy)}
+            if kind == "rare_earth":
+                west, east = sorted((place(dx - 255, dy)[0], place(dx - 5, dy)[0]))
+                node["proposed_mountain_extent_m"] = [west, h[1] + dy - 125, east, h[1] + dy + 125]
+                node["open_approach_m"] = place(dx + 15, dy)
+            result.append(node)
+    return result
+
+
 def build():
     edit = {"source": "Project 1 rear hubs (user, 2026-11-27); tools/build_two_site_hubs.py",
-            "hubs": [], "roads_m": [], "rail_corridors_m": [], "clear_lines": [], "woods_m": []}
+            "hubs": [], "resources": [], "roads_m": [], "rail_corridors_m": [], "clear_lines": [], "woods_m": []}
     for side in ("blue", "red"):
         h = hub(side)
         edit["hubs"].append({"id": side + "_hub", "side": side, "center": list(h), "clearing_side": BUILD_HALF * 2})
+        edit["resources"] += hub_resources(side, h)
         for site, name in zip(SITES[side], ("north", "south")):
             road = arm(h, site)
             rail = offset(road, h[1])
