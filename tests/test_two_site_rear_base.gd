@@ -21,7 +21,7 @@ func _initialize() -> void:
 
 func hub_checks(label: String) -> void:
 	var records: Dictionary = game.registry.records
-	check(records.keys() == ["blue_hub","blue_north","blue_south"],label+": the hub is a third location, first: %s" % [records.keys()])
+	check(records.keys().slice(0,3) == ["blue_hub","blue_north","blue_south"],label+": the hub is a third location, first (then the enemy outposts, slice 3a): %s" % [records.keys()])
 	var hub: Dictionary = records.get("blue_hub",{})
 	if hub.is_empty(): return
 	var production = hub.production

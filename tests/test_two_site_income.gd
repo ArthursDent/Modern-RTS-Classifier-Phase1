@@ -1,13 +1,14 @@
 extends SceneTree
 
 # Project 1 slice 2c (planning/three-projects.md): the fronts start's shared economy has a 10 gold a minute base income;
-# each held forward outpost (one with its finished Logistics Center) adds a flat 10 gold and
+# each held forward outpost (not taken by the enemy) adds a flat 10 gold and
 # 10 population a minute. All rearmament also works at any Logistics Center: infantry kits and Fall Back smoke.
 const Map = preload("res://shared/two_site_map.gd")
 const Save = preload("res://world/world_save.gd")
 const Economy = preload("res://campaign/economy.gd")
 const Balance = preload("res://campaign/balance.gd")
 const Data = preload("res://campaign/production_data.gd")
+const MapStart = preload("res://world/two_site_start.gd")
 var failures := 0
 var game
 
@@ -54,11 +55,10 @@ func _run() -> void:
 	check(is_equal_approx(economy.income_per_minute,10.0),"The fronts start's base income is 10 g/min (%.1f)" % economy.income_per_minute)
 	check(game.registry.held_outposts() == 2,"Both forward outposts are held at the start")
 	var both := gained()
-	# Lose the north outpost's Logistics Center: that outpost no longer pays.
-	var north = game.registry.records.blue_north.production
-	north.buildings.erase(logistics_center("blue_north").id)
-	game.registry.refresh_buildings()
-	check(game.registry.held_outposts() == 1,"An outpost without its Logistics Center is not held")
+	# Lose the north outpost (slice 3a: held means not taken): it no longer pays.
+	game.registry.outposts.blue_north.owner = "red"
+	MapStart.flip_outpost(game,"blue_north")
+	check(game.registry.held_outposts() == 1,"A lost outpost is not held")
 	var one := gained()
 	check(absf((both.x-one.x)-10.0/60.0) < 0.02,"Each held outpost adds 10 gold a minute (difference %.3f a second)" % (both.x-one.x))
 	check(absf((both.y-one.y)-10.0/60.0) < 0.02,"Each held outpost adds 10 population a minute (difference %.3f a second)" % (both.y-one.y))

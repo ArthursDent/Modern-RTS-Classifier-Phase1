@@ -14,13 +14,14 @@ const Data = preload("res://campaign/production_data.gd")
 const Registry = preload("res://world/site_registry.gd")
 const Field = preload("res://campaign/battlefield.gd")
 const REVISION := 1
+const OutpostCapture = preload("res://campaign/outpost_capture.gd")
 const TRADE_EDGE_M := {"blue":-1585.0,"red":4415.0} # The map's x edges before the rear-hub strips (metres).
 
 static func error(site: String, template: String) -> String:
 	if site not in ["blue_north","blue_south","red_north","red_south"]:
 		return "Unknown development site: "+site
-	if template not in ["normal","prepared","prepared_pair","fronts"] or (site.begins_with("red") and template == "normal"):
-		return "Supported starts: normal Blue, prepared Blue or Red, a prepared same-team pair, or both fronts"
+	if template not in ["normal","prepared","prepared_pair","fronts"] or (site.begins_with("red") and template in ["normal","fronts"]):
+		return "Supported starts: normal Blue, prepared Blue or Red, a prepared same-team pair, or the Blue fronts start"
 	return ""
 
 # Both of a side's sites in one game, switched with Tab.
@@ -38,6 +39,8 @@ static func setup(game, site: String, template: String) -> void:
 		_make_outposts(game,site.get_slice("_",0))
 		_add_rear_hub(game,site.get_slice("_",0))
 		_place_front_armies(game,site.get_slice("_",0))
+		_add_enemy_side(game,"red")
+		_add_outpost_records(game,"blue")
 
 # Project 1 slice 2b: each forward base becomes an outpost, a 50 m trench across the front with a bunker at each end and
 # a Logistics Center, building defensive works only. The base's other buildings, units and pipes go; its trade trucks
@@ -68,7 +71,7 @@ static func _make_outposts(game, side: String) -> void:
 		production.buildings.clear()
 		_add_logistics_center(game,production,Map.site_anchor(site))
 		production.outpost = true
-		_dig_outpost(forces,Map.site_anchor(site)+Vector2(toward*TRENCH_AHEAD,0.0))
+		_dig_outpost(forces,outpost_zone(site),side)
 	game.registry.records[side+"_north"].production.oil.pipes.clear() # The hub lays its own.
 	game.registry.refresh_buildings()
 	forces.set_world_buildings(game.registry.buildings)
@@ -84,22 +87,29 @@ static func _hub_truck_home(side: String, index: int) -> Vector2:
 	push_error("No passable rear edge for the hub's trucks")
 	return Vector2(x,y)
 
+# The middle of a forward site's trench, TRENCH_AHEAD in front of its old Center towards the enemy, on a coarse cell
+# boundary; also the centre of the zone where the outpost is taken (slice 3a).
+static func outpost_zone(site: String) -> Vector2:
+	var anchor := Map.site_anchor(site)
+	var toward := -1.0 if site.begins_with("red") else 1.0
+	return Vector2(anchor.x+toward*TRENCH_AHEAD,roundf(anchor.y/Field.CELL_SIZE)*Field.CELL_SIZE)
+
 # The trench runs north-south, centred on a coarse cell boundary so each end bunker has its own cell.
-static func _dig_outpost(forces: Forces, front: Vector2) -> void:
+static func _dig_outpost(forces: Forces, front: Vector2, side: String) -> void:
 	var field = forces.field
-	var boundary := roundf(front.y/Field.CELL_SIZE)*Field.CELL_SIZE
+	var boundary := front.y
 	var half := 25.0/World.METRES_PER_UNIT
 	var top := Field.fine_key(Vector2(front.x,boundary-half+Field.FINE*0.5))
 	var cells := Forces.wall_cells(top,top+Vector2i(0,9))
 	for cell: Vector2i in cells:
-		var error := forces.work_error("trench",Field.key_center(cell),forces.controlled_side,false)
+		var error := forces.work_error("trench",Field.key_center(cell),side,false)
 		if error != "": push_error("Outpost trench: "+error)
 		field.structures[cell] = "trench"
 		forces.wall_axes[cell] = Vector2i.DOWN
 	forces.piece_poses.merge(Forces.line_poses(cells))
 	for end in [-1.0,1.0]:
 		var at: Vector2 = forces.work_position("bunker",Vector2(front.x,boundary+end*(half+10.0/World.METRES_PER_UNIT)))
-		var error := forces.work_error("bunker",at,forces.controlled_side,false)
+		var error := forces.work_error("bunker",at,side,false)
 		if error != "": push_error("Outpost bunker: "+error)
 		var cell := Field.work_key("bunker",at)
 		field.structures[cell] = "bunker"
@@ -337,14 +347,108 @@ static func _add_export_hub(game, production: Production, site: String) -> void:
 
 # Prepared starts include a finished Logistics Center on the nearest clear ground behind the base.
 static func _add_logistics_center(game, production: Production, anchor: Vector2) -> void:
+	var at := _free_spot(game,production,"logistics_center",anchor)
+	if not at.is_finite(): return
+	production.add_building("logistics_center",at,true)
+	game.forces.set_world_buildings(production.buildings)
+
+# The first ring spot round `anchor` where `kind` fits, clear of `production`'s buildings, enemy structures and units.
+static func _free_spot(game, production: Production, kind: String, anchor: Vector2) -> Vector2:
 	for ring in range(10,60,4):
 		for step in 24:
 			var at: Vector2 = anchor+Vector2.from_angle(TAU*step/24.0+PI*0.5)*ring
-			var rect := Production.footprint_rect("logistics_center",at).grow(2.0)
+			var rect := Production.footprint_rect(kind,at).grow(2.0)
 			var crowded: bool = production.buildings.values().any(func(b): return Production.footprint_rect(b.kind,b.position).intersects(rect)) \
-				or (game.forces._units.values()+game.forces._enemies.values()).any(func(u): return rect.has_point(u.position))
-			if not crowded and production.placement_error("logistics_center",at) == "":
-				production.add_building("logistics_center",at,true)
-				game.forces.set_world_buildings(production.buildings)
-				return
-	push_error("No room for the starting Logistics Center")
+				or game.forces._enemies.values().any(func(u): return Production.footprint_rect(u.kind,u.position).intersects(rect) if u.get("structure",false) else rect.has_point(u.position)) \
+				or game.forces._units.values().any(func(u): return rect.has_point(u.position))
+			if not crowded and production.placement_error(kind,at) == "":
+				return at
+	push_error("No room for the starting "+kind)
+	return Vector2.INF
+
+# Project 1 slice 3a (user, 2026-11-28): Red's side mirrors the player's, held by enemy structures and units: an outpost
+# (trench, two bunkers, Logistics Center) and the starting army at each forward site, and the rear hub with its
+# buildings, Bulldozer and Miner. Red only defends until slice 3b gives it a commander and an economy.
+static func _add_enemy_side(game, side: String) -> void:
+	var forces: Forces = game.forces
+	for site: String in Registry.site_ids(side):
+		_dig_outpost(forces,outpost_zone(site),side)
+		_add_enemy_building(game,"logistics_center",_free_spot(game,_scratch(site,side),"logistics_center",Map.site_anchor(site)),site,side)
+	var hub := side+"_hub"
+	var anchor := Map.hub_anchor(side)
+	var flip := Vector2(-1,1) if side == "red" else Vector2.ONE
+	for spec: Array in HUB_BUILDINGS:
+		_add_enemy_building(game,spec[0],anchor+spec[1]*flip,hub,side)
+	_add_enemy_building(game,"logistics_center",_free_spot(game,_scratch(hub,side),"logistics_center",anchor),hub,side)
+	game.mining.deposits.append({"id":hub+":GOLD","source_id":"HUB-GOLD","home_site_id":hub,"credited_site_id":hub,"district":"central",
+		"position":anchor+HUB_BUILDINGS[3][1]*flip,"owner":side,"capture":0.0,"resource":"gold"})
+	for spec: Array in HUB_UNITS:
+		var id: String = forces.add_enemy_product(spec[0],anchor+spec[1]*flip)
+		forces._enemies[id]["home_site_id"] = hub
+	_place_front_armies(game,side)
+
+static func _scratch(site: String, side: String) -> Production:
+	var production := Production.new()
+	production.home_site_id = site
+	production.side = side
+	production.id_prefix = "E_"+site+"_"
+	return production
+
+# An enemy building, finished, as an enemy structure; ids keep their site so a take can find them.
+static func _add_enemy_building(game, kind: String, at: Vector2, site: String, side: String) -> String:
+	if not at.is_finite(): return ""
+	var production := _scratch(site,side)
+	production._next_number = game.forces._next_number
+	game.forces._next_number += 1
+	var id := production.add_building(kind,at,true)
+	var building: Dictionary = production.buildings[id]
+	building.home_site_id = site
+	building.credited_site_id = site
+	building.side = side
+	game.forces.add_enemy_structure(building)
+	return id
+
+# One registry record per forward outpost of both sides, and the take zones. The player's own are already records;
+# the enemy's get empty outpost records (sharing the side's economy and pipe network), not held, so Tab and the
+# simulation skip them until they are taken.
+static func _add_outpost_records(game, side: String) -> void:
+	var registry = game.registry
+	var hub: Dictionary = registry.records[side+"_hub"]
+	for site: String in Registry.site_ids(OutpostCapture.other(side)):
+		var production := Production.new()
+		production.home_site_id = site
+		production.side = side
+		production.id_prefix = site+"_"
+		production.oil = hub.production.oil
+		production.outpost = true
+		var diplomacy := Diplomacy.new()
+		diplomacy.side = side
+		registry.add(site,hub.economy,production,diplomacy,Fuel.new())
+	registry.attach(game.forces)
+	registry.activate(game,game.map_site_id)
+	for site: String in Registry.site_ids("blue")+Registry.site_ids("red"):
+		registry.outposts[site] = OutpostCapture.outpost(outpost_zone(site),site.get_slice("_",0))
+
+# A taken outpost changes side with its buildings (Logistics Center; the trench and bunkers are side-less works).
+# Taken from the player: its buildings become enemy structures and the view moves to the hub if it was there.
+# Taken by the player: the enemy structures of that site become its record's buildings, with their damage.
+static func flip_outpost(game, site: String) -> void:
+	var registry = game.registry
+	var owner: String = registry.outposts[site].owner
+	var production: Production = registry.records[site].production
+	var forces: Forces = game.forces
+	if owner == registry.side():
+		for id: String in forces._enemies.keys():
+			var structure: Dictionary = forces._enemies[id]
+			if not structure.get("structure",false) or structure.get("home_site_id","") != site: continue
+			forces._enemies.erase(id)
+			var built := production.add_building(structure.kind,structure.position,true)
+			production.buildings[built].hp = minf(float(structure.hp),float(production.buildings[built].max_hp))
+	else:
+		for building: Dictionary in production.buildings.values():
+			var id := _add_enemy_building(game,building.kind,building.position,site,owner)
+			forces._enemies[id].hp = float(building.hp)
+		production.buildings.clear()
+		if registry.active == site: registry.activate(game,registry.side()+"_hub")
+	registry.refresh_buildings()
+	forces.set_world_buildings(registry.buildings)

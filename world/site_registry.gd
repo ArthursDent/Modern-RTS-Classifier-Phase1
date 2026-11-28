@@ -8,6 +8,7 @@ const Economy = preload("res://campaign/economy.gd")
 const Fuel = preload("res://campaign/fuel.gd")
 const Diplomacy = preload("res://campaign/diplomacy.gd")
 const Production = preload("res://campaign/production.gd")
+const OutpostCapture = preload("res://campaign/outpost_capture.gd")
 
 var records := {} # site id -> {"economy","production","diplomacy","fuel"}, in fixed step order.
 var active := ""
@@ -15,10 +16,23 @@ var buildings := {} # Every site's building records, for the simulation's sensor
 # Project 1 (fronts start): the side's rear hub and both forward sites share one economy object, stepped once
 # a tick (gold, income, population, imports); each location keeps its own buildings, trade and Fuel works.
 var shared_economy := false
+# Fronts start: every forward outpost on the map (both sides') -> OutpostCapture record (zone, owner, take timer).
+# The enemy's outposts have records here too, empty and skipped until this side takes them.
+var outposts := {}
 
-# The fronts start adds the side's rear hub, first: Tab goes hub, north, south.
+# The fronts start adds the side's rear hub, first: Tab goes hub, north, south, then any enemy outpost taken.
 static func site_ids(faction: String, template := "") -> Array:
-	return ([faction+"_hub"] if template == "fronts" else [])+[faction+"_north",faction+"_south"]
+	if template == "fronts":
+		var enemy := OutpostCapture.other(faction)
+		return [faction+"_hub",faction+"_north",faction+"_south",enemy+"_north",enemy+"_south"]
+	return [faction+"_north",faction+"_south"]
+
+func side() -> String:
+	return records.values()[0].diplomacy.side if not records.is_empty() else "blue"
+
+# A location this side can use: every site outside the fronts start, otherwise one it holds (the hub always).
+func holds(id: String) -> bool:
+	return not outposts.has(id) or outposts[id].owner == side()
 
 func add(id: String, economy, production, diplomacy, fuel) -> void:
 	diplomacy.home_site_id = id
@@ -62,9 +76,9 @@ func refresh_buildings() -> void:
 	for id: String in records:
 		buildings.merge(records[id].production.buildings)
 
-# Fronts start: forward outposts that still have a finished Logistics Center. Slice 3 decides how a site is taken.
+# Fronts start: forward outposts this side holds (slice 3a: by taking, not by its buildings standing).
 func held_outposts() -> int:
-	return records.values().filter(func(r): return r.production.outpost and r.production.has_operational("logistics_center")).size()
+	return OutpostCapture.held(outposts,side())
 
 func owner_of(building_id: String) -> String:
 	for id: String in records:
@@ -92,7 +106,7 @@ func export_state(fuel_state: Dictionary) -> Dictionary:
 		var record: Dictionary = records[id]
 		others[id] = {"economy":economy_state(record.economy),"production":record.production.export_state(),
 			"diplomacy":record.diplomacy.export_state(),"fuel":record.fuel.export_state()}
-	return {"active":active,"others":others,"fuel":fuel_state.duplicate(true),"shared_economy":shared_economy}
+	return {"active":active,"others":others,"fuel":fuel_state.duplicate(true),"shared_economy":shared_economy,"outposts":outposts.duplicate(true)}
 
 static func error(value: Variant, faction: String, template := "") -> String:
 	if not value is Dictionary or value.get("active","") not in site_ids(faction,template): return "Save is missing its site registry"
@@ -126,4 +140,5 @@ func restore_others(state: Dictionary) -> void:
 		record.production.import_state(saved.production)
 		record.diplomacy.import_state(saved.diplomacy)
 		record.fuel.import_state(saved.fuel)
+	outposts = state.get("outposts",{}).duplicate(true)
 	refresh_buildings()

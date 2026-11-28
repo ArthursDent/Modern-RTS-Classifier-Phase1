@@ -39,6 +39,8 @@ Recorded from the brief; order agreed. Fire and maneuver is closed (2026-11-27):
 - **Forward-site income (user, 2026-11-27):** each held forward site adds the larger of 10 gold a minute and 10% of the side's current gold rate per minute (read as max(10, 10%); two sites add twice that, not compounded, confirmed) and +10 population per minute. **Changed 2026-11-28 (user): a flat 10 gold a minute per held site for now; the 10% rule is shelved.**
 - **Shared economy start (user, 2026-11-27):** the side's one economy starts with one site's gold and stock.
 - **Forward sites become outposts:** the current forward bases are replaced by a 50 m trench with a bunker at each end and a Logistics Center. Game change: all rearmament can happen at a Logistics Center.
+- **Taking a forward site (user, 2026-11-28):** like a capture point: enemy infantry inside the outpost (50 m) for 30 s with no defending infantry or ground combat vehicles present takes it. A taken outpost flips to the taker: its income and Tab access, its Logistics Center and works change side, and the loser can retake it the same way. You win holding both Red outposts and lose when Red holds both of yours; a victory or defeat banner pauses the game.
+- **Red side (user, 2026-11-28):** slice 3a mirrors Red's side (hub, outposts, starting armies, shared economy) with the take and win rules, Red defending only; slice 3b adds a scripted Red commander that builds, reinforces and attacks.
 - **Two-minute rule:** each hub is 3.5 km from each of its forward sites in a straight line; driving the road may take longer.
 
 ## 2. Micro-intensive logistics (separate project)
@@ -49,7 +51,7 @@ Recorded from the brief; order agreed. Fire and maneuver is closed (2026-11-27):
 ### Agreed (2026-11-27)
 
 - **Scope:** Full design for Project 2 inside the main RTS (stays in the backlog behind Fire and Maneuver and the active playtest batch).
-- **Road & off-road speeds:** Cargo Trucks and Miners move **+50% faster** (`1.5x`) on built roads and **20% slower** (`0.8x`) off-road. Bulldozers keep their current speed off-road (`1.0x`) and move **+50% faster** (`1.5x`) on built roads.
+- **Road & off-road speeds:** Cargo Trucks and Miners move **+50% faster** (`1.5x`) on built roads and **20% slower** (`0.8x`) off-road. Bulldozers keep their current speed off-road (`1.0x`) and move **+50% faster** (`1.5x`) on built roads. **Changed 2026-11-28 (user): Miners keep full speed off-road; only Cargo Trucks are slowed.**
 - **Traffic & congestion (lightweight):** Each 5 m road piece handles **1 truck cleanly** at full road speed; when **2+ trucks** share the same 5 m cell (or queue at a single building's loading bay), speed drops sharply. Solved by loops, bypasses, twin lanes, rail offloading, and bay spacing rather than one-way/signal rules.
 - **Load & route planning:** Reward full/planned loads, bypass routes, and direct/dedicated hauling over congested single-stem paths so logistics throughput directly fuels battlefield tempo (UAVs, munitions, armor/air readiness).
 - **Specialization & upgrades:** Individual building upgrades based on resource allocation for now (city-wide doctrines not used yet).

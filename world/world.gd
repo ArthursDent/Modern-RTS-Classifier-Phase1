@@ -205,6 +205,7 @@ var shell_nodes: Array[MeshInstance3D] = [] # Pool: one per live smoke cloud or 
 var load_button := Button.new()
 var status := Label.new()
 var controls_help := Label.new()
+const OutpostCapture = preload("res://campaign/outpost_capture.gd")
 const LiveCommander = preload("res://campaign/commander/live_commander.gd")
 const DuelCommander = preload("res://campaign/commander/duel_commander.gd")
 var commander = null
@@ -270,7 +271,7 @@ func follow_selection() -> void:
 # Tab: view the other site, at its Construction Center (its anchor if the Center is gone).
 func switch_site() -> void:
 	if registry == null: return
-	var ids: Array = registry.records.keys()
+	var ids: Array = registry.records.keys().filter(func(id): return registry.holds(id) or id == registry.active)
 	var next: String = ids[(ids.find(registry.active)+1)%ids.size()]
 	production_view.cancel_placing()
 	cancel_order()
@@ -2034,6 +2035,7 @@ func _each_site(step: Callable) -> void:
 	var shown: String = registry.active
 	var first := true
 	for site: String in registry.records:
+		if not registry.holds(site): continue # An enemy outpost: an empty record until it is taken.
 		registry.activate(self,site)
 		step.call(first)
 		first = false
@@ -2168,6 +2170,9 @@ func _physics_process(delta: float) -> void:
 			_sync_units(0.0)
 			return
 		commander.advance(delta,self)
+	if fronts_result() != "": # The fronts match is over: the banner stays and nothing moves.
+		_sync_units(0.0)
+		return
 	_each_site(func(first: bool): _step_site(delta,first))
 	forces.pipe_network = production_view.production.oil
 	forces.trade_books = _trade_books()
@@ -2177,6 +2182,7 @@ func _physics_process(delta: float) -> void:
 		# is drawn between physics ticks (headless runs or a rendering backlog).
 		production_view.production.oil.discover(revealers())
 		_step_capture_points(delta)
+		_step_outposts(delta)
 	_each_site(func(_first: bool): _settle_site(delta))
 	for kind: String in forces.destroyed_buildings:
 		_notify("%s destroyed" % ProductionView.Data.BUILDINGS.get(kind,{}).get("name","Building"))
@@ -2507,6 +2513,7 @@ func _refresh() -> void:
 	commander_label.text = "Map development scenario: one active site · %s / %s" % [map_site_id.replace("_"," ").capitalize(),map_template] if Map.enabled else ""
 	if registry != null:
 		commander_label.text = "Map development scenario: two prepared sites · Stock and orders: %s · Tab switches site" % registry.active.replace("_"," ").capitalize()
+		if not registry.outposts.is_empty(): commander_label.text = "Fronts · viewing %s · Tab switches location\n%s" % [registry.active.replace("_"," ").capitalize(),_fronts_status()]
 	if hud.has_node("ArmoredRaid"): hud.get_node("ArmoredRaid").disabled = Map.enabled
 	if commander != null:
 		var description: Dictionary = commander.provider.describe()
@@ -2746,6 +2753,32 @@ func _step_capture_points(delta: float) -> void:
 	for event: Dictionary in capture_points.captured_events:
 		var taker: String = event.site.replace("_"," ").capitalize() if event.site != "" else event.owner.capitalize()
 		_notify("%s captured %s" % [taker,event.id.replace("_"," ")])
+
+# Fronts start (slice 3a): forward outposts are taken by standing in them; holding both enemy ones wins.
+func _step_outposts(delta: float) -> void:
+	if registry == null or registry.outposts.is_empty(): return
+	for site: String in OutpostCapture.step(delta,forces,registry.outposts):
+		MapStart.flip_outpost(self,site)
+		var name: String = site.replace("_"," ").capitalize()
+		_notify(("%s outpost taken" if registry.outposts[site].owner == player_side() else "%s outpost lost") % name)
+	match fronts_result():
+		"victory": _notify("VICTORY: both enemy outposts are yours")
+		"defeat": _notify("DEFEAT: the enemy holds both your outposts")
+
+func fronts_result() -> String:
+	return OutpostCapture.result(registry.outposts,player_side()) if registry != null and not registry.outposts.is_empty() else ""
+
+func _fronts_status() -> String:
+	var result := fronts_result()
+	if result != "": return "VICTORY: both enemy outposts are yours" if result == "victory" else "DEFEAT: the enemy holds both your outposts"
+	var side := player_side()
+	var parts := []
+	for site: String in registry.outposts:
+		var outpost: Dictionary = registry.outposts[site]
+		var label: String = site.replace("_"," ").capitalize()+(" (yours)" if outpost.owner == side else " (enemy)")
+		if float(outpost.progress) > 0.0: label += " %s %ds" % ["losing" if outpost.owner == side else "taking",ceili(OutpostCapture.CAPTURE_SECONDS-float(outpost.progress))]
+		parts.append(label)
+	return "Outposts: "+" · ".join(parts)+" · Take both enemy outposts"
 
 func _capture_rates() -> Dictionary:
 	return capture_points.site_rates(registry.active if registry != null else map_site_id,production_view.production)
