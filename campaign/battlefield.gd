@@ -389,7 +389,8 @@ func _nearest_passable(point: Vector2, kind: String) -> Vector2:
 const WOODS_COST := 12.0
 const OFF_ROAD_COST := 1.875
 const ROAD_SEARCH_MARGIN := 60.0
-func road_preferred_route(a: Vector2, b: Vector2) -> PackedVector2Array:
+# `max_cells` > 0 gives up (empty) on a larger search window: haulers and builders route this way on every order.
+func road_preferred_route(a: Vector2, b: Vector2, max_cells := 0) -> PackedVector2Array:
 	if road_cells.is_empty() or not passable(a,"technical") or not passable(b,"technical"):
 		return PackedVector2Array()
 	var window := Rect2(a,Vector2.ZERO).expand(b).grow(ROAD_SEARCH_MARGIN).intersection(BOUNDS)
@@ -397,7 +398,7 @@ func road_preferred_route(a: Vector2, b: Vector2) -> PackedVector2Array:
 		return PackedVector2Array()
 	var origin := Vector2i((window.position/FINE).floor())
 	var grid_size := Vector2i((window.size/FINE).ceil())+Vector2i.ONE
-	if grid_size.x * grid_size.y > 25000:
+	if max_cells > 0 and grid_size.x * grid_size.y > max_cells:
 		return PackedVector2Array()
 	var grid := AStarGrid2D.new()
 	grid.region = Rect2i(origin,grid_size)

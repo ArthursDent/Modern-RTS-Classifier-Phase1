@@ -53,7 +53,7 @@ func run() -> void:
 	game.select_unit("")
 	view.select(of("steel_mill"))
 	await settle()
-	var mill := fits("Steel Mill",150.0)
+	var mill := fits("Steel Mill",180.0) # 180: room for the logistics upgrade button (merged 2026-11-28).
 	check(mill.size.x < unit_panel.size.x*0.5 and view.queue_box == null,"A building with nothing to make has a narrow panel and no queue")
 
 	var barracks := of("barracks")

@@ -132,10 +132,10 @@ func step(delta: float, production = null) -> void:
 	step_population(delta,production)
 
 
-# Project 1 fronts start (user, 2026-11-27): each held forward outpost adds the larger of a floor and a share of the
-# base gold rate, and population, per minute. Two outposts add twice that, not compounded.
+# Project 1 fronts start (user, 2026-11-28: a flat 10 g/min for now): each held forward outpost adds gold and
+# population per minute. Two outposts add twice that.
 func outpost_gold_rate() -> float:
-	return maxf(float(Data.SETTINGS.get("outpost_gold_floor",10.0)),float(Data.SETTINGS.get("outpost_gold_share",0.1))*income_per_minute)
+	return float(Data.SETTINGS.get("outpost_gold",10.0))
 
 func step_outposts(delta: float, held: int, production = null) -> void:
 	if held <= 0 or delta <= 0.0 or not is_finite(delta):

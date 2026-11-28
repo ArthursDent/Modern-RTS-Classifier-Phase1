@@ -176,7 +176,7 @@ func _personalities() -> void:
 	check(orders.any(func(o): return o.order.type == "build_work") and orders.any(func(o): return o.order.type == "trade") \
 		and orders.any(func(o): return o.order.type == "defend_position" and str(o.order.target).begins_with("site:")),"Balanced builds works, trades and holds a bunker")
 	var first_attack: Array = orders.filter(func(o): return o.order.type == "attack_objective")
-	check(not first_attack.is_empty() and first_attack[0].time >= 150.0,"Balanced pushes mid-game, after the rush would")
+	check(not first_attack.is_empty() and first_attack[0].time >= 150.0,"Balanced pushes mid-game, after the rush would (%s)" % [first_attack.map(func(o): return o.time)])
 	var inputs := Recorder.read_lines(balanced.folder.path_join("inputs.jsonl"))
 	var decisions := Recorder.read_lines(balanced.folder.path_join("decisions.jsonl"))
 	var replayed := Replay.new(inputs,"test-commander-balanced")

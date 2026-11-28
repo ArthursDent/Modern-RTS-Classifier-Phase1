@@ -69,8 +69,8 @@ func _test_road_and_offroad_speeds() -> void:
 	var dx_dozer_off: float = f._units[dozer_off].position.x - ox
 	check(is_equal_approx(dx_truck_off, truck_base * 0.8 * dt),
 		"Cargo Truck moves at 0.8x off-road (%.3f vs %.3f)" % [dx_truck_off, truck_base * 0.8 * dt])
-	check(is_equal_approx(dx_miner_off, miner_base * 0.8 * dt),
-		"Miner moves at 0.8x off-road (%.3f vs %.3f)" % [dx_miner_off, miner_base * 0.8 * dt])
+	check(is_equal_approx(dx_miner_off, miner_base * dt),
+		"Miner keeps full speed off-road (user, 2026-11-28) (%.3f vs %.3f)" % [dx_miner_off, miner_base * dt])
 	check(is_equal_approx(dx_dozer_off, dozer_base * 1.0 * dt),
 		"Bulldozer keeps 1.0x off-road (%.3f vs %.3f)" % [dx_dozer_off, dozer_base * 1.0 * dt])
 

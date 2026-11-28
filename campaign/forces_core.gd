@@ -1685,6 +1685,7 @@ func in_trench(unit: Dictionary) -> bool:
 	if field.piece_at(unit.destination) != "trench": return false
 	return Array(unit.get("route",PackedVector2Array())).all(func(point: Vector2) -> bool: return field.piece_at(point) == "trench")
 
+const ROAD_SEARCH_CELLS := 25000 # Haulers' and builders' road search gives up beyond this (trade trucks have no cap).
 func _compute_route(unit: Dictionary, from: Vector2, target: Vector2) -> PackedVector2Array:
 	var points := PackedVector2Array([target])
 	var movement_kind: String = unit.get("move_kind",unit.kind)
@@ -1695,7 +1696,7 @@ func _compute_route(unit: Dictionary, from: Vector2, target: Vector2) -> PackedV
 		# Outpost and Stonecross share the battlefield router, including built walls.
 		if theatre:
 			if (_is_road_hauler(unit) or unit.get("builder",false)) and not field.road_cells.is_empty():
-				points = field.road_preferred_route(from, target)
+				points = field.road_preferred_route(from, target, ROAD_SEARCH_CELLS)
 				if points.is_empty() and from != target:
 					points = World.route(from, target, movement_kind, field)
 			else:
@@ -3359,7 +3360,7 @@ func _advance_with_fuel(unit: Dictionary, delta: float, red: bool) -> void:
 
 const STRANDED_CRAWL := 0.25
 const ROAD_HAULER_SCALE := 1.5      # +50% speed on built roads for Cargo Trucks, Miners and Bulldozers.
-const OFFROAD_HAULER_SCALE := 0.8   # -20% speed off-road for Cargo Trucks and Miners (Bulldozers stay 1.0x).
+const OFFROAD_HAULER_SCALE := 0.8   # -20% speed off-road for Cargo Trucks only (user, 2026-11-28: Miners and Bulldozers stay 1.0x).
 const ROAD_CELL_CAPACITY := 1       # A 5 m road cell handles 1 hauler cleanly; 2+ slow sharply.
 const ROAD_CROWD_FALLOFF := 1.5     # 2 trucks -> 0.40x, 3 trucks -> 0.25x.
 const BAY_CAPACITY := 1             # One truck loads/unloads cleanly at a building bay.
@@ -3416,7 +3417,7 @@ func _logistics_move_scale(unit: Dictionary, ground: String, point: Vector2) -> 
 			var crowd := int(_road_cell_counts.get(Battlefield.fine_key(point),1))
 			if crowd > ROAD_CELL_CAPACITY:
 				scale *= 1.0/(1.0+ROAD_CROWD_FALLOFF*float(crowd-ROAD_CELL_CAPACITY))
-		elif ground not in ["Mountain","River",""]:
+		elif ground not in ["Mountain","River",""] and not unit.get("miner",false):
 			scale *= OFFROAD_HAULER_SCALE
 	elif unit.get("builder",false) and ground == "Road":
 		scale *= ROAD_HAULER_SCALE

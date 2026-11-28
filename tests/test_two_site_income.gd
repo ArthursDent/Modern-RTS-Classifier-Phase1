@@ -1,7 +1,7 @@
 extends SceneTree
 
 # Project 1 slice 2c (planning/three-projects.md): the fronts start's shared economy has a 10 gold a minute base income;
-# each held forward outpost (one with its finished Logistics Center) adds max(10, 10% of the base rate) gold and
+# each held forward outpost (one with its finished Logistics Center) adds a flat 10 gold and
 # 10 population a minute. All rearmament also works at any Logistics Center: infantry kits and Fall Back smoke.
 const Map = preload("res://shared/two_site_map.gd")
 const Save = preload("res://world/world_save.gd")
@@ -34,15 +34,13 @@ func logistics_center(site: String) -> Dictionary:
 
 func _run() -> void:
 	check(Balance.load_workbook(),"The workbook loads")
-	check(Data.SETTINGS.fronts_base_income == 10.0 and Data.SETTINGS.outpost_gold_floor == 10.0 and Data.SETTINGS.outpost_gold_share == 0.1 and Data.SETTINGS.outpost_population == 10.0,"The workbook supplies the outpost income settings")
+	check(Data.SETTINGS.fronts_base_income == 10.0 and Data.SETTINGS.outpost_gold == 10.0 and Data.SETTINGS.outpost_population == 10.0,"The workbook supplies the outpost income settings")
 	var rule := Economy.new()
-	rule.income_per_minute = 50.0
-	check(is_equal_approx(rule.outpost_gold_rate(),10.0),"Below 100 g/min base income an outpost adds the 10 g/min floor")
 	rule.income_per_minute = 250.0
-	check(is_equal_approx(rule.outpost_gold_rate(),25.0),"Above it, 10% of the base rate")
+	check(is_equal_approx(rule.outpost_gold_rate(),10.0),"An outpost adds a flat 10 g/min whatever the base rate")
 	var gold := rule.gold
 	rule.step_outposts(60.0,2)
-	check(is_equal_approx(rule.gold-gold,50.0),"Two outposts add twice that, not compounded (%.1f)" % (rule.gold-gold))
+	check(is_equal_approx(rule.gold-gold,20.0),"Two outposts add twice that (%.1f)" % (rule.gold-gold))
 
 	game = load(ProjectSettings.get_setting("application/run/main_scene")).instantiate()
 	game.map_options = {"site":"blue_north","template":"fronts"}
@@ -94,5 +92,5 @@ func _run() -> void:
 	current_scene = null
 	await process_frame
 	if failures == 0:
-		print("PASS: fronts income (10 g/min base, +max(10, 10%) gold and +10 population per held outpost), rearm at any Logistics Center")
+		print("PASS: fronts income (10 g/min base, +10 gold and +10 population per held outpost), rearm at any Logistics Center")
 	quit(1 if failures > 0 else 0)
