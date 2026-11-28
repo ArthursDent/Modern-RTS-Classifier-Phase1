@@ -70,6 +70,8 @@ func rules() -> void:
 	lay(p.oil)
 	gold = bank.gold
 	check(p.oil.build(path,bank) == "" and bank.gold == gold,"Existing sections are never charged twice")
+	var on_pipe: String = p.placement_error("refinery",Oil.centre(path[path.size()/2]))
+	check(on_pipe == "A pipeline runs here","No building over a built pipe, where vehicles could never reach it ("+on_pipe+")")
 	for i in 600: fuel.step(0.1,p,bank,0.0)
 	check(fuel.fuel_made >= 5 and fuel.fuel_made <= 6 and Fuel.production_per_minute(p) == 6,"Connected supply keeps the existing 6 Fuel/min rate")
 	check(is_equal_approx(fuel.crude_pumped,fuel.fuel_made*5.0+fuel.crude),"Refinery-local crude is conserved")

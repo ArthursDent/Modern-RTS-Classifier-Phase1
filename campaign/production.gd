@@ -244,6 +244,9 @@ func placement_error(kind: String, at: Vector2, mining = null, working_age: floa
 		var max_s := Rail.max_slope()+0.002
 		if Rail.local_slope(World.to_metres(at),height_fn) > max_s or Rail.local_slope(start_m,height_fn) > max_s or Rail.local_slope(end_m,height_fn) > max_s:
 			return "Slope exceeds 4% maximum"
+	# A building over a pipe would sit on pieces vehicles cannot enter, so Miners and trucks could never reach it.
+	if oil.pipes.keys().any(func(cell: Vector2i) -> bool: return rect.has_point(OilNetwork.centre(cell))):
+		return "A pipeline runs here"
 	var field := Data.airfield_rect(at) if kind == "air_factory" else Rect2()
 	if kind == "air_factory":
 		for corner: Vector2 in [field.position,Vector2(field.end.x,field.position.y),field.end,Vector2(field.position.x,field.end.y)]:

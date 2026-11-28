@@ -16,6 +16,7 @@ const DEPOSIT_REACH := 6.0 # Map units from a deposit's centre at which a Miner 
 const SPOT_RADIUS := 3.5 # Miners load at separate spots on this ring, so they do not stack.
 const SPOTS := 8
 const MINE_REACH := 8.0 # Map units from a Gold Mine's centre at which a Miner can unload.
+const RETRY_SECONDS := 1.0 # An idle Miner whose trip could not start tries again after this long.
 const DEPOSIT_SIZE := Vector2(28,22) # Metres: the size of a building.
 const GOLD_MINE := "gold_mine"
 
@@ -425,10 +426,16 @@ func _work(unit: Dictionary, delta: float, forces, production, economy, side := 
 		"idle":
 			if unit.destination != null:
 				return # A manual move is under way.
+			# A trip that could not be routed waits before the next try: each try is a road search
+			# (about 0.3 s on the two-site map), so retrying every tick stalled the game.
+			if float(job.get("retry",0.0)) > 0.0:
+				job.retry = maxf(0.0,float(job.retry)-delta)
+				return
 			if job.load >= CAPACITY - 0.000001:
 				_haul(unit,job,forces,production)
 			else:
 				_go_to_deposit(unit,job,forces,production)
+			if job.state == "idle": job["retry"] = RETRY_SECONDS
 		"to_deposit":
 			# Drive on to the claimed spot; if it cannot be reached exactly, anywhere in reach will do.
 			if _arrived(unit,job,forces,0.5 if unit.destination != null else DEPOSIT_REACH):
