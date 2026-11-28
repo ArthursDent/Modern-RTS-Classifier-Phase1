@@ -1,0 +1,113 @@
+extends SceneTree
+
+# Project 1 slice 3b (planning/three-projects.md, user 2026-11-28): the scripted Red commander ported to the fronts start.
+# Acceptance: a balanced Red, with Blue's armies gone, takes a Blue outpost through the world's normal take rule, aiming
+# its orders at "outpost:" targets and queuing units at its hub; a turtle Red keeps its starting armies at their
+# outposts; a save in mid-game reloads with the commander still running.
+const Map = preload("res://shared/two_site_map.gd")
+const Save = preload("res://world/world_save.gd")
+const FrontsCommander = preload("res://campaign/commander/fronts_commander.gd")
+const STEP := 0.05
+var failures := 0
+var game
+
+func check(ok: bool, message: String) -> void:
+	if not ok:
+		failures += 1
+		printerr("FAIL: "+message)
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+func start(personality: String) -> void:
+	if game != null:
+		game.queue_free()
+		await process_frame
+	game = load(ProjectSettings.get_setting("application/run/main_scene")).instantiate()
+	game.map_options = {"site":"blue_north","template":"fronts","red":personality}
+	root.add_child(game)
+	current_scene = game
+	game.set_physics_process(false)
+	game.set_process(false)
+	await process_frame
+	game.auto_haul = false
+
+# Blue's fighting units leave the map; its Bulldozer, Miner and trucks stay.
+func clear_blue_armies() -> void:
+	for id: String in game.forces._units.keys():
+		var unit: Dictionary = game.forces._units[id]
+		if not (unit.get("miner",false) or unit.get("builder",false) or unit.kind in ["delivery_truck","cargo_truck"]):
+			game.forces._units.erase(id)
+
+func near_outpost(unit: Dictionary) -> bool:
+	for site: String in ["red_north","red_south"]:
+		if unit.position.distance_to(game.registry.outposts[site].position) <= 90.0: return true
+	return false
+
+# Runs until `done` returns true or `seconds` of simulation pass; returns the seconds used.
+func run(seconds: float, done: Callable) -> float:
+	var t := 0.0
+	while t < seconds and not done.call():
+		game._physics_process(STEP)
+		t += STEP
+	return t
+
+func balanced() -> void:
+	await start("balanced")
+	check(game.commander != null and game.commander.fronts_name == "balanced","--red=balanced starts a fronts commander")
+	if game.commander == null: return
+	var commander = game.commander
+	check(commander.red_production.buildings.values().any(func(b): return b.kind == "barracks") \
+		and commander.red_production.buildings.values().any(func(b): return b.kind == "vehicle_factory"),"Red's hub factories are its production")
+	check(commander.red_economy.gold == game.economy.gold and commander.red_economy.income_per_minute == game.economy.income_per_minute,
+		"Red starts with Blue's gold and base income")
+	var seen: Dictionary = commander.observation()
+	check(seen.objectives.size() == 2 and seen.objectives[0].id == "outpost:blue_north","Red aims at Blue's outposts, north first: %s" % [seen.objectives.map(func(o): return o.id)])
+	check(seen.home.distance_to(game.registry.outposts.red_north.position) < 60.0,"Red stages behind its north outpost")
+	clear_blue_armies()
+	var used := run(600.0,func(): return game.registry.outposts.blue_north.owner == "red" or game.registry.outposts.blue_south.owner == "red")
+	var taken: Array = ["blue_north","blue_south"].filter(func(s): return game.registry.outposts[s].owner == "red")
+	check(not taken.is_empty(),"Balanced Red takes a Blue outpost within 10 minutes (Red at %s)" % [commander._red_units().values().filter(func(u): return u.kind == "rifle").map(func(u): return u.position)])
+	print("Balanced Red took %s after %d s" % [taken,roundi(used)])
+	var targets: Array = commander.orders.orders.values().map(func(o): return str(o.get("target","")))
+	check(targets.any(func(t): return t.begins_with("outpost:blue_")),"Red's orders name outpost targets: %s" % [targets])
+	check(commander._built.red > 0 or commander.red_production.buildings.values().any(func(b): return not b.queue.is_empty()),"Red's hub produced or queued units")
+	check(game.fronts_result() == "","One outpost is not the game")
+	if taken == ["blue_north"]:
+		run(30.0,func(): return commander.orders.orders.values().any(func(o): return o.type == "attack_objective" and o.target == "outpost:blue_south"))
+		check(commander.orders.orders.values().any(func(o): return o.type == "attack_objective" and o.target == "outpost:blue_south"),"The wave presses on to the other Blue outpost")
+	# A save in mid-game reloads with the commander, its orders and its economy.
+	var path := OS.get_user_data_dir().path_join("test_fronts_commander.dat")
+	var orders_before: int = commander.orders.orders.size()
+	var gold_before: float = commander.red_economy.gold
+	check(Save.save(game,path),"Fronts game with a commander saves")
+	var error := Save.load_into(game,path)
+	check(error == "","...and loads: %s" % error)
+	var loaded = game.commander
+	check(loaded != null and loaded != commander and loaded.fronts_name == "balanced","The commander comes back as balanced")
+	if loaded != null:
+		check(loaded.orders.orders.size() == orders_before and is_equal_approx(loaded.red_economy.gold,gold_before),"...with its orders and gold")
+		check(loaded.red_production.buildings.keys().all(func(id): return game.forces._enemies.get(id) == loaded.red_production.buildings[id]),
+			"...and its hub buildings are the map's enemy structures")
+		var decisions: int = loaded.decision
+		run(30.0,func(): return false)
+		check(loaded.decision > decisions,"The reloaded commander keeps deciding")
+	DirAccess.remove_absolute(path)
+
+func turtle() -> void:
+	await start("turtle")
+	if game.commander == null:
+		check(false,"--red=turtle starts a fronts commander")
+		return
+	var army: Array = game.commander._red_units().values().filter(func(u): return near_outpost(u) and u.kind in ["rifle","technical"]).map(func(u): return u.id)
+	run(120.0,func(): return false)
+	var stayed: Array = army.filter(func(id): return game.forces._enemies.has(id) and near_outpost(game.forces._enemies[id]))
+	check(army.size() >= 8 and stayed.size() == army.size(),"Turtle keeps its starting armies at their outposts (%d of %d)" % [stayed.size(),army.size()])
+
+func _run() -> void:
+	create_timer(900.0).timeout.connect(func(): printerr("FAIL: timed out"); quit(2))
+	check(FrontsCommander.names() == ["balanced","infantry_technical","armor","turtle"],"Fronts personalities: %s" % [FrontsCommander.names()])
+	await balanced()
+	await turtle()
+	print("PASS test_fronts_commander" if failures == 0 else "FAILED test_fronts_commander (%d)" % failures)
+	quit(0 if failures == 0 else 1)

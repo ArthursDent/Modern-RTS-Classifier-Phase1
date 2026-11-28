@@ -66,12 +66,17 @@ func advance(delta: float, game) -> void:
 	if recorder != null and tick-_last_checkpoint >= OUTCOME_TICKS:
 		WorldSave.write(WorldSave.snapshot(game),recorder.folder.path_join("checkpoint-%08d.dat" % tick))
 		_last_checkpoint = tick
-	var blue_alive: bool = production.buildings.values().any(func(b): return b.kind == "construction_center" and b.hp > 0)
-	var red_alive: bool = red_production.buildings.values().any(func(b): return b.kind == "construction_center" and b.hp > 0)
-	if not blue_alive or not red_alive or tick >= time_limit_ticks:
-		result = "Blue victory" if not red_alive else ("Red victory" if not blue_alive else "Time limit — draw")
+	var ended := _end_result()
+	if ended != "" or tick >= time_limit_ticks:
+		result = ended if ended != "" else "Time limit — draw"
 		_outcome(true)
 		game.notify(result+" — use Restart test to play again")
+
+# The commander test ends on a Construction Center kill; the fronts start overrides this (the world's outpost rule decides).
+func _end_result() -> String:
+	var blue_alive: bool = production.buildings.values().any(func(b): return b.kind == "construction_center" and b.hp > 0)
+	var red_alive: bool = red_production.buildings.values().any(func(b): return b.kind == "construction_center" and b.hp > 0)
+	return "Blue victory" if not red_alive else ("Red victory" if not blue_alive else "")
 
 func record_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton or event is InputEventKey:
@@ -81,7 +86,7 @@ func export_live() -> Dictionary:
 	var external: bool = provider is External
 	var settings: Dictionary = {"name":provider.personality,"focus":provider.focus} if external else provider.personality.duplicate(true)
 	var provider_state: Dictionary = {"helper":provider.helper.duplicate(true),"spent":provider.spent,"errors":provider.errors,"results":provider._results.duplicate(true),"host":provider.host,"port":provider.port} if external else {"phase":provider.phase,"scout":provider.scout,
-		"wave":provider.wave.duplicate(),"initial":provider._initial_strength,"wave_strength":provider._wave_strength}
+		"wave":provider.wave.duplicate(),"initial":provider._initial_strength,"wave_strength":provider._wave_strength,"wave_target":provider._wave_target}
 	return {"settings":settings,"external":external,"provider_state":provider_state,
 		"tick":tick,"time_limit_ticks":time_limit_ticks,"decision":decision,"result":result,"knowledge":knowledge.export_state(),"orders":orders.export_state(),
 		"order_events":orders.events.duplicate(true),"red_vehicle_seconds":forces.red_vehicle_fuel_seconds,
@@ -106,6 +111,7 @@ func restore_live(data: Dictionary) -> void:
 		provider.wave = data.provider_state.wave.duplicate()
 		provider._initial_strength = data.provider_state.initial
 		provider._wave_strength = data.provider_state.wave_strength
+		provider._wave_target = str(data.provider_state.get("wave_target",""))
 	tick = data.tick
 	time_limit_ticks = data.get("time_limit_ticks",1200*TICKS_PER_SECOND)
 	decision = data.decision

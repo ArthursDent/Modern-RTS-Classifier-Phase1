@@ -61,6 +61,7 @@ var scout := ""
 var wave: Array = []
 var _initial_strength := 0.0
 var _wave_strength := 0.0
+var _wave_target := "" # The objective the current wave was sent at.
 var _boarding := {} # rider id -> Chinook id while the company walks to it
 var _sent_home := {} # aircraft id -> true until it lands
 var _expander := "" # the company sent to hold an expansion site
@@ -83,6 +84,11 @@ func _init(settings: Dictionary = {}) -> void:
 	if personality.get("air",false):
 		personality.mix = personality.mix.duplicate()
 		personality.mix.merge({"apache":1,"chinook":1},false)
+
+# The first objective's id: "enemy_base" on the old map, "outpost:<site>" in the fronts start (the current target).
+static func _objective(observation: Dictionary) -> String:
+	var objectives: Array = observation.get("objectives",[])
+	return "enemy_base" if objectives.is_empty() else str(objectives[0].id)
 
 func describe() -> Dictionary:
 	return {"id":ID,"version":VERSION,"personality":personality.duplicate(true),"difficulty":difficulty}
@@ -116,7 +122,7 @@ func _probe(observation: Dictionary, context: Dictionary) -> Dictionary:
 	match phase:
 		"start":
 			if not scouts.is_empty():
-				orders.append({"type":"scout_area","units":scouts,"target":"enemy_base"})
+				orders.append({"type":"scout_area","units":scouts,"target":_objective(observation)})
 				note = "Scout the enemy base before committing."
 			phase = "scouting"
 		"scouting":
@@ -124,7 +130,7 @@ func _probe(observation: Dictionary, context: Dictionary) -> Dictionary:
 			var contacts: bool = observation.reports.any(func(r): return r.type == "unit")
 			if contacts or scout_done or scouts.is_empty():
 				if not assault.is_empty():
-					orders.append({"type":"attack_objective","units":assault,"target":"enemy_base"})
+					orders.append({"type":"attack_objective","units":assault,"target":_objective(observation)})
 				if not scouts.is_empty():
 					orders.append({"type":"withdraw","units":scouts,"target":"home"})
 				phase = "attacking"
@@ -162,7 +168,7 @@ func _waves(observation: Dictionary, actions: Dictionary, context: Dictionary) -
 		var technicals := combat.filter(func(u): return u.product == "technical")
 		if not technicals.is_empty():
 			scout = technicals[0].id
-			orders.append({"type":"scout_area","units":[scout],"target":"enemy_base"})
+			orders.append({"type":"scout_area","units":[scout],"target":_objective(observation)})
 			notes.append("Scout the enemy base with %s." % scout)
 		phase = "massing"
 	elif scout != "" and by_id.has(scout) and by_id[scout].order.get("type","") == "scout_area" \
@@ -189,13 +195,19 @@ func _waves(observation: Dictionary, actions: Dictionary, context: Dictionary) -
 				_wave_strength = 0.0
 				for unit: Dictionary in sent:
 					_wave_strength += unit.hp
-				orders.append({"type":"attack_objective","units":wave.duplicate(),"target":"enemy_base"})
+				_wave_target = _objective(observation)
+				orders.append({"type":"attack_objective","units":wave.duplicate(),"target":_wave_target})
 				phase = "attacking"
 				notes.append("Wave of %d formations (%d HP) ready: attack the enemy base." % [wave.size(),roundi(_wave_strength)])
 		"attacking":
 			if wave.is_empty():
 				phase = "massing"
 				notes.append("The wave was lost: mass again.")
+			elif _wave_target != "" and not observation.objectives.is_empty() and not observation.objectives.any(func(o): return o.id == _wave_target):
+				# Fronts: the wave's outpost is taken (no longer an objective), so it presses on to the next one.
+				notes.append("%s is taken: the wave moves on to %s." % [_wave_target,_objective(observation)])
+				_wave_target = _objective(observation)
+				orders.append({"type":"attack_objective","units":wave.duplicate(),"target":_wave_target})
 			elif wave_strength < float(personality.withdraw_at)*_wave_strength:
 				orders.append({"type":"withdraw","units":wave.duplicate(),"target":"home"})
 				phase = "regrouping"
@@ -280,7 +292,7 @@ func _air(observation: Dictionary, by_id: Dictionary, garrisoned: Dictionary, no
 					out.append({"type":"return_to_base","units":[unit.id]})
 					notes.append("%s returns to base (%s)." % [unit.id,"hurt or empty" if hurt else "no wave"])
 			elif unit.landed and phase == "attacking" and not hurt and order_type != "attack_objective":
-				out.append({"type":"attack_objective","units":[unit.id],"target":"enemy_base"})
+				out.append({"type":"attack_objective","units":[unit.id],"target":_objective(observation)})
 				notes.append("%s sorties with the wave." % unit.id)
 		elif unit.product == "chinook":
 			var load := float(unit.cargo_load)
@@ -312,7 +324,7 @@ func _air(observation: Dictionary, by_id: Dictionary, garrisoned: Dictionary, no
 	for unit: Dictionary in observation.own.units:
 		if unit.product == "infantry" and unit.role == "combat" and not garrisoned.has(unit.id) and not wave.has(unit.id) \
 				and unit.position.distance_to(front) <= 60.0 and unit.order.get("type","") not in ["attack_objective","scout_area"] and not unit.moving:
-			out.append({"type":"attack_objective","units":[unit.id],"target":"enemy_base"})
+			out.append({"type":"attack_objective","units":[unit.id],"target":_objective(observation)})
 			notes.append("%s, lifted forward, attacks." % unit.id)
 	return out
 
@@ -350,7 +362,7 @@ func _drones(observation: Dictionary, notes: Array) -> Array:
 				continue
 			stocks[key] -= 1
 			out.append({"type":"launch_uav","units":[unit.id],"role":role,"size":"small",
-				"target":"enemy_base" if role == "isr" else target})
+				"target":_objective(observation) if role == "isr" else target})
 	if not out.is_empty():
 		notes.append("Position drone operators; scout the objective and strike observed targets.")
 	return out

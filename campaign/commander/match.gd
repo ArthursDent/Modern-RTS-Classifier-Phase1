@@ -39,7 +39,7 @@ const EVENT_GAP_TICKS := 60 # Event decisions at most once per second.
 const BLUE_TICKS := 120 # The scripted defender looks every 2 s.
 const KNOWLEDGE_TICKS := 30 # Red looks every 0.5 s.
 const OUTCOME_TICKS := 600
-const TIME_LIMITS := {"probe":60*480,"economy":60*900}
+const TIME_LIMITS := {"probe":60*480,"economy":60*900,"fronts":60*86400}
 const HOME_REACH := 15.0
 const BASE := Vector2(212,321) # The blue base objective: the centre of the starting buildings.
 const RED_HOME := Vector2(890,290)
@@ -184,8 +184,9 @@ func _init(config: Dictionary) -> void:
 	forces.set_drone_economy(blue_economy)
 	forces.combat_rng.seed = match_seed
 	if not human_mode: TerrainSeed.reset() # Oil is placed by terrain, so drop the last match's woods first.
-	production.oil.reseed(match_seed)
-	red_production.oil.reseed(match_seed)
+	if scenario != "fronts": # The fronts start keeps the world's oil and pipes (fronts_commander.gd).
+		production.oil.reseed(match_seed)
+		red_production.oil.reseed(match_seed)
 	# Woods and hills are global: every match sets them, so a seeded map never carries over.
 	terrain_seed = int(config.get("terrain_seed",-1)) if not human_mode else -1
 	if terrain_seed >= 0:
@@ -204,6 +205,8 @@ func _init(config: Dictionary) -> void:
 		_set_up_condition()
 	elif scenario == "economy":
 		_set_up_red_economy()
+	elif scenario == "fronts":
+		pass # Red's side is already on the map (two_site_start.gd); fronts_commander.gd adopts it.
 	else:
 		var number := 1
 		for spec: Array in PROBE_FORCE:
@@ -367,8 +370,8 @@ func _step_economy(delta: float) -> void:
 	if not human_mode:
 		blue_economy.step(delta,production)
 		mining.step(delta,forces,production,blue_economy,"blue")
-	if condition != "":
-		red_economy.step(delta,red_production) # Matched start: red earns the same base income as blue.
+	if condition != "" or scenario == "fronts":
+		red_economy.step(delta,red_production) # Matched start and fronts: red earns the same base income as blue.
 	else:
 		red_economy.step_population(delta,red_production) # Red earns no base income, but its population grows like blue's.
 	mining.step(delta,forces,red_production,red_economy,"red")
@@ -494,7 +497,7 @@ func _red_sites(side := "red") -> Array:
 
 # Red's own economy: gold, buildings and queues, what it can build now, deposits.
 func _red_economy_view(side := "red") -> Dictionary:
-	if scenario != "economy":
+	if scenario not in ["economy","fronts"]:
 		return {}
 	var producer = red_production if side == "red" else production
 	var bank = red_economy if side == "red" else blue_economy

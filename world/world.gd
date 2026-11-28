@@ -208,6 +208,7 @@ var controls_help := Label.new()
 const OutpostCapture = preload("res://campaign/outpost_capture.gd")
 const LiveCommander = preload("res://campaign/commander/live_commander.gd")
 const DuelCommander = preload("res://campaign/commander/duel_commander.gd")
+const FrontsCommander = preload("res://campaign/commander/fronts_commander.gd")
 var commander = null
 var spectator_mode := false
 var auto_haul := true: # Tests of other systems turn logistics off: materials and trade then move instantly.
@@ -296,6 +297,7 @@ func _map_launch() -> Dictionary:
 	for arg: String in args:
 		if arg.begins_with("--site="): options.site = arg.get_slice("=",1)
 		if arg.begins_with("--template="): options.template = arg.get_slice("=",1)
+		if arg.begins_with("--red="): options["red"] = arg.get_slice("=",1)
 	return options
 
 func _ready() -> void:
@@ -318,6 +320,7 @@ func _ready() -> void:
 			get_tree().quit(2)
 			return
 		MapStart.setup(self,options.site,options.template)
+		if str(options.get("red","")) != "": start_fronts_commander(str(options.red))
 	else:
 		if previous_map:
 			forces = Forces.new()
@@ -487,6 +490,15 @@ func start_commander_test(settings: Dictionary = {}, record := true) -> void:
 	duel_pause.text = "Pause"
 	duel_rate.select(1)
 	if spectator_mode: _notify("Spectating two external commanders. Camera: WASD / middle drag / wheel. Space pauses. Helpers must be running.")
+
+# Project 1 slice 3b: a scripted Red commander for the fronts start (FrontsCommander.names()); without one Red stands.
+func start_fronts_commander(personality: String) -> void:
+	if map_template != "fronts" or registry == null or personality not in FrontsCommander.names():
+		push_error("Unknown fronts commander %s (choose %s)" % [personality,", ".join(FrontsCommander.names())])
+		return
+	if commander != null: commander.close()
+	commander = FrontsCommander.new({"world":self,"fronts_name":personality})
+	_notify("Red commander: %s" % personality.replace("_"," + ").capitalize())
 
 func start_model_duel(settings: Dictionary = {}, record := true) -> void:
 	start_commander_test(settings.merged({"duel":true,"provider":"external"},true),record)
