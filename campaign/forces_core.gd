@@ -220,6 +220,7 @@ static func type_factor(targets: Array, victim: Dictionary) -> float:
 func _init() -> void:
 	Battlefield.road_cells.clear() # Built roads belong to one game.
 	Battlefield.bridge_cells.clear()
+	Battlefield.pipe_cells.clear()
 	super(false)
 	combat_rng.seed = 20261114
 
@@ -1684,25 +1685,36 @@ func in_trench(unit: Dictionary) -> bool:
 	if field.piece_at(unit.destination) != "trench": return false
 	return Array(unit.get("route",PackedVector2Array())).all(func(point: Vector2) -> bool: return field.piece_at(point) == "trench")
 
-func _assign_route(unit: Dictionary, target: Vector2) -> bool:
-	unit.erase("fire_mission")
+func _compute_route(unit: Dictionary, from: Vector2, target: Vector2) -> PackedVector2Array:
 	var points := PackedVector2Array([target])
 	var movement_kind: String = unit.get("move_kind",unit.kind)
-	var along_trench := trench_path(unit.position,target) if movement_kind == "rifle" and theatre else PackedVector2Array()
+	var along_trench := trench_path(from,target) if movement_kind == "rifle" and theatre else PackedVector2Array()
 	if not along_trench.is_empty():
 		points = along_trench
 	elif movement_kind != "large_drone":
 		# Outpost and Stonecross share the battlefield router, including built walls.
 		if theatre:
-			points = World.route(unit.position, target, movement_kind, field)
+			if (_is_road_hauler(unit) or unit.get("builder",false)) and not field.road_cells.is_empty():
+				points = field.road_preferred_route(from, target)
+				if points.is_empty() and from != target:
+					points = World.route(from, target, movement_kind, field)
+			else:
+				points = World.route(from, target, movement_kind, field)
 		elif terrain_district == "central":
-			points = field.route(unit.position, target, movement_kind)
+			points = field.route(from, target, movement_kind)
 		else:
-			points = Atlas.route(terrain_district, unit.position, target, movement_kind)
+			points = Atlas.route(terrain_district, from, target, movement_kind)
+	if points.is_empty() and from != target:
+		return PackedVector2Array()
+	if movement_kind != "large_drone" and along_trench.is_empty():
+		points = avoid_buildings(from,points)
+	return points
+
+func _assign_route(unit: Dictionary, target: Vector2) -> bool:
+	unit.erase("fire_mission")
+	var points := _compute_route(unit, unit.position, target)
 	if points.is_empty() and unit.position != target:
 		return false
-	if movement_kind != "large_drone" and along_trench.is_empty():
-		points = avoid_buildings(unit.position,points)
 	unit.route = points
 	unit.destination = target if unit.position != target else null
 	if unit.has("artillery") and unit.destination != null and float(unit.get("gun_deployment",0.0)) > 0.0:
@@ -2349,6 +2361,28 @@ func submit_move(id: String, target: Vector2) -> bool:
 		unit.dug_in = false
 		unit.dig_remaining = 0.0
 		_update_cover()
+	return true
+
+# Appends a player-planned waypoint leg onto the end of a moving unit's route (Shift+right-click).
+func submit_waypoint(id: String, target: Vector2) -> bool:
+	if not controlled_units().has(id) or not _in_bounds(target):
+		return false
+	var unit: Dictionary = controlled_units()[id]
+	if not unit.drones.is_empty():
+		return false
+	if unit.destination == null or unit.route.is_empty():
+		return submit_move(id, target)
+	var from: Vector2 = unit.route[unit.route.size() - 1]
+	if from.distance_to(target) <= 0.01:
+		return true
+	var leg := _compute_route(unit, from, target)
+	if leg.is_empty():
+		return false
+	var combined := PackedVector2Array(unit.route)
+	combined.append_array(leg)
+	unit.route = combined
+	unit.destination = target
+	unit.erase("arrive_facing")
 	return true
 
 func alloc_move_cohort() -> int:
@@ -3199,6 +3233,7 @@ func _step_once(delta: float) -> void:
 			shell_effects.remove_at(i)
 	_step_drones(delta)
 	_step_auto_search()
+	_refresh_traffic_counts()
 	_cohort_max_rem.clear()
 	for u: Dictionary in _units.values():
 		if u.destination != null and u.has("move_cohort"):
@@ -3298,6 +3333,76 @@ func _advance_with_fuel(unit: Dictionary, delta: float, red: bool) -> void:
 		_burn_fuel(unit,used,red)
 
 const STRANDED_CRAWL := 0.25
+const ROAD_HAULER_SCALE := 1.5      # +50% speed on built roads for Cargo Trucks, Miners and Bulldozers.
+const OFFROAD_HAULER_SCALE := 0.8   # -20% speed off-road for Cargo Trucks and Miners (Bulldozers stay 1.0x).
+const ROAD_CELL_CAPACITY := 1       # A 5 m road cell handles 1 hauler cleanly; 2+ slow sharply.
+const ROAD_CROWD_FALLOFF := 1.5     # 2 trucks -> 0.40x, 3 trucks -> 0.25x.
+const BAY_CAPACITY := 1             # One truck loads/unloads cleanly at a building bay.
+const BAY_QUEUE_RADIUS := 15.0      # Map units around a busy bay where approaching trucks queue.
+const BAY_CROWD_SCALE := 0.35
+
+var _road_cell_counts := {} # fine Vector2i -> living road haulers on that 5 m road cell
+var _bay_busy_counts := {}  # endpoint id -> cargo trucks actively loading/unloading
+var _bay_queue_counts := {} # endpoint id -> cargo trucks loading/unloading or queuing nearby
+
+static func _is_road_hauler(unit: Dictionary) -> bool:
+	return unit.get("cargo_truck",false) or unit.get("miner",false)
+
+func _refresh_traffic_counts() -> void:
+	_road_cell_counts.clear()
+	_bay_busy_counts.clear()
+	_bay_queue_counts.clear()
+	for roster: Dictionary in [_units,_enemies]:
+		for unit: Dictionary in roster.values():
+			if float(unit.get("hp",0.0)) > 0.0 and _is_road_hauler(unit) and _terrain(unit.position) == "Road":
+				var cell := Battlefield.fine_key(unit.position)
+				_road_cell_counts[cell] = int(_road_cell_counts.get(cell,0))+1
+
+func _near_bay(_unit: Dictionary, _target_id: String, _point: Vector2) -> bool:
+	return false
+
+func _bay_capacity(_target_id: String) -> int:
+	return BAY_CAPACITY
+
+func traffic_status(unit: Dictionary) -> String:
+	if unit.is_empty() or float(unit.get("hp",0.0)) <= 0.0:
+		return ""
+	if unit.get("cargo_truck",false) and unit.has("freight_order"):
+		var order: Dictionary = unit.freight_order
+		var phase := String(order.get("phase",""))
+		if phase in ["load","unload","move_load","move_unload"]:
+			var target_id := String(order.get("source","") if phase in ["load","move_load"] else order.get("dest",""))
+			var cap := _bay_capacity(target_id)
+			if phase in ["load","unload"] and int(_bay_busy_counts.get(target_id,0)) > cap:
+				return "bay busy (%d/%d)" % [int(_bay_busy_counts.get(target_id,0)),cap]
+			if phase in ["move_load","move_unload"] and int(_bay_queue_counts.get(target_id,0)) > cap and _near_bay(unit,target_id,unit.position):
+				return "bay queue (%d/%d)" % [int(_bay_queue_counts.get(target_id,0)),cap]
+	if _is_road_hauler(unit) and _terrain(unit.position) == "Road":
+		var crowd := int(_road_cell_counts.get(Battlefield.fine_key(unit.position),0))
+		if crowd > ROAD_CELL_CAPACITY:
+			return "road congested (%d)" % crowd
+	return ""
+
+func _logistics_move_scale(unit: Dictionary, ground: String, point: Vector2) -> float:
+	var scale := 1.0
+	if _is_road_hauler(unit):
+		if ground == "Road":
+			scale *= ROAD_HAULER_SCALE
+			var crowd := int(_road_cell_counts.get(Battlefield.fine_key(point),1))
+			if crowd > ROAD_CELL_CAPACITY:
+				scale *= 1.0/(1.0+ROAD_CROWD_FALLOFF*float(crowd-ROAD_CELL_CAPACITY))
+		elif ground not in ["Mountain","River",""]:
+			scale *= OFFROAD_HAULER_SCALE
+	elif unit.get("builder",false) and ground == "Road":
+		scale *= ROAD_HAULER_SCALE
+	if unit.get("cargo_truck",false) and unit.has("freight_order"):
+		var order: Dictionary = unit.freight_order
+		var phase := String(order.get("phase",""))
+		if phase in ["move_load","move_unload"]:
+			var target_id := String(order.get("source","") if phase == "move_load" else order.get("dest",""))
+			if int(_bay_queue_counts.get(target_id,0)) > _bay_capacity(target_id) and _near_bay(unit,target_id,point):
+				scale *= BAY_CROWD_SCALE
+	return scale
 
 func _advance(unit: Dictionary, delta: float) -> void:
 	if unit.has("artillery"):
@@ -3312,9 +3417,10 @@ func _advance(unit: Dictionary, delta: float) -> void:
 	while remaining > 0.0 and not points.is_empty():
 		var point: Vector2 = unit.position
 		var speed: float = unit.speed
+		var ground := ""
 		var movement_kind: String = unit.get("move_kind",unit.kind)
 		if movement_kind != "large_drone":
-			var ground := _terrain(point)
+			ground = _terrain(point)
 			var factor := 1.0 if unit.kind == "delivery_truck" and not World.BOUNDS.has_point(point) \
 				else _terrain_speed_factor(ground,movement_kind)
 			var by_terrain: Dictionary = unit.get("terrain_speed",{})
@@ -3339,6 +3445,7 @@ func _advance(unit: Dictionary, delta: float) -> void:
 					speed *= clampf(my_rem / maxf(max_rem,0.01),0.35,1.0)
 		if burns_fuel(unit) and out_of_fuel(unit):
 			speed *= 0.0 if unit.get("aircraft",false) else empty_fuel_speed # Out of Fuel: vehicles crawl; aircraft are grounded.
+		speed *= _logistics_move_scale(unit,ground,point)
 		var distance := point.distance_to(points[0])
 		if distance > 0:
 			unit.watch_direction = point.direction_to(points[0])

@@ -401,6 +401,58 @@ func upgrade_complex(id: String, economy) -> bool:
 		buildings[id]["complex_level"] = 2
 	return true
 
+const LOGISTICS_UPGRADE_KINDS := [
+	"logistics_center","barracks","vehicle_factory","helo_factory","air_factory","artillery_factory",
+	"steel_mill","chip_factory","munitions_foundry","refinery","gold_mine","iron_mine","rare_earth_mine","oil_well"
+]
+
+static func logistics_level(building: Dictionary) -> int:
+	return maxi(1,int(building.get("logistics_level",1)))
+
+static func logistics_speed_scale(building: Dictionary) -> float:
+	return 1.0+0.25*float(logistics_level(building)-1)
+
+static func bay_capacity(building: Dictionary) -> int:
+	return logistics_level(building)
+
+static func logistics_upgrade_spec(level: int) -> Dictionary:
+	if level == 1:
+		return {"gold":150.0,"steel":2,"semiconductor_chips":0,"seconds":20.0}
+	return {"gold":300.0,"steel":3,"semiconductor_chips":2,"seconds":30.0}
+
+func logistics_upgrade_error(id: String, economy) -> String:
+	if not buildings.has(id):
+		return "Unknown building"
+	var building: Dictionary = buildings[id]
+	if building.kind not in LOGISTICS_UPGRADE_KINDS or building.get("export_hub",false):
+		return "Cannot upgrade this building"
+	if not operational(id):
+		return "Under construction"
+	var level := logistics_level(building)
+	if level >= 3:
+		return "Building is at maximum logistics level"
+	if float(building.get("logistics_upgrade_remaining",0.0)) > EPSILON:
+		return "Upgrade in progress"
+	var spec := logistics_upgrade_spec(level)
+	if economy.gold < float(spec.gold):
+		return "Needs %dg" % ceili(float(spec.gold))
+	if int(economy.stockpiles.get("steel",0)) < int(spec.steel):
+		return "Needs %d Steel" % int(spec.steel)
+	if int(economy.stockpiles.get("semiconductor_chips",0)) < int(spec.semiconductor_chips):
+		return "Needs %d Chips" % int(spec.semiconductor_chips)
+	return ""
+
+func upgrade_logistics(id: String, economy) -> bool:
+	if logistics_upgrade_error(id,economy) != "":
+		return false
+	var building: Dictionary = buildings[id]
+	var spec := logistics_upgrade_spec(logistics_level(building))
+	if not economy.spend(float(spec.gold)):
+		return false
+	economy.spend_stockpile({"steel":int(spec.steel),"semiconductor_chips":int(spec.semiconductor_chips)})
+	building["logistics_upgrade_remaining"] = float(spec.seconds)
+	return true
+
 # Names of the operational buildings `kind` still needs, in the sheet's order.
 func missing_requirements(kind: String) -> Array[String]:
 	var missing: Array[String] = []
@@ -637,7 +689,14 @@ func step(delta: float, builders: Variant = null, economy = null) -> Array:
 			elif upgrade_left > 0.0:
 				# An already-completed fractional timer must not lock the next upgrade.
 				building["upgrade_remaining"] = 0.0
-		var left := work_delta
+		var log_left := float(building.get("logistics_upgrade_remaining",0.0))
+		if building.build_remaining <= EPSILON and log_left > EPSILON:
+			log_left = maxf(0.0,log_left-work_delta)
+			building["logistics_upgrade_remaining"] = log_left
+			if log_left <= EPSILON:
+				building["logistics_upgrade_remaining"] = 0.0
+				building["logistics_level"] = mini(3,logistics_level(building)+1)
+		var left := work_delta if building.build_remaining > EPSILON else work_delta*logistics_speed_scale(building)
 		building["attended"] = builders == null
 		var payer = economy # A visiting Bulldozer's home pays for its repair (user, 2026-11-25).
 		for worker in available:
@@ -699,7 +758,7 @@ func _step_munitions(delta: float, economy) -> void:
 		building["munitions_running"] = _foundry_ready(building,recipe,economy)
 		if not building.munitions_running:
 			continue
-		building["munitions_remaining"] = float(building.get("munitions_remaining",seconds))-delta*staff_speed(building)
+		building["munitions_remaining"] = float(building.get("munitions_remaining",seconds))-delta*staff_speed(building)*logistics_speed_scale(building)
 		while building.munitions_remaining <= EPSILON and _foundry_ready(building,recipe,economy):
 			for good: String in recipe:
 				if hauled and good != "fuel": # Fuel stays site-wide.

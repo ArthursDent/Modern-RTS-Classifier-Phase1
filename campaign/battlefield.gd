@@ -47,6 +47,13 @@ static var _road_generation := 0 # Legacy startup must not discard a fixture's e
 static var road_cells: Dictionary = {} # fine Vector2i -> true
 # Bridged river and trench pieces: fine key -> bridge number. One river span shares a number. Global like roads.
 static var bridge_cells: Dictionary = {}
+# Built oil pipeline pieces: fine key -> true (synced from OilNetwork.pipes). Pipes block vehicles unless a road or bridge crosses them.
+static var pipe_cells: Dictionary = {}
+
+static func sync_pipes(pipes: Dictionary) -> void:
+	pipe_cells.clear()
+	for cell: Vector2i in pipes:
+		pipe_cells[Vector2i(cell.x + FINE_BASE, cell.y)] = true
 
 static func new_bridge_id() -> int:
 	var highest := 0
@@ -64,16 +71,26 @@ static func _has_crossings() -> bool:
 func _trench_at(key: Vector2i) -> bool:
 	return structures.get(key,"") == "trench" and not bridge_cells.has(key)
 
-# True when the leg enters an unbridged trench piece. The piece it starts on does not count, so a vehicle can drive out.
-func _trench_blocks(start: Vector2, end: Vector2) -> bool:
+# An unroaded pipe stops vehicles; roads and bridges can cross over it.
+func _pipe_at(key: Vector2i) -> bool:
+	return pipe_cells.has(key) and not road_cells.has(key) and not bridge_cells.has(key)
+
+func _vehicle_obstacle_at(key: Vector2i) -> bool:
+	return _trench_at(key) or _pipe_at(key)
+
+# True when the leg enters an unbridged trench or unroaded pipe piece. The piece it starts on does not count, so a vehicle can drive out.
+func _vehicle_obstacle_blocks(start: Vector2, end: Vector2) -> bool:
 	var own := fine_key(start)
 	var steps := maxi(1,ceili(start.distance_to(end)/(FINE*0.25)))
 	for i in steps+1:
 		var key := fine_key(start.lerp(end,float(i)/steps))
-		if key != own and _trench_at(key): return true
+		if key != own and _vehicle_obstacle_at(key): return true
 	return false
 
-func _has_trenches() -> bool:
+func _has_vehicle_obstacles() -> bool:
+	if not pipe_cells.is_empty():
+		for cell: Vector2i in pipe_cells:
+			if not road_cells.has(cell) and not bridge_cells.has(cell): return true
 	for cell: Vector2i in structures:
 		if structures[cell] == "trench" and not bridge_cells.has(cell): return true
 	return false
@@ -309,13 +326,13 @@ func route(start: Vector2, target: Vector2, kind: String = "rifle") -> PackedVec
 	if wall_at(start) or wall_at(target):
 		return PackedVector2Array()
 	var vehicle := kind != "rifle"
-	if vehicle and _trench_at(fine_key(target)):
-		return PackedVector2Array() # Vehicles cannot stop in an open trench.
+	if vehicle and _vehicle_obstacle_at(fine_key(target)):
+		return PackedVector2Array() # Vehicles cannot stop in an open trench or on an unroaded pipe.
 	if _travel_clear(start, target, vehicle):
 		return PackedVector2Array([target])
 	# Only 5 m wall pieces in the way: step round them on the fine grid. Going through coarse cell centres
 	# instead would send units round the whole 83 m cell a single piece stands in.
-	if start.distance_to(target) <= NEAR_DETOUR and _terrain_clear(start, target, vehicle) and (_has_walls() or (vehicle and _has_trenches())):
+	if start.distance_to(target) <= NEAR_DETOUR and _terrain_clear(start, target, vehicle) and (_has_walls() or (vehicle and _has_vehicle_obstacles())):
 		var near := _fine_route(start, target, vehicle)
 		if not near.is_empty():
 			return near
@@ -370,7 +387,7 @@ func _nearest_passable(point: Vector2, kind: String) -> Vector2:
 # Delivery trucks follow a player-built road when it is quicker than ploughing through woods (user, 2026-11-26):
 # a weighted search over 5 m cells. Empty when no road helps, and the ordinary route is used.
 const WOODS_COST := 12.0
-const OFF_ROAD_COST := 1.2
+const OFF_ROAD_COST := 1.875
 const ROAD_SEARCH_MARGIN := 60.0
 func road_preferred_route(a: Vector2, b: Vector2) -> PackedVector2Array:
 	if road_cells.is_empty() or not passable(a,"technical") or not passable(b,"technical"):
@@ -379,8 +396,11 @@ func road_preferred_route(a: Vector2, b: Vector2) -> PackedVector2Array:
 	if not road_cells.keys().any(func(key: Vector2i) -> bool: return window.has_point(key_center(key))):
 		return PackedVector2Array()
 	var origin := Vector2i((window.position/FINE).floor())
+	var grid_size := Vector2i((window.size/FINE).ceil())+Vector2i.ONE
+	if grid_size.x * grid_size.y > 25000:
+		return PackedVector2Array()
 	var grid := AStarGrid2D.new()
-	grid.region = Rect2i(origin,Vector2i((window.size/FINE).ceil())+Vector2i.ONE)
+	grid.region = Rect2i(origin,grid_size)
 	grid.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
 	grid.update()
 	for y in range(grid.region.position.y,grid.region.end.y):
@@ -389,7 +409,7 @@ func road_preferred_route(a: Vector2, b: Vector2) -> PackedVector2Array:
 			var key := cell+Vector2i(FINE_BASE,0)
 			var at := key_center(key)
 			if road_cells.has(key): continue
-			if not passable(at,"technical") or structures.get(key,"") == "wall" or _trench_at(key):
+			if not passable(at,"technical") or structures.get(key,"") == "wall" or _vehicle_obstacle_at(key):
 				grid.set_point_solid(cell)
 				continue
 			var ground := terrain_at(at)
@@ -415,22 +435,22 @@ func _road_only_route(start: Vector2, target: Vector2) -> PackedVector2Array:
 # The coarse route ignores 5 m walls and mountain road pieces; any leg they block is replaced by a fine-grid detour.
 func _detour_walls(start: Vector2, path: PackedVector2Array, vehicle: bool) -> PackedVector2Array:
 	var roads := vehicle and _has_crossings()
-	var trenches := vehicle and _has_trenches()
-	if not _has_walls() and not roads and not trenches:
+	var obstacles := vehicle and _has_vehicle_obstacles()
+	if not _has_walls() and not roads and not obstacles:
 		return path
 	var result := PackedVector2Array()
 	var from := start
 	for i in path.size():
 		var point := path[i]
-		if i < path.size()-1 and (wall_at(point) or (trenches and _trench_at(fine_key(point)))):
-			continue # A coarse cell centre can fall on a wall piece; route past it instead.
-		if clear_segment(from,point) and (not roads or road_drivable(from,point)) and (not trenches or not _trench_blocks(from,point)):
+		if i < path.size()-1 and (wall_at(point) or (obstacles and _vehicle_obstacle_at(fine_key(point)))):
+			continue # A coarse cell centre can fall on a wall, trench or pipe piece; route past it instead.
+		if clear_segment(from,point) and (not roads or road_drivable(from,point)) and (not obstacles or not _vehicle_obstacle_blocks(from,point)):
 			result.append(point)
 		else:
 			var detour := _fine_route(from,point,vehicle)
 			if detour.is_empty():
-				# Never keep a leg that would drive through water or a trench.
-				if clear_segment(from,point) and (not trenches or not _trench_blocks(from,point)) and (bridge_cells.is_empty() or _terrain_clear(from,point,vehicle)):
+				# Never keep a leg that would drive through water, a trench or a pipe.
+				if clear_segment(from,point) and (not obstacles or not _vehicle_obstacle_blocks(from,point)) and (bridge_cells.is_empty() or _terrain_clear(from,point,vehicle)):
 					result.append(point) # Only the road test failed; keep the coarse leg as before roads existed.
 					from = point
 					continue
@@ -462,10 +482,14 @@ func _fine_route(a: Vector2, b: Vector2, vehicle: bool) -> PackedVector2Array:
 				var cell := key-Vector2i(FINE_BASE,0)
 				if grid.region.has_point(cell): grid.set_point_solid(cell)
 		var roads := vehicle and _has_crossings()
-		var trenches := vehicle and _has_trenches()
-		if trenches:
+		var obstacles := vehicle and _has_vehicle_obstacles()
+		if obstacles:
 			for key: Vector2i in structures:
 				if _trench_at(key):
+					var cell := key-Vector2i(FINE_BASE,0)
+					if grid.region.has_point(cell): grid.set_point_solid(cell)
+			for key: Vector2i in pipe_cells:
+				if _pipe_at(key):
 					var cell := key-Vector2i(FINE_BASE,0)
 					if grid.region.has_point(cell): grid.set_point_solid(cell)
 		if roads: # Mountain and river pieces are solid to vehicles unless a road or bridge runs over them.
@@ -476,8 +500,8 @@ func _fine_route(a: Vector2, b: Vector2, vehicle: bool) -> PackedVector2Array:
 						grid.set_point_solid(Vector2i(x,y))
 		var from_cell := Vector2i((a/FINE).floor())
 		var to_cell := Vector2i((b/FINE).floor())
-		if trenches and grid.region.has_point(from_cell) and _trench_at(from_cell+Vector2i(FINE_BASE,0)):
-			grid.set_point_solid(from_cell,false) # Drive out of the trench it stands on.
+		if obstacles and grid.region.has_point(from_cell) and _vehicle_obstacle_at(from_cell+Vector2i(FINE_BASE,0)):
+			grid.set_point_solid(from_cell,false) # Drive out of the trench or pipe it stands on.
 		if not grid.region.has_point(from_cell) or not grid.region.has_point(to_cell) or grid.is_point_solid(from_cell) or grid.is_point_solid(to_cell):
 			continue
 		var cells := grid.get_id_path(from_cell,to_cell)
@@ -493,7 +517,7 @@ func _fine_route(a: Vector2, b: Vector2, vehicle: bool) -> PackedVector2Array:
 		while at < centres.size()-1:
 			var reach := centres.size()-1
 			while reach > at+1 and not (clear_segment(centres[at],centres[reach]) and (not roads or road_drivable(centres[at],centres[reach])) \
-					and (not trenches or not _trench_blocks(centres[at],centres[reach]))):
+					and (not obstacles or not _vehicle_obstacle_blocks(centres[at],centres[reach]))):
 				reach -= 1
 			points.append(centres[reach])
 			at = reach
@@ -548,7 +572,7 @@ static func _cell_touches_polygon(rect: Rect2, polygon: Array) -> bool:
 
 func _travel_clear(start: Vector2, end: Vector2, vehicle: bool) -> bool:
 	return clear_segment(start, end) and _terrain_clear(start, end, vehicle) and (not vehicle or not _has_crossings() or road_drivable(start, end)) \
-		and (not vehicle or not _trench_blocks(start, end))
+		and (not vehicle or not _vehicle_obstacle_blocks(start, end))
 
 
 # Hills and, for vehicles, rivers and mountains only (no engineer works).
@@ -607,6 +631,7 @@ static func _sync_definition() -> void:
 	if _road_generation != Map.generation:
 		road_cells.clear()
 		bridge_cells.clear()
+		pipe_cells.clear()
 		_road_generation = Map.generation
 
 
