@@ -367,8 +367,13 @@ func decommission_selected() -> void:
 	sync(0.0)
 
 func upgrade_uav_factory() -> void:
-	if production.buildings.get(selected,{}).get("kind","") == "training_complex":
+	var kind: String = production.buildings.get(selected,{}).get("kind","")
+	if kind == "training_complex":
 		world.notify("Training Complex upgrade started" if production.upgrade_complex(selected,world.economy) else production.complex_upgrade_error(selected,world.economy.gold))
+		refresh()
+		return
+	if kind in Production.LOGISTICS_UPGRADE_KINDS:
+		world.notify("Logistics upgrade started" if production.upgrade_logistics(selected,world.economy) else production.logistics_upgrade_error(selected,world.economy))
 		refresh()
 		return
 	if production.upgrade(selected,world.economy):
@@ -4454,6 +4459,27 @@ func _update_building() -> void:
 		detail.text = "%s\n%s\n%s" % [staff,"Pipeline connected" if production.oil.connected(production,selected) else "No connected oil supply · lay pipeline",
 			"Crude tank: %.1f / 100" % float(building.get("crude",0.0)) if building.kind == "refinery" else "Pumps only through pipe to an operational refinery"]
 	_update_haul(building)
+	if building.kind in Production.LOGISTICS_UPGRADE_KINDS and not building.get("export_hub",false):
+		var log_level := Production.logistics_level(building)
+		var log_left := float(building.get("logistics_upgrade_remaining",0.0))
+		var log_error := production.logistics_upgrade_error(selected,world.economy)
+		upgrade_button.visible = true
+		if log_level >= 3:
+			upgrade_button.text = "Logistics · Level 3 (max)"
+			upgrade_button.disabled = true
+			upgrade_button.tooltip_text = "+50% speed · 3 loading bays"
+		elif log_left > Production.EPSILON:
+			upgrade_button.text = "Upgrading · %ds" % ceili(log_left)
+			upgrade_button.disabled = true
+			upgrade_button.tooltip_text = "Upgrading to Level %d" % (log_level + 1)
+		else:
+			var log_spec := Production.logistics_upgrade_spec(log_level)
+			var parts := ["%dg" % ceili(float(log_spec.gold))]
+			if int(log_spec.steel) > 0: parts.append("%d Steel" % int(log_spec.steel))
+			if int(log_spec.semiconductor_chips) > 0: parts.append("%d Chips" % int(log_spec.semiconductor_chips))
+			upgrade_button.text = "Upgrade L%d\n%s · %ds" % [log_level + 1," + ".join(parts),ceili(float(log_spec.seconds))]
+			upgrade_button.disabled = log_error != ""
+			upgrade_button.tooltip_text = log_error if log_error != "" else "+%d%% speed · %d loading bays" % [log_level * 25, log_level + 1]
 	var avail_pop: int = production.available_population(world.economy)
 	for product: String in product_buttons:
 		var button: Button = product_buttons[product]

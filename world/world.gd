@@ -2595,6 +2595,9 @@ func _refresh() -> void:
 				elif phase == "unload": selection += " · unloading %ds" % ceili(float(fo.get("timer",0.0)))
 				elif phase == "move_load": selection += " · to pickup"
 				elif phase == "move_unload": selection += " · to deliver"
+		var traffic_note: String = forces.traffic_status(unit)
+		if traffic_note != "":
+			selection += " · " + traffic_note
 		var count := selected_units().size()
 		if count > 1:
 			selection = "%d units selected" % count if production_view.mode() == "group" else "%d units selected  ·  lead %s" % [count,selection]
@@ -2833,7 +2836,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			var finish: Variant = screen_to_theatre(event.position)
 			if start != null and finish != null and start.distance_to(finish) > 1.0:
 				facing = (finish-start).normalized()
-		order_to_screen(from,facing)
+		order_to_screen(from,facing,event.shift_pressed and facing == Vector2.ZERO)
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_MIDDLE:
 		dragging = false
 	elif event is InputEventKey and event.pressed and not event.echo and event.keycode >= KEY_1 and event.keycode <= KEY_9:
@@ -3523,7 +3526,7 @@ func formation_order(units: Array, facing: Vector2) -> Array:
 	return slots
 
 # `facing` (a right-drag) lines the group up across that direction and turns it to face it on arrival.
-func order_to_screen(screen: Vector2, facing := Vector2.ZERO) -> bool:
+func order_to_screen(screen: Vector2, facing := Vector2.ZERO, queue := false) -> bool:
 	if selected_units().is_empty():
 		return false
 	var target: Variant = screen_to_theatre(screen)
@@ -3534,10 +3537,10 @@ func order_to_screen(screen: Vector2, facing := Vector2.ZERO) -> bool:
 	if target == null:
 		_notify("No route to that point")
 		return false
-	return order_to_point(target,facing)
+	return order_to_point(target,facing,queue)
 
 # The same move order to a theatre point (also used by a right-click on the minimap).
-func order_to_point(target: Vector2, facing := Vector2.ZERO) -> bool:
+func order_to_point(target: Vector2, facing := Vector2.ZERO, queue := false) -> bool:
 	var units := selected_units()
 	if units.is_empty():
 		return false
@@ -3566,7 +3569,7 @@ func order_to_point(target: Vector2, facing := Vector2.ZERO) -> bool:
 			plan = {"side":Formations.flank_side(shape),"flankers":units.filter(func(id): return halves[units.find(id)]),"point":target,"waypoints":{},"go":false}
 		forces.set_group_script(units,Formations.SCRIPTS.get(shape,""),plan)
 		if Formations.SCRIPTS.has(shape): _notify("%s script active" % Formations.NAMES[shape])
-	var moved := _place_group(units,target,facing,shape,occupant,cell)
+	var moved := _place_group(units,target,facing,shape,occupant,cell,queue)
 	if moved == 0:
 		_notify("No route to that point")
 		return false
@@ -3576,7 +3579,7 @@ func order_to_point(target: Vector2, facing := Vector2.ZERO) -> bool:
 
 # Sends each unit to its slot around `target` (a grid when `facing` is zero, else the formation `shape` turned to
 # `facing`). Returns how many accepted the order.
-func _place_group(units: Array, target: Vector2, facing: Vector2, shape: String, occupant: String, cell: Vector2i) -> int:
+func _place_group(units: Array, target: Vector2, facing: Vector2, shape: String, occupant: String, cell: Vector2i, queue := false) -> int:
 	var columns := ceili(sqrt(units.size()))
 	var moved := 0
 	var offsets: Array[Vector2] = []
@@ -3609,7 +3612,10 @@ func _place_group(units: Array, target: Vector2, facing: Vector2, shape: String,
 		var mover: Dictionary = player_units().get(units[i],{})
 		if forces.in_trench(mover) and forces.field.piece_at(target) == "trench" and forces.field.piece_at(target+slot) != "trench":
 			slot = Vector2.ZERO # A click on a trench keeps its company in the trench.
-		if forces.submit_move_facing(units[i],target+slot,facing) or forces.submit_move_facing(units[i],target,facing):
+		if queue and facing == Vector2.ZERO:
+			if forces.submit_waypoint(units[i],target+slot) or forces.submit_waypoint(units[i],target):
+				moved += 1
+		elif forces.submit_move_facing(units[i],target+slot,facing) or forces.submit_move_facing(units[i],target,facing):
 			if cohort_id > 0 and units[i] != occupant:
 				var early := Vector2.INF
 				if not mover.is_empty() and travel_dist > GROUP_SPACING * 2.0 and absf((mover.position - start_center).dot(right_dir) - slot.dot(right_dir)) > GROUP_SPACING * 0.4:

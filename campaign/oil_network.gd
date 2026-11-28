@@ -1,6 +1,7 @@
 extends RefCounted
 
 const World = preload("res://shared/world.gd")
+const Field = preload("res://campaign/battlefield.gd")
 const Map = preload("res://shared/two_site_map.gd")
 const Data = preload("res://campaign/production_data.gd")
 const SECTION := 5.0/(4000.0/960.0) # One pipe piece: 5 m (user, 2026-11-26).
@@ -27,9 +28,11 @@ func reseed(seed_value: int) -> void:
 	pipes.clear()
 	sites.clear()
 	revision += 1
+	Field.sync_pipes(pipes)
 	if Map.enabled:
 		_seed_scenario()
 		_cache.clear()
+		Field.sync_pipes(pipes)
 		return
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value
@@ -94,7 +97,9 @@ func import_state(state: Dictionary) -> void:
 	pipes = state.pipes.duplicate()
 	sites = state.sites.duplicate(true)
 	revision += 1
+	Field.sync_pipes(pipes)
 	_cache.clear()
+	Field.sync_pipes(pipes)
 
 func discover(revealers: Dictionary) -> void:
 	# Read the revealers once; most syncs have no unknown reservoir left, or test ~100 revealers against each.
@@ -185,10 +190,13 @@ func build(sections: Array, economy) -> String:
 
 func remove(at: Vector2i) -> void:
 	var built := pipes.erase(at)
-	if sites.erase(at) or built: revision += 1
+	if sites.erase(at) or built:
+		revision += 1
+		if built: Field.sync_pipes(pipes)
 
 # Every waiting section within `reach` of a standing Bulldozer is worked at once, as roads and track are.
 func step_construction(delta: float, builders: Array[Vector2], reach: float) -> void:
+	var built := false
 	for at: Vector2i in sites.keys():
 		var site: Dictionary = sites[at]
 		var point := centre(at)
@@ -198,7 +206,9 @@ func step_construction(delta: float, builders: Array[Vector2], reach: float) -> 
 		if site.remaining <= 0.000001:
 			sites.erase(at)
 			pipes[at] = true
+			built = true
 			revision += 1
+	if built: Field.sync_pipes(pipes)
 
 func components(production) -> Array:
 	var active: Array = production.buildings.values().filter(func(b): return b.kind in ["oil_well","refinery"] and production.operational(b.id))
@@ -268,6 +278,10 @@ func prepare_base(production, home: Vector2) -> void:
 			break
 		for refinery: Dictionary in production.buildings.values():
 			if refinery.kind == "refinery":
-				for at: Vector2i in route(cell(well.position),cell(refinery.position)): pipes[at] = true
+				for at: Vector2i in route(cell(well.position),cell(refinery.position)):
+					pipes[at] = true
+					if Map.enabled and absf(centre(at).x - home.x) * World.METRES_PER_UNIT <= 150.0:
+						Field.road_cells[Vector2i(at.x + Field.FINE_BASE, at.y)] = true
 				break
 	revision += 1
+	Field.sync_pipes(pipes)

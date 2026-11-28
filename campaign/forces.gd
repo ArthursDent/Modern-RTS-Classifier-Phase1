@@ -584,6 +584,47 @@ func _export_room(unit: Dictionary) -> int:
 	var entry: Dictionary = {} if book == null else book.hub_order(unit.freight_order.export)
 	return 0 if entry.is_empty() else book.hub_waiting(entry)
 
+func _refresh_traffic_counts() -> void:
+	super._refresh_traffic_counts()
+	for pair: Array in [["blue", _units], ["red", _enemies]]:
+		var side: String = pair[0]
+		var roster: Dictionary = pair[1]
+		for unit: Dictionary in roster.values():
+			if float(unit.get("hp", 0.0)) <= 0.0 or not unit.get("cargo_truck", false) or not unit.has("freight_order"):
+				continue
+			var order: Dictionary = unit.freight_order
+			var phase := String(order.get("phase", ""))
+			if phase not in ["move_load", "load", "move_unload", "unload"]:
+				continue
+			var target_id := String(order.get("source", "") if phase in ["move_load", "load"] else order.get("dest", ""))
+			if target_id == "":
+				continue
+			if phase in ["load", "unload"]:
+				_bay_busy_counts[target_id] = int(_bay_busy_counts.get(target_id, 0)) + 1
+				_bay_queue_counts[target_id] = int(_bay_queue_counts.get(target_id, 0)) + 1
+			else:
+				var ep := freight_endpoint(target_id, side)
+				if not ep.is_empty() and unit.position.distance_to(ep.position) <= BAY_QUEUE_RADIUS:
+					_bay_queue_counts[target_id] = int(_bay_queue_counts.get(target_id, 0)) + 1
+
+func _near_bay(unit: Dictionary, target_id: String, point: Vector2) -> bool:
+	if target_id == "":
+		return false
+	var side := "red" if _enemies.has(unit.id) else "blue"
+	var ep := freight_endpoint(target_id, side)
+	return not ep.is_empty() and point.distance_to(ep.position) <= BAY_QUEUE_RADIUS
+
+func _bay_capacity(target_id: String) -> int:
+	if target_id.begins_with("building:"):
+		var b: Dictionary = route_buildings().get(target_id.trim_prefix("building:"), {})
+		return maxi(1, int(b.get("logistics_level", 1)))
+	if target_id.begins_with("site:"):
+		var site_id := target_id.trim_prefix("site:")
+		for b: Dictionary in route_buildings().values():
+			if b.get("kind", "") == "logistics_center" and b.get("home_site_id", "") == site_id:
+				return maxi(1, int(b.get("logistics_level", 1)))
+	return BAY_CAPACITY
+
 func _step_freight(delta: float) -> void:
 	if delta <= 0.0:
 		return
@@ -625,7 +666,9 @@ func _step_freight(delta: float) -> void:
 						if unit.destination == null and not _send_to_freight_endpoint(unit, ep):
 							_abort_freight(unit)
 						continue
-					order.timer = maxf(0.0, float(order.get("timer", 0.0)) - delta)
+					var bay_id := String(order.get("source", ""))
+					var bay_scale := minf(1.0, float(_bay_capacity(bay_id)) / float(maxi(1, int(_bay_busy_counts.get(bay_id, 1)))))
+					order.timer = maxf(0.0, float(order.get("timer", 0.0)) - delta * bay_scale)
 					if float(order.timer) <= 0.000001:
 						if order.has("export"):
 							var room := _export_room(unit)
@@ -682,7 +725,9 @@ func _step_freight(delta: float) -> void:
 						else:
 							unit.erase("freight_order")
 						continue
-					order.timer = maxf(0.0, float(order.get("timer", 0.0)) - delta)
+					var bay_id := String(order.get("dest", ""))
+					var bay_scale := minf(1.0, float(_bay_capacity(bay_id)) / float(maxi(1, int(_bay_busy_counts.get(bay_id, 1)))))
+					order.timer = maxf(0.0, float(order.get("timer", 0.0)) - delta * bay_scale)
 					if float(order.timer) <= 0.000001:
 						var book = trade_book(unit.get("home_site_id","")) if order.has("export") else null
 						if book != null and not book.hub_order(order.export).is_empty() and order.get("stage",false):
