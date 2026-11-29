@@ -55,6 +55,12 @@ func _run() -> void:
 	var built := {"red":{},"blue":{}}
 	var at_start := {"red":_kinds(game.forces._enemies),"blue":_kinds(game.forces._units)}
 	var works := {"red":{},"blue":{}} # side -> "own"/"enemy" outposts' works -> Trench/Bunker -> unit-seconds
+	var timeline := [] # every SAMPLE seconds: each side's gold, income, army by kind and HP, outposts held, phase
+	var phases := [] # commander phase changes: wave sent, withdrawn, regrouped
+	var lost_kinds := {"red":{},"blue":{}}
+	var kinds := {"red":_kind_of(game.forces._enemies),"blue":_kind_of(game.forces._units)}
+	var phase := {"red":commander.provider.phase,"blue":commander.blue_provider.phase}
+	timeline.append(_sample(0.0,owners))
 	var wall := Time.get_ticks_msec()
 	var t := 0.0
 	var next_report := progress
@@ -71,7 +77,16 @@ func _run() -> void:
 				var roster: Dictionary = game.forces._enemies if side == "red" else game.forces._units
 				var current := _ids(roster)
 				for id: String in ids[side]:
-					if not current.has(id): lost[side] += 1
+					if not current.has(id):
+						lost[side] += 1
+						var gone: String = kinds[side].get(id,"?")
+						lost_kinds[side][gone] = int(lost_kinds[side].get(gone,0))+1
+				kinds[side] = _kind_of(roster)
+				var provider = commander.provider if side == "red" else commander.blue_provider
+				if provider.phase != phase[side]:
+					phases.append({"time":roundi(t),"side":side,"from":phase[side],"to":provider.phase,"wave":provider.wave.size(),
+						"wave_hp":roundi(provider._wave_strength),"target":provider._wave_target})
+					phase[side] = provider.phase
 				for id: String in current:
 					if not ids[side].has(id):
 						var kind: String = roster[id].get("variant",roster[id].kind)
@@ -79,6 +94,7 @@ func _run() -> void:
 				ids[side] = current
 				peak[side] = maxi(peak[side],_fighting(roster))
 				_tally_works(works[side],side,roster)
+		if fmod(t,SAMPLE) < STEP: timeline.append(_sample(t,owners))
 		if progress > 0.0 and t >= next_report:
 			next_report += progress
 			print("  t=%d red %s/%d fighting, blue %d fighting, gold red %d blue %d, outposts %s" % [roundi(t),red,_fighting(game.forces._enemies),
@@ -90,7 +106,7 @@ func _run() -> void:
 		"built":built,"decisions":{"red":commander.decision,"blue":commander.blue_decision},
 		"gold":{"red":roundi(commander.red_economy.gold),"blue":roundi(game.economy.gold)},
 		"new_buildings":{"red":_new(_finished(commander.red_production),start_kinds.red),"blue":_new(_finished(hub),start_kinds.blue)},
-		"rejected":commander.rejected,"works":works,"workbook":Balance.summary() if workbook else "built-in values (workbook=0)"}
+		"rejected":commander.rejected,"works":works,"timeline":timeline,"phases":phases,"lost_kinds":lost_kinds,"workbook":Balance.summary() if workbook else "built-in values (workbook=0)"}
 	var text := JSON.stringify(summary,"  ",false)
 	print(text)
 	if args.has("out"):
@@ -101,6 +117,30 @@ func _run() -> void:
 	game.queue_free()
 	await process_frame
 	quit(0)
+
+const SAMPLE := 30.0
+func _sample(t: float, owners: Dictionary) -> Dictionary:
+	var commander = game.commander
+	var row := {"t":roundi(t)}
+	for side: String in ["red","blue"]:
+		var roster: Dictionary = game.forces._enemies if side == "red" else game.forces._units
+		var bank = commander.red_economy if side == "red" else game.economy
+		var hp := 0.0
+		for unit: Dictionary in roster.values():
+			if not unit.get("structure",false) and not unit.get("unarmed",false) and unit.kind != "delivery_truck": hp += float(unit.get("hp",0.0))
+		row[side] = {"gold":roundi(bank.gold),"income":roundi(bank.income_per_minute),"steel":int(bank.stockpiles.get("steel",0)),
+			"army":_kinds(roster),"hp":roundi(hp),"outposts":owners.keys().filter(func(s): return owners[s] == side),
+			"phase":(commander.provider if side == "red" else commander.blue_provider).phase}
+	return row
+
+# id -> kind for every non-structure unit, so a loss can be counted by kind.
+static func _kind_of(roster: Dictionary) -> Dictionary:
+	var out := {}
+	for id: String in roster:
+		var unit: Dictionary = roster[id]
+		if unit.get("structure",false): continue
+		out[id] = str(unit.get("variant","")) if str(unit.get("variant","")) != "" else str(unit.get("kind","?"))
+	return out
 
 static func _ids(roster: Dictionary) -> Dictionary:
 	var out := {}

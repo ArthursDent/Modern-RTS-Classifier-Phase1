@@ -4,7 +4,8 @@
     python tools/fronts_batch.py --red balanced --blue air armor --limit 1200 --jobs 5
 
 One Godot process per match (tools/fronts_match.gd). Each match's JSON summary goes to
-outputs/fronts-batch/<stamp>/<red>-vs-<blue>.json, then results.json and summary.md for the set.
+outputs/fronts-batch/<stamp>/<red>-vs-<blue>.json, then results.json, summary.md and the AI review report review.md
+(tools/fronts_review.py) for the set. Matches use the balance workbook unless --workbook 0.
 Set the GODOT environment variable to use another Godot executable.
 """
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -24,11 +25,11 @@ from run_regression import GODOT  # noqa: E402
 PERSONALITIES = ['balanced', 'infantry_technical', 'armor', 'air', 'turtle']
 
 
-def run_match(red, blue, limit, folder):
+def run_match(red, blue, limit, folder, workbook=True):
     out = folder / f'{red}-vs-{blue}.json'
     log = folder / f'{red}-vs-{blue}.log'
     command = [GODOT, '--headless', '--path', str(ROOT), '--script', 'res://tools/fronts_match.gd', '--',
-               f'red={red}', f'blue={blue}', f'limit={limit}', f'out={out.as_posix()}', 'progress=120']
+               f'red={red}', f'blue={blue}', f'limit={limit}', f'out={out.as_posix()}', 'progress=120'] + ([] if workbook else ['workbook=0'])
     started = time.time()
     with open(log, 'w', encoding='utf-8') as handle:
         code = subprocess.call(command, stdout=handle, stderr=subprocess.STDOUT, timeout=limit * 1.5 + 600)
@@ -74,6 +75,8 @@ def main():
     parser.add_argument('--limit', type=float, default=1800.0, help='simulated seconds per match')
     parser.add_argument('--jobs', type=int, default=5)
     parser.add_argument('--out', default='')
+    parser.add_argument('--workbook', type=int, default=1, help='0: built-in values instead of the balance workbook')
+    parser.add_argument('--no-review', action='store_true', help='skip the AI review report (review.md)')
     args = parser.parse_args()
     folder = Path(args.out) if args.out else ROOT / 'outputs' / 'fronts-batch' / time.strftime('%Y%m%d-%H%M%S')
     folder.mkdir(parents=True, exist_ok=True)
@@ -81,7 +84,7 @@ def main():
     print(f'{len(pairs)} matches, {args.jobs} at a time, limit {args.limit:.0f} s -> {folder}', flush=True)
     rows = []
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        futures = {pool.submit(run_match, r, b, args.limit, folder): (r, b) for r, b in pairs}
+        futures = {pool.submit(run_match, r, b, args.limit, folder, bool(args.workbook)): (r, b) for r, b in pairs}
         for future in as_completed(futures):
             row = future.result()
             rows.append(row)
@@ -92,6 +95,11 @@ def main():
     text = table(rows)
     (folder / 'summary.md').write_text(text + '\n', encoding='utf-8')
     print(text)
+    if not args.no_review:
+        import fronts_review
+        review = folder / 'review.md'
+        review.write_text(fronts_review.build(folder, bool(args.workbook)), encoding='utf-8')
+        print(f'AI review report: {review}')
     return 0 if all(r['result'] != 'error' for r in rows) else 1
 
 
