@@ -2,6 +2,7 @@
 
     python tools/fronts_batch.py                              # every Red personality against every Blue one
     python tools/fronts_batch.py --red balanced --blue air armor --limit 1200 --jobs 5
+    python tools/fronts_batch.py --out outputs/fronts-batch/<stamp> --resume  # finish an interrupted batch
 
 One Godot process per match (tools/fronts_match.gd). Each match's JSON summary goes to
 outputs/fronts-batch/<stamp>/<red>-vs-<blue>.json, then results.json, summary.md and the AI review report review.md
@@ -25,14 +26,18 @@ from run_regression import GODOT  # noqa: E402
 PERSONALITIES = ['balanced', 'infantry_technical', 'armor', 'air', 'turtle']
 
 
-def run_match(red, blue, limit, folder, workbook=True):
+def run_match(red, blue, limit, folder, workbook=True, resume=False):
     out = folder / f'{red}-vs-{blue}.json'
     log = folder / f'{red}-vs-{blue}.log'
     command = [GODOT, '--headless', '--path', str(ROOT), '--script', 'res://tools/fronts_match.gd', '--',
                f'red={red}', f'blue={blue}', f'limit={limit}', f'out={out.as_posix()}', 'progress=120'] + ([] if workbook else ['workbook=0'])
     started = time.time()
-    with open(log, 'w', encoding='utf-8') as handle:
-        code = subprocess.call(command, stdout=handle, stderr=subprocess.STDOUT, timeout=limit * 1.5 + 600)
+    if resume and out.exists() and log.exists():  # Finished in an earlier, interrupted batch: reuse it.
+        code = 0
+    else:
+        out.unlink(missing_ok=True)
+        with open(log, 'w', encoding='utf-8') as handle:
+            code = subprocess.call(command, stdout=handle, stderr=subprocess.STDOUT, timeout=limit * 1.5 + 600)
     if code != 0 or not out.exists():
         return {'red': red, 'blue': blue, 'result': 'error', 'code': code, 'wall_seconds': time.time() - started}
     text = log.read_text(encoding='utf-8', errors='replace')
@@ -76,6 +81,7 @@ def main():
     parser.add_argument('--jobs', type=int, default=5)
     parser.add_argument('--out', default='')
     parser.add_argument('--workbook', type=int, default=1, help='0: built-in values instead of the balance workbook')
+    parser.add_argument('--resume', action='store_true', help='with --out: keep matches that already have a result there, run the rest')
     parser.add_argument('--no-review', action='store_true', help='skip the AI review report (review.md)')
     args = parser.parse_args()
     folder = Path(args.out) if args.out else ROOT / 'outputs' / 'fronts-batch' / time.strftime('%Y%m%d-%H%M%S')
@@ -84,7 +90,7 @@ def main():
     print(f'{len(pairs)} matches, {args.jobs} at a time, limit {args.limit:.0f} s -> {folder}', flush=True)
     rows = []
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        futures = {pool.submit(run_match, r, b, args.limit, folder, bool(args.workbook)): (r, b) for r, b in pairs}
+        futures = {pool.submit(run_match, r, b, args.limit, folder, bool(args.workbook), args.resume): (r, b) for r, b in pairs}
         for future in as_completed(futures):
             row = future.result()
             rows.append(row)
