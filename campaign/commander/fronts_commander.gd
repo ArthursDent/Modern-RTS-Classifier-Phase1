@@ -11,7 +11,9 @@ const OutpostCapture = preload("res://campaign/outpost_capture.gd")
 const OilNetwork = preload("res://campaign/oil_network.gd")
 const MapStart = preload("res://world/two_site_start.gd")
 const STAGING_BACK := 30.0 # Map units behind a Red outpost's take zone, away from the target.
-const ORDER := ["blue_north","blue_south","red_north","red_south"] # Tie order for targets.
+const ORDER := ["blue_north","blue_south","red_north","red_south"] # Red's tie order for targets.
+const BLUE_ORDER := ["red_north","red_south","blue_north","blue_south"]
+const RALLY_KINDS := ["barracks","vehicle_factory"] # Blue's hub buildings that send new units forward.
 # Fronts tuning over the old personalities (my reading of "skirmish according to the personality"): all but turtle
 # push the staging outpost's starting army (about 1000 HP of infantry and Technicals) after a minute; turtle keeps its
 # armies at their outposts and pushes only late (attack_at 1400 HP, push_after 420 s). The old map's named works sites
@@ -30,6 +32,12 @@ const FRONTS := {
 
 var game
 var fronts_name := ""
+# Version 1 step 1 (planning/M1.md): an optional scripted Blue, the same personalities mirrored, so fronts batches run
+# commander against commander. It commands the world's Blue units through blue_orders; the world still steps Blue's
+# economy and production. Its factories are the Blue hub's; Blue learns only through its own sight.
+var blue_name := ""
+var _blue_last_decision := -100000
+var _blue_last_look := -100000
 
 static func names() -> Array:
 	return FRONTS.keys()
@@ -40,6 +48,7 @@ static func provider_for(personality: String):
 # config: {"world", "fronts_name", "loading"}; a load restores the rest through restore_live.
 func _init(config: Dictionary) -> void:
 	fronts_name = str(config.get("fronts_name","balanced"))
+	blue_name = str(config.get("blue_name",""))
 	var settings := {"scenario":"fronts","record":false,"time_limit":float(config.get("time_limit",86400.0)),
 		"provider":config.get("provider",provider_for(fronts_name)),"match_id":"fronts"}
 	super(config.merged(settings,true))
@@ -52,6 +61,8 @@ func _init(config: Dictionary) -> void:
 	red_diplomacy.home_site_id = "red_hub"
 	forces.red_drone_economy = red_economy
 	forces.set_world_buildings(game.registry.buildings) # match.gd pointed it at the viewed site only.
+	production = game.registry.records["blue_hub"].production # Blue's factories; match.gd took the viewed site's.
+	blue_diplomacy = game.registry.records["blue_hub"].diplomacy
 	if config.get("loading",false):
 		return
 	for unit: Dictionary in forces._enemies.values():
@@ -72,6 +83,8 @@ func _init(config: Dictionary) -> void:
 		if forces.add_enemy_truck(id,MapStart._hub_truck_home("red",index),Diplomacy.TRUCK_HEALTH):
 			forces._enemies[id].home_site_id = "red_hub"
 	_set_rallies()
+	if blue_name != "":
+		_start_blue(provider_for(blue_name))
 	_red_ids = _red_units().keys()
 	_start_counts = {"red":_red_ids.size(),"blue":forces._units.size(),"red_hp":_hp(_red_units()),"blue_hp":_hp(forces._units)}
 
@@ -89,24 +102,26 @@ func _pipe_hub() -> void:
 func outposts() -> Dictionary:
 	return game.registry.outposts if game.registry != null else {}
 
-# Outposts Blue holds (a lost Red one included), the current target first: nearest a Red-held outpost, ties in ORDER.
-func targets() -> Array:
+# Outposts the enemy holds (a lost own one included), the current target first: nearest an outpost `side` holds,
+# ties in that side's order (ORDER for Red, BLUE_ORDER for Blue).
+func targets(side := "red") -> Array:
 	var all := outposts()
-	var held := ORDER.filter(func(s): return all.has(s) and all[s].owner == "red")
-	var out := ORDER.filter(func(s): return all.has(s) and all[s].owner != "red")
+	var order: Array = ORDER if side == "red" else BLUE_ORDER
+	var held := order.filter(func(s): return all.has(s) and all[s].owner == side)
+	var out := order.filter(func(s): return all.has(s) and all[s].owner != side)
 	var reach := func(site: String) -> float:
 		var best := INF
 		for own: String in held: best = minf(best,all[own].position.distance_to(all[site].position))
-		return best if not held.is_empty() else all[site].position.distance_to(Map.hub_anchor("red"))
-	out.sort_custom(func(a,b): return reach.call(a) < reach.call(b) or (is_equal_approx(reach.call(a),reach.call(b)) and ORDER.find(a) < ORDER.find(b)))
+		return best if not held.is_empty() else all[site].position.distance_to(Map.hub_anchor(side))
+	out.sort_custom(func(a,b): return reach.call(a) < reach.call(b) or (is_equal_approx(reach.call(a),reach.call(b)) and order.find(a) < order.find(b)))
 	return out
 
-# Just behind the Red-held outpost nearest the current target; the hub when Red holds none.
-func staging() -> Vector2:
+# Just behind the outpost `side` holds nearest its current target; its hub when it holds none.
+func staging(side := "red") -> Vector2:
 	var all := outposts()
-	var list := targets()
-	var hub := Map.hub_anchor("red")
-	var held := ORDER.filter(func(s): return all.has(s) and all[s].owner == "red")
+	var list := targets(side)
+	var hub := Map.hub_anchor(side)
+	var held := (ORDER if side == "red" else BLUE_ORDER).filter(func(s): return all.has(s) and all[s].owner == side)
 	if held.is_empty(): return hub
 	var aim: Vector2 = all[list[0]].position if not list.is_empty() else hub
 	held.sort_custom(func(a,b): return all[a].position.distance_to(aim) < all[b].position.distance_to(aim))
@@ -115,22 +130,85 @@ func staging() -> Vector2:
 
 func observation(side := "red", faction_knowledge = null, faction_orders = null) -> Dictionary:
 	var view := super(side,faction_knowledge,faction_orders)
-	if side != "red": return view
 	var all := outposts()
-	view.objectives = targets().map(func(s): return {"id":"outpost:"+s,"kind":"outpost","position":all[s].position})
-	view.home = staging()
+	view.objectives = targets(side).map(func(s): return {"id":"outpost:"+s,"kind":"outpost","position":all[s].position})
+	view.home = staging(side)
 	return view
 
-func _set_rallies() -> void:
-	var point := staging()
-	for building: Dictionary in red_production.buildings.values():
-		building.rally = point
-		building.rally_set = true
+func blue_observation() -> Dictionary:
+	return observation("blue",blue_knowledge,blue_orders)
+
+func _set_rallies(side := "red") -> void:
+	var point := staging(side)
+	for building: Dictionary in (red_production if side == "red" else production).buildings.values():
+		if side == "red" or building.kind in RALLY_KINDS:
+			building.rally = point
+			building.rally_set = true
 
 func _decide(trigger: String) -> void:
 	if targets().is_empty(): return # Red holds every outpost: the world has ended the game.
 	_set_rallies()
 	super(trigger)
+
+func _start_blue(scripted) -> void:
+	blue_provider = scripted
+	blue_orders.faction = "blue"
+	blue_knowledge.side = "blue"
+	_blue_ids = _red_units("blue").keys()
+	_set_rallies("blue")
+
+# The world steps Blue's economy, production and combat; this gives the scripted Blue its sight, order tracking and
+# decisions (match._blue_turn's work on the live clock, which advances several ticks a call).
+func advance(delta: float, world) -> void:
+	super(delta,world)
+	if blue_provider == null or result != "": return
+	if tick-_blue_last_look >= KNOWLEDGE_TICKS:
+		_blue_last_look = tick
+		for id: String in blue_knowledge.update(forces,time()):
+			_blue_events.append({"kind":"first_contact","id":id,"time":time()})
+	blue_orders.track(forces,time())
+	for event: Dictionary in blue_orders.drain_events():
+		_blue_events.append({"kind":"order_"+event.status,"order":event.order,"type":event.type,"time":event.time})
+	for id: String in _blue_ids:
+		if not forces._units.has(id): _blue_events.append({"kind":"unit_lost","id":id,"time":time()})
+	_blue_ids = _red_units("blue").keys()
+	for id: String in blue_orders.queued.keys():
+		if not production.buildings.has(id):
+			blue_orders.building_lost(id,time())
+			_blue_events.append({"kind":"building_lost","id":id,"time":time()})
+	_blue_builders()
+	var scheduled := tick-_blue_last_decision >= DECISION_TICKS
+	var by_event := not _blue_events.is_empty() and tick-_blue_last_decision >= EVENT_GAP_TICKS
+	if (scheduled or by_event) and not targets("blue").is_empty():
+		_set_rallies("blue")
+		_decide_blue()
+		_blue_last_decision = tick
+
+# A Blue Bulldozer sent to build by an order works through the world's build queue (world.builder_workers).
+func _blue_builders() -> void:
+	_builders("blue") # Ends finished or lost projects (clears build_project).
+	for unit: Dictionary in forces._units.values():
+		var project: String = unit.get("build_project","")
+		if project != "" and unit.get("build_queue",[]).is_empty():
+			unit["build_queue"] = [project]
+
+func _decide_blue() -> void:
+	var seen := blue_observation()
+	var actions := Orders.available(seen)
+	var context := {"match_id":match_id+"/blue","side":"blue","time":time(),"tick":tick,"decision":blue_decision,"trigger":"tick",
+		"events":_blue_events.duplicate(true)}
+	var choice: Dictionary = blue_provider.decide(seen,actions,context)
+	for order: Dictionary in choice.get("orders",[]):
+		blue_orders.execute(order,seen,forces,time(),{"production":production,"economy":game.economy,"diplomacy":blue_diplomacy,"mining":mining})
+	blue_decision += 1
+	_blue_events.clear()
+
+# The world reports units its Blue factories finish (world._commander_unit_built).
+func blue_unit_built(building: String, id: String) -> void:
+	if blue_provider == null: return
+	blue_orders.unit_built(building,id,time())
+	_built.blue += 1
+	_blue_events.append({"kind":"unit_built","id":id,"time":time()})
 
 func _step_economy(delta: float) -> void:
 	super(delta)
@@ -139,10 +217,9 @@ func _step_economy(delta: float) -> void:
 func _end_result() -> String:
 	return "" # The world's outpost rule (fronts_result) ends the fronts game.
 
-# Bulldozer sites: a free deposit near the hub for a mine, otherwise open ground behind the hub.
+# Bulldozer sites: a free deposit near the side's hub for a mine, otherwise open ground behind the hub.
 func _structure_site(kind: String, side := "red") -> Dictionary:
-	if side != "red": return super(kind,side)
-	var hub := Map.hub_anchor("red")
+	var hub := Map.hub_anchor(side)
 	var resource: String = Data.BUILDINGS[kind].get("deposit","")
 	if resource != "":
 		var best := {}
@@ -152,12 +229,17 @@ func _structure_site(kind: String, side := "red") -> Dictionary:
 				best = deposit
 		return {} if best.is_empty() else {"position":best.position}
 	if kind == "oil_well": return {}
-	return {"position":_open_near(red_production,hub+Vector2(60,0))}
+	return {"position":_open_near(red_production if side == "red" else production,hub+Vector2(60 if side == "red" else -60,0))}
 
 func export_live() -> Dictionary:
 	var data := super()
 	data["fronts"] = fronts_name
 	data.red_production.erase("oil") # The world saves the shared pipe network.
+	if blue_provider != null:
+		data["blue"] = {"name":blue_name,"provider_state":{"phase":blue_provider.phase,"scout":blue_provider.scout,"wave":blue_provider.wave.duplicate(),
+			"initial":blue_provider._initial_strength,"wave_strength":blue_provider._wave_strength,"wave_target":blue_provider._wave_target},
+			"decision":blue_decision,"knowledge":blue_knowledge.export_state(),"orders":blue_orders.export_state(),"events":_blue_events.duplicate(true),
+			"ids":_blue_ids.duplicate(),"last_decision":_blue_last_decision,"last_look":_blue_last_look}
 	return data
 
 func restore_live(data: Dictionary) -> void:
@@ -168,3 +250,27 @@ func restore_live(data: Dictionary) -> void:
 	super(data)
 	red_production.oil = shared
 	fronts_name = str(data.get("fronts",fronts_name))
+	if not data.has("blue"): return
+	var saved: Dictionary = data.blue
+	blue_name = saved.name
+	var scripted = provider_for(blue_name)
+	var state: Dictionary = saved.provider_state
+	scripted.phase = state.phase
+	scripted.scout = state.scout
+	scripted.wave = state.wave.duplicate()
+	scripted._initial_strength = state.initial
+	scripted._wave_strength = state.wave_strength
+	scripted._wave_target = state.wave_target
+	_start_blue(scripted)
+	blue_decision = saved.decision
+	blue_knowledge.reports = saved.knowledge.reports.duplicate(true)
+	blue_knowledge.visible.clear()
+	for id: String in saved.knowledge.visible: blue_knowledge.visible[id] = true
+	blue_orders.next_id = saved.orders.next_id
+	blue_orders.orders = saved.orders.orders.duplicate(true)
+	blue_orders.assigned = saved.orders.assigned.duplicate()
+	blue_orders.queued = saved.orders.queued.duplicate(true)
+	_blue_events = saved.events.duplicate(true)
+	_blue_ids = saved.ids.duplicate()
+	_blue_last_decision = saved.last_decision
+	_blue_last_look = saved.last_look

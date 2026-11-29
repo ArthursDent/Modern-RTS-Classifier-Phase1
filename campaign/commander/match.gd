@@ -537,7 +537,8 @@ func _red_economy_view(side := "red") -> Dictionary:
 			"export_prices":Diplomacy.price_options(supplier),"export_agreed":bool(trade_office.export_agreements.get(supplier,false)),"export_fee":Diplomacy.export_fee(),
 			"free_stock":trade_office.available_export_stock(supplier,bank) if not Diplomacy.price_options(supplier).is_empty() else 0})
 	var structures := []
-	if side == "red" or (blue_provider != null and not human_mode): # World blue builds through the player's Bulldozer queue.
+	# World blue builds through the player's Bulldozer queue; a scripted fronts Blue is offered structures (fronts_commander.gd).
+	if side == "red" or (blue_provider != null and (not human_mode or scenario == "fronts")):
 		for kind: String in STRUCTURE_KINDS:
 			var spot := _structure_site(kind,side)
 			var why: String = producer.requirement_error(kind)

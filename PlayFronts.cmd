@@ -1,10 +1,12 @@
 @echo off
 setlocal
 rem Red commander: balanced, infantry_technical, armor, air or turtle (e.g. PlayFronts.cmd turtle); "none" leaves Red standing.
+rem An optional second name hands Blue to a scripted commander too (e.g. PlayFronts.cmd armor balanced) to watch them fight.
 set RED=%~1
 if "%RED%"=="" set RED=balanced
 set REDARG=--red=%RED%
 if /i "%RED%"=="none" set REDARG=
+if not "%~2"=="" set REDARG=%REDARG% --blue=%~2
 pushd "%~dp0"
 where godot.exe >nul 2>&1
 if not errorlevel 1 (

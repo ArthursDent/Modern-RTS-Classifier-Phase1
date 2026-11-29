@@ -300,6 +300,7 @@ func _map_launch() -> Dictionary:
 		if arg.begins_with("--site="): options.site = arg.get_slice("=",1)
 		if arg.begins_with("--template="): options.template = arg.get_slice("=",1)
 		if arg.begins_with("--red="): options["red"] = arg.get_slice("=",1)
+		if arg.begins_with("--blue="): options["blue"] = arg.get_slice("=",1)
 	return options
 
 func _ready() -> void:
@@ -322,7 +323,8 @@ func _ready() -> void:
 			get_tree().quit(2)
 			return
 		MapStart.setup(self,options.site,options.template)
-		if str(options.get("red","")) != "": start_fronts_commander(str(options.red))
+		if str(options.get("red","")) != "" or str(options.get("blue","")) != "":
+			start_fronts_commander(str(options.get("red","balanced")),str(options.get("blue","")))
 	else:
 		if previous_map:
 			forces = Forces.new()
@@ -494,13 +496,14 @@ func start_commander_test(settings: Dictionary = {}, record := true) -> void:
 	if spectator_mode: _notify("Spectating two external commanders. Camera: WASD / middle drag / wheel. Space pauses. Helpers must be running.")
 
 # Project 1 slice 3b: a scripted Red commander for the fronts start (FrontsCommander.names()); without one Red stands.
-func start_fronts_commander(personality: String) -> void:
-	if map_template != "fronts" or registry == null or personality not in FrontsCommander.names():
-		push_error("Unknown fronts commander %s (choose %s)" % [personality,", ".join(FrontsCommander.names())])
+# A `blue` personality (version 1 step 1, --blue=) also hands Blue to a scripted commander: commander against commander.
+func start_fronts_commander(personality: String, blue := "") -> void:
+	if map_template != "fronts" or registry == null or personality not in FrontsCommander.names() or (blue != "" and blue not in FrontsCommander.names()):
+		push_error("Unknown fronts commander %s (choose %s)" % [personality if blue == "" or blue in FrontsCommander.names() else blue,", ".join(FrontsCommander.names())])
 		return
 	if commander != null: commander.close()
-	commander = FrontsCommander.new({"world":self,"fronts_name":personality})
-	_notify("Red commander: %s" % personality.replace("_"," + ").capitalize())
+	commander = FrontsCommander.new({"world":self,"fronts_name":personality,"blue_name":blue})
+	_notify("Red commander: %s" % personality.replace("_"," + ").capitalize()+("; Blue commander: %s" % blue.replace("_"," + ").capitalize() if blue != "" else ""))
 
 func start_model_duel(settings: Dictionary = {}, record := true) -> void:
 	start_commander_test(settings.merged({"duel":true,"provider":"external"},true),record)
@@ -2125,7 +2128,7 @@ func _step_site(delta: float, first: bool) -> void:
 			if not forces._enemies.has(building.id): forces.add_enemy_structure(building)
 
 func _commander_unit_built(building: String, id: String) -> void:
-	if spectator_mode: commander.blue_unit_built(building,id)
+	if spectator_mode or (commander != null and "blue_name" in commander): commander.blue_unit_built(building,id)
 
 func _trade_books() -> Dictionary:
 	var books := {"":diplomacy}
