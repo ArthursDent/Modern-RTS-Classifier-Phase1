@@ -197,7 +197,7 @@ const ORDER_KEYS := {KEY_M:"move", KEY_T:"attack", KEY_F:"suppress", KEY_C:"capt
 const ORDER_HINTS := {"move":"Move: left-click ground","fall_back":"Fall Back: left-click a rally point; half the group covers while the other half moves","attack":"Attack: left-click an observed enemy",
 	"suppress":"Suppress: left-click a point to fire on, seen or not","breach":"Breach: left-click a river, trench or minefield · R turns the bridge","capture":"Capture: left-click a gold deposit (infantry only)",
 	"call_fire":"Call for Fire: left-click an enemy your infantry can see; artillery must finish Lay Guns; artillery for infantry, jets for armor, both for mixed groups within 100 m",
-	"freight_pickup":"Pick up: left-click a friendly Logistics Center or Rail Station",
+	"freight_pickup":"Pick up: left-click a friendly Logistics Center, Rail Station, producer or Embassy",
 	"freight_deliver":"Deliver: left-click a friendly Logistics Center or Rail Station",
 	"train_move":"Move Train: left-click a connected friendly Rail Station",
 	"train_pickup":"Train Pick up: left-click a connected friendly Rail Station",
@@ -3100,7 +3100,7 @@ func carry_out_order(screen: Vector2) -> bool:
 			if not done: _notify("Click a river, trench or minefield")
 		"freight_pickup":
 			done = freight_at_screen(screen,"pickup")
-			if not done: _notify("Click a friendly Logistics Center or Rail Station")
+			if not done: _notify("Click a friendly Logistics Center, Rail Station, producer or Embassy")
 		"freight_deliver":
 			done = freight_at_screen(screen,"deliver")
 			if not done: _notify("Click a friendly Logistics Center or Rail Station")
@@ -3181,8 +3181,11 @@ func freight_at_screen(screen: Vector2, forced_action := "") -> bool:
 	if point == null:
 		return false
 	var tid: String = rail_view.pick_train(screen)
-	var ep: Dictionary = forces.freight_endpoint("train:" + tid) if tid != "" else forces.freight_endpoint_at(point,12.0)
-	if ep.is_empty() and tid != "":
+	var ep: Dictionary = forces.freight_endpoint("train:" + tid) if tid != "" else {}
+	# A producer, Embassy or UAV Factory under the click: an empty truck picks up what waits there.
+	if ep.is_empty() and forced_action != "deliver" and trucks.any(func(id): return Forces.Rail.clean_freight(player_units()[id].get("freight",{})).is_empty()):
+		ep = forces.pickup_building_at(point)
+	if ep.is_empty():
 		ep = forces.freight_endpoint_at(point,12.0)
 	if ep.is_empty():
 		return false
@@ -3192,7 +3195,9 @@ func freight_at_screen(screen: Vector2, forced_action := "") -> bool:
 	for id: String in trucks:
 		var u: Dictionary = player_units()[id]
 		var action := forced_action if forced_action != "" else ("deliver" if not Forces.Rail.clean_freight(u.get("freight",{})).is_empty() else "pickup")
-		var err: String = forces.order_freight_deliver(id,ep.id) if action == "deliver" else forces.order_freight_pickup(id,ep.id,manifest)
+		if ep.kind == "building" and action == "deliver":
+			continue # A loaded truck in a mixed selection keeps its cargo: factories take no deliveries by hand.
+		var err: String = forces.order_freight_deliver(id,ep.id) if action == "deliver" else forces.order_freight_pickup(id,ep.id,[] if ep.kind == "building" else manifest)
 		if err == "":
 			sent += 1
 		elif error == "":

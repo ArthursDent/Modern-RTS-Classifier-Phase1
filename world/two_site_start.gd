@@ -137,7 +137,7 @@ const HUB_UNITS := [["bulldozer",Vector2(23,-3)],["miner",Vector2(50,17)]]
 # Project 1 slice 3c (user, 2026-11-28): a free iron deposit at each hub, mirrored, so either side can build the Iron Mine,
 # Steel Mill and Helo Factory chain (iron otherwise lies only at the outposts, where only works may be built).
 const HUB_IRON := Vector2(40,45)
-const EXPORT_HUB_OFFSET := Vector2(-80,0) # Map units from the hub centre, towards the rear edge (mirrored for Red).
+const EXPORT_HUB_INSET := 9.0 # Map units in from the rear edge: the Export Hub stands on the map's edge (user, 2026-11-28).
 static func _add_hub_deposits(game, side: String, oil) -> void:
 	var hub := side+"_hub"
 	# The old base deposit set round the hub (playtest 2026-11-28 #3): more gold, rare earth and undiscovered oil.
@@ -188,8 +188,11 @@ static func _add_rear_hub(game, side: String) -> void:
 	registry.attach(game.forces)
 	registry.activate(game,hub)
 	_add_logistics_center(game,production,anchor)
-	# The Export Hub starts built behind the logistics hub (playtest 2026-11-28 second batch #3), with no road.
-	_place_export_hub(game,production,anchor+EXPORT_HUB_OFFSET*flip,hub)
+	# The Export Hub starts built on the rear edge, level with the logistics hub, with no road. The import trucks wait
+	# beside it and drive from there to the Embassy.
+	var edge: float = Map.BOUNDS.end.x-EXPORT_HUB_INSET if side == "red" else Map.BOUNDS.position.x+EXPORT_HUB_INSET
+	_place_export_hub(game,production,Vector2(edge,anchor.y),hub)
+	_park_trucks_at_export_hub(game,side,production)
 	for spec: Array in HUB_UNITS:
 		var at: Vector2 = anchor+spec[1]*flip
 		var id: String = game.forces.add_enemy_product(spec[0],at) if side == "red" else game.forces.add_product(spec[0],at)
@@ -197,6 +200,17 @@ static func _add_rear_hub(game, side: String) -> void:
 	registry.activate(game,game.map_site_id)
 	registry.refresh_buildings()
 	game.forces.set_world_buildings(registry.buildings)
+
+static func _park_trucks_at_export_hub(game, side: String, production: Production) -> void:
+	var yards: Array = production.buildings.values().filter(func(b): return b.get("export_hub",false))
+	if yards.is_empty(): return
+	var trucks: Dictionary = game.forces._enemies if side == "red" else game.forces._neutrals
+	var index := 0
+	for truck: Dictionary in trucks.values():
+		if truck.kind != "delivery_truck" or truck.get("home_site_id","") != side+"_hub": continue
+		truck.position = yards[0].position+Vector2(-6.0 if index%2 == 0 else 6.0,10.0+8.0*floorf(index/2.0))
+		truck.home_position = truck.position
+		index += 1
 
 # Project 1 (2026-11-27): finished roads from each side's hub to both of its forward sites, in a V.
 # Drawn turned along the true line, like a dragged road.

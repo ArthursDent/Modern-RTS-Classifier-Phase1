@@ -101,6 +101,7 @@ var hint := Label.new()
 var repair_button := Button.new() # Shown while a damaged operational building is selected.
 var upgrade_button := Button.new()
 var subsidize_button := Button.new() # Construction Center: Subsidize Birthrate (200g, 2x growth for 3 min).
+var find_trucks_button := Button.new() # Logistics Center: select its Cargo Trucks and look at them.
 var haul_button := Button.new() # Factories, producers, the Embassy and stations: Cargo Truck priority.
 var ferry_buttons := {} # good -> Button on the selected Rail Station.
 var decommission_button := Button.new() # Operational non-Center buildings: return staffed workers to Working-Age.
@@ -190,6 +191,12 @@ func _ready() -> void:
 	subsidize_button.visible = false
 	subsidize_button.pressed.connect(subsidize_birthrate)
 	info.add_child(subsidize_button)
+	find_trucks_button.name = "FindCargoTrucks"
+	find_trucks_button.focus_mode = Control.FOCUS_NONE
+	find_trucks_button.add_theme_font_size_override("font_size",12)
+	find_trucks_button.visible = false
+	find_trucks_button.pressed.connect(find_cargo_trucks)
+	info.add_child(find_trucks_button)
 	haul_button.name = "HaulPriority"
 	haul_button.focus_mode = Control.FOCUS_NONE
 	haul_button.add_theme_font_size_override("font_size",12)
@@ -2509,6 +2516,8 @@ func refresh() -> void:
 		repair_button.visible = false
 		subsidize_button.visible = false
 		decommission_button.visible = false
+	if active_mode != "building":
+		find_trucks_button.visible = false
 	if active_mode not in ["building","embassy"]:
 		haul_button.visible = false
 	if active_mode in ["group","building","embassy","work","rail","train"]:
@@ -4338,8 +4347,36 @@ static func _staff_text(building: Dictionary) -> String:
 	var workers := int(building.get("workers",req))
 	return "%d/%d workers · %d%% speed" % [workers,req,roundi(Production.staff_speed(building)*100.0)]
 
+# The Cargo Trucks based at `site` ("" for every one), wherever they are now.
+func _site_trucks(site: String) -> Array:
+	return world.player_units().values().filter(func(u): return u.get("cargo_truck",false) and (site == "" or u.get("home_site_id","") == site))
+
+func find_cargo_trucks() -> void:
+	if not production.buildings.has(selected): return
+	var trucks := _site_trucks(String(production.buildings[selected].get("home_site_id","")))
+	if trucks.is_empty(): return
+	world.selected_group.assign(trucks.map(func(u): return u.id))
+	world.selected_id = trucks[0].id
+	selected = ""
+	var centre := Vector2.ZERO
+	for truck: Dictionary in trucks: centre += truck.position
+	centre /= trucks.size()
+	# Spread out: look at the first one rather than at empty ground between them.
+	if trucks.any(func(u): return u.position.distance_to(centre) > 60.0): centre = trucks[0].position
+	world.focus = World.to_metres(centre)
+	world._update_camera()
+	world._sync_units(0.0)
+	refresh()
+
 func _update_building_staff_actions(building: Dictionary) -> void:
 	var operational_now := production.operational(selected)
+	find_trucks_button.visible = operational_now and building.kind == "logistics_center"
+	if find_trucks_button.visible:
+		var trucks := _site_trucks(String(building.get("home_site_id","")))
+		var working := trucks.filter(func(u): return u.get("haul",true)).size()
+		find_trucks_button.text = "Find Cargo Trucks · %d (%d hauling)" % [trucks.size(),working]
+		find_trucks_button.disabled = trucks.is_empty()
+		find_trucks_button.tooltip_text = "Select this site's Cargo Trucks and look at them. A truck you order by hand stops hauling on its own until its Haul button is on again."
 	subsidize_button.visible = operational_now and building.kind == "construction_center"
 	if subsidize_button.visible:
 		var sub_err: String = world.economy.subsidize_error(production)
@@ -4609,6 +4646,8 @@ func _update_haul(building: Dictionary) -> void:
 			lines.append("For export: %s %d/%d" % [Rail.CARGO_LABELS[good],mini(Hauling.held(building,good),int(building.wanted[good])),building.wanted[good]])
 	if world.forces.freight_endpoint("site:"+String(building.get("home_site_id",""))).is_empty():
 		lines.append("No Logistics Center")
+	elif not Hauling.collectable(building).is_empty() and not _site_trucks(String(building.get("home_site_id",""))).any(func(u): return u.get("haul",true)):
+		lines.append("No Cargo Truck with hauling on")
 	if producer:
 		detail.text = "HP %d/%d · %s\n%s" % [building.hp,building.max_hp,_staff_text(building),"\n".join(lines)]
 	elif not lines.is_empty():

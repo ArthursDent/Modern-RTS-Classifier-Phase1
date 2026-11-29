@@ -123,6 +123,9 @@ static func _prepare_drawn_woods(placement: Dictionary) -> void:
 	for hub: Dictionary in hub_edit().hubs:
 		var side := float(hub.clearing_side)*0.5
 		_clear_rects.append(_rect([hub.center[0]-side,hub.center[1]-side,hub.center[0]+side,hub.center[1]+side]))
+		# The Export Hub's yard on the rear edge, behind the hub (user, 2026-11-28).
+		var yard: Array = [-3585.0,-3200.0] if hub.side == "blue" else [6030.0,6415.0]
+		_clear_rects.append(_rect([yard[0],hub.center[1]-150.0,yard[1],hub.center[1]+150.0]))
 	for line: Dictionary in hub_edit().clear_lines:
 		_clear_lines.append([point(line.line_m[0]),point(line.line_m[1]),float(line.clear_m)/METRES_PER_UNIT])
 	var layout: Dictionary = definition().layout

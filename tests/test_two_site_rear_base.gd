@@ -28,7 +28,8 @@ func hub_checks(label: String) -> void:
 	var kinds: Array = production.buildings.values().map(func(b): return b.kind)
 	kinds.sort()
 	check(kinds == KINDS,label+": the rear base has the agreed buildings: %s" % [kinds])
-	check(production.buildings.values().all(func(b): return production.operational(b.id) and b.position.distance_to(Map.hub_anchor("blue"))*World.METRES_PER_UNIT < 300.0),label+": every hub building is finished, inside the hub clearing")
+	# The Export Hub stands apart, on the rear edge (2026-11-28).
+	check(production.buildings.values().all(func(b): return production.operational(b.id) and (b.get("export_hub",false) or b.position.distance_to(Map.hub_anchor("blue"))*World.METRES_PER_UNIT < 300.0)),label+": every hub building is finished, inside the hub clearing")
 	var well: Dictionary = production.buildings.values().filter(func(b): return b.kind == "oil_well")[0]
 	check(production.oil.connected(production,well.id),label+": the hub's Oil Well is piped to its Refinery")
 	var units: Array = game.forces._units.values().filter(func(u): return u.get("home_site_id","") == "blue_hub").map(func(u): return u.get("variant",u.kind))

@@ -47,9 +47,9 @@ func outpost_checks(label: String) -> void:
 		check(production.oil.pipes.keys().all(func(c): return production.oil.centre(c).distance_to(Map.site_anchor(site))*World.METRES_PER_UNIT > 400.0),label+" "+site+": the old base's pipeline is gone")
 	var trucks: Dictionary = game.registry.records.blue_hub.diplomacy.trucks(game.forces)
 	check(trucks.size() == 4,label+": the hub has the four trade trucks (%d)" % trucks.size())
-	var edge: float = Map.BOUNDS.position.x+1.0
+	# Since 2026-11-28 they wait beside the Export Hub, which stands on the rear edge.
 	for truck: Dictionary in trucks.values():
-		check(truck.position.x == edge and truck.home_position == truck.position and World.passable(truck.position,"technical"),label+": hub truck waits on the map's rear edge")
+		check(truck.position.x - Map.BOUNDS.position.x < 20.0 and truck.home_position == truck.position and World.passable(truck.position,"technical"),label+": hub truck waits on the map's rear edge")
 		check(absf(truck.position.y-Map.hub_anchor("blue").y)*World.METRES_PER_UNIT < 400.0,label+": hub truck is level with the hub")
 
 func building_rules(label: String) -> void:

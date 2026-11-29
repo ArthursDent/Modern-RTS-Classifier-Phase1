@@ -127,7 +127,7 @@ var match_id := ""
 var match_seed := 1
 var provider # decide(observation, actions, context) -> {"orders","annotation"}
 var blue_replay = null # a replay provider for blue, or null for the scripted defender
-var forces := Forces.new()
+var forces: Forces # A live commander uses the world's; Forces.new() would clear that world's roads and pipes.
 var production := Production.new() # blue
 var red_production := Production.new()
 var blue_economy := Economy.new()
@@ -180,6 +180,8 @@ func _init(config: Dictionary) -> void:
 		blue_economy = game.economy
 		mining = game.mining
 		blue_diplomacy = game.diplomacy
+	else:
+		forces = Forces.new()
 	forces.theatre = true
 	forces.set_drone_economy(blue_economy)
 	forces.combat_rng.seed = match_seed

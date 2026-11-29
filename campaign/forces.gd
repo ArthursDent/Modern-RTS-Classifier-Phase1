@@ -230,6 +230,14 @@ func _building_endpoint(building_id: String, side := "") -> Dictionary:
 	return {"id":"building:"+building_id,"kind":"building","site_id":b.get("home_site_id",""),"building_id":building_id,
 		"label":ProductionData.BUILDINGS[b.kind].name,"position":b.position,"rect":_footprint(b)}
 
+# The producer, Embassy or UAV Factory whose footprint is at `point`, for a hand-ordered pickup; {} for none.
+func pickup_building_at(point: Vector2, side := "") -> Dictionary:
+	for building: Dictionary in route_buildings().values():
+		if (Hauling.PRODUCERS.has(building.kind) or building.kind in ["embassy","uav_factory"]) and _footprint(building).grow(2.0).has_point(point):
+			var ep := _building_endpoint(building.id,side)
+			if not ep.is_empty(): return ep
+	return {}
+
 func freight_endpoint(endpoint_id: String, side := "") -> Dictionary:
 	if endpoint_id.begins_with("building:"):
 		return _building_endpoint(endpoint_id.trim_prefix("building:"),side)
