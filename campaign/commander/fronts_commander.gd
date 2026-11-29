@@ -10,6 +10,7 @@ const Map = preload("res://shared/two_site_map.gd")
 const OutpostCapture = preload("res://campaign/outpost_capture.gd")
 const OilNetwork = preload("res://campaign/oil_network.gd")
 const MapStart = preload("res://world/two_site_start.gd")
+const Field = preload("res://campaign/battlefield.gd")
 # Staging is the held outpost's take zone itself, the middle of its trench (user 2026-11-28: defenders hold their works;
 # it was 30 map units behind, in the open and out of the zone, so outposts fell uncontested and only attackers had cover).
 const STAGING_BACK := 0.0
@@ -23,17 +24,17 @@ const RALLY_KINDS := ["barracks","vehicle_factory"] # Blue's hub buildings that 
 # bunker (hold_works, scripted_commander._hold_works). Air (slice 3c, user 2026-11-28: an iron deposit at each hub) is the
 # old air commander: its Bulldozer builds Iron Mine, Steel Mill and Helo Factory at the hub (the hub has its Oil Well
 # and Refinery), and Apaches and a Chinook join a balanced infantry-and-Technical force.
-# Balance (user 2026-11-29): every personality holds a ready wave until it outnumbers the enemy seen at the target 1.5:1
-# ("odds", scripted_commander._odds), and a trade personality short of Steel buys the next legal item of its mix
+# Balance (user 2026-11-29): every personality holds a ready wave until it outnumbers the enemy seen at the target 2:1,
+# defenders in the target's works counting double ("odds", scripted_commander._odds; batch 1 at 1.5:1 without works: turtle 9/9), and a trade personality short of Steel buys the next legal item of its mix
 # meanwhile ("fill_while_waiting") instead of stalling its factories.
 const FRONTS := {
-	"balanced": {"name":"balanced","hold_works":true,"odds":1.5,"fill_while_waiting":true,"push_after":60.0,"works":[],"garrison":[],"expand":""},
-	"infantry_technical": {"name":"infantry_technical","hold_works":true,"odds":1.5,"fill_while_waiting":true,"builds":3,"miners":2,"attack_at":600.0,"push_after":60.0,"withdraw_at":0.4,
+	"balanced": {"name":"balanced","hold_works":true,"odds":2.0,"fill_while_waiting":true,"push_after":60.0,"works":[],"garrison":[],"expand":""},
+	"infantry_technical": {"name":"infantry_technical","hold_works":true,"odds":2.0,"fill_while_waiting":true,"builds":3,"miners":2,"attack_at":600.0,"push_after":60.0,"withdraw_at":0.4,
 		"mix":{"infantry":3,"technical":2}},
-	"armor": {"name":"armor","hold_works":true,"odds":1.5,"fill_while_waiting":true,"focus":"armor","builds":3,"miners":2,"attack_at":800.0,"push_after":60.0,"withdraw_at":0.5},
-	"air": {"name":"air","hold_works":true,"odds":1.5,"fill_while_waiting":true,"air":true,"builds":3,"miners":2,"attack_at":600.0,"push_after":60.0,"withdraw_at":0.5,
+	"armor": {"name":"armor","hold_works":true,"odds":2.0,"fill_while_waiting":true,"focus":"armor","builds":3,"miners":2,"attack_at":800.0,"push_after":60.0,"withdraw_at":0.5},
+	"air": {"name":"air","hold_works":true,"odds":2.0,"fill_while_waiting":true,"air":true,"builds":3,"miners":2,"attack_at":600.0,"push_after":60.0,"withdraw_at":0.5,
 		"mix":{"infantry":3,"technical":1}},
-	"turtle": {"name":"turtle","hold_works":true,"odds":1.5,"fill_while_waiting":true,"works":[],"garrison":[]},
+	"turtle": {"name":"turtle","hold_works":true,"odds":2.0,"fill_while_waiting":true,"works":[],"garrison":[]},
 }
 
 var game
@@ -135,10 +136,19 @@ func staging(side := "red") -> Vector2:
 	var zone: Vector2 = all[held[0]].position
 	return zone if STAGING_BACK <= 0.0 else _open_ground(zone+aim.direction_to(zone)*STAGING_BACK)
 
+# The trench and bunker cells round an outpost, map units (its works are part of the map both sides know).
+func _works_near(at: Vector2) -> Array:
+	var out := []
+	for cell: Vector2i in forces.field.structures:
+		if forces.field.structures[cell] in ["trench","bunker"]:
+			var centre: Vector2 = Field.key_center(cell)
+			if centre.distance_to(at) <= Scripted.ODDS_RADIUS: out.append(centre)
+	return out
+
 func observation(side := "red", faction_knowledge = null, faction_orders = null) -> Dictionary:
 	var view := super(side,faction_knowledge,faction_orders)
 	var all := outposts()
-	view.objectives = targets(side).map(func(s): return {"id":"outpost:"+s,"kind":"outpost","position":all[s].position})
+	view.objectives = targets(side).map(func(s): return {"id":"outpost:"+s,"kind":"outpost","position":all[s].position,"works":_works_near(all[s].position)})
 	view.home = staging(side)
 	# The outposts this side holds, by take zone (the trench middle): hold_works puts idle rifles there.
 	view.holds = (ORDER if side == "red" else BLUE_ORDER).filter(func(s): return all.has(s) and all[s].owner == side) 		.map(func(s): return {"id":"hold:"+s,"position":all[s].position})

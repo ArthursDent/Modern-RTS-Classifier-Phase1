@@ -259,6 +259,10 @@ func _waves(observation: Dictionary, actions: Dictionary, context: Dictionary) -
 const ODDS_RADIUS := 120.0 # About 500 m.
 const ODDS_AGE := 240.0
 const UNCOUNTED := ["delivery_truck"]
+# Works (user 2026-11-29, after turtle won 9/9): attacks into held works lost 3-6 units per kill, so an enemy unit within
+# WORKS_REACH of a trench or bunker cell the objective lists ("works", positions) counts WORKS_WEIGHT. Empty works add nothing.
+const WORKS_REACH := 15.0 # About 60 m.
+const WORKS_WEIGHT := 2.0
 func _odds(observation: Dictionary, sent: Array) -> Dictionary:
 	var own := 0.0
 	for unit: Dictionary in sent:
@@ -270,7 +274,8 @@ func _odds(observation: Dictionary, sent: Array) -> Dictionary:
 	var target: Vector2 = objectives[0].position
 	for report: Dictionary in observation.reports:
 		if report.type == "unit" and not report.kind in UNCOUNTED and float(report.get("age",0.0)) <= ODDS_AGE 				and report.position.distance_to(target) <= ODDS_RADIUS:
-			enemy += float(report.get("hp_fraction",1.0))
+			var dug_in: bool = objectives[0].get("works",[]).any(func(w): return report.position.distance_to(w) <= WORKS_REACH)
+			enemy += float(report.get("hp_fraction",1.0))*(WORKS_WEIGHT if dug_in else 1.0)
 	return {"own":own,"enemy":enemy}
 
 # An air personality builds its own supply chain with one Bulldozer, one building at a time: Iron Mine, Steel Mill, Oil Well,

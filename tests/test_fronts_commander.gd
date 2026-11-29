@@ -64,6 +64,7 @@ func balanced() -> void:
 	var seen: Dictionary = commander.observation()
 	check(seen.objectives.size() == 2 and seen.objectives[0].id == "outpost:blue_north","Red aims at Blue's outposts, north first: %s" % [seen.objectives.map(func(o): return o.id)])
 	check(seen.home.distance_to(game.registry.outposts.red_north.position) < 60.0,"Red stages behind its north outpost")
+	check(seen.objectives.all(func(o): return o.works.size() >= 3),"Each target lists its trench and bunker cells: %s" % [seen.objectives.map(func(o): return o.works.size())])
 	clear_blue_armies()
 	var used := run(600.0,func(): return game.registry.outposts.blue_north.owner == "red" or game.registry.outposts.blue_south.owner == "red")
 	var taken: Array = ["blue_north","blue_south"].filter(func(s): return game.registry.outposts[s].owner == "red")
@@ -147,7 +148,9 @@ func balance_rules() -> void:
 		{"type":"building","kind":"bunker","position":Vector2(0,0),"age":10.0,"hp_fraction":1.0}]
 	var odds: Dictionary = armor._odds({"objectives":[{"id":"outpost:blue_north","position":Vector2.ZERO}],"reports":reports},sent)
 	check(is_equal_approx(odds.own,2.5) and is_equal_approx(odds.enemy,1.5),"Odds count nearby, recent combat units by health: %s" % [odds])
-	check(armor.personality.odds == 1.5 and FrontsCommander.names().all(func(n): return FrontsCommander.FRONTS[n].odds == 1.5),"Every fronts personality waits for 1.5:1")
+	odds = armor._odds({"objectives":[{"id":"outpost:blue_north","position":Vector2.ZERO,"works":[Vector2(50,5)]}],"reports":reports},sent)
+	check(is_equal_approx(odds.enemy,2.5),"A unit in the target's works counts double: %s" % [odds])
+	check(armor.personality.odds == 2.0 and FrontsCommander.names().all(func(n): return FrontsCommander.FRONTS[n].odds == 2.0),"Every fronts personality waits for 2:1")
 
 func _run() -> void:
 	create_timer(900.0).timeout.connect(func(): printerr("FAIL: timed out"); quit(2))
