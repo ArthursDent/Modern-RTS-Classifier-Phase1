@@ -7,14 +7,17 @@ and recordings land in data/matches/<match_id>/; finished match ids are skipped,
   py tools/experiments/run_experiment.py experiments/model-variance/plan.json --list
   py tools/experiments/run_experiment.py experiments/model-variance/plan.json --dry-run [--limit 2 --time-limit 120]
   py tools/experiments/run_experiment.py experiments/model-variance/plan.json --pilot
-  py tools/experiments/run_experiment.py experiments/model-variance/plan.json --paid
+  py tools/experiments/run_experiment.py experiments/model-variance/plan.json --paid [--jobs 4]
 
 --dry-run uses the free mock helper (no network). --pilot is a paid check: one short match per model (plan "pilot").
 --paid calls real models through OpenRouter: it needs
 OPENROUTER_API_KEY, runs the read-only preflight (key and pricing), and caps each model's helper with the plan's
 max cost and call count. Nothing is charged without --paid.
+--jobs N plays N matches at once against the same helpers; each helper's budget reserves before every request, so the
+caps hold. A reached cap stops new matches; ones already running finish.
 """
-import argparse, hashlib, json, os, shutil, socket, subprocess, sys, time, urllib.request
+import argparse, hashlib, json, os, shutil, socket, subprocess, sys, threading, time, urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -185,12 +188,15 @@ def main():
     mode.add_argument("--pilot", action="store_true", help="paid: one short match per model (plan 'pilot') to check order quality")
     parser.add_argument("--limit", type=int, help="run at most this many matches")
     parser.add_argument("--time-limit", type=float, help="override the plan's game-time limit (smoke tests)")
+    parser.add_argument("--jobs", type=int, default=1, help="matches played at once (each its own Godot process; helpers are shared)")
     parser.add_argument("--rerun-errors-over", type=float, help="rerun completed matches above this model-error fraction; archive originals")
     args = parser.parse_args()
     if args.rerun_errors_over is not None and not 0 <= args.rerun_errors_over <= 1:
         parser.error("--rerun-errors-over must be between 0 and 1")
     if args.paid and args.time_limit is not None:
         parser.error("--time-limit would record short matches as finished paid results; use --pilot or --dry-run")
+    if args.jobs < 1:
+        parser.error("--jobs must be at least 1")
     if args.limit is not None and args.limit < 1:
         parser.error("--limit must be at least 1")
     plan_path = Path(args.plan).resolve()
@@ -241,13 +247,19 @@ def main():
     (folder / "configs").mkdir(exist_ok=True)
     godot = godot_path()
     revision = git_revision()
+    manifest = collection_manifest(plan, revision)  # Once: every match of this invocation runs the same source.
     helpers, processes = start_helpers(plan, folder, args.paid)
     try:
         archive = folder / "reruns" / time.strftime("%Y%m%d-%H%M%S")
         if reruns:
             archive.mkdir(parents=True, exist_ok=False)
             shutil.copy2(results_path, archive / results_path.name)
-        for n, run in enumerate(todo, 1):
+        write_lock = threading.Lock()
+        stop = threading.Event()  # Set when a helper's budget cap is reached: no new matches start.
+
+        def play(n, run):
+            if stop.is_set():
+                return
             match_id = prefix + run["match_id"]
             if match_id in reruns:
                 recording = ROOT / "data" / "matches" / match_id
@@ -257,8 +269,9 @@ def main():
                           rules=rules_text(plan, run["model_side"]), opponent=plan["opponent"]["personality"],
                           schedule=bool(plan.get("schedule", False)), terrain=plan.get("terrain") == "seeded",
                           time_limit_s=args.time_limit or plan["time_limit_s"])
-            config["collection"] = collection_manifest(plan, revision)
+            config["collection"] = manifest
             config["fire_support_start"] = bool(plan.get("fire_support_start", False))
+            config["workbook"] = bool(plan.get("workbook", True))  # The game's balance workbook; false only for built-in values.
             config["rules"] = rules_text({**plan, "time_limit_s": config["time_limit_s"]}, run["model_side"])
             # The game must outlast the helper's worst case for one decision: two requests plus a rate-limit wait each.
             # Waiting less loses a reply already paid for and lets the next decision overlap the old one.
@@ -269,7 +282,7 @@ def main():
             match_timeout = 600 + 4 * float(config["time_limit_s"]) + decisions * config["timeout_ms"] / 1000
             config_path = folder / "configs" / (match_id + ".json")
             config_path.write_text(json.dumps(config, indent=2), encoding="utf-8")
-            print("[%d/%d] %s" % (n, len(todo), match_id), flush=True)
+            print("[%d/%d] %s started" % (n, len(todo), match_id), flush=True)
             started = time.time()
             try:
                 completed = subprocess.run([godot, "--headless", "--path", str(ROOT), "--script", "res://tools/experiments/run_match.gd",
@@ -283,13 +296,19 @@ def main():
             row.update({k: v for k, v in result.items() if k != "match_id"})
             row.update(match_id=match_id, mode="pilot" if args.pilot else "paid" if args.paid else "dry-run", revision=revision,
                        helper=result.get("helper") or helpers[run["model"]]["info"],
-                       wall_seconds=round(time.time() - started, 1), time_limit_s=config["time_limit_s"])
-            with open(results_path, "a", encoding="utf-8") as out:
-                out.write(json.dumps(row) + "\n")
-            print("   ->", row.get("result", row.get("error")), "decisions", row.get("decisions"), "model errors", row.get("model_errors"), flush=True)
-            if "budget limit" in str(row.get("last_error", "")):
-                print("budget cap reached; stopping. Raise the cap in plan.json to continue.")
-                break
+                       wall_seconds=round(time.time() - started, 1), time_limit_s=config["time_limit_s"], jobs=args.jobs)
+            with write_lock:  # One whole line per row, never interleaved with another match's.
+                with open(results_path, "a", encoding="utf-8") as out:
+                    out.write(json.dumps(row) + "\n")
+                print("[%d/%d] %s -> %s decisions %s model errors %s (%.0f s)" % (n, len(todo), match_id, row.get("result", row.get("error")),
+                      row.get("decisions"), row.get("model_errors"), row["wall_seconds"]), flush=True)
+            if "budget limit" in str(row.get("last_error", "")) and not stop.is_set():
+                stop.set()
+                print("budget cap reached; no new matches start (running ones finish). Raise the cap in plan.json to continue.", flush=True)
+
+        with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+            for future in [pool.submit(play, n, run) for n, run in enumerate(todo, 1)]:
+                future.result()  # Re-raise a runner error instead of losing it.
     finally:
         for process in processes:
             process.terminate()

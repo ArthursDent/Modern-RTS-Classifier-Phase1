@@ -6,7 +6,9 @@ extends SceneTree
 # `opponent`) commands the other side. With "schedule": true the scripted raids and expansion sites happen at their fixed
 # times (Match.RAIDS, Match.EXPANSIONS). Both sides start in `condition`. Headless: the simulation waits for every
 # reply, decisions come every 10 s of game time only, and destroying the enemy Construction Center wins.
-# Prints one RESULT_JSON line.
+# Both sides play the balance workbook's numbers (config "workbook", default true); an unreadable workbook is an error,
+# never a silent fall back to the built-in values. Prints one RESULT_JSON line.
+const Balance = preload("res://campaign/balance.gd")
 const Match = preload("res://campaign/commander/match.gd")
 const Scripted = preload("res://campaign/commander/scripted_commander.gd")
 const External = preload("res://campaign/commander/external_provider.gd")
@@ -24,6 +26,10 @@ func _run() -> void:
 	if not config is Dictionary:
 		_finish({"error":"cannot read config "+args[index+1]},2)
 		return
+	var workbook: bool = bool(config.get("workbook",true))
+	if workbook and not Balance.load_workbook():
+		_finish({"error":"balance workbook not loaded: "+Balance.summary()},4)
+		return
 	var model := External.new({"port":int(config.port),"mission":str(config.mission),"rules":str(config.rules),
 		"personality":"free","timeout_ms":int(config.get("timeout_ms",External.TIMEOUT_MS))})
 	if model.helper.is_empty() or model.helper.has("error"):
@@ -39,7 +45,8 @@ func _run() -> void:
 	var outcome: Dictionary = m.run()
 	_finish({"match_id":config.match_id,"result":outcome.result,"time":outcome.time,"built":outcome.built,
 		"decisions":{"red":m.decision,"blue":m.blue_decision},"model_errors":model.errors,"last_error":model.last_error,
-		"model_spent":model.spent,"helper":model.helper},0)
+		"model_spent":model.spent,"helper":model.helper,
+		"workbook":Balance.summary() if workbook else "built-in values (workbook false)"},0)
 
 func _finish(data: Dictionary, code: int) -> void:
 	print("RESULT_JSON ",JSON.stringify(data))
