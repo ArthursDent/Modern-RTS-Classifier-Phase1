@@ -1,6 +1,6 @@
 """Fronts batch: scripted Red against scripted Blue on the fronts start (version 1 step 1, planning/M1.md).
 
-    python tools/fronts_batch.py                              # every Red personality against every Blue one
+    python tools/fronts_batch.py                              # six strategies, every Red against every Blue
     python tools/fronts_batch.py --red balanced --blue air armor --limit 1200 --jobs 5
     python tools/fronts_batch.py --out outputs/fronts-batch/<stamp> --resume  # finish an interrupted batch
 
@@ -23,7 +23,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 from run_regression import GODOT  # noqa: E402
 
-PERSONALITIES = ['balanced', 'infantry_technical', 'armor', 'air', 'turtle']
+PERSONALITIES = ['balanced', 'infantry_technical', 'armor', 'air', 'turtle', 'infantry_rush', 'helicopter_flank', 'drone_raid']
+STRATEGIES = ['infantry_rush', 'armor', 'air', 'helicopter_flank', 'turtle', 'drone_raid']
 
 
 def run_match(red, blue, limit, folder, workbook=True, resume=False):
@@ -75,8 +76,8 @@ def table(rows):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--red', nargs='+', default=PERSONALITIES, choices=PERSONALITIES)
-    parser.add_argument('--blue', nargs='+', default=PERSONALITIES, choices=PERSONALITIES)
+    parser.add_argument('--red', nargs='+', default=STRATEGIES, choices=PERSONALITIES)
+    parser.add_argument('--blue', nargs='+', default=STRATEGIES, choices=PERSONALITIES)
     parser.add_argument('--limit', type=float, default=1800.0, help='simulated seconds per match')
     parser.add_argument('--jobs', type=int, default=5)
     parser.add_argument('--out', default='')

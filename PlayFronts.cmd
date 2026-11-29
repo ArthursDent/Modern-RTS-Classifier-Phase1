@@ -1,6 +1,6 @@
 @echo off
 setlocal
-rem Red commander: balanced, infantry_technical, armor, air or turtle (e.g. PlayFronts.cmd turtle); "none" leaves Red standing.
+rem Red: infantry_rush, armor, air, helicopter_flank, turtle, drone_raid (also balanced, infantry_technical); "none" leaves Red standing.
 rem An optional second name hands Blue to a scripted commander too (e.g. PlayFronts.cmd armor balanced) to watch them fight.
 set RED=%~1
 if "%RED%"=="" set RED=balanced

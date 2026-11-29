@@ -11,6 +11,7 @@ const OutpostCapture = preload("res://campaign/outpost_capture.gd")
 const OilNetwork = preload("res://campaign/oil_network.gd")
 const MapStart = preload("res://world/two_site_start.gd")
 const Field = preload("res://campaign/battlefield.gd")
+const Strategy = preload("res://campaign/commander/fronts_strategy.gd")
 # Staging is the held outpost's take zone itself, the middle of its trench (user 2026-11-28: defenders hold their works;
 # it was 30 map units behind, in the open and out of the zone, so outposts fell uncontested and only attackers had cover).
 const STAGING_BACK := 0.0
@@ -31,10 +32,17 @@ const FRONTS := {
 	"balanced": {"name":"balanced","hold_works":true,"odds":2.0,"fill_while_waiting":true,"push_after":60.0,"works":[],"garrison":[],"expand":""},
 	"infantry_technical": {"name":"infantry_technical","hold_works":true,"odds":2.0,"fill_while_waiting":true,"builds":3,"miners":2,"attack_at":600.0,"push_after":60.0,"withdraw_at":0.4,
 		"mix":{"infantry":3,"technical":2}},
-	"armor": {"name":"armor","hold_works":true,"odds":2.0,"fill_while_waiting":true,"focus":"armor","builds":3,"miners":2,"attack_at":800.0,"push_after":60.0,"withdraw_at":0.5},
+	"armor": {"name":"armor","hold_works":true,"odds":2.0,"fill_while_waiting":true,"focus":"armor","siege":true,"breach":true,"builds":3,"miners":2,"attack_at":1100.0,"push_after":120.0,"withdraw_at":0.5,
+		"mix":{"infantry":3,"bmp2":1,"bradley":2,"abrams":2,"breacher":0.5,"artillery_105":1}},
 	"air": {"name":"air","hold_works":true,"odds":2.0,"fill_while_waiting":true,"air":true,"builds":3,"miners":2,"attack_at":600.0,"push_after":60.0,"withdraw_at":0.5,
-		"mix":{"infantry":3,"technical":1}},
-	"turtle": {"name":"turtle","hold_works":true,"odds":2.0,"fill_while_waiting":true,"works":[],"garrison":[]},
+		"jets":true,"mix":{"infantry":3,"technical":1,"apache":2,"f18":1}},
+	"turtle": {"name":"turtle","hold_works":true,"odds":2.0,"fill_while_waiting":true,"siege":true,"works":[],"garrison":[]},
+	"infantry_rush": {"name":"infantry_rush","hold_works":true,"odds":2.0,"fill_while_waiting":true,"rush":true,"weak_lane":true,
+		"builds":3,"miners":1,"attack_at":600.0,"push_after":30.0,"withdraw_at":0.35,"mix":{"infantry":6,"technical":1}},
+	"helicopter_flank": {"name":"helicopter_flank","hold_works":true,"odds":2.0,"fill_while_waiting":true,"air":true,"transport":true,
+		"builds":3,"miners":2,"attack_at":600.0,"push_after":90.0,"withdraw_at":0.4,"mix":{"infantry":6,"technical":1,"chinook":1}},
+	"drone_raid": {"name":"drone_raid","hold_works":true,"odds":2.0,"fill_while_waiting":true,"focus":"drones","raid":true,
+		"builds":3,"miners":2,"attack_at":900.0,"push_after":120.0,"withdraw_at":0.5,"mix":{"drone_infantry":2,"infantry":3,"technical":1}},
 }
 
 var game
@@ -51,7 +59,9 @@ static func names() -> Array:
 	return FRONTS.keys()
 
 static func provider_for(personality: String):
-	return Scripted.new(FRONTS[personality].duplicate(true))
+	var settings: Dictionary = FRONTS[personality].duplicate(true)
+	if personality == "balanced": settings["siege"] = true
+	return Strategy.new(settings)
 
 # config: {"world", "fronts_name", "loading"}; a load restores the rest through restore_live.
 func _init(config: Dictionary) -> void:
@@ -62,6 +72,7 @@ func _init(config: Dictionary) -> void:
 	super(config.merged(settings,true))
 	game = config.world
 	red_production.side = "red"
+	red_production.homed_aircraft = forces.homed_aircraft
 	red_production.home_site_id = "red_hub"
 	red_production.id_prefix = "E_red_hub_R"
 	red_production.oil = game.production_view.production.oil # The map's one pipe network; Red's pipes never meet Blue's.
@@ -152,6 +163,36 @@ func observation(side := "red", faction_knowledge = null, faction_orders = null)
 	view.home = staging(side)
 	# The outposts this side holds, by take zone (the trench middle): hold_works puts idle rifles there.
 	view.holds = (ORDER if side == "red" else BLUE_ORDER).filter(func(s): return all.has(s) and all[s].owner == side) 		.map(func(s): return {"id":"hold:"+s,"position":all[s].position})
+	var producer = red_production if side == "red" else production
+	var pickup: Vector2 = Map.hub_anchor(side)
+	var bank = red_economy if side == "red" else game.economy
+	view.own.economy["production_limits"] = []
+	for building: Dictionary in producer.buildings.values():
+		var slots: int = Data.MAX_QUEUE-building.queue.size()
+		if building.kind == "air_factory":
+			var homed: int = int(producer.homed_aircraft.call(building.id)) if producer.homed_aircraft.is_valid() else 0
+			slots = mini(slots,Data.AIR_SLOTS-homed-building.queue.size())
+		view.own.economy.production_limits.append({"kind":building.kind,"slots":maxi(0,slots),"local":producer.uses_store(building),
+			"materials":producer.materials_for(building.id,bank.stockpiles).duplicate(),"operational":producer.operational(building.id)})
+	for building: Dictionary in producer.buildings.values():
+		if building.kind == "barracks": pickup = building.position+Vector2(0,18)
+	var aim: Vector2 = view.objectives[0].position if not view.objectives.is_empty() else view.home
+	var direction: Vector2 = view.home.direction_to(aim)
+	var landing: Vector2 = _open_ground(aim+direction*35.0+Vector2(0,-100.0 if aim.y < 720.0 else 100.0))
+	var alternative: Vector2 = _open_ground(aim+direction*35.0-Vector2(0,-100.0 if aim.y < 720.0 else 100.0))
+	var danger := func(at): return view.reports.filter(func(r): return r.get("anti_air",false) and float(r.get("age",0.0)) <= Scripted.ODDS_AGE and r.position.distance_to(at) < 150.0).size()
+	if danger.call(alternative) < danger.call(landing): landing = alternative
+	view["waypoints"] = {"pickup":pickup,"flank_landing":landing}
+	view["breaches"] = []
+	for objective: Dictionary in view.objectives:
+		for cell: Vector2i in forces.field.structures:
+			if forces.field.structures[cell] not in ["trench","minefield"] or Field.bridge_cells.has(cell): continue
+			var point: Vector2 = Field.key_center(cell)
+			if point.distance_to(objective.position) <= 25.0:
+				view.breaches.append({"id":"breach:%s:%d:%d" % [objective.id,cell.x,cell.y],"objective":objective.id,"position":point})
+	var roster: Dictionary = forces._enemies if side == "red" else forces._units
+	for unit: Dictionary in view.own.units:
+		unit["breaching"] = roster[unit.id].has("breach_task")
 	return view
 
 func blue_observation() -> Dictionary:
@@ -159,9 +200,11 @@ func blue_observation() -> Dictionary:
 
 func _set_rallies(side := "red") -> void:
 	var point := staging(side)
-	for building: Dictionary in (red_production if side == "red" else production).buildings.values():
+	var producer = red_production if side == "red" else production
+	var name: String = fronts_name if side == "red" else blue_name
+	for building: Dictionary in producer.buildings.values():
 		if side == "red" or building.kind in RALLY_KINDS:
-			building.rally = point
+			building.rally = building.position+Vector2(0,18) if name == "helicopter_flank" and building.kind == "barracks" else point
 			building.rally_set = true
 
 func _decide(trigger: String) -> void:
@@ -269,12 +312,14 @@ func _structure_site(kind: String, side := "red") -> Dictionary:
 func export_live() -> Dictionary:
 	var data := super()
 	data["fronts"] = fronts_name
+	data["tactics"] = provider.export_tactics()
 	data.red_production.erase("oil") # The world saves the shared pipe network.
 	if blue_provider != null:
 		data["blue"] = {"name":blue_name,"provider_state":{"phase":blue_provider.phase,"scout":blue_provider.scout,"wave":blue_provider.wave.duplicate(),
 			"initial":blue_provider._initial_strength,"wave_strength":blue_provider._wave_strength,"wave_target":blue_provider._wave_target},
 			"decision":blue_decision,"knowledge":blue_knowledge.export_state(),"orders":blue_orders.export_state(),"events":_blue_events.duplicate(true),
 			"ids":_blue_ids.duplicate(),"last_decision":_blue_last_decision,"last_look":_blue_last_look}
+		data.blue["tactics"] = blue_provider.export_tactics()
 	return data
 
 func restore_live(data: Dictionary) -> void:
@@ -285,6 +330,8 @@ func restore_live(data: Dictionary) -> void:
 	super(data)
 	red_production.oil = shared
 	fronts_name = str(data.get("fronts",fronts_name))
+	provider = Strategy.new(data.settings)
+	provider.restore_tactics(data.tactics)
 	if not data.has("blue"): return
 	var saved: Dictionary = data.blue
 	blue_name = saved.name
@@ -296,6 +343,7 @@ func restore_live(data: Dictionary) -> void:
 	scripted._initial_strength = state.initial
 	scripted._wave_strength = state.wave_strength
 	scripted._wave_target = state.wave_target
+	scripted.restore_tactics(saved.tactics)
 	_start_blue(scripted)
 	blue_decision = saved.decision
 	blue_knowledge.reports = saved.knowledge.reports.duplicate(true)

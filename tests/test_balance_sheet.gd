@@ -206,10 +206,29 @@ const SETTING_HOME := {
 	"munitions_export_price":"Diplomacy","diplomacy_truck_count":"Diplomacy","diplomacy_truck_health":"Diplomacy",
 }
 
+func check_strategy_balance(context: String) -> void:
+	check(Forces.Combat.profile({"xp":0.0}).build == 10.0 and Forces.Combat.profile({"xp":100.0}).build == 5.0
+		and Forces.Combat.profile({"xp":300.0}).build == 3.0,context+": infantry suppression is 10/5/3 per second")
+	check(Data.BUILDINGS.artillery_factory.cost == 300.0 and Data.BUILDINGS.artillery_factory.seconds == 45.0,
+		context+": Artillery Facility is 300g/45s")
+	check(Data.BUILDINGS.helo_factory.cost == 450.0 and Data.BUILDINGS.helo_factory.seconds == 45.0,
+		context+": Helo Factory is 450g/45s")
+	check(Data.PRODUCTS.chinook.cost == 225.0 and Data.PRODUCTS.chinook.seconds == 35.0 and Data.PRODUCTS.chinook.fuel_scale == 3.0,
+		context+": Chinook is 225g/35s and burns 3x fuel")
+	check(Data.PRODUCTS.infantry.seconds == 16.0 and Data.PRODUCTS.drone_infantry.seconds == 30.0
+		and Data.PRODUCTS.drone_infantry.sheet.attack == 125.0,context+": Infantry takes 16s; Drone Infantry takes 30s and deals 125")
+	check(Data.PRODUCTS.apache.cost == 400.0 and Data.PRODUCTS.apache.seconds == 50.0 and Data.PRODUCTS.apache.fuel_scale == 5.0,
+		context+": Apache is 400g/50s and burns 5x fuel")
+	check(Data.PRODUCTS.s300.sheet.attack == 25.0,context+": S300 deals 25 per launcher")
+	check(Data.BUILDINGS.air_factory.cost == 600.0 and Data.BUILDINGS.air_factory.seconds == 60.0,
+		context+": Air Factory is 600g/60s")
+	check(Data.BUILDINGS.uav_factory.cost == 200.0,context+": UAV Factory is 200g")
+
 func _real_workbook() -> void:
 	check(FileAccess.file_exists(Balance.PATH),"Balance workbook is in the project: %s" % Balance.PATH)
 	check(Balance.load_workbook(),"Real workbook loads: %s" % [Balance.warnings])
 	check_combat_settings(Data.SETTINGS,"Real workbook")
+	check_strategy_balance("Real workbook")
 	for id: String in COMBAT_KEYS:
 		check(Balance.setting_rows.has(id),"Real workbook contains numeric combat setting %s" % id)
 	check(Data.BUILDINGS.embassy.cost == 250.0 and Data.BUILDINGS.embassy.seconds == 30.0 and Data.BUILDINGS.embassy.health == 600.0,
@@ -270,6 +289,7 @@ func _world_reload() -> void:
 	game._unhandled_input(key)
 	check(Balance.loaded and game.notice.begins_with("Balance workbook loaded"),"F6 reloads the workbook in game: %s" % game.notice)
 	check_combat_settings(Data.SETTINGS,"World F6 reload")
+	check_strategy_balance("World F6 reload")
 	game.free()
 	current_scene = null
 	Data.reset()

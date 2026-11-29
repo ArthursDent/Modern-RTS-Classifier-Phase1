@@ -1,0 +1,305 @@
+extends "res://campaign/commander/scripted_commander.gd"
+
+# Fronts tactics use the same paid production and structured orders as the player.
+const Orders = preload("res://campaign/commander/orders.gd")
+var _air_threat := false
+var _fuel_needed := false # Derived from own stock and aircraft at every decision.
+var _smoke_until := 0.0
+var _lift_stage := {} # Chinook id -> pickup or outbound; survives a save mid-flight.
+var _lift_aim := {} # Freeze a loaded flight's landing zone until unload, even if objectives change.
+
+func _init(settings: Dictionary = {}) -> void:
+	super(settings)
+	if personality.get("jets",false): personality.mix.erase("chinook")
+	if personality.get("transport",false): personality.mix.erase("apache")
+
+func _plan() -> Array:
+	var plan := ["barracks","gold_mine","vehicle_factory"]
+	if not personality.get("trade",{}).is_empty() or personality.get("raid",false) or _air_threat: plan.append("embassy")
+	if personality.get("air",false): plan.append_array(CHAIN)
+	if _fuel_needed and not plan.has("embassy"): plan.append("embassy")
+	if personality.get("jets",false): plan.append("air_factory")
+	if personality.get("siege",false): plan.append("artillery_factory")
+	if personality.get("raid",false): plan.append("uav_factory")
+	return plan
+
+func _base_missing(observation: Dictionary) -> bool:
+	var kinds: Array = observation.own.economy.buildings.map(func(b): return b.kind)
+	return _plan().any(func(k): return not kinds.has(k)) and not observation.own.economy.get("structures",[]).is_empty()
+
+func _structures(observation: Dictionary, budget: Array, notes: Array) -> Array:
+	# Field the first Apache before saving for the more expensive jet branch.
+	var jets: bool = personality.get("jets",false)
+	if jets: personality.jets = observation.own.units.any(func(u): return u.product == "apache")
+	var out := super(observation,budget,notes)
+	if jets: personality.jets = true
+	return out
+
+func _gap(counts: Dictionary, legal: Dictionary, waiting: Dictionary) -> String:
+	var allowed := legal.duplicate()
+	var pending := waiting.duplicate()
+	for product: String in ["chinook","breacher"]:
+		if int(counts.get(product,0)) >= 1:
+			allowed.erase(product)
+			pending.erase(product)
+	return super(counts,allowed,pending)
+
+func _trade(observation: Dictionary, budget: Array, notes: Array) -> Array:
+	var out := []
+	var trade: Dictionary = observation.own.economy.get("trade",{})
+	if _fuel_needed and trade.get("embassy",false):
+		for supplier: Dictionary in trade.suppliers:
+			if supplier.supplier != "fuel": continue
+			if not supplier.agreed and budget[0] >= supplier.meeting_fee:
+				budget[0] -= supplier.meeting_fee
+				return [{"type":"trade","action":"negotiate","supplier":"fuel"}]
+			var have: int = int(observation.own.economy.stockpiles.get("fuel",0))+int(supplier.in_transit)
+			var price: float = 20.0*supplier.unit_price
+			if supplier.agreed and have < 40 and trade.idle_trucks > 0 and budget[0] >= price:
+				budget[0] -= price
+				return [{"type":"trade","action":"import","supplier":"fuel","quantity":20}]
+	if personality.get("raid",false) and trade.get("embassy",false):
+		for supplier: Dictionary in trade.suppliers:
+			if supplier.supplier == "uas" and not supplier.agreed and budget[0] >= supplier.meeting_fee:
+				budget[0] -= supplier.meeting_fee
+				out.append({"type":"trade","action":"negotiate","supplier":"uas"})
+	if _air_threat and personality.get("trade",{}).is_empty():
+		personality.trade = {"supplier":"steel","batch":10}
+	out.append_array(super(observation,budget,notes))
+	return out
+
+func _builds(observation: Dictionary, actions: Dictionary, budget: Array, notes: Array) -> Array:
+	var out := []
+	if _air_threat:
+		var count: int = observation.own.units.filter(func(u): return u.product == "s300").size()
+		for building: Dictionary in observation.own.economy.buildings:
+			count += building.queue.filter(func(q): return q.product == "s300").size()
+		if count < 2:
+			for entry: Dictionary in actions.orders:
+				if entry.type != "build_unit": continue
+				for item: Dictionary in entry.products:
+					if item.product == "s300" and budget[0] >= item.cost.gold:
+						out.append({"type":"build_unit","product":"s300"})
+						budget[0] -= item.cost.gold
+	out.append_array(super(observation,actions,budget,notes))
+	return _limit_builds(out,observation)
+
+func _limit_builds(planned: Array, observation: Dictionary) -> Array:
+	# Several individually legal purchases may share the last queue slot, crew or material.
+	if not observation.own.economy.has("production_limits"): return planned
+	var factories: Array = observation.own.economy.production_limits.duplicate(true)
+	var shared: Dictionary = observation.own.economy.stockpiles.duplicate()
+	var people: float = observation.own.economy.get("population",{}).get("available",INF)
+	var out := []
+	for order: Dictionary in planned:
+		var spec: Dictionary = Data.PRODUCTS[order.product]
+		var crew: int = int(spec.get("personnel",0))
+		if people < crew: continue
+		for factory: Dictionary in factories:
+			if not factory.operational or factory.slots <= 0 or factory.kind not in spec.get("buildings",[spec.building]): continue
+			var held: Dictionary = factory.materials if factory.local else shared
+			var cost: Dictionary = Orders.Diplomacy.production_inputs(factory.kind,order.product)
+			if cost.keys().any(func(g): return int(held.get(g,0)) < int(cost[g])): continue
+			for good: String in cost: held[good] = int(held.get(good,0))-int(cost[good])
+			factory.slots -= 1
+			people -= crew
+			out.append(order)
+			break
+	return out
+
+func decide(observation: Dictionary, actions: Dictionary, context: Dictionary) -> Dictionary:
+	_air_threat = _air_threat or observation.reports.any(func(r): return r.id in observation.contacts and (r.get("aircraft",false) or r.get("uav",false)))
+	_fuel_needed = personality.get("air",false) and int(observation.own.economy.stockpiles.get("fuel",0)) < 40 and observation.own.units.any(func(u): return u.get("aircraft",false))
+	var seen := observation.duplicate(true)
+	# Choose from sightings, never from the opponent's live roster. Keep an active wave's objective stable.
+	if personality.get("weak_lane",false) and phase != "attacking":
+		seen.objectives.sort_custom(func(a,b): return _defenders(a.position,seen) < _defenders(b.position,seen))
+	var result := super(seen,actions,context)
+	for order: Dictionary in result.orders:
+		if order.type == "lay_guns": order["automatic"] = false
+	if personality.get("rush",false):
+		for order: Dictionary in result.orders:
+			if order.type == "attack_objective": order["route"] = "north" if seen.objectives[0].position.y < 720.0 else "south"
+	_support(seen,actions,result.orders)
+	_breach(seen,result.orders)
+	return result
+
+func _defenders(at: Vector2, observation: Dictionary) -> float:
+	var strength := 0.0
+	for report: Dictionary in observation.reports:
+		if float(report.get("age",0.0)) <= ODDS_AGE and report.position.distance_to(at) <= ODDS_RADIUS:
+			strength += float(report.get("hp_fraction",1.0))
+	return strength
+
+func _waves(observation: Dictionary, actions: Dictionary, context: Dictionary) -> Dictionary:
+	# Operators and troops reserved for a lift must not be taken by a ground wave.
+	var seen := observation.duplicate(true)
+	for unit: Dictionary in seen.own.units:
+		if unit.get("has_drone",false) or unit.product == "s300": unit.role = "support"
+		if personality.get("transport",false) and unit.product == "infantry" and unit.position.distance_to(seen.waypoints.pickup) <= HOME_RADIUS:
+			unit.role = "lift"
+	var threshold: float = personality.attack_at
+	if personality.get("breach",false) and phase in ["start","massing"]:
+		var equipped: bool = seen.own.units.any(func(u): return u.product == "breacher") and seen.own.units.any(func(u): return u.role == "artillery")
+		if not equipped: personality.attack_at = INF
+	if personality.get("transport",false) and phase in ["start","massing"]:
+		if not seen.own.units.any(func(u): return u.product == "chinook" and float(u.cargo_load) > 0.0): personality.attack_at = INF
+	var result := super(seen,actions,context)
+	personality.attack_at = threshold
+	return result
+
+func _air(observation: Dictionary, by_id: Dictionary, garrisoned: Dictionary, notes: Array) -> Array:
+	if not personality.get("air",false): return []
+	var out := []
+	for id: String in _sent_home.keys():
+		if not by_id.has(id) or by_id[id].landed: _sent_home.erase(id)
+	for id: String in _boarding.keys():
+		var carrier: Dictionary = by_id.get(_boarding[id],{})
+		if not by_id.has(id) or carrier.is_empty() or not carrier.landed: _boarding.erase(id)
+	for unit: Dictionary in observation.own.units:
+		if unit.product not in ["apache","f18"]: continue
+		var ammo: String = "hellfire" if unit.product == "apache" else "bombs"
+		var hurt: bool = unit.hp < 0.4*unit.max_hp or int(unit.ammo.get(ammo,0)) == 0
+		if hurt and not unit.landed:
+			if not _sent_home.has(unit.id):
+				_sent_home[unit.id] = true
+				out.append({"type":"return_to_base","units":[unit.id]})
+		elif not hurt and not _sent_home.has(unit.id):
+			# Strike observed armor, guns or supply even while the ground force masses.
+			var target := _raid_target(unit,observation,INF)
+			if target == "" and phase == "attacking": target = _objective(observation)
+			if target != "" and (unit.order.get("target","") != target or unit.order.get("status","") != "accepted"):
+				out.append({"type":"attack_objective","units":[unit.id],"target":target,"priority":"armor"})
+	if not personality.get("transport",false): return out
+	var landing: Vector2 = observation.waypoints.flank_landing
+	var pickup: Vector2 = observation.waypoints.pickup
+	for unit: Dictionary in observation.own.units:
+		if unit.product != "chinook": continue
+		var stage: String = _lift_stage.get(unit.id,"pickup")
+		var flight_aim: Vector2 = _lift_aim.get(unit.id,landing)
+		var walking: bool = _boarding.values().has(unit.id)
+		if float(unit.cargo_load) > 0.0:
+			if not walking and stage != "outbound":
+				_lift_stage[unit.id] = "outbound"
+				_lift_aim[unit.id] = landing
+				out.append({"type":"defend_position","units":[unit.id],"target":"flank_landing","route":"north" if landing.y < pickup.y else "south"})
+			elif stage == "outbound" and unit.position.distance_to(flight_aim) <= 8.0:
+				if not unit.landed: out.append({"type":"land","units":[unit.id]})
+				else:
+					out.append({"type":"unload","units":[unit.id]})
+					_lift_stage[unit.id] = "pickup"
+		elif unit.position.distance_to(pickup) > 12.0:
+			if unit.order.get("target","") != "pickup" or unit.order.get("status","") != "accepted":
+				out.append({"type":"defend_position","units":[unit.id],"target":"pickup"})
+		elif not unit.landed:
+			out.append({"type":"land","units":[unit.id]})
+		elif not walking:
+			var riders: Array = observation.own.units.filter(func(u): return u.product == "infantry" and not garrisoned.has(u.id) \
+				and not wave.has(u.id) and not _boarding.has(u.id) and u.position.distance_to(pickup) <= HOME_RADIUS)
+			var room: int = int(unit.capacity)
+			for rider: Dictionary in riders:
+				var members: int = ceili(12.0*rider.hp/rider.max_hp)
+				if members > room: continue
+				room -= members
+				_boarding[rider.id] = unit.id
+				out.append({"type":"board","units":[rider.id],"carrier":unit.id})
+	for unit: Dictionary in observation.own.units:
+		if unit.product == "infantry" and _lift_aim.values().any(func(at): return unit.position.distance_to(at) <= 40.0) and not unit.moving and unit.order.get("type","") != "attack_objective":
+			out.append({"type":"attack_objective","units":[unit.id],"target":_objective(observation)})
+	return out
+
+func _raid_target(unit: Dictionary, observation: Dictionary, reach: float) -> String:
+	var best := ""
+	var score := -INF
+	for report: Dictionary in observation.reports:
+		if report.id not in observation.contacts or report.get("aircraft",false) or report.get("uav",false) or unit.position.distance_to(report.position) > reach: continue
+		var value := 1.0
+		if report.get("miner",false) or report.get("cargo_truck",false) or report.kind == "delivery_truck": value = 5.0
+		elif report.get("artillery",false): value = 4.0
+		elif report.get("product","") in ["abrams","bradley","bmp2"]: value = 3.0
+		var candidate: float = value*1000.0-unit.position.distance_to(report.position)
+		if candidate > score:
+			score = candidate
+			best = "contact:"+report.id
+	return best
+
+func _drones(observation: Dictionary, notes: Array) -> Array:
+	var out := []
+	for factory: Dictionary in observation.own.economy.get("uav_factories",[]):
+		if not factory.operational: continue
+		for role: String in ["isr","attack"]:
+			if role == "isr" and not observation.own.economy.get("trade",{}).get("suppliers",[]).any(func(s): return s.supplier == "uas" and s.agreed): continue
+			var rate := mini(int(factory.capacity.small),3 if role == "isr" else 10)
+			if int(factory.allocation[role].get("small",0)) != rate:
+				out.append({"type":"allocate_uav","role":role,"allocation":{"small":rate}})
+	var stocks: Dictionary = observation.own.economy.get("stockpiles",{}).duplicate()
+	for unit: Dictionary in observation.own.units:
+		if not unit.get("has_drone",false): continue
+		var target := _raid_target(unit,observation,Orders.FPV_LAUNCH_RANGE)
+		if target == "" and unit.drones.is_empty() and not unit.moving and unit.position.distance_to(Orders.resolve("launch_line",observation)) > 30.0:
+			out.append({"type":"defend_position","units":[unit.id],"target":"launch_line","route":"north"})
+			continue
+		if unit.moving: continue
+		for role: String in ["isr","fpv"]:
+			var key := Data.uav_stock_key("small","isr" if role == "isr" else "attack")
+			if unit.drones.has(role) or stocks.get(key,0) < 1 or unit.get("uav_launch_errors",{}).get(role,"") != "": continue
+			if role == "fpv" and target == "": continue
+			stocks[key] -= 1
+			out.append({"type":"launch_uav","units":[unit.id],"role":role,"size":"small","target":_objective(observation) if role == "isr" else target})
+	return out
+
+func _support(observation: Dictionary, actions: Dictionary, out: Array) -> void:
+	var busy := {}
+	for order: Dictionary in out:
+		for id: String in order.get("units",[]): busy[id] = true
+	for gun: Dictionary in observation.own.units:
+		if gun.role != "artillery" or busy.has(gun.id) or gun.moving: continue
+		var target: Vector2 = observation.objectives[0].position
+		if gun.position.distance_to(target) > gun.fire_range*0.9:
+			out.append({"type":"attack_objective","units":[gun.id],"target":_objective(observation)})
+			continue
+		if gun.gun_action != "": continue
+		if float(gun.gun_deployment) < 1.0:
+			out.append({"type":"lay_guns","units":[gun.id],"automatic":false})
+			continue
+		if not gun.fire_mission.is_empty(): continue
+		var wants_smoke: bool = personality.get("breach",false) and phase == "attacking" and observation.time >= _smoke_until
+		for entry: Dictionary in actions.orders:
+			if entry.type != "fire_mission" or not entry.units.has(gun.id): continue
+			var ammo: String = "smoke" if wants_smoke else "HE"
+			if not entry.ammunition.has(ammo) or entry.targets.is_empty(): continue
+			var aim: String = _objective(observation) if ammo == "smoke" else entry.targets[0]
+			if not entry.targets.has(aim): continue
+			out.append({"type":"fire_mission","units":[gun.id],"target":aim,"ammo":ammo,"quantity":1})
+			if ammo == "smoke": _smoke_until = observation.time+25.0
+			break
+
+func _breach(observation: Dictionary, out: Array) -> void:
+	if not personality.get("breach",false) or phase != "attacking": return
+	var targets: Array = observation.get("breaches",[]).filter(func(b): return b.objective == _objective(observation))
+	if targets.is_empty(): return
+	for unit: Dictionary in observation.own.units:
+		if unit.product != "breacher" or unit.get("breaching",false): continue
+		targets.sort_custom(func(a,b): return unit.position.distance_to(a.position) < unit.position.distance_to(b.position))
+		out.append({"type":"breach","units":[unit.id],"target":targets[0].id})
+
+func export_tactics() -> Dictionary:
+	return {"phase":phase,"scout":scout,"wave":wave.duplicate(),"initial":_initial_strength,"wave_strength":_wave_strength,"wave_target":_wave_target,
+		"boarding":_boarding.duplicate(),"sent_home":_sent_home.duplicate(),"expander":_expander,"held":_held.duplicate(),
+		"air_threat":_air_threat,"smoke_until":_smoke_until,"lift_stage":_lift_stage.duplicate(),"lift_aim":_lift_aim.duplicate()}
+
+func restore_tactics(state: Dictionary) -> void:
+	phase = state.phase
+	scout = state.scout
+	wave = state.wave.duplicate()
+	_initial_strength = state.initial
+	_wave_strength = state.wave_strength
+	_wave_target = state.wave_target
+	_boarding = state.boarding.duplicate()
+	_sent_home = state.sent_home.duplicate()
+	_expander = state.expander
+	_held = state.held.duplicate()
+	_air_threat = state.air_threat
+	_smoke_until = state.smoke_until
+	_lift_stage = state.lift_stage.duplicate()
+	_lift_aim = state.lift_aim.duplicate()

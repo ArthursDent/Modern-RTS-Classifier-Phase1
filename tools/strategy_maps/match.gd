@@ -1,0 +1,102 @@
+extends SceneTree
+
+# Scripted Original/Two-site matches. Fronts keeps tools/fronts_match.gd.
+const Setup = preload("res://tools/strategy_maps/setup.gd")
+const Original = preload("res://tools/strategy_maps/original.gd")
+const TwoSite = preload("res://tools/strategy_maps/two_site.gd")
+const Balance = preload("res://campaign/balance.gd")
+const Recorder = preload("res://campaign/commander/recorder.gd")
+var game
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+func _run() -> void:
+	var args := {"map":"original","red":"infantry_rush","blue":"infantry_rush","seed":"2711","limit":"1800"}
+	for arg: String in OS.get_cmdline_user_args():
+		var pair := arg.split("=",true,1)
+		if pair.size() == 2: args[pair[0]] = pair[1]
+	if args.map not in ["original","two_site"] or args.red not in Setup.NAMES or args.blue not in Setup.NAMES or float(args.limit) <= 0.0:
+		printerr("Invalid map, strategy or time limit")
+		quit(2)
+		return
+	if not Balance.load_workbook():
+		printerr("Balance workbook failed: "+Balance.summary())
+		quit(3)
+		return
+	var config := {"red":args.red,"blue":args.blue,"seed":int(args.seed),"time_limit":float(args.limit),
+		"match_id":str(args.get("id","strategy-"+args.map+"-"+args.red+"-"+args.blue))}
+	var controller
+	if args.map == "original": controller = Original.new(config)
+	else:
+		game = load("res://tools/two_site_review/world.tscn").instantiate()
+		game.map_options = {"site":"blue_south","template":"prepared"}
+		root.add_child(game)
+		current_scene = game
+		game.set_physics_process(false)
+		game.set_process(false)
+		await process_frame
+		game.prepare_opponents()
+		game.review_quiet = true
+		game.sim_only = true
+		controller = TwoSite.new(game,config)
+	var wall := Time.get_ticks_msec()
+	var timeline := [sample(controller)]
+	while controller.result == "":
+		if args.map == "original": controller._step()
+		else:
+			if controller.tick % 600 == 0: controller.advance_review()
+			if controller.review_end(): break
+			game._physics_process(1.0/60.0)
+			controller.tick += 1
+		if controller.tick % 1800 == 0: timeline.append(sample(controller))
+		if controller.tick % 7200 == 0:
+			print("PROGRESS ",roundi(controller.time())," s")
+			await process_frame
+	if timeline[-1].t != roundi(controller.time()): timeline.append(sample(controller))
+	var summary := {"map":args.map,"red":args.red,"blue":args.blue,"seed":int(args.seed),"limit":float(args.limit),
+		"result":{"red_won":"red","blue_won":"blue","timeout":"time_limit","both_construction_centers_destroyed":"draw"}.get(controller.result,controller.result),
+		"time":controller.time(),"wall_seconds":(Time.get_ticks_msec()-wall)/1000.0,
+		"decisions":{"red":controller.decision,"blue":controller.blue_decision},"built":controller._built,
+		"accepted":controller.accepted,"rejected":controller.rejected,"timeline":timeline,"workbook":Balance.summary(),
+		"start":"mirrored Original theatre, matched accelerated + connected Oil Well/Refinery" if args.map == "original" else "prepared southern opponents + equal Bulldozers; existing Commander/artillery/ISR review grants",
+		"win":"construction_center"}
+	if args.map == "original": summary["map_revision"] = controller.Layout.REVISION
+	if game != null:
+		summary["site_steps"] = game.review_steps.duplicate()
+		summary["map_revision"] = game.Map.REVISION
+		controller.finish_review()
+		for site: Dictionary in game.review_sites.values():
+			site.production.neighbours.clear()
+			site.production.commander_check = Callable()
+		game.free()
+		current_scene = null
+	var result := JSON.stringify(Recorder.plain(summary),"  ")
+	if args.has("out"):
+		DirAccess.make_dir_recursive_absolute(str(args.out).get_base_dir())
+		var file := FileAccess.open(args.out,FileAccess.WRITE)
+		if file == null:
+			printerr("Cannot write match result: "+args.out)
+			quit(4)
+			return
+		file.store_string(result)
+		file.close()
+	print("RESULT_JSON ",JSON.stringify(Recorder.plain(summary)))
+	quit(0)
+
+static func sample(controller) -> Dictionary:
+	var row := {"t":roundi(controller.time())}
+	for side: String in ["red","blue"]:
+		var roster: Dictionary = controller.forces._enemies if side == "red" else controller.forces._units
+		var producer = controller.red_production if side == "red" else controller.production
+		var bank = controller.red_economy if side == "red" else controller.blue_economy
+		var army := {}
+		for unit: Dictionary in roster.values():
+			if unit.get("structure",false) or unit.kind == "delivery_truck": continue
+			var kind: String = unit.get("variant",unit.kind)
+			army[kind] = int(army.get(kind,0))+1
+		row[side] = {"gold":bank.gold,"fuel":bank.stockpiles.get("fuel",0),"steel":bank.stockpiles.get("steel",0),
+			"uav_attack":bank.stockpiles.get("uas_small_attack",0),"uav_isr":bank.stockpiles.get("uas_small_isr",0),
+			"army":army,"buildings":producer.buildings.values().map(func(b): return b.kind),
+			"phase":(controller.provider if side == "red" else controller.blue_provider).phase}
+	return row

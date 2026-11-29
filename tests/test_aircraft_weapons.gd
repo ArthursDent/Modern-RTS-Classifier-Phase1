@@ -78,8 +78,8 @@ func _run() -> void:
 	check(row > 0.0,"An open strip exists for the fixtures")
 	check(Balance.load_workbook(),"Workbook loads")
 	var Data = Forces.ProductionData
-	check(Data.BUILDINGS.helo_factory.cost == 600.0 and Data.BUILDINGS.air_factory.seconds == 75.0 and Data.PRODUCTS.apache.sheet.attack == 10.0 and Data.PRODUCTS.f18.sheet.attack == 150.0 and Data.PRODUCTS.chinook.cost == 300.0,"Workbook rows supply the factories and aircraft")
-	check(Data.PRODUCTS.apache.ammo.hellfire == 8 and Data.PRODUCTS.f18.ammo.bombs == 2 and Data.PRODUCTS.chinook.capacity == 24 and Data.PRODUCTS.apc.capacity == 12 and Data.PRODUCTS.apache.fuel_scale == 8.0,"Workbook rows supply ammo, capacity and Fuel multipliers")
+	check(Data.BUILDINGS.helo_factory.cost == 450.0 and Data.BUILDINGS.air_factory.seconds == 60.0 and Data.PRODUCTS.apache.sheet.attack == 10.0 and Data.PRODUCTS.f18.sheet.attack == 150.0 and Data.PRODUCTS.chinook.cost == 225.0,"Workbook rows supply the factories and aircraft")
+	check(Data.PRODUCTS.apache.ammo.hellfire == 8 and Data.PRODUCTS.f18.ammo.bombs == 2 and Data.PRODUCTS.chinook.capacity == 24 and Data.PRODUCTS.apc.capacity == 12 and Data.PRODUCTS.apache.fuel_scale == 5.0,"Workbook rows supply ammo, capacity and Fuel multipliers")
 	Data.SETTINGS.f18_bomb_ammo = 4.0 # Live tuning: new aircraft pick up changed settings.
 	Data.SETTINGS.apache_hellfire_damage = 80.0
 	Data.SETTINGS.chinook_capacity = 36.0
@@ -192,17 +192,18 @@ func _run() -> void:
 	for variant in ["chinook","apache","f18"]:
 		f = fresh()
 		var s300 := f.add_product("s300",P(300,0))
-		var rifle := f.add_product("infantry",P(300,20))
-		f.equip_sa7(rifle)
 		var s300_target := airborne(f,variant,P(300+30,0))
 		f._units.erase(s300_target.id)
 		f._enemies[s300_target.id] = s300_target
 		f._update_observations()
 		AntiAir.step(0.1,f)
+		check(s300_target.hp == s300_target.max_hp-100.0,"First S300 volley deals 100 without destroying a fresh aircraft")
+		AntiAir.step(4.0,f)
+		if f._enemies.has(s300_target.id): AntiAir.step(4.0,f)
 		air_results["s300_"+variant] = not f._enemies.has(s300_target.id)
 		# SA-7 alone.
 		f = fresh()
-		rifle = f.add_product("infantry",P(300,20))
+		var rifle := f.add_product("infantry",P(300,20))
 		f.equip_sa7(rifle)
 		var sa7_target := airborne(f,variant,P(300+30,20))
 		f._units.erase(sa7_target.id)

@@ -12,29 +12,29 @@ const BORDERS := {
 	"central":[Vector2(560,0),Vector2(579,58),Vector2(553,118),Vector2(555,184),Vector2(533,221),Vector2(566,274),Vector2(558,325),Vector2(604,365),Vector2(585,415),Vector2(617,455),Vector2(632,501),Vector2(640,540)],
 	"south":[Vector2(640,0),Vector2(656,54),Vector2(623,112),Vector2(592,139),Vector2(604,202),Vector2(572,249),Vector2(601,295),Vector2(576,344),Vector2(514,395),Vector2(516,449),Vector2(478,498),Vector2(492,540)],
 }
-const RIDGES := {
+const DEFAULT_RIDGES := {
 	"north":[
 		[Vector2(154,0),Vector2(729,0),Vector2(718,36),Vector2(651,63),Vector2(607,58),Vector2(549,119),Vector2(481,122),Vector2(427,180),Vector2(369,192),Vector2(337,160),Vector2(302,149),Vector2(260,103),Vector2(211,92),Vector2(185,44)],
 		[Vector2(365,540),Vector2(374,496),Vector2(414,466),Vector2(438,416),Vector2(491,405),Vector2(530,349),Vector2(568,328),Vector2(609,309),Vector2(646,322),Vector2(667,372),Vector2(635,426),Vector2(659,472),Vector2(690,540)]
 	],
 	"south":[[Vector2(748,0),Vector2(960,0),Vector2(960,75),Vector2(913,92),Vector2(883,71),Vector2(829,96),Vector2(796,66),Vector2(764,54)]]
 }
-const WATER := {
+const DEFAULT_WATER := {
 	"north":[[Vector2(707,81),Vector2(764,91),Vector2(811,129),Vector2(868,141),Vector2(911,174),Vector2(960,181),Vector2(960,198),Vector2(902,188),Vector2(859,154),Vector2(803,143),Vector2(754,103)]],
 	"south":[
 		[Vector2(490,0),Vector2(513,0),Vector2(490,48),Vector2(521,94),Vector2(513,137),Vector2(550,180),Vector2(624,191),Vector2(664,230),Vector2(720,250),Vector2(788,237),Vector2(854,254),Vector2(907,233),Vector2(960,243),Vector2(960,268),Vector2(908,259),Vector2(855,281),Vector2(786,266),Vector2(718,281),Vector2(648,254),Vector2(612,215),Vector2(536,204),Vector2(489,145),Vector2(498,100),Vector2(465,49)],
 		[Vector2(719,266),Vector2(748,308),Vector2(730,351),Vector2(765,396),Vector2(760,451),Vector2(793,490),Vector2(781,540),Vector2(754,540),Vector2(767,496),Vector2(736,459),Vector2(741,403),Vector2(707,355),Vector2(724,308),Vector2(699,275)]
 	]
 }
-const ROADS := {
+const DEFAULT_ROADS := {
 	"north":[[Vector2(0,298),Vector2(184,263),Vector2(348,267),Vector2(497,209),Vector2(661,213),Vector2(822,190),Vector2(960,216)],[Vector2(110,0),Vector2(137,142),Vector2(184,263),Vector2(129,400),Vector2(120,540)]],
 	"south":[[Vector2(0,338),Vector2(181,356),Vector2(338,316),Vector2(451,331),Vector2(522,285),Vector2(663,310)],[Vector2(120,0),Vector2(171,109),Vector2(208,207),Vector2(181,356),Vector2(127,436),Vector2(120,540)]]
 }
-const WOODS := {
+const DEFAULT_WOODS := {
 	"north":[Vector2(60,164),Vector2(199,200),Vector2(332,319),Vector2(409,343),Vector2(724,295),Vector2(813,358),Vector2(264,457)],
 	"south":[Vector2(251,97),Vector2(351,144),Vector2(67,241),Vector2(321,426),Vector2(437,385),Vector2(596,435),Vector2(854,397)]
 }
-const TOWNS := {
+const DEFAULT_TOWNS := {
 	"north":[{"name":"Alder Gate","pos":Vector2(185,262)},{"name":"Cairn Pass","pos":CAIRN_PASS},{"name":"Kestrel","pos":Vector2(824,190)}],
 	"south":[{"name":"Fenford","pos":Vector2(173,353)},{"name":"Reedwater","pos":Vector2(443,325)},{"name":"Siltbank","pos":Vector2(660,311)},{"name":"Gannet","pos":Vector2(845,185)}]
 }
@@ -44,6 +44,11 @@ const BELTS := {
 }
 static var _central := Field.new()
 static var _graphs: Dictionary = {}
+static var RIDGES: Dictionary = DEFAULT_RIDGES.duplicate(true)
+static var WATER: Dictionary = DEFAULT_WATER.duplicate(true)
+static var ROADS: Dictionary = DEFAULT_ROADS.duplicate(true)
+static var WOODS: Dictionary = DEFAULT_WOODS.duplicate(true)
+static var TOWNS: Dictionary = DEFAULT_TOWNS.duplicate(true)
 
 static func border(id: String) -> PackedVector2Array:
 	return PackedVector2Array(BORDERS.get(id,[]))

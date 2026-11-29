@@ -129,9 +129,11 @@ func _sample(t: float, owners: Dictionary) -> Dictionary:
 		var bank = commander.red_economy if side == "red" else game.economy
 		var hp := 0.0
 		for unit: Dictionary in roster.values():
-			if not unit.get("structure",false) and not unit.get("unarmed",false) and unit.kind != "delivery_truck": hp += float(unit.get("hp",0.0))
+			if _army_member(unit): hp += float(unit.get("hp",0.0))
 		row[side] = {"gold":roundi(bank.gold),"income":roundi(bank.income_per_minute),"steel":int(bank.stockpiles.get("steel",0)),
-			"army":_kinds(roster),"hp":roundi(hp),"outposts":owners.keys().filter(func(s): return owners[s] == side),
+			"army":_kinds(roster,true),"hp":roundi(hp),"outposts":owners.keys().filter(func(s): return owners[s] == side),
+			"fuel":int(bank.stockpiles.get("fuel",0)),"fuel_empty":game.forces.site_out_of_fuel(side+"_hub",side == "red"),
+			"uav_attack":int(bank.stockpiles.get("uas_small_attack",0)),"uav_isr":int(bank.stockpiles.get("uas_small_isr",0)),
 			"phase":(commander.provider if side == "red" else commander.blue_provider).phase}
 	return row
 
@@ -162,10 +164,13 @@ static func _new(now: Array, before: Array) -> Array:
 	return out
 
 # Fighting units by kind (a start-parity check).
-static func _kinds(roster: Dictionary) -> Dictionary:
+static func _army_member(unit: Dictionary) -> bool:
+	return not unit.get("structure",false) and (not unit.get("unarmed",false) or unit.get("aircraft",false) or unit.get("variant","") in ["breacher","s300"]) and unit.kind != "delivery_truck"
+
+static func _kinds(roster: Dictionary, support := false) -> Dictionary:
 	var out := {}
 	for unit: Dictionary in roster.values():
-		if unit.get("structure",false) or unit.get("unarmed",false) or unit.kind == "delivery_truck": continue
+		if not _army_member(unit) or (not support and unit.get("unarmed",false)): continue
 		var kind: String = unit.get("variant","") if str(unit.get("variant","")) != "" else unit.kind
 		out[kind] = int(out.get(kind,0))+1
 	return out

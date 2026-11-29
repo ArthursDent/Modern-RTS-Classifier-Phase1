@@ -53,11 +53,14 @@ func run() -> void:
 	# has no Export Hub (test_export_hub covers the sites that have one).
 	for building: Dictionary in production.buildings.values(): building.erase("export_hub")
 	check(game.diplomacy.negotiate_export("steel", game.economy) == "" and game.diplomacy.order_export("steel", 10, game.economy, game.forces) == "", "Steel export ordered")
-	check(await _until(func(): return Hauling.held(embassy, "steel") == 10, 200.0) and game.economy.stockpiles.steel == 0,
-		"A truck takes the export goods to the Embassy (%s, %s)" % [str(embassy.get("held", {})), str(embassy.get("wanted", {}))])
+	var export_order: Dictionary = game.diplomacy.orders.back()
+	check(not export_order.get("hub",false),"Fixture exports through the Embassy")
 	var gold: float = game.economy.gold
-	check(await _until(func(): return game.diplomacy.orders.is_empty(), 500.0) and game.economy.gold > gold and Hauling.held(embassy, "steel") == 0,
-		"The export is collected and paid")
+	# Pickup may consume the staged goods in the same world step; the order retains that evidence.
+	check(await _until(func(): return Hauling.held(embassy, "steel") == 10 or export_order.loaded, 200.0) and game.economy.stockpiles.steel == 0,
+		"A truck takes the export goods to the Embassy (held=%s wanted=%s stock=%s gold=%s orders=%s)" % [str(embassy.get("held", {})), str(embassy.get("wanted", {})),game.economy.stockpiles.steel,game.economy.gold,game.diplomacy.orders])
+	check(await _until(func(): return game.diplomacy.orders.is_empty(), 500.0) and export_order.loaded and game.economy.gold >= gold+10.0*float(export_order.unit_price) and Hauling.held(embassy, "steel") == 0,
+		"The export is collected and paid (gold_before=%s gold_after=%s orders=%s)" % [gold,game.economy.gold,game.diplomacy.orders])
 
 	# The UAV Factory holds ten of a type, pauses, and is emptied by trucks.
 	_haul(false)

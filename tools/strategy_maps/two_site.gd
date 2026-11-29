@@ -1,0 +1,36 @@
+extends "res://tools/two_site_review/commander.gd"
+
+const Setup = preload("res://tools/strategy_maps/setup.gd")
+var rejected := {"red":{},"blue":{}}
+var accepted := {"red":0,"blue":0}
+
+func _init(game, config: Dictionary) -> void:
+	super(game,Setup.provider(config.red),Setup.provider(config.blue),str(config.match_id),float(config.time_limit),{},false)
+	match_seed = int(config.seed)
+	forces.combat_rng.seed = match_seed
+	for side: String in ["red","blue"]:
+		var producer = red_production if side == "red" else production
+		producer.homed_aircraft = forces.homed_aircraft
+		# The prepared Red fixture has no builder; grant the same one Blue starts with.
+		if side == "red":
+			game.use_site("red_south")
+			forces.add_controlled_product("bulldozer",Setup.open_ground(Map.site_anchor("red_south")+Vector2(-25,0)))
+		for building: Dictionary in producer.buildings.values():
+			if building.kind == "barracks":
+				building.rally = building.position+Vector2(0,18)
+				building.rally_set = true
+	game.use_site("blue_south")
+
+func observation(side := "red", faction_knowledge = null, faction_orders = null) -> Dictionary:
+	var view := super(side,faction_knowledge,faction_orders)
+	# These batches attack the opposing base; keep the map's capture points as public information.
+	view.objectives = view.objectives.filter(func(o): return o.id == "enemy_base")
+	return Setup.observation(self,side,view)
+
+func _record(key: String, row: Dictionary) -> void:
+	if key != "execution" or row.has("type"): return
+	var side: String = row.get("side","red")
+	if row.get("status","") == "rejected":
+		var reason: String = row.get("reason","")
+		rejected[side][reason] = int(rejected[side].get(reason,0))+1
+	elif row.get("status","") == "accepted": accepted[side] += 1

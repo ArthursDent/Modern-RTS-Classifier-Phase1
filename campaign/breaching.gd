@@ -67,13 +67,15 @@ static func plan(forces, unit: Dictionary, point: Vector2, turn := Vector2i.ZERO
 		best = {"type":"river","cells":cells,"stand":Field.key_center(start-heading),"heading":heading}
 	return best if not best.is_empty() else {"error":"Too wide to bridge: the span reaches 100 m"}
 
-static func order(forces, id: String, point: Vector2, turn := Vector2i.ZERO) -> String:
-	var unit: Dictionary = forces.controlled_units().get(id,{})
+static func order(forces, id: String, point: Vector2, turn := Vector2i.ZERO, faction := "") -> String:
+	var roster: Dictionary = forces.controlled_units() if faction == "" else (forces._enemies if faction == "red" else forces._units)
+	var unit: Dictionary = roster.get(id,{})
 	if not unit.get("breacher",false): return "Select a Breaching Vehicle"
 	var task := plan(forces,unit,point,turn)
 	if task.is_empty(): return "Nothing to breach there"
 	if task.has("error"): return task.error
-	if not forces.submit_move(id,task.stand): return "No route to a working position"
+	var moved: bool = forces.submit_move(id,task.stand) if forces.controlled_units().has(id) else forces._assign_route(unit,task.stand)
+	if not moved: return "No route to a working position"
 	task["remaining"] = SECONDS[task.type]
 	unit["breach_task"] = task
 	return ""

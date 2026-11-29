@@ -38,7 +38,10 @@ func update(forces, time: float) -> Array[String]:
 			first.append(subject.id)
 		visible[subject.id] = true
 		reports[subject.id] = {"id":subject.id,"kind":subject.kind,"type":entry[1],"position":subject.position,
-			"last_seen":time,"hp_fraction":float(subject.hp)/maxf(float(subject.max_hp),0.001)}
+			"last_seen":time,"hp_fraction":float(subject.hp)/maxf(float(subject.max_hp),0.001),
+			"product":subject.get("variant",""),"aircraft":subject.get("aircraft",false),"uav":subject.get("drone_role","") != "","miner":subject.get("miner",false),
+			"cargo_truck":subject.get("cargo_truck",false),"artillery":subject.has("artillery"),
+			"anti_air":subject.get("variant","") == "s300" or subject.get("sa7",false) or subject.kind == "antiair_battery"}
 	# A report of something now known destroyed (seen gone from a spot a red unit can see) is dropped.
 	for id: String in reports.keys():
 		if visible.has(id):

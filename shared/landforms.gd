@@ -2,7 +2,7 @@ extends RefCounted
 const Map := preload("res://shared/two_site_map.gd")
 
 # World polygons are shared by rendering, terrain queries and vehicle routing.
-const RIVERS := [
+const DEFAULT_RIVERS := [
 	[Vector2(153,388),Vector2(174,382),Vector2(247,404),Vector2(302,438),
 	Vector2(360,451),Vector2(425,437),Vector2(492,447),Vector2(559,472),
 	Vector2(626,473),Vector2(701,447),Vector2(768,445),Vector2(849,469),
@@ -13,7 +13,7 @@ const RIVERS := [
 	[Vector2(490,539.9),Vector2(504,515),Vector2(536,499),Vector2(553,475),
 	Vector2(565,483),Vector2(545,508),Vector2(517,527),Vector2(513,539.9)]
 ]
-const MOUNTAINS := [
+const DEFAULT_MOUNTAINS := [
 	[Vector2(365,0),Vector2(690,0),Vector2(678,22),Vector2(650,32),
 	Vector2(638,59),Vector2(620,71),Vector2(598,63),Vector2(580,91),
 	Vector2(550,110),Vector2(529,97),Vector2(498,114),Vector2(473,98),
@@ -49,6 +49,8 @@ const HILL_HEIGHT := 70.0 # Metres at the crest (visual relief, used by the terr
 const HILL_LOOKOUT := 0.12 # Hill strength above which a unit counts as standing on high ground.
 # The hills in use: the drawn map, or a seeded layout for one headless match (shared/terrain_seed.gd).
 static var HILLS: Array = DEFAULT_HILLS.duplicate(true)
+static var RIVERS: Array = DEFAULT_RIVERS.duplicate(true)
+static var MOUNTAINS: Array = DEFAULT_MOUNTAINS.duplicate(true)
 static var _hill_boxes: Array[Rect2] = []
 static var _hill_radius: Array[float] = [] # Edge distance at each hill's centre: the dome's half-width.
 
@@ -73,6 +75,11 @@ static func set_hills(shapes: Array) -> void:
 	HILLS = shapes
 	_hill_boxes.clear() # Rebuilt from the new shapes on the next query.
 	_hill_radius.clear()
+
+static func set_obstacles(rivers: Array, mountains: Array) -> void:
+	RIVERS = rivers
+	MOUNTAINS = mountains
+	_bounds.clear()
 
 # 0 off the hills, rising smoothly like a dome to 1 at a hill's centre.
 static func hill_strength(point: Vector2) -> float:

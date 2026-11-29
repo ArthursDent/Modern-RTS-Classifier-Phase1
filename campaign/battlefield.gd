@@ -6,8 +6,9 @@ const Map := preload("res://shared/two_site_map.gd")
 const CELL_SIZE := 20
 const WOODS_RADIUS := 38.0
 const ROAD_HALF_WIDTH := 5.0
-const ROAD := [Vector2(-10, 305), Vector2(184, 260), Vector2(403, 274),
+const DEFAULT_ROAD := [Vector2(-10, 305), Vector2(184, 260), Vector2(403, 274),
 	Vector2(550, 208), Vector2(685, 216), Vector2(980, 90)]
+static var ROAD: Array = DEFAULT_ROAD.duplicate()
 # The first six are the original groves (tests and the Woodland picket rely on them); the rest chain
 # them into connected forests (user request, 2026-11-14). Overlapping circles form one wood.
 const DEFAULT_GROVES := [Vector2(35, 82), Vector2(335, 110), Vector2(480, 147),

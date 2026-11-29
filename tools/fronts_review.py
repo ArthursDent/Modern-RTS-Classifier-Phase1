@@ -107,13 +107,17 @@ Otherwise the start is mirrored east-west.
 6. withdraws a wave that falls below `withdraw_at` of its starting HP, regroups and goes again.
 
 Idle rifle squads near a held outpost stand in its works (`hold_works`).
+Fronts strategies add explicit support missions and breaching, hub pickup and flank landings, independent Apache/jet
+sorties, and supplied UAV raids against observed valuable targets. They can buy up to two S300s after sighting aircraft.
 """
 
 KEYS = """\
 Keys: `attack_at` home HP needed to launch a wave; `push_after` earliest wave (s); `withdraw_at` share of a wave's HP at
 which it pulls back; `builds` units queued per decision; `miners`/`engineers` kept; `mix` target unit ratio (filled by
 biggest gap, among units the side can build); `trade` supplier and batch kept in stock (Steel); `focus` replaces the mix
-(armor: Abrams/Bradley/BMP-2/infantry); `air` adds Apaches and a Chinook and builds Iron Mine, Steel Mill, Helo Factory;
+(armor: Abrams/Bradley/BMP-2/infantry); `air` builds the helicopter supply chain; `jets` adds an Air Factory and F18s;
+`transport` reserves hub infantry for a single Chinook flank lift; `siege` builds the Artillery Facility;
+`breach` adds a Breacher and smoke support; `raid` builds and allocates the UAV Factory; `rush` uses early flanking routes;
 `hold_works` idle rifles stand in held outposts' works; `works`/`garrison`/`expand` are old-map keys (empty or unused on
 fronts). Units a side cannot build here (for example 105 mm artillery without an Artillery Factory) are skipped.
 """

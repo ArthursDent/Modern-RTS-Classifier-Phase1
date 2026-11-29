@@ -3343,6 +3343,7 @@ func _step_once(delta: float) -> void:
 			if controlled_side == "red" and not enemy.get("structure",false): _work_obstacle(enemy,delta)
 			if _moves_before_combat(enemy):
 				_advance_with_fuel(enemy,delta,true)
+			Breaching.step(self,enemy,delta)
 	_step_aircraft(delta)
 	_aircraft_combat(delta)
 	_update_cover()

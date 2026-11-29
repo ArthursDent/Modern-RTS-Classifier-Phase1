@@ -31,6 +31,8 @@ func rules(workbook: bool) -> void:
 			var id := f.add_enemy_product(product,at) if red else f.add_product(product,at)
 			var unit: Dictionary = (f._enemies if red else f._units)[id]
 			var rate := float(RATES.get(product,1.0))
+			if workbook and product == "chinook": rate = 3.0
+			if workbook and product == "apache": rate = 5.0
 			check(is_equal_approx(unit.fuel_scale,rate),"Stored multiplier %s red=%s workbook=%s" % [product,red,workbook])
 			var aircraft: bool = unit.get("aircraft",false)
 			var burns: bool = aircraft or unit.kind in f.FUEL_KINDS

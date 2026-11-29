@@ -38,9 +38,10 @@ extends RefCounted
 const Data = preload("res://campaign/production_data.gd")
 const Diplomacy = preload("res://campaign/diplomacy.gd")
 const World = preload("res://shared/world.gd")
+const Breaching = preload("res://campaign/breaching.gd")
 
 const TYPES := ["scout_area","attack_objective","defend_position","withdraw","hold","build_unit","build_work","trade","launch_uav","return_to_base","land","board","unload","build_structure",
-	"subsidize_birthrate","allocate_uav","upgrade_uav_factory","lay_guns","recover_guns","fire_mission"]
+	"subsidize_birthrate","allocate_uav","upgrade_uav_factory","lay_guns","recover_guns","fire_mission","breach"]
 const MOVES := ["scout_area","attack_objective","defend_position","withdraw","hold"]
 const UNAVAILABLE := {} # Order types the faction cannot use at all.
 const RED_WORKS := ["wall","bunker"]
@@ -74,10 +75,14 @@ static func available(observation: Dictionary) -> Dictionary:
 	var units := _movable(observation)
 	var targets: Array = observation.objectives.map(func(o): return o.id)+["launch_line"] \
 		+observation.get("expansions",[]).filter(func(x): return x.open).map(func(x): return "expansion:"+x.id)
+	targets.append_array(observation.get("waypoints",{}).keys())
 	var contacts: Array = observation.reports.map(func(r): return "contact:"+r.id)
 	var sites: Array = observation.own.get("sites",[])
 	var site_targets: Array = sites.map(func(s): return "site:"+s.id)
 	var legal := []
+	var breachers: Array = observation.own.units.filter(func(u): return u.get("product","") == "breacher").map(func(u): return u.id)
+	if not breachers.is_empty() and not observation.get("breaches",[]).is_empty():
+		legal.append({"type":"breach","units":breachers,"targets":observation.breaches.map(func(b): return b.id),"cost":{},"constraints":"One Breaching Vehicle opens a lane through a named trench or minefield"})
 	if not units.is_empty():
 		legal.append({"type":"scout_area","units":units,"targets":targets+contacts,"cost":{},"constraints":"Moves without firing"})
 		legal.append({"type":"attack_objective","units":units,"targets":targets+contacts,"cost":{},"constraints":"Moves and fires at enemies in reach; artillery stops in range, prioritizes a named contact if currently observed and safe, otherwise fires at the nearest eligible enemy"})
@@ -245,6 +250,8 @@ static func option_count(actions: Dictionary) -> Dictionary:
 				n = entry.units.size()
 			"fire_mission":
 				n = entry.units.size()*entry.targets.size()*entry.ammunition.size()
+			"breach":
+				n = entry.targets.size()
 			"allocate_uav":
 				for role: String in entry.roles:
 					n += allocations(entry.sizes,entry.capacity_per_minute)-1
@@ -286,6 +293,9 @@ static func site_of(id: String, observation: Dictionary) -> Dictionary:
 
 # The point a target name stands for, or null.
 static func resolve(target: String, observation: Dictionary) -> Variant:
+	if observation.get("waypoints",{}).has(target): return observation.waypoints[target]
+	for breach: Dictionary in observation.get("breaches",[]):
+		if breach.id == target: return breach.position
 	if target == "home":
 		return observation.home
 	if target == "launch_line":
@@ -320,6 +330,11 @@ static func validate(order: Dictionary, observation: Dictionary) -> String:
 		return UNAVAILABLE[type]
 	if not TYPES.has(type):
 		return "Unknown order type %s" % type
+	if type == "breach":
+		var given: Variant = order.get("units",[])
+		if not given is Array or given.size() != 1: return "Breach needs one Breaching Vehicle"
+		if not observation.own.units.any(func(u): return u.id == given[0] and u.get("product","") == "breacher"): return "Select your Breaching Vehicle"
+		return "" if observation.get("breaches",[]).any(func(b): return b.id == order.get("target","")) else "Unknown breach target"
 	if type == "fire_mission":
 		var guns: Variant = order.get("units",[])
 		if not guns is Array or guns.is_empty(): return "Select artillery units"
@@ -389,6 +404,7 @@ static func validate(order: Dictionary, observation: Dictionary) -> String:
 	if units.is_empty():
 		return "No units assigned"
 	if type in ["return_to_base","land","board","unload","lay_guns","recover_guns"]:
+		if type == "lay_guns" and order.has("automatic") and not order.automatic is bool: return "automatic is true or false"
 		var known := {}
 		for unit: Dictionary in observation.own.units:
 			known[unit.id] = unit
@@ -471,6 +487,13 @@ func execute(order: Dictionary, observation: Dictionary, forces, time: float, si
 	next_id += 1
 	if error == "":
 		match order.type:
+			"breach":
+				var unit_id: String = order.units[0]
+				error = Breaching.order(forces,unit_id,resolve(order.target,observation),Vector2i.ZERO,faction)
+				if error == "":
+					_release(unit_id,time)
+					assigned[unit_id] = id
+					orders[id] = {"id":id,"type":"breach","units":[unit_id],"target":order.target,"point":resolve(order.target,observation),"status":"accepted","issued":time,"ended":-1.0,"reason":""}
 			"fire_mission":
 				var point: Vector2 = resolve(order.target,mission_view)
 				for gun: String in order.units:
@@ -626,6 +649,12 @@ func track(forces, time: float) -> void:
 			continue
 		if alive.is_empty():
 			_end(id,"interrupted","units lost",time)
+			continue
+		if order.type == "breach":
+			if not _roster(forces)[alive[0]].has("breach_task"):
+				var cell := Breaching.Field.fine_key(order.point)
+				var cleared: bool = Breaching.Field.bridge_cells.has(cell) or forces.field.structures.get(cell,"") not in ["trench","minefield"]
+				_end(id,"completed" if cleared else "interrupted","" if cleared else "breach stopped",time)
 			continue
 		if order.has("withdraw_at"):
 			for unit_id: String in alive.duplicate():
@@ -801,6 +830,7 @@ func _air_and_transport(order: Dictionary, forces, time: float) -> String:
 	var last_error := ""
 	for unit_id: String in order.units:
 		var error := ""
+		var unit: Dictionary = _roster(forces).get(unit_id,{})
 		match order.type:
 			"lay_guns", "recover_guns":
 				error = forces.submit_gun_order(unit_id,"lay" if order.type == "lay_guns" else "recover")
@@ -815,7 +845,7 @@ func _air_and_transport(order: Dictionary, forces, time: float) -> String:
 		if error == "":
 			done += 1
 			_release(unit_id,time)
-			_roster(forces)[unit_id]["disengage"] = false
+			unit["disengage"] = order.type == "lay_guns" and not order.get("automatic",true)
 		else:
 			last_error = error
 	return "" if done > 0 else last_error

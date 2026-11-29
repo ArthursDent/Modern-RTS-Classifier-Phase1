@@ -4,7 +4,7 @@ extends "res://campaign/commander/match.gd"
 const Map = preload("res://shared/two_site_map.gd")
 var review_game
 
-func _init(game, red, blue, id: String, seconds: float, collection: Dictionary = {}) -> void:
+func _init(game, red, blue, id: String, seconds: float, collection: Dictionary = {}, record := true) -> void:
 	super({"scenario":"probe","provider":red,"record":false,"seed":2711})
 	review_game = game
 	game.review_controller = self
@@ -32,6 +32,7 @@ func _init(game, red, blue, id: String, seconds: float, collection: Dictionary =
 	_red_ids = _red_units().keys()
 	_blue_ids = _red_units("blue").keys()
 	_start_counts = {"red":_red_ids.size(),"blue":_blue_ids.size(),"red_hp":_hp(_red_units()),"blue_hp":_hp(_red_units("blue"))}
+	if not record: return
 	recorder = Recorder.new()
 	var data := manifest({})
 	data.merge({"map":"two-site updated map","map_revision":Map.REVISION,"mode":"world-review-pilot",

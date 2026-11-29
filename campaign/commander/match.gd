@@ -385,6 +385,7 @@ func _step_economy(delta: float) -> void:
 		var id := forces.add_enemy_product(done.product,done.at)
 		if id == "":
 			continue
+		if red_production.home_site_id != "": forces._enemies[id]["home_site_id"] = red_production.home_site_id
 		_built.red += 1
 		if done.product == "miner":
 			forces._enemies[id]["resource"] = Mining.resource_of_mine(done.get("kind","gold_mine")) # As the world's: mined by its Mine's resource.

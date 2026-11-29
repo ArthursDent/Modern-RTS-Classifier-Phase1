@@ -154,7 +154,7 @@ func balance_rules() -> void:
 
 func _run() -> void:
 	create_timer(900.0).timeout.connect(func(): printerr("FAIL: timed out"); quit(2))
-	check(FrontsCommander.names() == ["balanced","infantry_technical","armor","air","turtle"],"Fronts personalities: %s" % [FrontsCommander.names()])
+	check(FrontsCommander.names() == ["balanced","infantry_technical","armor","air","turtle","infantry_rush","helicopter_flank","drone_raid"],"Fronts personalities: %s" % [FrontsCommander.names()])
 	balance_rules()
 	await balanced()
 	await turtle()
