@@ -23,14 +23,17 @@ const RALLY_KINDS := ["barracks","vehicle_factory"] # Blue's hub buildings that 
 # bunker (hold_works, scripted_commander._hold_works). Air (slice 3c, user 2026-11-28: an iron deposit at each hub) is the
 # old air commander: its Bulldozer builds Iron Mine, Steel Mill and Helo Factory at the hub (the hub has its Oil Well
 # and Refinery), and Apaches and a Chinook join a balanced infantry-and-Technical force.
+# Balance (user 2026-11-29): every personality holds a ready wave until it outnumbers the enemy seen at the target 1.5:1
+# ("odds", scripted_commander._odds), and a trade personality short of Steel buys the next legal item of its mix
+# meanwhile ("fill_while_waiting") instead of stalling its factories.
 const FRONTS := {
-	"balanced": {"name":"balanced","hold_works":true,"push_after":60.0,"works":[],"garrison":[],"expand":""},
-	"infantry_technical": {"name":"infantry_technical","hold_works":true,"builds":3,"miners":2,"attack_at":600.0,"push_after":60.0,"withdraw_at":0.4,
+	"balanced": {"name":"balanced","hold_works":true,"odds":1.5,"fill_while_waiting":true,"push_after":60.0,"works":[],"garrison":[],"expand":""},
+	"infantry_technical": {"name":"infantry_technical","hold_works":true,"odds":1.5,"fill_while_waiting":true,"builds":3,"miners":2,"attack_at":600.0,"push_after":60.0,"withdraw_at":0.4,
 		"mix":{"infantry":3,"technical":2}},
-	"armor": {"name":"armor","hold_works":true,"focus":"armor","builds":3,"miners":2,"attack_at":800.0,"push_after":60.0,"withdraw_at":0.5},
-	"air": {"name":"air","hold_works":true,"air":true,"builds":3,"miners":2,"attack_at":600.0,"push_after":60.0,"withdraw_at":0.5,
+	"armor": {"name":"armor","hold_works":true,"odds":1.5,"fill_while_waiting":true,"focus":"armor","builds":3,"miners":2,"attack_at":800.0,"push_after":60.0,"withdraw_at":0.5},
+	"air": {"name":"air","hold_works":true,"odds":1.5,"fill_while_waiting":true,"air":true,"builds":3,"miners":2,"attack_at":600.0,"push_after":60.0,"withdraw_at":0.5,
 		"mix":{"infantry":3,"technical":1}},
-	"turtle": {"name":"turtle","hold_works":true,"works":[],"garrison":[]},
+	"turtle": {"name":"turtle","hold_works":true,"odds":1.5,"fill_while_waiting":true,"works":[],"garrison":[]},
 }
 
 var game

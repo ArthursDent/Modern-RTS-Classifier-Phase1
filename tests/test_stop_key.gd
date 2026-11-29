@@ -31,6 +31,19 @@ func _run() -> void:
 	for i in ids.size():
 		if f._units[ids[i]].position.distance_to(before[i]) > 0.5: held = false
 	check(held,"Stopped units stay where they were")
+	# Review F7: Stop ends a battery's fire mission; no salvo lands after it.
+	var gun: String = f.add_product("artillery_105",open_point(base+Vector2(-120,80)))
+	f._units[gun]["gun_deployment"] = 1.0
+	f._units[gun].reload = 0.0
+	var aim := open_point(base+Vector2(-120+float(f._units[gun].fire_range)*0.6,80))
+	var error: String = f.submit_artillery_mission(gun,aim,"smoke",5)
+	check(error == "" and f._units[gun].has("fire_mission"),"The battery takes a fire mission (%s)" % error)
+	game.select_unit(gun)
+	root.push_input(key,true)
+	check(not f._units[gun].has("fire_mission"),"Backspace ends the fire mission")
+	var shells: int = f.shell_effects.size()
+	for i in 120: f.step(1.0/60)
+	check(not f._units[gun].has("fire_mission") and f.shell_effects.size() <= shells,"No salvo after Stop")
 	game.free()
 	if failures == 0: print("PASS: Backspace stops the selected units immediately")
 	quit(1 if failures else 0)

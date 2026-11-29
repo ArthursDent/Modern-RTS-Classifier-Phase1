@@ -28,6 +28,9 @@ __pycache__/
 /experiments/commander-comparison-v2/helper-*.log
 /experiments/model-variance/reruns/
 /experiments/model-variance/helper-*.log
+# Any experiment folder: preflight (API key balance) and helper logs (full prompts). Review B7.
+/experiments/**/preflight.json
+/experiments/**/helper-*.log
 
 # Per-machine editor settings (the Godot path holds the Windows user folder).
 /.vscode/settings.json

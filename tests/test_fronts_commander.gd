@@ -123,9 +123,36 @@ func rally_slots() -> void:
 	var built: Vector2 = game.commander._red_rally(rally,"test")
 	check(built != rally or game.forces._enemies.values().all(func(u): return u.position.distance_to(rally) >= 8.0),"Red's factories use the ring slots (%s)" % built)
 
+# Fronts balance (user 2026-11-29): a trade personality short of Steel buys the next legal item of its mix instead of
+# stalling, but still saves for a gap short of gold; a wave counts the enemy seen at its target before it goes.
+func balance_rules() -> void:
+	var armor = FrontsCommander.provider_for("armor")
+	var units := [{"product":"miner"},{"product":"miner"},{"product":"infantry"},{"product":"infantry"},{"product":"infantry"},{"product":"bmp2"}]
+	var seen := {"own":{"units":units,"economy":{"buildings":[],"structures":[]}}}
+	var legal := {"orders":[{"type":"build_unit","products":[{"product":"infantry","cost":{"gold":100}},{"product":"bmp2","cost":{"gold":300}}]}]}
+	var steel := legal.merged({"unavailable":[{"type":"build_unit","product":"bradley","reason":"Needs 1 Steel"},{"type":"build_unit","product":"abrams","reason":"Needs 1 Steel"}]})
+	var built: Array = armor._builds(seen,steel,[1000.0],[])
+	check(not built.is_empty() and built.all(func(o): return o.product in ["infantry","bmp2"]),"Short of Steel, armor buys its legal mix: %s" % [built])
+	var gold := legal.merged({"unavailable":[{"type":"build_unit","product":"bradley","reason":"Needs 1 Steel"},{"type":"build_unit","product":"abrams","reason":"Needs 900g"}]})
+	check(armor._builds(seen,gold,[1000.0],[]).is_empty(),"Armor still saves for a gap short of gold")
+	var stalled = FrontsCommander.provider_for("armor")
+	stalled.personality.erase("fill_while_waiting")
+	check(stalled._builds(seen,steel,[1000.0],[]).is_empty(),"Without fill_while_waiting the old personalities wait for Steel")
+	var sent := [{"hp":100.0,"max_hp":100.0},{"hp":50.0,"max_hp":100.0},{"hp":100.0,"max_hp":100.0}]
+	var reports := [{"type":"unit","kind":"rifle","position":Vector2(50,0),"age":10.0,"hp_fraction":1.0},
+		{"type":"unit","kind":"technical","position":Vector2(0,60),"age":10.0,"hp_fraction":0.5},
+		{"type":"unit","kind":"rifle","position":Vector2(500,0),"age":10.0,"hp_fraction":1.0},
+		{"type":"unit","kind":"delivery_truck","position":Vector2(10,0),"age":10.0,"hp_fraction":1.0},
+		{"type":"unit","kind":"rifle","position":Vector2(10,0),"age":900.0,"hp_fraction":1.0},
+		{"type":"building","kind":"bunker","position":Vector2(0,0),"age":10.0,"hp_fraction":1.0}]
+	var odds: Dictionary = armor._odds({"objectives":[{"id":"outpost:blue_north","position":Vector2.ZERO}],"reports":reports},sent)
+	check(is_equal_approx(odds.own,2.5) and is_equal_approx(odds.enemy,1.5),"Odds count nearby, recent combat units by health: %s" % [odds])
+	check(armor.personality.odds == 1.5 and FrontsCommander.names().all(func(n): return FrontsCommander.FRONTS[n].odds == 1.5),"Every fronts personality waits for 1.5:1")
+
 func _run() -> void:
 	create_timer(900.0).timeout.connect(func(): printerr("FAIL: timed out"); quit(2))
 	check(FrontsCommander.names() == ["balanced","infantry_technical","armor","air","turtle"],"Fronts personalities: %s" % [FrontsCommander.names()])
+	balance_rules()
 	await balanced()
 	await turtle()
 	await rally_slots()

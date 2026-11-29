@@ -3180,7 +3180,7 @@ func train_at_screen(screen: Vector2, forced_action := "") -> bool:
 		err = forces.order_train_move(tid,st_id)
 	_notify("Train %s -> %s (%s)" % [tid,best.label,action] if err == "" else err)
 	_sync_units(0.0)
-	return err == "" or err != ""
+	return true # Review S15: the click is handled whether or not the order was refused.
 
 func freight_at_screen(screen: Vector2, forced_action := "") -> bool:
 	var trucks: Array = selected_units().filter(func(id): return player_units().get(id,{}).get("cargo_truck",false))
@@ -3200,6 +3200,7 @@ func freight_at_screen(screen: Vector2, forced_action := "") -> bool:
 		return false
 	var sent := 0
 	var error := ""
+	var verb := ""
 	var manifest: Array = production_view.cargo_manifest()
 	for id: String in trucks:
 		var u: Dictionary = player_units()[id]
@@ -3209,10 +3210,10 @@ func freight_at_screen(screen: Vector2, forced_action := "") -> bool:
 		var err: String = forces.order_freight_deliver(id,ep.id) if action == "deliver" else forces.order_freight_pickup(id,ep.id,[] if ep.kind == "building" else manifest)
 		if err == "":
 			sent += 1
+			if verb == "": verb = "Delivering to" if action == "deliver" else "Picking up at" # Review S15: the first accepted order names it.
 		elif error == "":
 			error = err
 	if sent > 0:
-		var verb := "Delivering to" if (forced_action == "deliver" or (forced_action == "" and not Forces.Rail.clean_freight(player_units()[trucks[0]].get("freight",{})).is_empty())) else "Picking up at"
 		_notify("%s %s" % [verb,ep.label])
 	elif error != "":
 		_notify(error)

@@ -136,9 +136,13 @@ func _run() -> void:
 	# Shot down: riders spill wounded at its position and the aircraft is gone.
 	ch.landed = false
 	var down_at: Vector2 = ch.position
+	var rider_hp: float = ch.cargo.filter(func(p): return p.id == a)[0].hp
+	var carriers: Dictionary = f._transport_snapshot() # As step() does around each slice (review F1: riders were dropped twice).
 	f._shoot_down_drone(ch,f._units,f._units)
+	f._eject_from_destroyed(carriers)
 	check(not f._units.has(chinook) and f._units.has(a) and f._units.has(b),"Both companies survive a shoot-down")
 	check(f._units[a].hp <= f._units[a].max_hp*0.5+0.01 and f._units[a].hp > 0.0 and f._units[a].position.distance_to(down_at) < 40.0,"They spill out at half strength beside the wreck")
+	check(is_equal_approx(f._units[a].hp,maxf(1.0,rider_hp*0.5)),"Riders are wounded once, not twice (%.1f of %.1f)" % [f._units[a].hp,rider_hp])
 
 	# Field landing never repairs; a pad does (rule in _step_aircraft).
 	var helo: String = game.production_view.production.add_building("helo_factory",open_point(Vector2(330,240)),true)

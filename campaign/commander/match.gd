@@ -146,6 +146,7 @@ var result := ""
 var human_mode := false
 var replay_mismatches: Array = [] # Replays only: decisions that fell on a different tick than recorded.
 var _last_decision_tick := -100000
+var _next_scheduled_tick := 0 # Review K1: the next multiple of DECISION_TICKS; the live world steps several ticks a frame.
 var _pending_events: Array = []
 var _red_ids: Array = []
 var _start_counts := {}
@@ -362,7 +363,8 @@ func _red_turn() -> void:
 			red_production.buildings.erase(id)
 			orders.building_lost(id,time())
 			_pending_events.append({"kind":"building_lost","id":id,"time":time()})
-	var scheduled := tick % DECISION_TICKS == 0
+	var scheduled := tick >= _next_scheduled_tick
+	if scheduled: _next_scheduled_tick = (tick/DECISION_TICKS+1)*DECISION_TICKS
 	var by_event := not fixed_interval and not _pending_events.is_empty() and tick-_last_decision_tick >= EVENT_GAP_TICKS
 	if scheduled or by_event:
 		_decide("tick" if scheduled else "event")

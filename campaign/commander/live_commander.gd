@@ -139,6 +139,7 @@ func restore_live(data: Dictionary) -> void:
 	forces.red_vehicle_fuel_seconds = data.get("red_vehicle_seconds",0.0)
 	forces.red_drone_economy = red_economy
 	_last_decision_tick = data.last_decision
+	_next_scheduled_tick = ceili(float(tick)/DECISION_TICKS)*DECISION_TICKS # The save is taken before this tick's turn.
 	_pending_events = data.pending_events.duplicate(true)
 	_red_ids = data.red_ids.duplicate()
 	_start_counts = data.start_counts.duplicate()

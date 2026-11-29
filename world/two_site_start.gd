@@ -428,9 +428,13 @@ static func _add_logistics_center(game, production: Production, anchor: Vector2)
 
 # The first ring spot round `anchor` where `kind` fits, clear of `production`'s buildings, enemy structures and units.
 static func _free_spot(game, production: Production, kind: String, anchor: Vector2) -> Vector2:
+	# Review SH5: the sweep mirrors with the site, starting away from the map's centre line and turning the mirrored way for Red.
+	var centre := Map.BOUNDS.get_center()
+	var blue_west := Map.hub_anchor("blue").x < centre.x
+	var mirror := Vector2(1.0 if (anchor.x < centre.x) == blue_west else -1.0,-1.0 if anchor.y < centre.y else 1.0)
 	for ring in range(10,60,4):
 		for step in 24:
-			var at: Vector2 = anchor+Vector2.from_angle(TAU*step/24.0+PI*0.5)*ring
+			var at: Vector2 = anchor+Vector2.from_angle(TAU*step/24.0+PI*0.5)*mirror*ring
 			var rect := Production.footprint_rect(kind,at).grow(2.0)
 			var crowded: bool = production.buildings.values().any(func(b): return Production.footprint_rect(b.kind,b.position).intersects(rect)) \
 				or game.forces._enemies.values().any(func(u): return Production.footprint_rect(u.kind,u.position).intersects(rect) if u.get("structure",false) else rect.has_point(u.position)) \

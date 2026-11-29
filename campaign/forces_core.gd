@@ -634,8 +634,8 @@ func _place_cargo(cargo: Array, at: Vector2, remaining_strength: float, roster: 
 func _eject_from_destroyed(before: Dictionary) -> void:
 	for id: String in before:
 		var roster: Dictionary = _enemies if before[id].red else _units
-		if not roster.has(id):
-			_place_cargo(before[id].cargo,before[id].position,0.5,roster)
+		if not roster.has(id): # Review F1: riders a shoot-down or an unload already placed are not dropped again.
+			_place_cargo(before[id].cargo.filter(func(p): return not roster.has(p.id)),before[id].position,0.5,roster)
 
 func _transport_snapshot() -> Dictionary:
 	var out := {}
@@ -2519,6 +2519,9 @@ func submit_stop(id: String) -> bool:
 		unit.erase(key)
 	unit.breach_cell = null
 	unit.sabotage_cell = null
+	if unit.has("fire_mission"): # Review F7: Stop ends a fire mission, as finishing one does (no unlimited fire after).
+		unit.erase("fire_mission")
+		unit["disengage"] = true
 	if unit.get("cargo_truck",false):
 		unit["haul"] = false
 	return true

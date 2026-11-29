@@ -218,8 +218,12 @@ func _waves(observation: Dictionary, actions: Dictionary, context: Dictionary) -
 		wave_strength += by_id[id].hp
 	match phase:
 		"massing":
-			if home_strength >= float(personality.attack_at) and float(observation.time) >= float(personality.get("push_after",0.0)):
-				var sent: Array = at_home.slice(0,int(personality.get("wave_max",at_home.size())))
+			var sent: Array = at_home.slice(0,int(personality.get("wave_max",at_home.size())))
+			var odds := _odds(observation,sent)
+			var ready: bool = home_strength >= float(personality.attack_at) and float(observation.time) >= float(personality.get("push_after",0.0))
+			if ready and odds.enemy > 0.0 and odds.own < float(personality.get("odds",0.0))*odds.enemy:
+				notes.append("Hold the wave: %.1f formations against %.1f seen at %s." % [odds.own,odds.enemy,_objective(observation)])
+			elif ready:
 				wave = sent.map(func(u): return u.id)
 				_wave_strength = 0.0
 				for unit: Dictionary in sent:
@@ -248,6 +252,26 @@ func _waves(observation: Dictionary, actions: Dictionary, context: Dictionary) -
 				notes.append("Wave home: regroup and mass again.")
 	orders.append_array(_hold_works(observation,combat.filter(func(u): return not wave.has(u.id) and u.id != scout and u.id != _expander 		and not _boarding.has(u.id) and not (u.order.get("type","") in ["attack_objective","scout_area","withdraw"] and u.order.get("status","") == "accepted")),orders,notes))
 	return {"orders":orders,"annotation":" ".join(notes)}
+
+# odds (fronts balance, user 2026-11-29): a wave waits until it outnumbers the enemy seen at the target by this ratio.
+# Both sides count formations weighted by health: own by hp/max_hp, enemy by the last-seen health fraction of combat
+# units reported within ODDS_RADIUS of the target in the last ODDS_AGE seconds.
+const ODDS_RADIUS := 120.0 # About 500 m.
+const ODDS_AGE := 240.0
+const UNCOUNTED := ["delivery_truck"]
+func _odds(observation: Dictionary, sent: Array) -> Dictionary:
+	var own := 0.0
+	for unit: Dictionary in sent:
+		own += float(unit.hp)/maxf(float(unit.max_hp),0.001)
+	var enemy := 0.0
+	var objectives: Array = observation.get("objectives",[])
+	if objectives.is_empty() or float(personality.get("odds",0.0)) <= 0.0:
+		return {"own":own,"enemy":0.0}
+	var target: Vector2 = objectives[0].position
+	for report: Dictionary in observation.reports:
+		if report.type == "unit" and not report.kind in UNCOUNTED and float(report.get("age",0.0)) <= ODDS_AGE 				and report.position.distance_to(target) <= ODDS_RADIUS:
+			enemy += float(report.get("hp_fraction",1.0))
+	return {"own":own,"enemy":enemy}
 
 # An air personality builds its own supply chain with one Bulldozer, one building at a time: Iron Mine, Steel Mill, Oil Well,
 # Refinery, Helo Factory. It saves gold for the next link from CHAIN_AFTER seconds, and sends a free Bulldozer back to an unfinished one.
@@ -531,7 +555,7 @@ func _builds(observation: Dictionary, actions: Dictionary, budget: Array, notes:
 		var reason := str(item.get("reason",""))
 		if item.type == "build_unit" and reason.begins_with("Needs ") and reason.substr(6,1).is_valid_int() \
 				and (reason.ends_with("g") or not personality.get("trade",{}).is_empty()):
-			waiting[item.product] = true
+			waiting[item.product] = "gold" if reason.ends_with("g") else "materials"
 	var counts := {}
 	for unit: Dictionary in observation.own.units:
 		counts[unit.product] = int(counts.get(unit.product,0))+1
@@ -549,6 +573,13 @@ func _builds(observation: Dictionary, actions: Dictionary, budget: Array, notes:
 			choice = "bulldozer"
 		else:
 			choice = _gap(counts,legal,waiting)
+			# fill_while_waiting (fronts balance, user 2026-11-29): a gap short of materials (Steel on the road) does not
+			# stall the factories; buy the next legal item of the mix meanwhile. A gap short of gold is still saved for.
+			if waiting.get(choice,"") == "materials" and personality.get("fill_while_waiting",false):
+				var short_of_gold := {}
+				for product: String in waiting:
+					if waiting[product] == "gold": short_of_gold[product] = true
+				choice = _gap(counts,legal,short_of_gold)
 		if choice == "" or not legal.has(choice) or legal[choice] > budget[0]:
 			break
 		orders.append({"type":"build_unit","product":choice})

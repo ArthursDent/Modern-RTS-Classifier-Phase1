@@ -402,6 +402,7 @@ func reset() -> void:
 		var view: Dictionary = nodes[id]
 		view.root.queue_free()
 		view.label.queue_free()
+		view.rally.queue_free() # Review P3: the marker hangs off the world, so it leaked on every load.
 	nodes.clear()
 	for cell: Vector2i in work_nodes:
 		work_nodes[cell].root.queue_free()
@@ -2379,6 +2380,7 @@ func _create(building: Dictionary) -> void:
 func _rally_marker() -> Node3D:
 	var marker := Node3D.new()
 	marker.name = "RallyMarker"
+	marker.set_meta("rally_marker",true) # Names clash while an old one awaits freeing; tests count this.
 	marker.visible = false
 	world.add_child(marker)
 	_box(marker,Vector3(0.35,9.0,0.35),Vector3(0,4.5,0),Color("#3a3a36"))

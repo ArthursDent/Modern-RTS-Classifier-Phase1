@@ -101,6 +101,12 @@ func run() -> void:
 		check(is_same(c.red_production.buildings[id],game.forces._enemies[id]),"Restored red building damage remains shared with production")
 	if last_seen_drone != "": check(game.forces._enemies.has(last_seen_drone),"Live save preserves airborne attack UAV")
 	game._physics_process(0.5)
+	# Review K1: a frame of 0.35 s is 21 ticks, which never lands on a multiple of DECISION_TICKS in step; every 10 s slot still decides.
+	c.fixed_interval = true
+	var first: int = c.decision
+	for i in 172: game._physics_process(0.35)
+	check(c.decision-first >= 6,"Scheduled decisions survive tick jumps (%d in 60 s)" % (c.decision-first))
+	c.fixed_interval = false
 	if "render" in OS.get_cmdline_user_args():
 		game.focus = World.to_metres(Vector2(350,310))
 		game.altitude = 1800
