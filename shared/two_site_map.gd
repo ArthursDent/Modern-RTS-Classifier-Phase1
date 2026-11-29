@@ -20,6 +20,8 @@ static var _clear_rects: Array[Rect2] = [] # No drawn woods in build clearings o
 static var _clear_points: Array[Vector2] = [] # nor within CLEAR_M of a mineral, well or mine entrance,
 static var _clear_lines: Array = [] # nor along the hub roads, rail corridors and Export Hub links: [from, to, radius] in map units.
 const CLEAR_M := 100.0
+static var _terrain_cache: Dictionary = {} # Point -> terrain: the geography is static and units ask every tick.
+const TERRAIN_CACHE_MAX := 50000
 
 static func configure(value: bool, fronts_start := false) -> void:
 	enabled = value
@@ -35,6 +37,7 @@ static func configure(value: bool, fronts_start := false) -> void:
 	_clear_rects.clear()
 	_clear_points.clear()
 	_clear_lines.clear()
+	_terrain_cache.clear()
 
 static func definition() -> Dictionary:
 	if _definition.is_empty():
@@ -201,6 +204,14 @@ static func height_at(metres: Vector2) -> float:
 	return relief
 
 static func terrain_at(at: Vector2) -> String:
+	var known: Variant = _terrain_cache.get(at)
+	if known != null: return known
+	if _terrain_cache.size() >= TERRAIN_CACHE_MAX: _terrain_cache.clear()
+	var found := _find_terrain(at)
+	_terrain_cache[at] = found
+	return found
+
+static func _find_terrain(at: Vector2) -> String:
 	if not at.is_finite() or not BOUNDS.has_point(at): return ""
 	if kind_at(at) == "Mountain": return "Mountain"
 	for ellipse: Array in _wood_ellipses:

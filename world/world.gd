@@ -1821,6 +1821,7 @@ func _sync_units(delta: float) -> void:
 	if hud_due or fog_enabled:
 		_sync_revealers = revealers()
 	if hud_due:
+		_sync_deposits()
 		oil_view.sync()
 		rail_view.sync()
 	if fog_enabled:
@@ -2088,7 +2089,6 @@ func _step_site(delta: float, first: bool) -> void:
 	for deposit_id: String in (mining.mined_out if first else []):
 		var gone: Dictionary = mining.deposit_by_id(deposit_id)
 		if gone.owner == player_side(): _notify("%s deposit %s is mined out" % [Mining.RESOURCE_NAMES[gone.get("resource","gold")].replace(" Ore",""),deposit_id])
-	_sync_deposits()
 	_clear_road_trees()
 	for message: String in diplomacy.step(delta,forces,economy,production_view.production):
 		_notify(message)

@@ -45,4 +45,6 @@ Built later the same day (save still 96):
 - **#6 (partly):** saving takes about 5 ms; the lag is the game itself, measured on a copy of the user's 17:44 save. Fixed: tree shadows (31 to 6.7 million triangles a frame) and the road-preferring search that every Miner order ran (250-500 ms; no longer for the wide roads alone, and with player-built roads about 420 ms the first time in an area and 70 ms after). Still slow in that battle (about 12-14 fps): the simulation takes about 14 ms of each 60 Hz tick and the per-frame view update about 38 ms.
 - **#10:** set aside at the user's request.
 
-Not started: #7, #9, and the rest of #6.
+- **#6 second pass:** simulation about 9.7 to 7.1 ms a tick and the battle about 12-14 to 17-20 fps on the same save copy, with unit, economy, capture and deposit state identical over 3600 ticks. Deposit labels update with the HUD, not per site per tick; map terrain lookups are cached; capture points and gold capture skip needless unit scans. Full regression 219/219.
+
+Not started: #7 and #9. #6 stays open.

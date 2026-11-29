@@ -274,10 +274,9 @@ func _step_captures(delta: float, forces) -> void:
 			if unit.get("capture","") == deposit.id and unit.destination == null and unit.position.distance_to(deposit.position) <= CAPTURE_REACH:
 				holding = true
 				break
-		var contested: bool = forces._enemies.values().any(func(e): return e.position.distance_to(deposit.position) <= CONTEST_REACH)
 		if not holding:
 			deposit.capture = 0.0
-		elif not contested:
+		elif not forces._enemies.values().any(func(e): return e.position.distance_to(deposit.position) <= CONTEST_REACH):
 			deposit.capture += delta
 			if deposit.capture >= CAPTURE_SECONDS:
 				deposit.owner = "blue"

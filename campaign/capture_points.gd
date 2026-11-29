@@ -102,14 +102,14 @@ func site_rates(site_id: String, production) -> Dictionary:
 func _sorted_capturers(roster: Dictionary, centre: Vector2, radius: float) -> Array[Dictionary]:
 	var found: Array[Dictionary] = []
 	for unit: Dictionary in roster.values():
-		if is_capturer(unit) and unit.position.distance_to(centre) <= radius:
+		if unit.position.distance_to(centre) <= radius and is_capturer(unit): # Distance first: most units are far off.
 			found.append(unit)
 	found.sort_custom(func(a,b): return String(a.id) < String(b.id))
 	return found
 
 func _has_contester(roster: Dictionary, centre: Vector2, radius: float) -> bool:
 	for unit: Dictionary in roster.values():
-		if is_contester(unit) and unit.position.distance_to(centre) <= radius:
+		if unit.position.distance_to(centre) <= radius and is_contester(unit):
 			return true
 	return false
 
