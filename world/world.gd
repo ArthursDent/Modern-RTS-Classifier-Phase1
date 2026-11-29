@@ -1478,6 +1478,7 @@ func _off_screen(at: Vector3) -> bool:
 # smooth when the sync runs at 30 Hz. Explicit syncs (delta 0) and jumps over INTERPOLATE_MAX snap.
 const INTERPOLATE_MAX := 60.0 # Metres.
 var view_snap := false # Set while a direct (non-frame) update runs: place views exactly instead of easing.
+var sim_only := false # Headless batch drivers (tools/fronts_match.gd): direct calls skip the view update entirely.
 
 func _place(view: Dictionary, group_to: Vector3, symbol_to: Vector3, delta: float) -> void:
 	var group: Node3D = view.group
@@ -2218,7 +2219,7 @@ func _physics_process(delta: float) -> void:
 	# A direct call (tests, scripted drivers) updates at once.
 	if Engine.is_in_physics_frame():
 		view_delta += delta
-	else:
+	elif not sim_only:
 		view_snap = true # Scripted drivers expect views exactly in place after the call.
 		_sync_units(delta)
 		view_snap = false

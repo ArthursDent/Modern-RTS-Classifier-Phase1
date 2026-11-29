@@ -39,6 +39,8 @@ func _run() -> void:
 	game.set_physics_process(false)
 	game.set_process(false)
 	await process_frame
+	# No views in a headless batch: each step skips the unit, HUD and effect update (sim=0 keeps it, for comparison).
+	game.sim_only = args.get("sim","1") != "0"
 	var commander = game.commander
 	if commander == null or commander.blue_provider == null:
 		printerr("fronts_match: could not start %s against %s" % [red,blue])
