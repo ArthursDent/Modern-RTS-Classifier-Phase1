@@ -65,6 +65,7 @@ var _wave_target := "" # The objective the current wave was sent at.
 var _boarding := {} # rider id -> Chinook id while the company walks to it
 var _sent_home := {} # aircraft id -> true until it lands
 var _expander := "" # the company sent to hold an expansion site
+var _held := {} # hold_works: rifle id -> the home point it was last sent onto
 
 func _init(settings: Dictionary = {}) -> void:
 	personality.merge(PERSONALITIES.get(settings.get("name",""),{}).duplicate(true),true)
@@ -84,6 +85,34 @@ func _init(settings: Dictionary = {}) -> void:
 	if personality.get("air",false):
 		personality.mix = personality.mix.duplicate()
 		personality.mix.merge({"apache":1,"chinook":1},false)
+
+# hold_works (fronts, user 2026-11-28): rifle companies idle near home or near an outpost the side holds step onto that
+# point itself, the middle of the outpost's trench, so they take Trench (one of them Bunker) cover and contest the take
+# zone. Each is sent once per point, so one that cannot reach it is not re-sent every decision.
+const HOLD_REACH := 1.5
+func _hold_works(observation: Dictionary, idle: Array, issued: Array, notes: Array) -> Array:
+	if not personality.get("hold_works",false):
+		return []
+	var points: Array = [{"id":"home","position":observation.home}]+observation.get("holds",[])
+	var busy := {}
+	for order: Dictionary in issued:
+		for id: String in order.get("units",[]): busy[id] = true
+	var sent := {} # target -> unit ids
+	for unit: Dictionary in idle:
+		if unit.kind != "rifle" or unit.moving or busy.has(unit.id): continue
+		var best := {}
+		for point: Dictionary in points:
+			if unit.position.distance_to(point.position) <= HOME_RADIUS and (best.is_empty() or unit.position.distance_to(point.position) < unit.position.distance_to(best.position)):
+				best = point
+		if best.is_empty() or unit.position.distance_to(best.position) <= HOLD_REACH or _held.get(unit.id,Vector2.INF) == best.position: continue
+		_held[unit.id] = best.position
+		if not sent.has(best.id): sent[best.id] = []
+		sent[best.id].append(unit.id)
+	var out := []
+	for target: String in sent:
+		out.append({"type":"defend_position","units":sent[target],"target":target})
+		notes.append("%d compan%s into the works at %s." % [sent[target].size(),"y" if sent[target].size() == 1 else "ies",target])
+	return out
 
 # The first objective's id: "enemy_base" on the old map, "outpost:<site>" in the fronts start (the current target).
 static func _objective(observation: Dictionary) -> String:
@@ -217,6 +246,7 @@ func _waves(observation: Dictionary, actions: Dictionary, context: Dictionary) -
 				wave.clear()
 				phase = "massing"
 				notes.append("Wave home: regroup and mass again.")
+	orders.append_array(_hold_works(observation,combat.filter(func(u): return not wave.has(u.id) and u.id != scout and u.id != _expander 		and not _boarding.has(u.id) and not (u.order.get("type","") in ["attack_objective","scout_area","withdraw"] and u.order.get("status","") == "accepted")),orders,notes))
 	return {"orders":orders,"annotation":" ".join(notes)}
 
 # An air personality builds its own supply chain with one Bulldozer, one building at a time: Iron Mine, Steel Mill, Oil Well,

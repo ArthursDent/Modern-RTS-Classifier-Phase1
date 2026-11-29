@@ -387,7 +387,7 @@ func _step_economy(delta: float) -> void:
 		if done.product == "miner":
 			forces._enemies[id]["resource"] = Mining.resource_of_mine(done.get("kind","gold_mine")) # As the world's: mined by its Mine's resource.
 		if not (forces._enemies[id].get("miner",false) or forces._enemies[id].get("aircraft",false)): # Aircraft wait on the pad.
-			forces._assign_route(forces._enemies[id],done.rally)
+			forces._assign_route(forces._enemies[id],_red_rally(done.rally,id))
 		orders.unit_built(done.building,id,time())
 		_pending_events.append({"kind":"unit_built","id":id,"product":done.product,"time":time()})
 	if human_mode:
@@ -425,6 +425,10 @@ func _builders(side := "red") -> Array:
 	return workers
 
 # Red mobile formations (not its buildings).
+# Where a new Red unit goes from its factory's rally point (the fronts commander spreads them as the world does Blue's).
+func _red_rally(rally: Vector2, _id: String) -> Vector2:
+	return rally
+
 func _red_units(side := "red") -> Dictionary:
 	var out := {}
 	var roster: Dictionary = forces._enemies if side == "red" else forces._units

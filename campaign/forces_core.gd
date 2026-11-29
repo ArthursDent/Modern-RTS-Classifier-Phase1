@@ -3557,7 +3557,9 @@ func _mine_stepped_on(unit: Dictionary) -> Vector2i:
 func _update_cover() -> void:
 	_mark_stationary()
 	var bunker_candidates := {}
+	var holders := {} # Who held each bunker last pass: the occupant keeps it (was first-listed side on exact ties, so Blue).
 	for unit: Dictionary in _units.values()+_enemies.values().filter(func(e): return e.has("dps") and e.kind == "rifle"):
+		if unit.get("cover","") == "Bunker": holders[unit.id] = true
 		unit.cover = "Dug in" if unit.dug_in else "Open"
 		if in_trench(unit) and unit.destination != null:
 			unit.cover = "Trench"
@@ -3575,14 +3577,14 @@ func _update_cover() -> void:
 	for cell: Vector2i in bunker_candidates:
 		var bunker_at: Vector2 = field.structure_position(cell)
 		var best: Dictionary = {}
-		var best_score := Vector3(999.0, 999.0, 999.0) # [outside_pad, is_engineer, distance_to_bunker]
+		var best_score := Vector4(999.0, 999.0, 999.0, 999.0) # [outside_pad, new_occupant, is_engineer, distance_to_bunker]
 		for candidate: Dictionary in bunker_candidates[cell]:
 			var off: Vector2 = (candidate.position - bunker_at).abs()
 			var outside := 0.0 if maxf(off.x, off.y) <= pad_reach else 1.0
 			var eng := 1.0 if candidate.get("engineer", false) else 0.0
 			var dist: float = candidate.position.distance_to(bunker_at)
-			var score := Vector3(outside, eng, dist)
-			if best.is_empty() or score.x < best_score.x or (score.x == best_score.x and (score.y < best_score.y or (score.y == best_score.y and score.z < best_score.z))):
+			var score := Vector4(outside, 0.0 if holders.has(candidate.id) else 1.0, eng, dist)
+			if best.is_empty() or score < best_score:
 				best = candidate
 				best_score = score
 		if not best.is_empty():
@@ -4337,12 +4339,14 @@ func bunker_range_bonus(unit: Dictionary) -> float:
 func cover_of(unit: Dictionary) -> String:
 	var cell := Battlefield.cell_at(unit.position)
 	var structure: String = field.structures.get(cell,"")
-	if structure != "bunker": structure = field.piece_at(unit.position)
+	var piece: String = field.piece_at(unit.position)
+	if structure != "bunker": structure = piece
 	if unit.get("cover","") == "Bunker" or (unit.get("garrison",false) and structure == "bunker"):
 		return "Bunker"
 	var best := ""
 	var candidates: Array[String] = []
-	if structure == "trench" and in_trench(unit):
+	# The piece, not the coarse cell: a trench piece inside a bunker's cell (an outpost's trench ends) is still trench.
+	if piece == "trench" and in_trench(unit):
 		candidates.append("Trench")
 	if unit.get("dug_in",false):
 		candidates.append("Dug in")

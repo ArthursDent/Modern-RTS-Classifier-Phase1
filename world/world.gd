@@ -2242,8 +2242,13 @@ func _process(delta: float) -> void:
 # positions and destinations, so units gathering there do not stack.
 const RALLY_SPACING := 10.0
 func _rally_slot(rally: Vector2, mover: String) -> Vector2:
+	return rally_slot(rally,mover,player_units())
+
+# The same for any roster: the fronts commander rallies Red's new units this way too, so neither side stacks on its point.
+# mirror_x flips the rings east-west, so Red's slots mirror Blue's on the mirrored map (the first ring slot faces the enemy).
+static func rally_slot(rally: Vector2, mover: String, roster: Dictionary, mirror_x := false) -> Vector2:
 	var taken: Array = []
-	for unit: Dictionary in player_units().values():
+	for unit: Dictionary in roster.values():
 		if unit.id == mover:
 			continue
 		taken.append(unit.position)
@@ -2252,7 +2257,8 @@ func _rally_slot(rally: Vector2, mover: String) -> Vector2:
 	for ring in 6:
 		var count := maxi(1,ring*6)
 		for k in count:
-			var point: Vector2 = rally+Vector2.from_angle(TAU*k/count)*ring*RALLY_SPACING
+			var offset := Vector2.from_angle(TAU*k/count)*ring*RALLY_SPACING
+			var point: Vector2 = rally+(Vector2(-offset.x,offset.y) if mirror_x else offset)
 			if World.passable(point,"technical") and taken.all(func(p): return p.distance_to(point) >= RALLY_SPACING*0.8):
 				return point
 	return rally

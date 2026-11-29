@@ -1,0 +1,144 @@
+extends SceneTree
+
+# Version 1 step 1 (planning/M1.md): one fronts match, scripted Red against scripted Blue, headless, through the normal
+# world entry point (--template=fronts --red= --blue=). Runs to the world's outpost result or the time limit.
+#   godot --headless --path . --script res://tools/fronts_match.gd -- red=<personality> blue=<personality> [limit=1800] [out=<json>] [progress=60] [workbook=0]
+# The summary (result, outpost changes, losses, units built, finished buildings, decisions) is printed and, with out=,
+# written as JSON. tools/fronts_batch.py runs a set of these in parallel.
+const STEP := 0.05
+const Balance = preload("res://campaign/balance.gd")
+var game
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+func _args() -> Dictionary:
+	var args := {}
+	for arg: String in OS.get_cmdline_user_args():
+		var parts := arg.split("=",true,1)
+		args[parts[0]] = parts[1] if parts.size() > 1 else ""
+	return args
+
+static func _fighting(roster: Dictionary) -> int:
+	return roster.values().filter(func(u): return not u.get("structure",false) and not u.get("unarmed",false) and u.kind != "delivery_truck").size()
+
+func _run() -> void:
+	var args := _args()
+	var red: String = args.get("red","balanced")
+	var blue: String = args.get("blue","balanced")
+	var limit := float(args.get("limit","1800"))
+	var progress := float(args.get("progress","0"))
+	# The world skips the balance workbook under a script so tests keep built-in values; a balance batch wants the
+	# numbers the game plays with. workbook=0 keeps the built-in values.
+	var workbook: bool = args.get("workbook","1") != "0"
+	if workbook: Balance.load_workbook()
+	game = load(ProjectSettings.get_setting("application/run/main_scene")).instantiate()
+	game.map_options = {"site":"blue_north","template":"fronts","red":red,"blue":blue}
+	root.add_child(game)
+	current_scene = game
+	game.set_physics_process(false)
+	game.set_process(false)
+	await process_frame
+	var commander = game.commander
+	if commander == null or commander.blue_provider == null:
+		printerr("fronts_match: could not start %s against %s" % [red,blue])
+		quit(2)
+		return
+	var hub = game.registry.records.blue_hub.production
+	var start_kinds := {"red":_finished(commander.red_production),"blue":_finished(hub)}
+	var owners := {}
+	for site: String in game.registry.outposts: owners[site] = game.registry.outposts[site].owner
+	var changes := []
+	var peak := {"red":0,"blue":0}
+	var lost := {"red":0,"blue":0}
+	var ids := {"red":_ids(game.forces._enemies),"blue":_ids(game.forces._units)}
+	var built := {"red":{},"blue":{}}
+	var at_start := {"red":_kinds(game.forces._enemies),"blue":_kinds(game.forces._units)}
+	var works := {"red":{},"blue":{}} # side -> "own"/"enemy" outposts' works -> Trench/Bunker -> unit-seconds
+	var wall := Time.get_ticks_msec()
+	var t := 0.0
+	var next_report := progress
+	while t < limit and game.fronts_result() == "":
+		game._physics_process(STEP)
+		t += STEP
+		for site: String in owners:
+			var now: String = game.registry.outposts[site].owner
+			if now != owners[site]:
+				changes.append({"time":snappedf(t,0.1),"site":site,"from":owners[site],"to":now})
+				owners[site] = now
+		if fmod(t,1.0) < STEP: # Losses and production once a simulated second.
+			for side: String in ["red","blue"]:
+				var roster: Dictionary = game.forces._enemies if side == "red" else game.forces._units
+				var current := _ids(roster)
+				for id: String in ids[side]:
+					if not current.has(id): lost[side] += 1
+				for id: String in current:
+					if not ids[side].has(id):
+						var kind: String = roster[id].get("variant",roster[id].kind)
+						built[side][kind] = int(built[side].get(kind,0))+1
+				ids[side] = current
+				peak[side] = maxi(peak[side],_fighting(roster))
+				_tally_works(works[side],side,roster)
+		if progress > 0.0 and t >= next_report:
+			next_report += progress
+			print("  t=%d red %s/%d fighting, blue %d fighting, gold red %d blue %d, outposts %s" % [roundi(t),red,_fighting(game.forces._enemies),
+				_fighting(game.forces._units),roundi(commander.red_economy.gold),roundi(game.economy.gold),owners.values()])
+	var result: String = game.fronts_result()
+	var summary := {"red":red,"blue":blue,"result":"blue" if result == "victory" else ("red" if result == "defeat" else "time_limit"),
+		"time":snappedf(t,0.1),"limit":limit,"wall_seconds":(Time.get_ticks_msec()-wall)/1000.0,"outposts":owners,"changes":changes,
+		"at_start":at_start,"lost":lost,"peak_fighting":peak,"fighting_at_end":{"red":_fighting(game.forces._enemies),"blue":_fighting(game.forces._units)},
+		"built":built,"decisions":{"red":commander.decision,"blue":commander.blue_decision},
+		"gold":{"red":roundi(commander.red_economy.gold),"blue":roundi(game.economy.gold)},
+		"new_buildings":{"red":_new(_finished(commander.red_production),start_kinds.red),"blue":_new(_finished(hub),start_kinds.blue)},
+		"rejected":commander.rejected,"works":works,"workbook":Balance.summary() if workbook else "built-in values (workbook=0)"}
+	var text := JSON.stringify(summary,"  ",false)
+	print(text)
+	if args.has("out"):
+		DirAccess.make_dir_recursive_absolute(str(args.out).get_base_dir())
+		var file := FileAccess.open(str(args.out),FileAccess.WRITE)
+		file.store_string(text)
+		file.close()
+	game.queue_free()
+	await process_frame
+	quit(0)
+
+static func _ids(roster: Dictionary) -> Dictionary:
+	var out := {}
+	for id: String in roster:
+		if not roster[id].get("structure",false): out[id] = true
+	return out
+
+static func _finished(producer) -> Array:
+	return producer.buildings.values().filter(func(b): return producer.operational(b.id)).map(func(b): return b.kind)
+
+static func _new(now: Array, before: Array) -> Array:
+	var left := before.duplicate()
+	var out := []
+	for kind: String in now:
+		if left.has(kind): left.erase(kind)
+		else: out.append(kind)
+	return out
+
+# Fighting units by kind (a start-parity check).
+static func _kinds(roster: Dictionary) -> Dictionary:
+	var out := {}
+	for unit: Dictionary in roster.values():
+		if unit.get("structure",false) or unit.get("unarmed",false) or unit.kind == "delivery_truck": continue
+		var kind: String = unit.get("variant","") if str(unit.get("variant","")) != "" else unit.kind
+		out[kind] = int(out.get(kind,0))+1
+	return out
+
+# Unit-seconds a side's fighting units spend in Trench or Bunker cover, by whose outpost works they are (the site's
+# original side, whoever holds it now): do the commanders use the works? Units within OUTPOST_REACH of a zone count.
+const OUTPOST_REACH := 80.0
+func _tally_works(into: Dictionary, side: String, roster: Dictionary) -> void:
+	for unit: Dictionary in roster.values():
+		if unit.get("structure",false) or unit.get("unarmed",false) or not unit.has("kind"): continue
+		var cover: String = game.forces.cover_of(unit)
+		if cover not in ["Trench","Bunker"]: continue
+		var near := ""
+		for site: String in game.registry.outposts:
+			if game.registry.outposts[site].position.distance_to(unit.position) <= OUTPOST_REACH: near = site
+		var whose := "elsewhere" if near == "" else ("own" if near.begins_with(side) else "enemy")
+		if not into.has(whose): into[whose] = {}
+		into[whose][cover] = int(into[whose].get(cover,0))+1

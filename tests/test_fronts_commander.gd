@@ -103,11 +103,31 @@ func turtle() -> void:
 	run(120.0,func(): return false)
 	var stayed: Array = army.filter(func(id): return game.forces._enemies.has(id) and near_outpost(game.forces._enemies[id]))
 	check(army.size() >= 8 and stayed.size() == army.size(),"Turtle keeps its starting armies at their outposts (%d of %d)" % [stayed.size(),army.size()])
+	# hold_works (user 2026-11-28): the rifle companies at home stand in their outpost's trench and bunker.
+	for site: String in ["red_north","red_south"]:
+		var covers: Array = game.forces._enemies.values().filter(func(u): return u.get("kind","") == "rifle" and u.position.distance_to(game.registry.outposts[site].position) <= 20.0).map(func(u): return game.forces.cover_of(u))
+		check(covers.has("Bunker") and covers.count("Trench") >= 1,"Turtle's rifles hold the %s works: %s at %s, zone %s, home %s" % [site,covers,game.forces._enemies.values().filter(func(u): return u.get("kind","") == "rifle" and u.position.distance_to(game.registry.outposts[site].position) <= 20.0).map(func(u): return [u.position,u.destination,u.get("cover")]),game.registry.outposts[site].position,game.commander.staging("red")])
+
+# Version 1 batch fix (2026-11-28): Red's new units take ring slots round its rally point mirrored from Blue's, so the
+# two sides' reinforcements stand at mirrored distances from their outposts (Red's used to stack on the point).
+func rally_slots() -> void:
+	await start("turtle")
+	var rally: Vector2 = Vector2(1560.0,300.0) # Open ground behind red_north.
+	var mirror := Vector2(2400.0-rally.x,rally.y)
+	var first: Vector2 = game.rally_slot(rally,"test",{},true)
+	var second: Vector2 = game.rally_slot(rally,"test",{"x":{"id":"x","position":first,"destination":null}},true)
+	var blue_first: Vector2 = game.rally_slot(mirror,"test",{})
+	var blue_second: Vector2 = game.rally_slot(mirror,"test",{"x":{"id":"x","position":blue_first,"destination":null}})
+	check(first.distance_to(second) >= 8.0,"A second Red unit takes another slot (%s, %s)" % [first,second])
+	check(is_equal_approx(second.x,2400.0-blue_second.x) and is_equal_approx(second.y,blue_second.y),"Red's slot mirrors Blue's (%s, %s)" % [second,blue_second])
+	var built: Vector2 = game.commander._red_rally(rally,"test")
+	check(built != rally or game.forces._enemies.values().all(func(u): return u.position.distance_to(rally) >= 8.0),"Red's factories use the ring slots (%s)" % built)
 
 func _run() -> void:
 	create_timer(900.0).timeout.connect(func(): printerr("FAIL: timed out"); quit(2))
 	check(FrontsCommander.names() == ["balanced","infantry_technical","armor","air","turtle"],"Fronts personalities: %s" % [FrontsCommander.names()])
 	await balanced()
 	await turtle()
+	await rally_slots()
 	print("PASS test_fronts_commander" if failures == 0 else "FAILED test_fronts_commander (%d)" % failures)
 	quit(0 if failures == 0 else 1)

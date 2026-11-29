@@ -10,24 +10,27 @@ const Map = preload("res://shared/two_site_map.gd")
 const OutpostCapture = preload("res://campaign/outpost_capture.gd")
 const OilNetwork = preload("res://campaign/oil_network.gd")
 const MapStart = preload("res://world/two_site_start.gd")
-const STAGING_BACK := 30.0 # Map units behind a Red outpost's take zone, away from the target.
+# Staging is the held outpost's take zone itself, the middle of its trench (user 2026-11-28: defenders hold their works;
+# it was 30 map units behind, in the open and out of the zone, so outposts fell uncontested and only attackers had cover).
+const STAGING_BACK := 0.0
 const ORDER := ["blue_north","blue_south","red_north","red_south"] # Red's tie order for targets.
 const BLUE_ORDER := ["red_north","red_south","blue_north","blue_south"]
 const RALLY_KINDS := ["barracks","vehicle_factory"] # Blue's hub buildings that send new units forward.
 # Fronts tuning over the old personalities (my reading of "skirmish according to the personality"): all but turtle
 # push the staging outpost's starting army (about 1000 HP of infantry and Technicals) after a minute; turtle keeps its
 # armies at their outposts and pushes only late (attack_at 1400 HP, push_after 420 s). The old map's named works sites
-# do not exist here, so no works or garrisons yet. Air (slice 3c, user 2026-11-28: an iron deposit at each hub) is the
+# do not exist here; instead every personality's idle rifle companies at home stand in the held outpost's trench and
+# bunker (hold_works, scripted_commander._hold_works). Air (slice 3c, user 2026-11-28: an iron deposit at each hub) is the
 # old air commander: its Bulldozer builds Iron Mine, Steel Mill and Helo Factory at the hub (the hub has its Oil Well
 # and Refinery), and Apaches and a Chinook join a balanced infantry-and-Technical force.
 const FRONTS := {
-	"balanced": {"name":"balanced","push_after":60.0,"works":[],"garrison":[],"expand":""},
-	"infantry_technical": {"name":"infantry_technical","builds":3,"miners":2,"attack_at":600.0,"push_after":60.0,"withdraw_at":0.4,
+	"balanced": {"name":"balanced","hold_works":true,"push_after":60.0,"works":[],"garrison":[],"expand":""},
+	"infantry_technical": {"name":"infantry_technical","hold_works":true,"builds":3,"miners":2,"attack_at":600.0,"push_after":60.0,"withdraw_at":0.4,
 		"mix":{"infantry":3,"technical":2}},
-	"armor": {"name":"armor","focus":"armor","builds":3,"miners":2,"attack_at":800.0,"push_after":60.0,"withdraw_at":0.5},
-	"air": {"name":"air","air":true,"builds":3,"miners":2,"attack_at":600.0,"push_after":60.0,"withdraw_at":0.5,
+	"armor": {"name":"armor","hold_works":true,"focus":"armor","builds":3,"miners":2,"attack_at":800.0,"push_after":60.0,"withdraw_at":0.5},
+	"air": {"name":"air","hold_works":true,"air":true,"builds":3,"miners":2,"attack_at":600.0,"push_after":60.0,"withdraw_at":0.5,
 		"mix":{"infantry":3,"technical":1}},
-	"turtle": {"name":"turtle","works":[],"garrison":[]},
+	"turtle": {"name":"turtle","hold_works":true,"works":[],"garrison":[]},
 }
 
 var game
@@ -38,6 +41,7 @@ var fronts_name := ""
 var blue_name := ""
 var _blue_last_decision := -100000
 var _blue_last_look := -100000
+var rejected := {"red":{},"blue":{}} # side -> reason -> count, for batches (tools/fronts_match.gd); not saved.
 
 static func names() -> Array:
 	return FRONTS.keys()
@@ -126,13 +130,15 @@ func staging(side := "red") -> Vector2:
 	var aim: Vector2 = all[list[0]].position if not list.is_empty() else hub
 	held.sort_custom(func(a,b): return all[a].position.distance_to(aim) < all[b].position.distance_to(aim))
 	var zone: Vector2 = all[held[0]].position
-	return _open_ground(zone+aim.direction_to(zone)*STAGING_BACK)
+	return zone if STAGING_BACK <= 0.0 else _open_ground(zone+aim.direction_to(zone)*STAGING_BACK)
 
 func observation(side := "red", faction_knowledge = null, faction_orders = null) -> Dictionary:
 	var view := super(side,faction_knowledge,faction_orders)
 	var all := outposts()
 	view.objectives = targets(side).map(func(s): return {"id":"outpost:"+s,"kind":"outpost","position":all[s].position})
 	view.home = staging(side)
+	# The outposts this side holds, by take zone (the trench middle): hold_works puts idle rifles there.
+	view.holds = (ORDER if side == "red" else BLUE_ORDER).filter(func(s): return all.has(s) and all[s].owner == side) 		.map(func(s): return {"id":"hold:"+s,"position":all[s].position})
 	return view
 
 func blue_observation() -> Dictionary:
@@ -199,7 +205,8 @@ func _decide_blue() -> void:
 		"events":_blue_events.duplicate(true)}
 	var choice: Dictionary = blue_provider.decide(seen,actions,context)
 	for order: Dictionary in choice.get("orders",[]):
-		blue_orders.execute(order,seen,forces,time(),{"production":production,"economy":game.economy,"diplomacy":blue_diplomacy,"mining":mining})
+		var done: Dictionary = blue_orders.execute(order,seen,forces,time(),{"production":production,"economy":game.economy,"diplomacy":blue_diplomacy,"mining":mining})
+		if done.status == "rejected": _tally("blue","%s: %s" % [order.get("type",""),done.reason])
 	blue_decision += 1
 	_blue_events.clear()
 
@@ -210,9 +217,24 @@ func blue_unit_built(building: String, id: String) -> void:
 	_built.blue += 1
 	_blue_events.append({"kind":"unit_built","id":id,"time":time()})
 
+func _tally(side: String, reason: String) -> void:
+	rejected[side][reason] = int(rejected[side].get(reason,0))+1
+
+func _record(key: String, row: Dictionary) -> void:
+	if key == "decisions" and row.get("side","red") == "red":
+		var issued: Array = row.decision.orders
+		for i in issued.size():
+			if row.decision.executions[i].status == "rejected": _tally("red","%s: %s" % [issued[i].get("type",""),row.decision.executions[i].reason])
+	super(key,row)
+
 func _step_economy(delta: float) -> void:
 	super(delta)
 	red_economy.step_outposts(delta,OutpostCapture.held(outposts(),"red"),red_production)
+
+# Red's new units take free ring slots round the rally point, as the world gives Blue's (world.rally_slot), so Red's
+# reinforcements do not stack on the staging point (which put them in rifle reach of their own outpost's bunker).
+func _red_rally(rally: Vector2, id: String) -> Vector2:
+	return game.rally_slot(rally,id,forces._enemies,true)
 
 func _end_result() -> String:
 	return "" # The world's outpost rule (fronts_result) ends the fronts game.

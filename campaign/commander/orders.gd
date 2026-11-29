@@ -303,6 +303,10 @@ static func resolve(target: String, observation: Dictionary) -> Variant:
 		var site := site_of(target.substr(5),observation)
 		if not site.is_empty():
 			return site.position
+	if target.begins_with("hold:"): # Fronts: an outpost the side holds (observation.holds).
+		for hold: Dictionary in observation.get("holds",[]):
+			if hold.id == target:
+				return hold.position
 	if target.begins_with("expansion:"):
 		for expansion: Dictionary in observation.get("expansions",[]):
 			if expansion.id == target.substr(10) and expansion.open:
@@ -530,11 +534,11 @@ func execute(order: Dictionary, observation: Dictionary, forces, time: float, si
 				unit["focus"] = target.substr(8)
 			var distance: float = unit.position.distance_to(point)
 			goal = point+point.direction_to(unit.position)*minf(distance,float(unit.fire_range)*ARTILLERY_STANDOFF)
+		var lane = order.get("route") if type in ["scout_area","attack_objective","defend_position"] else null
+		if goal != null and not _route_to(forces,unit,goal,lane):
+			goal = _beside(forces,unit,goal,lane)
 		goals[unit_id] = goal
 		if goal == null:
-			unit.destination = null
-			unit.route = PackedVector2Array()
-		elif not _route_to(forces,unit,goal,order.get("route") if type in ["scout_area","attack_objective","defend_position"] else null):
 			unit.destination = null
 			unit.route = PackedVector2Array()
 	orders[id] = {"id":id,"type":type,"units":order.units.duplicate(),"target":target,"point":point,"goals":goals,
@@ -545,6 +549,21 @@ func execute(order: Dictionary, observation: Dictionary, forces, time: float, si
 	if type == "hold":
 		_end(id,"completed","",time)
 	return {"order":id,"status":"accepted","reason":"","time":time}
+
+# A point next to `goal` that the unit can reach, on its own side, or null: a vehicle cannot drive onto a trench piece,
+# so without this a wave's Technicals sent at an outpost's take zone (the trench middle) never moved (fronts, 2026-11-28).
+const BESIDE_RINGS := [6.0,12.0,20.0]
+const BESIDE_TURNS := [0.0,0.6,-0.6,1.2,-1.2]
+func _beside(forces, unit: Dictionary, goal: Vector2, lane):
+	var back: Vector2 = goal.direction_to(unit.position)
+	if back == Vector2.ZERO: return null
+	for ring: float in BESIDE_RINGS:
+		for turn: float in BESIDE_TURNS:
+			var point: Vector2 = goal+back.rotated(turn)*ring
+			if _route_to(forces,unit,point,lane): return point
+	unit.destination = null
+	unit.route = PackedVector2Array()
+	return null
 
 # Route a unit to `goal`, by a flank waypoint when `lane` is north or south and the move is long enough.
 func _route_to(forces, unit: Dictionary, goal: Vector2, lane) -> bool:
