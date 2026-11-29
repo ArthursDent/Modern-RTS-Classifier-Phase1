@@ -2,7 +2,7 @@ extends SceneTree
 
 # Project 1 slice 2c (planning/three-projects.md): the fronts start's shared economy has a 10 gold a minute base income;
 # each held forward outpost (not taken by the enemy) adds a flat 10 gold and
-# 10 population a minute. All rearmament also works at any Logistics Center: infantry kits and Fall Back smoke.
+# 10 population a minute. Fall Back smoke refills at any Logistics Center; infantry kits are trained at a Barracks only.
 const Map = preload("res://shared/two_site_map.gd")
 const Save = preload("res://world/world_save.gd")
 const Economy = preload("res://campaign/economy.gd")
@@ -77,9 +77,15 @@ func _run() -> void:
 	game.registry.activate(game,"blue_south")
 	var production = game.registry.records.blue_south.production
 	var error: String = production.start_javelin_training(squad.id,game.forces,economy)
-	check(error == "","A squad stopped near an outpost's Logistics Center can be fitted a Javelin: "+error)
+	check(error.begins_with("Needs an operational Barracks within"),"An outpost's Logistics Center does not train Javelins: "+error)
 	tick(1.0)
 	check(not squad.has("smoke_used"),"Its spent smoke is refilled at the Logistics Center")
+	var barracks: Dictionary = game.registry.records.blue_hub.production.buildings.values().filter(func(b): return b.kind == "barracks")[0]
+	squad.position = barracks.position+Vector2(0.0,30.0)
+	squad.destination = null
+	squad.route = PackedVector2Array()
+	error = production.start_javelin_training(squad.id,game.forces,economy)
+	check(error == "","The squad can be fitted near the hub's Barracks: "+error)
 	var saved := Save.snapshot(game)
 	check(Save.restore(game,saved) == "","The game restores mid-fit")
 	check(is_equal_approx(game.economy.income_per_minute,10.0) and game.registry.held_outposts() == 1,"Base income and the lost outpost survive the save")
@@ -87,10 +93,10 @@ func _run() -> void:
 	for i in 1200:
 		game._physics_process(0.05)
 		if game.forces.has_kit(squad,"javelin"): break
-	check(game.forces.has_kit(squad,"javelin"),"The Javelin fit finishes at the Logistics Center")
+	check(game.forces.has_kit(squad,"javelin"),"The Javelin fit finishes at the Barracks")
 	game.free()
 	current_scene = null
 	await process_frame
 	if failures == 0:
-		print("PASS: fronts income (10 g/min base, +10 gold and +10 population per held outpost), rearm at any Logistics Center")
+		print("PASS: fronts income (10 g/min base, +10 gold and +10 population per held outpost), smoke at any Logistics Center, kits at a Barracks")
 	quit(1 if failures > 0 else 0)

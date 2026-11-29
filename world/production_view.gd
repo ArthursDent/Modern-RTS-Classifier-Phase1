@@ -893,7 +893,7 @@ func _update_jammer(lead: Dictionary) -> void:
 	var error := "" if fitted else production.kit_training_error("jammer",lead.id,world.forces,world.economy.gold)
 	jammer_button.text = ("Jammer ON" if lead.get("jamming",false) else "Jammer OFF") if fitted else ("Jammer training · %ds" % ceili(remaining) if remaining > 0.0 else "Add Jammer · %dg %ds" % [Production.kit_cost("jammer"),Production.kit_seconds("jammer")])
 	jammer_button.disabled = error != "" or remaining > 0.0
-	jammer_button.tooltip_text = "Enemy drones cannot see anything within %d map units while it is on. Click to switch." % roundi(world.forces.jam_radius()) if fitted else (error if error != "" else "Rearm while stopped near a Barracks or Logistics Center. Exclusive equipment upgrade. Blinds enemy drones nearby.")
+	jammer_button.tooltip_text = "Enemy drones cannot see anything within %d map units while it is on. Click to switch." % roundi(world.forces.jam_radius()) if fitted else (error if error != "" else "Rearm while stopped near a Barracks. Exclusive equipment upgrade. Blinds enemy drones nearby.")
 
 func press_jammer() -> void:
 	var lead := _lead()
@@ -914,7 +914,7 @@ func _update_sa7(lead: Dictionary) -> void:
 	var error := production.sa7_training_error(lead.id,world.forces,world.economy.gold,world.economy.stockpiles)
 	sa7_button.text = "SA-7 equipped" if lead.get("sa7",false) else ("SA-7 rearm · %ds" % ceili(remaining) if remaining > 0.0 else "Add SA-7 · %dg %ds" % [Data.SA7_UPGRADE.cost,Data.SA7_UPGRADE.seconds])
 	sa7_button.disabled = error != "" or remaining > 0.0
-	sa7_button.tooltip_text = error if error != "" else "Consumes 1 Advanced Munition. Rearm while stopped near a Barracks or Logistics Center. Exclusive equipment upgrade. All UAV sizes; largest first."
+	sa7_button.tooltip_text = error if error != "" else "Consumes 1 Advanced Munition. Rearm while stopped near a Barracks. Exclusive equipment upgrade. All UAV sizes; largest first."
 
 func _update_transport(lead: Dictionary) -> void:
 	var capacity: int = world.forces.transport_capacity(lead)
@@ -4432,7 +4432,9 @@ func _update_building() -> void:
 		elif left > Production.EPSILON: upgrade_button.text = "Upgrading · %ds" % ceili(left)
 		else: upgrade_button.text = "Upgrade complex\n%dg · %ds" % [production.complex_upgrade_cost(),production.complex_upgrade_seconds()]
 		upgrade_button.disabled = failure != ""
-		upgrade_button.tooltip_text = failure if failure != "" else "Upgrades the drill ground; unlocks Level 3 formations."
+		upgrade_button.tooltip_text = "Upgrades the drill ground; unlocks Level 3 formations." if tier < 2 else "Level 3 formations unlocked."
+		if failure != "" and tier < 2: upgrade_button.tooltip_text += "
+"+failure
 		detail.text = "Level %d · HP %d/%d\n%s" % [tier,building.hp,building.max_hp,staff]
 		detail.tooltip_text += "\nDrill ground: ranges, helipad, woods and hills. Formation training happens here."
 		return
@@ -4448,7 +4450,8 @@ func _update_building() -> void:
 			upgrade_button.disabled = upgrade_left > Production.EPSILON or error != ""
 			upgrade_button.tooltip_text = "Unlocks %s UAVs. Provisional upgrade balance." % ("Medium" if level == 1 else "Large")
 			if error != "":
-				upgrade_button.tooltip_text = error
+				upgrade_button.tooltip_text += "
+"+error
 		else:
 			upgrade_button.visible = true
 			upgrade_button.text = "UAV Factory · Level 3 (maximum)"
@@ -4503,11 +4506,11 @@ func _update_building() -> void:
 		if log_level >= 3:
 			upgrade_button.text = "Logistics · Level 3 (max)"
 			upgrade_button.disabled = true
-			upgrade_button.tooltip_text = "+50% speed · 3 loading bays"
+			upgrade_button.tooltip_text = _logistics_benefit(3)
 		elif log_left > Production.EPSILON:
 			upgrade_button.text = "Upgrading · %ds" % ceili(log_left)
 			upgrade_button.disabled = true
-			upgrade_button.tooltip_text = "Upgrading to Level %d" % (log_level + 1)
+			upgrade_button.tooltip_text = "Upgrading: "+_logistics_benefit(log_level+1)
 		else:
 			var log_spec := Production.logistics_upgrade_spec(log_level)
 			var parts := ["%dg" % ceili(float(log_spec.gold))]
@@ -4515,7 +4518,8 @@ func _update_building() -> void:
 			if int(log_spec.semiconductor_chips) > 0: parts.append("%d Chips" % int(log_spec.semiconductor_chips))
 			upgrade_button.text = "Upgrade L%d\n%s · %ds" % [log_level + 1," + ".join(parts),ceili(float(log_spec.seconds))]
 			upgrade_button.disabled = log_error != ""
-			upgrade_button.tooltip_text = log_error if log_error != "" else "+%d%% speed · %d loading bays" % [log_level * 25, log_level + 1]
+			upgrade_button.tooltip_text = _logistics_benefit(log_level+1)+("" if log_error == "" else "
+"+log_error)
 	var avail_pop: int = production.available_population(world.economy)
 	for product: String in product_buttons:
 		var button: Button = product_buttons[product]
@@ -4582,6 +4586,10 @@ func _update_building() -> void:
 		queue_bars[i].modulate.a = 1.0 if i == 0 and used else 0.25
 
 # What the building holds for Cargo Trucks, and the priority button, on the player's hauled sites.
+# What a building does better at this logistics level (the upgrade tooltip).
+static func _logistics_benefit(level: int) -> String:
+	return "Level %d: %d%% faster work than Level 1 · %d loading bays" % [level,25*(level-1),level]
+
 func _update_haul(building: Dictionary) -> void:
 	var kind: String = building.kind
 	var producer: bool = Hauling.PRODUCERS.has(kind)

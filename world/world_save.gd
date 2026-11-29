@@ -150,7 +150,7 @@ static func restore(game, data: Variant) -> String:
 			game.spectator_mode = data.get("commander",{}).has("duel")
 			game.duel_paused = data.get("spectator",{}).get("paused",false)
 			game.duel_speed = data.get("spectator",{}).get("speed",1.0)
-			game.duel_pause.visible = game.spectator_mode
+			game.duel_pause.visible = true
 			game.duel_rate.visible = game.spectator_mode
 			game.duel_pause.text = "Resume" if game.duel_paused else "Pause"
 			game.duel_rate.select([0.5,1.0,2.0,4.0].find(game.duel_speed))

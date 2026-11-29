@@ -58,7 +58,7 @@ func _run() -> void:
 	check(Data.PRODUCTS.chinook.sheet.armor == "light armor" and Data.PRODUCTS.apache.sheet.armor == "medium armor" and Data.PRODUCTS.f18.sheet.armor == "unarmored","Aircraft armor")
 	check(Data.PRODUCTS.chinook.fuel_scale == 6.0 and Data.PRODUCTS.apache.fuel_scale == 8.0 and Data.PRODUCTS.f18.fuel_scale == 15.0,"Fuel multipliers")
 	var tech: float = Data.PRODUCTS.technical.sheet.movement[1]
-	check(is_equal_approx(Data.PRODUCTS.chinook.sheet.movement[1],tech) and is_equal_approx(Data.PRODUCTS.apache.sheet.movement[1],tech*1.5) and is_equal_approx(Data.PRODUCTS.f18.sheet.movement[1],tech*3.0),"Speeds are 1x / 1.5x / 3x a Technical")
+	check(is_equal_approx(Data.PRODUCTS.chinook.sheet.movement[1],tech*1.3) and is_equal_approx(Data.PRODUCTS.apache.sheet.movement[1],tech*1.5) and is_equal_approx(Data.PRODUCTS.f18.sheet.movement[1],tech*3.0),"Speeds are 1.3x / 1.5x / 3x a Technical (Chinook 30% faster, 2026-11-28)")
 	check(Data.PRODUCTS.apache.ammo.hellfire == 8 and Data.PRODUCTS.f18.ammo.bombs == 2,"Ammo loads")
 
 	game = load(ProjectSettings.get_setting("application/run/main_scene")).instantiate()
@@ -108,7 +108,7 @@ func _run() -> void:
 
 	for id: String in forces._units.keys(): # Isolate aircraft Fuel: no other vehicles burning.
 		if not forces._units[id].get("aircraft",false): forces._units.erase(id)
-	# Landed aircraft burn nothing; airborne burn is 6x/8x/15x a vehicle; speeds 1 : 1.5 : 3.
+	# Landed aircraft burn nothing; airborne burn is 6x/8x/15x a vehicle; speeds 91 : 105 : 210.
 	forces.vehicle_fuel_seconds = 0.0
 	fstep(forces,5.0)
 	check(is_equal_approx(forces.vehicle_fuel_seconds,0.0),"Landed aircraft burn no Fuel")
@@ -132,7 +132,7 @@ func _run() -> void:
 		fly(forces,id,a.position)
 	var vehicle_rate: float = forces.Fuel.FUEL_PER_MIN*seconds
 	check(absf(rates.chinook/vehicle_rate-6.0) < 0.05 and absf(rates.apache/vehicle_rate-8.0) < 0.05 and absf(rates.f18/vehicle_rate-15.0) < 0.05,"Airborne Fuel burn is 6x / 8x / 15x a vehicle: %s" % rates)
-	check(absf(distances.apache/distances.chinook-1.5) < 0.01 and absf(distances.f18/distances.chinook-3.0) < 0.01,"Flown distance ratios 1 : 1.5 : 3: %s" % distances)
+	check(absf(distances.apache/distances.chinook-105.0/91.0) < 0.01 and absf(distances.f18/distances.chinook-210.0/91.0) < 0.01,"Flown distance ratios 91 : 105 : 210: %s" % distances)
 	var crossing: Dictionary = forces._units[chinook]
 	crossing.position = Vector2(100,300)
 	crossing.destination = null

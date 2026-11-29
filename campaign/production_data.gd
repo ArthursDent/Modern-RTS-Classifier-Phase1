@@ -113,7 +113,7 @@ const DEFAULT_PRODUCTS := {
 	"chinook": {"name":"Chinook Cargo Helicopter", "cost":300.0, "seconds":45.0, "building":"helo_factory", "requires":[], "placeholder":true,
 		"capacity":24, "helicopter":true, "landing":"helo_factory", "fuel_scale":6.0, "ammo":{},
 		"sim":{"kind":"large_drone","aircraft":true}, "members":1, "health":300.0, "personnel":8,
-		"sheet":{"weapon":"None","damage":"None","attack":0,"rate":"none","shots_per_second":0.0,"armor":"light armor","range":0,"observation":1000,"targets":"None","armor_pen":0,"movement":[70,70,70],"firing":"None"}},
+		"sheet":{"weapon":"None","damage":"None","attack":0,"rate":"none","shots_per_second":0.0,"armor":"light armor","range":0,"observation":1000,"targets":"None","armor_pen":0,"movement":[91,91,91],"firing":"None"}},
 	"apache": {"name":"Apache Attack Helicopter", "cost":450.0, "seconds":60.0, "building":"helo_factory", "requires":[], "placeholder":true,
 		"helicopter":true, "landing":"helo_factory", "fuel_scale":8.0, "ammo":{"hellfire":8},
 		"weapons":[{"id":"chain_gun","kind":"gun","attack":10,"rate":1.25,"range":600,"targets":"Infantry, unarmored","pen":0,"accuracy":60},

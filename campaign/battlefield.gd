@@ -394,11 +394,14 @@ const WOODS_COST := 12.0
 const OFF_ROAD_COST := 1.875
 const ROAD_SEARCH_MARGIN := 60.0
 # `max_cells` > 0 gives up (empty) on a larger search window: haulers and builders route this way on every order.
+static var _search_ground := {} # fine key -> terrain, for road_preferred_route; cleared with the map.
 func road_preferred_route(a: Vector2, b: Vector2, max_cells := 0) -> PackedVector2Array:
 	if road_cells.is_empty() or not passable(a,"technical") or not passable(b,"technical"):
 		return PackedVector2Array()
 	var window := Rect2(a,Vector2.ZERO).expand(b).grow(ROAD_SEARCH_MARGIN).intersection(BOUNDS)
-	if not road_cells.keys().any(func(key: Vector2i) -> bool: return window.has_point(key_center(key))):
+	# The wide pre-built roads have their own cheap routing (Forces._main_road_route), so only roads built in play are
+	# worth this search; counting the wide ones made every Miner order search about 10,000 cells (playtest 2026-11-28).
+	if not road_cells.keys().any(func(key: Vector2i) -> bool: return not paved_cells.has(key) and window.has_point(key_center(key))):
 		return PackedVector2Array()
 	var origin := Vector2i((window.position/FINE).floor())
 	var grid_size := Vector2i((window.size/FINE).ceil())+Vector2i.ONE
@@ -417,7 +420,12 @@ func road_preferred_route(a: Vector2, b: Vector2, max_cells := 0) -> PackedVecto
 			if not passable(at,"technical") or structures.get(key,"") == "wall" or _vehicle_obstacle_at(key):
 				grid.set_point_solid(cell)
 				continue
-			var ground := terrain_at(at)
+			# The ground under a cell without a road never changes within a map, and looking it up in the woods is most of
+			# the search's time, so each answer is kept (playtest 2026-11-28 lag).
+			var ground: String = _search_ground.get(key,"")
+			if ground == "":
+				ground = terrain_at(at)
+				_search_ground[key] = ground
 			grid.set_point_weight_scale(cell,WOODS_COST if ground == "Woods" else (1.0 if ground == "Road" else OFF_ROAD_COST))
 	var from := Vector2i((a/FINE).floor())
 	var to := Vector2i((b/FINE).floor())
@@ -639,6 +647,7 @@ static func _sync_definition() -> void:
 		paved_cells.clear()
 		bridge_cells.clear()
 		pipe_cells.clear()
+		_search_ground.clear()
 		_road_generation = Map.generation
 
 

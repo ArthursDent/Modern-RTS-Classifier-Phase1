@@ -387,4 +387,6 @@ func _build_trees(layout: Dictionary) -> void:
 	multimesh.instance_count = transforms.size()
 	for i in transforms.size(): multimesh.set_instance_transform(i,transforms[i])
 	instances.multimesh = multimesh
+	# No tree shadows: tens of thousands of them, redrawn per shadow cascade, were most of the frame (playtest 2026-11-28).
+	instances.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(instances)

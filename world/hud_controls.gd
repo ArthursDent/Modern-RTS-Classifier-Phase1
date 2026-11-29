@@ -37,7 +37,7 @@ static func _button(button: Button, dimensions: Vector2, warning := false) -> vo
 
 static func install(world, armored_button: Button) -> void:
 	_backing(world,"SaveLoadToolbar",Vector2(4,44),Vector2(186,36))
-	_backing(world,"CommanderToolbar",Vector2(4,82),Vector2(470,38))
+	_backing(world,"CommanderToolbar",Vector2(4,82),Vector2(570,38))
 	_backing(world,"CommanderReadout",Vector2(4,120),Vector2(1176,26)).visible = false
 	_button(world.fit_button,Vector2(130,34))
 	_button(world.raid_button,Vector2(110,34),true)
@@ -76,7 +76,7 @@ static func install(world, armored_button: Button) -> void:
 	world.commander_label.size = Vector2(1168,0)
 
 static func refresh(world) -> void:
-	world.hud.get_node("CommanderToolbar").size.x = 674 if world.spectator_mode else 470
+	world.hud.get_node("CommanderToolbar").size.x = 674 if world.spectator_mode else 570
 	var readout: Panel = world.hud.get_node("CommanderReadout")
 	readout.visible = world.commander_label.text != ""
 	if readout.visible:

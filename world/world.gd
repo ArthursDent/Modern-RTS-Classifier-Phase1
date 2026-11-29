@@ -487,7 +487,7 @@ func start_commander_test(settings: Dictionary = {}, record := true) -> void:
 		file.store_string(JSON.stringify(LiveCommander.Recorder.plain(manifest),"  ",false,true))
 		file.close()
 		WorldSave.save(self,commander.recorder.folder.path_join("initial.dat"))
-	duel_pause.visible = spectator_mode
+	duel_pause.visible = true
 	duel_rate.visible = spectator_mode
 	duel_pause.text = "Pause"
 	duel_rate.select(1)
@@ -886,10 +886,9 @@ func _build_hud() -> void:
 	hud.add_child(duel_button)
 	duel_pause.position = Vector2(480,86)
 	duel_pause.text = "Pause"
-	duel_pause.visible = false
-	duel_pause.pressed.connect(func():
-		duel_paused = not duel_paused
-		duel_pause.text = "Resume" if duel_paused else "Pause")
+	duel_pause.focus_mode = Control.FOCUS_NONE # Space toggles it once, through the input handlers.
+	duel_pause.tooltip_text = "Pause or resume (Space). Orders can still be given while paused."
+	duel_pause.pressed.connect(func(): set_paused(not duel_paused))
 	hud.add_child(duel_pause)
 	duel_rate.position = Vector2(580,86)
 	for item: String in ["0.5x","1x","2x","4x"]: duel_rate.add_item(item)
@@ -2174,11 +2173,11 @@ func _physics_process(delta: float) -> void:
 	if pan != Vector2.ZERO:
 		focus += pan*delta*altitude*0.9
 		_update_camera()
+	if duel_paused:
+		if spectator_mode: commander.poll_pending(self)
+		_sync_units(0.0)
+		return
 	if spectator_mode:
-		if duel_paused:
-			commander.poll_pending(self)
-			_sync_units(0.0)
-			return
 		delta *= duel_speed
 	notice_time = maxf(0.0,notice_time-delta)
 	if commander != null:
@@ -2915,6 +2914,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		for id in selected_units(): forces.submit_stop(id)
 	elif event is InputEventKey and event.pressed and event.keycode == KEY_HOME:
 		tilt_camera(-tilt)
+	elif event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_SPACE:
+		set_paused(not duel_paused)
 	elif event is InputEventKey and event.pressed and event.keycode == KEY_F5:
 		save_game()
 	elif event is InputEventKey and event.pressed and event.keycode == KEY_F6:
@@ -2947,6 +2948,11 @@ func _unhandled_input(event: InputEvent) -> void:
 # ---------------------------------------------------------------- action menu
 # Move / Attack / Suppress / Capture (user, 2026-11-14): pick an action from the command
 # bar or with M / T / F / C, then left-click the map. Right-click or Esc cancels.
+
+func set_paused(value: bool) -> void:
+	duel_paused = value
+	duel_pause.text = "Resume" if value else "Pause"
+	if not spectator_mode: _notify("Paused · Space resumes" if value else "Resumed")
 
 func _spectator_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:

@@ -524,8 +524,11 @@ func boarding_error(passenger_id: String, apc_id: String) -> String:
 		return "Not a transport"
 	if apc.get("aircraft",false) and not apc.get("landed",false):
 		return "The Chinook must land first"
-	if passenger.kind != "rifle" or passenger.get("has_drone",false) or not passenger.drones.is_empty():
+	if passenger.kind != "rifle":
 		return "Only infantry can board"
+	# Drone Infantry rides too (user, 2026-11-28), once its UAVs are home.
+	if not passenger.drones.is_empty():
+		return "Recover its UAVs before boarding"
 	if apc.get("cargo_truck",false):
 		# A Cargo Truck carries infantry or goods, never both (user, 2026-11-28: squads ride in trucks).
 		if is_commander(passenger_id):
@@ -2869,8 +2872,9 @@ func _work_busy(id: String) -> bool:
 	var unit: Dictionary = controlled_units().get(id,{})
 	return unit.has("work_cell") or not unit.get("work_queue",[]).is_empty()
 
+# A new site's record; reading a work's full time uses it too, so it changes nothing. Whoever adds the site to
+# work_sites first forgets any earlier angle at that cell (line orders set theirs afterwards).
 func _new_site(kind: String, cell: Vector2i, center: Vector2, team := "blue", facing := Vector2i.RIGHT) -> Dictionary:
-	piece_poses.erase(cell) # A new piece here forgets any earlier angle; line orders set theirs afterwards.
 	var site := {"kind":kind,"remaining":float(ProductionData.WORKS[kind].seconds)*(Battlefield.PIECE_FRACTION if Battlefield.is_fine(cell) else 1.0),"attended":false,"blocked":false,"side":team}
 	if kind == "road": site.remaining *= road_time_scale(Battlefield.key_center(cell))
 	if kind == "bunker": site["position"] = center
@@ -2902,6 +2906,7 @@ func order_line(kind: String, id: String, start: Vector2i, finish: Vector2i, ban
 		if error != "": return error
 	for cell in pending:
 		if not work_sites.has(cell):
+			piece_poses.erase(cell)
 			work_sites[cell] = _new_site(kind,cell,Battlefield.key_center(cell),controlled_side,along)
 		if kind == "wall": work_sites[cell]["axis"] = along
 		elif along == Vector2i.DOWN: work_sites[cell]["facing"] = along
@@ -3022,7 +3027,9 @@ func order_work(id: String, kind: String, point: Vector2, facing := Vector2i.RIG
 	var center := work_position(kind,point)
 	if queued and team == "blue" and _work_busy(id):
 		# Ctrl: the site is reserved now and the builder reaches it after the sites already queued.
-		if site.is_empty(): work_sites[cell] = _new_site(kind,cell,center,team,facing)
+		if site.is_empty():
+			piece_poses.erase(cell)
+			work_sites[cell] = _new_site(kind,cell,center,team,facing)
 		var waiting: Array = unit.get("work_queue",[])
 		if not waiting.has(cell) and unit.get("work_cell") != cell: waiting.append(cell)
 		unit["work_queue"] = waiting
@@ -3054,6 +3061,7 @@ func order_work(id: String, kind: String, point: Vector2, facing := Vector2i.RIG
 	if not moved:
 		return "No route to the site"
 	if site.is_empty():
+		piece_poses.erase(cell)
 		work_sites[cell] = _new_site(kind,cell,center,team,facing)
 	unit.erase("pipe_queue") # Also when it was already in reach and did not have to move.
 	unit["work_cell"] = cell

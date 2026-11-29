@@ -3,6 +3,7 @@ extends "res://tests/test_world_engineer_works.gd"
 # Angled linear works (playtest item 11, 2026-11-27): a Ctrl-drag at an angle lays pieces turned onto the dragged
 # line for walls, trenches, minefields and roads, through the normal world.
 const Save = preload("res://world/world_save.gd")
+const ActionBars = preload("res://world/action_bars.gd")
 
 func button(at: Vector2, pressed: bool) -> void:
 	var event := InputEventMouseButton.new()
@@ -78,6 +79,11 @@ func _run() -> void:
 			"The %s piece is drawn on the dragged line" % kind)
 		if kind in ["wall","trench"] and view.work_nodes.has(cells[2]):
 			check(is_equal_approx(view.work_nodes[cells[2]].root.rotation.y,-slope),"The %s model is turned %.2f" % [kind,-slope])
+		# Showing build progress bars must not change the sites (playtest 2026-11-28: built diagonal roads stair-stepped).
+		for cell in placed: f.work_sites[cell].attended = true
+		var angles := placed.filter(func(c): return f.piece_poses.has(c)).size()
+		ActionBars.collect(game)
+		check(placed.filter(func(c): return f.piece_poses.has(c)).size() == angles,"Progress bars keep the %s angles" % kind)
 		# Finish the line directly, then it keeps its angle without being rebuilt every frame.
 		for cell in cells:
 			if not f.work_sites.has(cell): continue

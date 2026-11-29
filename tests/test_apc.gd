@@ -83,7 +83,10 @@ func _run() -> void:
 	var eng_b: String = forces.add_product("engineer",open_point(base+Vector2(-40,-10)))
 	var eng_c: String = forces.add_product("engineer",open_point(base+Vector2(0,-40)))
 	var drone_squad: String = forces.add_product("drone_infantry",open_point(base+Vector2(0,40)))
-	check(forces.boarding_error(tech_id,carrier) == "Only infantry can board" and forces.boarding_error(drone_squad,carrier) == "Only infantry can board","Vehicles and drone squads cannot board")
+	check(forces.boarding_error(tech_id,carrier) == "Only infantry can board" and forces.boarding_error(drone_squad,carrier) == "","Vehicles cannot board; Drone Infantry with its UAVs home can")
+	forces._units[drone_squad].drones = {"isr":"x"}
+	check(forces.boarding_error(drone_squad,carrier) == "Recover its UAVs before boarding","Not while a UAV is out")
+	forces._units[drone_squad].drones = {}
 	check(forces.boarding_error(company_a,tech_id) == "Not a transport","A Technical is not a transport")
 
 	# Right-click boarding through the world.

@@ -566,7 +566,7 @@ func set_training_factor(id: String, factor: float) -> bool:
 	building["training_factor"] = factor
 	return true
 
-# Infantry kits (Javelin, SA-7, Jammer): one per squad, recruited with it or fitted near a Barracks or Logistics Center.
+# Infantry kits (Javelin, SA-7, Jammer): one per squad, recruited with it or fitted near a Barracks.
 static func kit_cost(kit: String) -> float:
 	if kit == "jammer": return float(Data.SETTINGS.jammer_cost)
 	return float((Data.JAVELIN_UPGRADE if kit == "javelin" else Data.SA7_UPGRADE).cost)
@@ -820,7 +820,7 @@ func kit_training_error(kit: String, unit_id: String, forces, gold: float, stock
 	if gold < kit_cost(kit):
 		return "Needs %dg" % ceili(kit_cost(kit))
 	if _nearest_javelin_barracks(unit.position) == "":
-		return "Needs an operational Barracks or Logistics Center within %d" % roundi(JAVELIN_RADIUS)
+		return "Needs an operational Barracks within %d" % roundi(JAVELIN_RADIUS)
 	return ""
 
 func start_kit_training(kit: String, unit_id: String, forces, economy) -> String:
@@ -884,9 +884,9 @@ func _rearm_barracks(unit: Dictionary, key: String) -> Dictionary:
 			unit[key] = id
 	return buildings.get(id,{})
 
-# Any friendly Barracks rearms (user, 2026-11-25), and so does any Logistics Center (project 1, all rearmament);
-# the building's own site steps the rearm.
-const REARM_KINDS := ["barracks","logistics_center"]
+# Any friendly Barracks trains kits (user, 2026-11-25; Barracks only again, 2026-11-28); the building's own site
+# steps the training.
+const REARM_KINDS := ["barracks"]
 func _nearest_javelin_barracks(at: Vector2) -> String:
 	var best := ""
 	var nearest := JAVELIN_RADIUS
