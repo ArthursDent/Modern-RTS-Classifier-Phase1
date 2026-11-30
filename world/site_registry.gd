@@ -87,7 +87,7 @@ func owner_of(building_id: String) -> String:
 
 static func economy_state(economy) -> Dictionary:
 	return {"gold":economy.gold,"income":economy.income_per_minute,"epoch":economy._epoch_remaining,
-		"stockpiles":economy.stockpiles.duplicate(true),"population":economy.population,"working_age":economy.working_age,"subsidize_remaining":economy.subsidize_remaining}
+		"stockpiles":economy.stockpiles.duplicate(true),"population":economy.population,"working_age":economy.working_age,"subsidize_remaining":economy.subsidize_remaining,"miners_bought":economy.miners_bought}
 
 static func restore_economy(economy, saved: Dictionary) -> void:
 	economy.gold = saved.gold
@@ -97,6 +97,7 @@ static func restore_economy(economy, saved: Dictionary) -> void:
 	economy.population = float(saved.population)
 	economy.working_age = float(saved.get("working_age",150.0))
 	economy.subsidize_remaining = float(saved.get("subsidize_remaining",0.0))
+	economy.miners_bought = int(saved.miners_bought)
 
 # The active site is stored in the save's ordinary top-level fields; this holds the others.
 func export_state(fuel_state: Dictionary) -> Dictionary:

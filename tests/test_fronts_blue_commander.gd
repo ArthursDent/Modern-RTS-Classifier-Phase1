@@ -46,6 +46,20 @@ func _run() -> void:
 		quit(1)
 		return
 	var seen: Dictionary = commander.blue_observation()
+	# Normal observation entry point: public ownership, own timer, no opposing timer.
+	game.registry.outposts.red_north.progress = 12.5
+	game.registry.outposts.blue_north.progress = 8.0
+	for side: String in ["blue","red"]:
+		var observed: Dictionary = commander.observation(side)
+		check(observed.outposts.size() == 4,"Both sides receive all public outpost owners")
+		for point: Dictionary in observed.outposts:
+			var raw: Dictionary = game.registry.outposts[point.id.trim_prefix("outpost:")]
+			check(point.owner == raw.owner and point.position == raw.position,"Public outpost facts match the world")
+			check(point.has("own_capture_seconds") == (point.owner != side),"Enemy capture progress is withheld")
+			if point.owner != side:
+				check(is_equal_approx(point.own_capture_seconds,raw.progress),"Own capture progress is preserved")
+	game.registry.outposts.red_north.progress = 0.0
+	game.registry.outposts.blue_north.progress = 0.0
 	check(seen.side == "blue" and seen.objectives.size() == 2 and seen.objectives[0].id == "outpost:red_north",
 		"Blue aims at Red's outposts, north first: %s" % [seen.objectives.map(func(o): return o.id)])
 	check(seen.home.distance_to(game.registry.outposts.blue_north.position) < 60.0,"Blue stages behind its north outpost")

@@ -99,7 +99,19 @@ mission, rules, primer revision, style, history policy, and schema matched acros
 models. A prompt change defines a new collection version; do not silently pool it
 with older recordings.
 
-The prompt supports 20 order types, including `fire_mission`: ready artillery,
+The shared factual interface is frozen as **v5** in
+`planning/model-interface-v5-freeze.json`; rationale and verification are in
+`planning/model-interface-audit-20261129.md`. Source hashes identify this baseline;
+later edits require a new comparison version. Collection runners also fingerprint
+the sources. This freezes the interface, not an authorized collection matrix.
+All models receive the same mechanics, state fields, five-decision history and
+1,500-character notes allowance. No tactical examples or automatic order repair
+are added. Default movement offers list eligible unit IDs, not just a count.
+Fronts supplies public outpost ownership and only the observer's capture timer.
+Named waypoints, holds, breaches, public works, production limits, queue remaining
+times, product build times and construction placements survive compaction.
+
+The prompt supports 21 order types, including `breach` and `fire_mission`: ready artillery,
 named target, `ammo` HE/smoke, and `quantity` of 1-10 salvos per battery. HE accepts
 stale contacts and freezes the original request-time location; `attack_objective`
 retains its observed-target automatic-fire behavior. Smoke can use any listed

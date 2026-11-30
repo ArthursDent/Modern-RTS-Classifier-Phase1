@@ -51,7 +51,7 @@ HISTORY = 5  # previous decisions shown to the model
 ORDER_TYPES = ["scout_area", "attack_objective", "defend_position", "withdraw", "hold",
                "build_unit", "build_work", "trade", "launch_uav",
                "return_to_base", "land", "board", "unload", "build_structure",
-               "subsidize_birthrate", "allocate_uav", "upgrade_uav_factory", "lay_guns", "recover_guns", "fire_mission"]
+               "subsidize_birthrate", "allocate_uav", "upgrade_uav_factory", "lay_guns", "recover_guns", "fire_mission", "breach"]
 NULLABLE_STRING = {"anyOf": [{"type": "string"}, {"type": "null"}]}
 SCHEMA = {
     "type": "object",
@@ -112,10 +112,11 @@ FIELDS_BY_TYPE = {
     "trade": {"action", "supplier", "quantity", "price"},
     "launch_uav": {"units", "role", "size", "target"},
     "return_to_base": {"units"}, "land": {"units"}, "unload": {"units"}, "board": {"units", "carrier"},
-    "build_structure": {"units", "kind", "rejoin"},
+    "build_structure": {"units", "kind", "rejoin", "site"},
     "subsidize_birthrate": set(), "allocate_uav": {"role", "allocation"}, "upgrade_uav_factory": set(),
     "lay_guns": {"units"}, "recover_guns": {"units"},
     "fire_mission": {"units", "target", "ammo", "quantity"},
+    "breach": {"units", "target"},
 }
 
 
@@ -327,7 +328,7 @@ def _xy(point):
 
 
 def compact(observation, context):
-    """Red's observation, trimmed for the model: rounded numbers, no internal ids it cannot use."""
+    """Faction observation, trimmed for the model without adding tactical advice."""
     economy = observation["own"].get("economy", {})
     units = []
     for unit in observation["own"]["units"]:
@@ -335,6 +336,8 @@ def compact(observation, context):
                  "at": _xy(unit["position"]), "hp": round(100 * unit["hp"] / max(unit["max_hp"], 0.001))}
         if unit.get("moving"):
             entry["moving"] = True
+        if "breaching" in unit:
+            entry["breaching"] = unit["breaching"]
         if unit.get("has_drone"):
             entry["drone_operator"] = True
             entry["airborne"] = unit.get("drones", {})
@@ -367,10 +370,12 @@ def compact(observation, context):
            "seen_now": observation["contacts"],
            "reports": [{"id": r["id"], "what": r["kind"], "type": r["type"], "at": _xy(r["position"]),
                         "seen_ago": round(r["age"]), "hp": round(100 * r["hp_fraction"])} for r in observation["reports"]],
-           "objectives": [{"id": o["id"], "at": _xy(o["position"])} for o in observation["objectives"]]}
+           "objectives": [dict({"id": o["id"], "at": _xy(o["position"])},
+                               **({"works": [_xy(p) for p in o["works"]]} if "works" in o else {}))
+                          for o in observation["objectives"]]}
     if observation.get("spatial"):
         out["spatial"] = observation["spatial"]
-    for key in ("capture_points", "capture_income"):
+    for key in ("capture_points", "capture_income", "outposts", "holds", "waypoints", "breaches"):
         if key in observation:
             out[key] = observation[key]
     if observation.get("expansions"):
@@ -389,17 +394,24 @@ def compact(observation, context):
         out["economy"] = {
             "gold": round(economy["gold"]),
             "gold_per_second_from_mine": round(economy["baseline_per_second"], 2),
+            **({"base_gold_per_second": round(economy["base_income_per_second"], 2)} if "base_income_per_second" in economy else {}),
+            **({"mining": economy["mining"]} if "mining" in economy else {}),
+            **({"outpost_income": economy["outpost_income"]} if "outpost_income" in economy else {}),
             "stockpiles": economy.get("stockpiles", {}),
             "buildings": [dict({"id": b["id"], "kind": b["kind"], "hp": round(100 * b["hp"] / max(b["max_hp"], 0.001)),
-                                "queue": [q["product"] for q in b["queue"]]},
+                                "queue": [{"product": q["product"], "remaining_s": round(q["remaining"], 2)} for q in b["queue"]]},
                                **({"under_construction_s": round(b["build_remaining"])} if b.get("build_remaining", 0) > 0 else {}))
                           for b in economy["buildings"]],
             "can_build": {c["product"]: round(c["cost"]) for c in economy["catalogue"] if c["error"] == ""},
             "cannot_build": {c["product"]: c["error"] for c in economy["catalogue"]
                              if c["error"] not in ("", "Stats pending")},
+            "build_times_s": {c["product"]: c["seconds"] for c in economy["catalogue"] if "seconds" in c},
+            "materials_per_unit": {c["product"]: c["materials"] for c in economy["catalogue"] if c.get("materials")},
             "deposits": [{"id": d["id"], "at": _xy(d["position"]), "owner": d["owner"]} for d in economy["deposits"]],
             "trade": economy.get("trade", {}),
         }
+        if "production_limits" in economy:
+            out["economy"]["production_limits"] = economy["production_limits"]
         population = economy.get("population")
         if population:
             out["economy"]["population"] = {
@@ -419,6 +431,9 @@ def compact(observation, context):
         if structures:
             out["economy"]["can_construct"] = {s["kind"]: round(s["cost"]) for s in structures if s["error"] == ""}
             out["economy"]["cannot_construct"] = {s["kind"]: s["error"] for s in structures if s["error"] != ""}
+            out["economy"]["construction_details"] = {s["kind"]: {k: s[k] for k in ("position", "seconds", "makes", "unlocks", "unlocks_products", "effect", "sites")
+                                                           if k in s and s[k] not in ([], "")}
+                                                       for s in structures}
         out["sites"] = [{"id": s["id"], "state": s["state"], "work": s["work"], "occupant": s["occupant"],
                          "allowed": s["works"]} for s in observation["own"].get("sites", [])]
     return out
@@ -438,6 +453,9 @@ def legal_summary(actions):
             out.setdefault(kind, []).append(entry)
         elif kind == "build_structure":
             out[kind] = {"bulldozers": entry["units"], "structures": {s["kind"]: s["cost"]["gold"] for s in entry["structures"]}}
+            sites = {s["kind"]: s["sites"] for s in entry["structures"] if s.get("sites")}
+            if sites:
+                out[kind]["sites"] = sites
         elif kind == "board":
             out[kind] = {"infantry": entry["units"], "carriers": entry["carriers"]}
         elif kind in ("return_to_base", "land", "unload", "lay_guns", "recover_guns"):
@@ -452,7 +470,9 @@ def legal_summary(actions):
         elif kind == "upgrade_uav_factory":
             out[kind] = {"cost": entry["cost"]["gold"], "seconds": entry["seconds"], "effect": entry["constraints"]}
         else:
-            out[kind] = {"units": len(entry["units"]), "targets": entry["targets"]}
+            out[kind] = {"units": entry["units"], "targets": entry["targets"]}
+            if "constraints" in entry:
+                out[kind]["constraints"] = entry["constraints"]
     if "attack_objective" in out or "defend_position" in out:
         out["combat_parameters"] = {"route": ["north", "centre", "south"], "priority": ["nearest", "weakest", "armor", "infantry", "buildings", "artillery"],
                                     "stance": ["assault", "cautious"], "withdraw_at": "0-100 (percent health)"}

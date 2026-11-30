@@ -77,6 +77,7 @@ const SETTING_LABELS := {
 	"oilreservoiramount":"oil_reservoir_amount", "rareearthdepositamount":"rare_earth_deposit_amount",
 	"startinggold":"starting_gold", "goldminebaselineincomegs":"gold_mine_income",
 	"minerloadrategs":"miner_load_rate", "minercapacitygold":"miner_capacity",
+	"firstminercostg":"miner_first_cost", "secondminercostg":"miner_second_cost",
 	"secondspergamemonth":"month_seconds", "fullrateminersperdeposit":"miner_full_rate_count", "extramineroutputloss":"miner_crowd_loss_pct",
 	"orecollectionrateunitss":"ore_load_rate", "orepersteel":"ore_per_steel", "steelmillsecondspersteel":"steel_seconds",
 	"rareearthperchip":"ree_per_chip", "chipfactorysecondsperchip":"chip_seconds",

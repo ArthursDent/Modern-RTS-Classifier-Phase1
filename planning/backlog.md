@@ -4,6 +4,11 @@ Preserved from the 2026-11-25 handoff. Historical status notes and completed ite
 
 ## Backlog
 
+### Model economy and combat performance (discussion, 2026-11-29)
+
+- User wants models to build their economy and fight better within existing game rules. Proposed first experiment: one identical shared planning instruction covering investment payoff before the time limit, production use, reinforcement travel/concentration and sustainable defense. Retain a short plan with a reassessment trigger in existing notes; no extra per-tick calls. Keep victory primary; measure economy growth, completed production, arrival at the front and captures as diagnostics, rather than rewarding raw building count or spending. Label this a coached treatment separate from the factual baseline, apply equally to every model, and compare on matched fixtures with fresh memory. An optional later factual dashboard can expose verified income/queue/arrival information without prescribing purchases. Neither proposal is implemented or paid-authorized. Stable public outpost targeting is already fixed; interface v6 records that change.
+- **Decisions (user, 2026-11-29), implemented:** factual economy facts in the interface (v7). Gameplay option A: commanders may build Gold/Iron/Rare Earth Mines more than once, one per free deposit anywhere on the map (neutral centre included), chosen by `site`. A Gold Mine built on a free gold deposit claims it, for commanders and the player alike; infantry capture still works. Scripted strategies keep one of each kind. **Option C (user, 2026-11-30), implemented:** 1st/2nd purchased Miner 60/80g, later 100g; Gold Mine 0.5 g/s; tested with a scripted batch, then a coached GPT-OSS and Mistral Nemo game side by side. **Deferred:** richer neutral deposits (option B), enemy recapture of claimed deposits.
+
 ### Three projects (user brief, 2026-11-27)
 
 - Multi-player on a modified two-site map, micro-intensive logistics, and fire and maneuver: [brief and starting point](three-projects.md). Order agreed 2026-11-27: fire and maneuver first.

@@ -39,6 +39,7 @@ const Data = preload("res://campaign/production_data.gd")
 const Diplomacy = preload("res://campaign/diplomacy.gd")
 const World = preload("res://shared/world.gd")
 const Breaching = preload("res://campaign/breaching.gd")
+const Production = preload("res://campaign/production.gd")
 
 const TYPES := ["scout_area","attack_objective","defend_position","withdraw","hold","build_unit","build_work","trade","launch_uav","return_to_base","land","board","unload","build_structure",
 	"subsidize_birthrate","allocate_uav","upgrade_uav_factory","lay_guns","recover_guns","fire_mission","breach"]
@@ -76,6 +77,8 @@ static func available(observation: Dictionary) -> Dictionary:
 	var targets: Array = observation.objectives.map(func(o): return o.id)+["launch_line"] \
 		+observation.get("expansions",[]).filter(func(x): return x.open).map(func(x): return "expansion:"+x.id)
 	targets.append_array(observation.get("waypoints",{}).keys())
+	for outpost: Dictionary in observation.get("outposts",[]):
+		if not targets.has(outpost.id): targets.append(outpost.id)
 	var contacts: Array = observation.reports.map(func(r): return "contact:"+r.id)
 	var sites: Array = observation.own.get("sites",[])
 	var site_targets: Array = sites.map(func(s): return "site:"+s.id)
@@ -164,13 +167,13 @@ static func available(observation: Dictionary) -> Dictionary:
 			unavailable.append({"type":"build_work","reason":"Every site is built"})
 		else:
 			legal.append({"type":"build_work","units":engineers,"sites":open,"constraints":"Paid when the site starts; builds only while an engineer stands at the site"})
-	# Aircraft factories (the only buildings a commander constructs itself; the rest of the chain is set up with the scenario).
+	# Buildings the observation offers; each offer repeats its factual makes/unlocks/effect (interface v7).
 	var structures: Array = economy.get("structures",[])
 	var buildable := structures.filter(func(s): return s.error == "")
 	for blocked: Dictionary in structures.filter(func(s): return s.error != ""):
 		unavailable.append({"type":"build_structure","kind":blocked.kind,"reason":blocked.error})
 	if not buildable.is_empty():
-		legal.append({"type":"build_structure","structures":buildable.map(func(s): return {"kind":s.kind,"cost":{"gold":s.cost},"seconds":s.seconds}),
+		legal.append({"type":"build_structure","structures":buildable.map(func(s): return _structure_offer(s)),
 			"targets":[],"units":observation.own.units.filter(func(u): return u.role == "builder").map(func(u): return u.id),"constraints":"Paid when placed; one Bulldozer in \"units\" walks to the site and builds while it stands there"})
 	# Trade.
 	var trade: Dictionary = economy.get("trade",{})
@@ -301,6 +304,8 @@ static func resolve(target: String, observation: Dictionary) -> Variant:
 	if target == "launch_line":
 		var base: Vector2 = observation.objectives[0].position
 		return base+base.direction_to(observation.home)*220.0
+	for outpost: Dictionary in observation.get("outposts",[]):
+		if outpost.id == target: return outpost.position
 	for objective: Dictionary in observation.objectives:
 		if objective.id == target:
 			return objective.position
@@ -325,6 +330,8 @@ static func resolve(target: String, observation: Dictionary) -> Variant:
 
 # Empty string when the order is legal against `observation`, otherwise why not.
 static func validate(order: Dictionary, observation: Dictionary) -> String:
+	if not order.get("type","") is String:
+		return "Order type must be a string"
 	var type: String = order.get("type","")
 	if UNAVAILABLE.has(type):
 		return UNAVAILABLE[type]
@@ -366,6 +373,11 @@ static func validate(order: Dictionary, observation: Dictionary) -> String:
 			return "" if not open.is_empty() else "%s is not under construction" % order.rejoin
 		for item: Dictionary in observation.own.economy.get("structures",[]):
 			if item.kind == order.get("kind",""):
+				var site: Variant = order.get("site")
+				if site != null and site != "" and not item.has("sites"):
+					return "%s takes no site" % item.kind
+				if site != null and site != "" and not item.sites.any(func(s): return s.id == site):
+					return "%s is not an offered %s site" % [site,item.kind]
 				return item.error
 		return "Cannot build %s" % order.get("kind","")
 	if type == "subsidize_birthrate":
@@ -481,7 +493,8 @@ static func validate(order: Dictionary, observation: Dictionary) -> String:
 # Validate and carry out. Returns the execution record ("accepted" or "rejected").
 # `side` {"production","economy","diplomacy"} carries out build_unit, build_work and trade.
 func execute(order: Dictionary, observation: Dictionary, forces, time: float, side: Dictionary = {}) -> Dictionary:
-	var mission_view: Dictionary = side.get("decision_observation",observation) if order.get("type","") == "fire_mission" else observation
+	var fire_mission: bool = order.get("type") is String and order.type == "fire_mission"
+	var mission_view: Dictionary = side.get("decision_observation",observation) if fire_mission else observation
 	var error := validate(order,mission_view)
 	var id := "O-%03d" % next_id
 	next_id += 1
@@ -709,13 +722,22 @@ func _contact(ids: Array, forces) -> bool:
 				return true
 	return false
 
+static func _structure_offer(item: Dictionary) -> Dictionary:
+	var offer := {"kind":item.kind,"cost":{"gold":item.cost},"seconds":item.seconds}
+	if item.has("sites"):
+		offer["sites"] = item.sites.map(func(s): return s.id) # Optional "site"; null takes the first (nearest home).
+	for key: String in ["makes","unlocks","unlocks_products","effect"]:
+		if item.has(key) and not (item[key] is Array and item[key].is_empty()):
+			offer[key] = item[key]
+	return offer
+
 # Queue one unit at the building that makes it. Returns an error text or "".
 func _queue(id: String, product: String, side: Dictionary, time: float) -> String:
 	var production = side.get("production")
 	if production == null:
 		return "No economy"
 	for building: Dictionary in production.buildings.values():
-		if production.queue_error(building.id,product,side.economy.gold,side.economy.stockpiles,production.population_of(side.economy)) == "":
+		if production.queue_error(building.id,product,side.economy.gold,side.economy.stockpiles,production.population_of(side.economy),side.economy) == "":
 			if not production.queue(building.id,product,side.economy):
 				return "Could not queue %s" % product
 			if not queued.has(building.id):
@@ -745,22 +767,31 @@ func _structure(id: String, order: Dictionary, observation: Dictionary, side: Di
 				item = candidate
 		if production.requirement_error(order.kind) != "":
 			return production.requirement_error(order.kind)
+		var at: Vector2 = item.position
+		var chosen: String = ""
+		if item.has("sites") and not item.sites.is_empty():
+			chosen = str(order.site) if order.get("site") != null and order.get("site") != "" else str(item.sites[0].id)
+			for site: Dictionary in item.sites:
+				if site.id == chosen: at = site.position
 		# The observation predates this reply: an earlier order in it may have built this kind or taken the site.
-		if production.buildings.values().any(func(b): return b.kind == order.kind):
+		if not Production.repeatable(order.kind) and production.buildings.values().any(func(b): return b.kind == order.kind):
 			return "Already built"
-		if production.buildings.values().any(func(b): return b.position.distance_to(item.position) < 1.0):
+		if production.buildings.values().any(func(b): return b.position.distance_to(at) < 1.0):
 			return "Site taken; order it again at the next decision"
+		var claimed: String = Production.claims(order.kind)
+		if chosen.begins_with("deposit:") and side.get("mining") != null and side.mining.free_deposit(claimed,at).is_empty():
+			return "Deposit taken; order it again at the next decision"
 		if side.economy.working_age_count() < production.staff_required():
 			return "Needs %d workers" % production.staff_required()
 		if not side.economy.spend(Data.BUILDINGS[order.kind].cost):
 			return "Needs %dg" % ceili(Data.BUILDINGS[order.kind].cost)
 		side.economy.working_age -= float(production.staff_required())
-		building = production.buildings[production.add_building(order.kind,item.position)]
+		building = production.buildings[production.add_building(order.kind,at)]
 		building.rally = observation.home
 		building.rally_set = true
 		var mining = side.get("mining")
-		if mining != null and Data.BUILDINGS[order.kind].get("deposit","") != "":
-			var deposit: Dictionary = mining.free_deposit(Data.BUILDINGS[order.kind].deposit,item.position)
+		if mining != null and claimed != "":
+			var deposit: Dictionary = mining.free_deposit(claimed,at)
 			if not deposit.is_empty():
 				deposit.owner = faction
 		if faction == "red":

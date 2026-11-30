@@ -270,7 +270,8 @@ const DEFAULT_SETTINGS := {
 	# Gold income halved again (user, 2026-11-15); ore loading stays 1.25 units/s.
 	# Miner capacity 50 for every resource; 5 Ore -> 1 Steel at up to 1 per 10 s.
 	"gold_deposit_amount":10000.0, "iron_deposit_amount":2500.0, "oil_reservoir_amount":2500.0, "rare_earth_deposit_amount":2500.0, # Finite (user, 2026-11-26).
-	"starting_gold":500.0, "gold_mine_income":0.25, "miner_load_rate":1.25, "miner_capacity":50.0,
+	"starting_gold":500.0, "gold_mine_income":0.5, "miner_load_rate":1.25, "miner_capacity":50.0, # Gold Mine doubled (user, 2026-11-30).
+	"miner_first_cost":60.0, "miner_second_cost":80.0, # A side's 1st and 2nd purchased Miners; later ones cost PRODUCTS.miner.cost (user, 2026-11-30).
 	"ore_load_rate":1.25, "ore_per_steel":5.0, "steel_seconds":10.0,
 	"ree_per_chip":5.0, "chip_seconds":10.0,
 	# Crowding: the first 3 Miners at a deposit work at full rate, each extra one adds 20% less than the one before.

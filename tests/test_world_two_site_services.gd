@@ -79,7 +79,8 @@ func services_case(faction: String) -> void:
 	var north_gold: float = N.economy.gold
 	await step(30)
 	check(center.hp >= center.max_hp,faction+" north Center repaired: %d/%d" % [center.hp,center.max_hp])
-	check(S.economy.gold < south_gold and N.economy.gold >= north_gold,faction+" repair paid by south; north did not pay: south %.1f->%.1f north %.1f" % [south_gold,S.economy.gold,N.economy.gold])
+	# Both sites earn the same income meanwhile (Gold Mines pay 0.5 g/s since 2026-11-30), so the payer gains less.
+	check(S.economy.gold-south_gold < N.economy.gold-north_gold-1.0 and N.economy.gold >= north_gold,faction+" repair paid by south; north did not pay: south %.1f->%.1f north %.1f->%.1f" % [south_gold,S.economy.gold,north_gold,N.economy.gold])
 	dozer.repair_project = ""
 
 	# Construction help: an unattended north site gets the south Bulldozer and finishes.

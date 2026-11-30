@@ -79,6 +79,25 @@ func import_state(state: Dictionary) -> void:
 	outpost = state.get("outpost",false)
 	oil.import_state(state.oil)
 
+# Mines (the buildings that include a Miner) may be built more than once by a commander, one per deposit (user, 2026-11-29).
+static func repeatable(kind: String) -> bool:
+	return Data.BUILDINGS.get(kind,{}).get("includes","") == "miner"
+
+# The deposit resource a building of `kind` claims when placed on a free one: its own deposit, or gold for a Gold Mine
+# (user, 2026-11-29: a Gold Mine built on a free gold deposit claims it; infantry capture still works). "" for none.
+static func claims(kind: String) -> String:
+	return "gold" if kind == "gold_mine" else str(Data.BUILDINGS.get(kind,{}).get("deposit",""))
+
+# A product's gold price for a side. Miners (user, 2026-11-30): a side's first purchased Miner costs miner_first_cost and
+# its second miner_second_cost (workbook settings); later ones cost the normal price. Miners included with a mine are free
+# and do not count. Without an economy (or one that does not count Miners) the normal price applies.
+static func price(product: String, economy = null) -> float:
+	var cost := float(Data.PRODUCTS[product].get("cost",0.0))
+	if product != "miner" or economy == null or not ("miners_bought" in economy):
+		return cost
+	var tiers := [float(Data.SETTINGS.get("miner_first_cost",cost)),float(Data.SETTINGS.get("miner_second_cost",cost))]
+	return tiers[economy.miners_bought] if economy.miners_bought < tiers.size() else cost
+
 static func staff_required() -> int:
 	return maxi(1,int(Data.SETTINGS.get("building_staff",20.0)))
 
@@ -280,6 +299,11 @@ func place(kind: String, at: Vector2, economy, mining = null, side := "blue", ax
 		at = deposit.position
 		if Data.BUILDINGS[kind].get("mountain",false):
 			Battlefield.pave_pad(at) # The mine's own pad: vehicles may drive onto it.
+	elif kind == "gold_mine" and mining != null:
+		var gold: Dictionary = mining.free_deposit("gold",at)
+		if not gold.is_empty():
+			gold.owner = side
+			if Map.enabled: gold["credited_site_id"] = home_site_id
 	if kind == "oil_well": at = oil.site_at(at,true).position
 	if kind == "antiair_battery": economy.spend_stockpile({"advanced_munitions":1})
 	var id := add_building(kind,at,false,axis)
@@ -485,7 +509,7 @@ func progress(id: String) -> float:
 	return 1.0-building.build_remaining/Data.BUILDINGS[building.kind].seconds
 
 # Why a product cannot be queued at a building ("" if it can).
-func queue_error(id: String, product: String, gold: float, stockpiles: Dictionary = {}, population: float = INF) -> String:
+func queue_error(id: String, product: String, gold: float, stockpiles: Dictionary = {}, population: float = INF, economy = null) -> String:
 	if not buildings.has(id) or not Data.PRODUCTS.has(product):
 		return "Unknown"
 	var building: Dictionary = buildings[id]
@@ -508,8 +532,9 @@ func queue_error(id: String, product: String, gold: float, stockpiles: Dictionar
 		return "Airfield full: %d aircraft" % Data.AIR_SLOTS
 	if building.queue.size() >= Data.MAX_QUEUE:
 		return "Queue full"
-	if gold < spec.cost:
-		return "Needs %dg" % ceili(spec.cost)
+	var cost := price(product,economy)
+	if gold < cost:
+		return "Needs %dg" % ceili(cost)
 	var crew := int(spec.get("personnel",0))
 	if population < crew:
 		return "Needs %d population" % crew
@@ -524,15 +549,18 @@ func queue_error(id: String, product: String, gold: float, stockpiles: Dictionar
 func queue(id: String, product: String, economy) -> bool:
 	var building: Dictionary = buildings.get(id,{})
 	var inputs: Dictionary = Diplomacy.production_inputs(building.get("kind",""),product)
-	if queue_error(id,product,economy.gold,economy.stockpiles,population_of(economy)) != "" or not economy.spend(Data.PRODUCTS[product].cost):
+	var cost := price(product,economy)
+	if queue_error(id,product,economy.gold,economy.stockpiles,population_of(economy),economy) != "" or not economy.spend(cost):
 		return false
 	if not _spend_materials(id,inputs,economy):
-		economy.gold += Data.PRODUCTS[product].cost
+		economy.gold += cost
 		return false
 	var crew := _take_crew(product,economy,self)
 	var profile := training_profile(id,product)
 	buildings[id].queue.append({"product":product,"remaining":profile.duration,"duration":profile.duration,
-		"training":profile.bonus,"gold_cost":float(Data.PRODUCTS[product].cost),"inputs":inputs,"personnel":crew})
+		"training":profile.bonus,"gold_cost":cost,"inputs":inputs,"personnel":crew})
+	if product == "miner" and "miners_bought" in economy:
+		economy.miners_bought += 1
 	return true
 
 # Total Working-Age + staffed building workers available for recruitment; INF for isolated callers without population.
@@ -634,6 +662,8 @@ func cancel(id: String, index: int, economy) -> bool:
 	var item: Dictionary = buildings[id].queue[index]
 	buildings[id].queue.remove_at(index)
 	economy.gold += paid_cost(item)
+	if item.get("product","") == "miner" and "miners_bought" in economy:
+		economy.miners_bought = maxi(0,economy.miners_bought-1) # A cancelled Miner frees its price tier.
 	refund_materials(id,item.get("inputs",{}),economy)
 	if economy.has_method("refund_working_age"):
 		economy.refund_working_age(int(item.get("personnel",0)),self)

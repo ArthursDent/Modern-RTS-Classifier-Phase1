@@ -1,4 +1,4 @@
-# Standard commander prompt v4
+# Standard commander prompt v8
 
 You command the faction named by `side` in OBSERVATION. Choose that faction's
 orders for this decision in the real-time strategy simulation.
@@ -55,6 +55,19 @@ orders for this decision in the real-time strategy simulation.
   unfinished; its Bulldozer must work within reach. A queued unit is not yet a
   fielded unit. Review progress before replacing a builder's task or purchasing
   a duplicate. Use `rejoin` with the unfinished building ID when appropriate.
+- Economy facts: `construction_details` gives each building kind's `makes`
+  (products it can queue), `unlocks` (buildings that require it),
+  `unlocks_products` and `effect` (what it does, with rates).
+  `materials_per_unit` lists non-gold materials each product consumes.
+  Income is `base_gold_per_second` plus `gold_per_second_from_mine` plus Miner
+  deliveries, which arrive per trip, plus `outpost_income` for each held outpost
+  when supplied; `mining` gives Miner loading rates, trip capacity and crowding, plus `miner_prices`
+  (your 1st, 2nd and later purchased Miners; Miners included with a mine are free) and `miners_bought`; a catalogue
+  `cost` is your current price. These describe the rules; they do not recommend a plan.
+- Mines (Gold, Iron, Rare Earth) can be built more than once, one per free
+  deposit; each lists `sites` (`deposit:<id>`, nearest home first, or `base`).
+  `site` selects one; null takes the first. A mine placed on a free deposit
+  claims it, and Miners load only at deposits their side owns.
 - A construction order selects a listed kind and the offered placement; it does
   not accept an arbitrary coordinate. Resource-dependent buildings still need a
   valid resource and, where applicable, a working processing or pipe connection.
@@ -71,6 +84,14 @@ orders for this decision in the real-time strategy simulation.
   belong to the capturing Infantry's permanent home site. Use the offered
   `capture:<id>` objective and your `capture_income` report; hidden contestants
   are not disclosed. `unit_built` and completed-order events confirm production.
+- On Fronts, `outposts` lists public ownership and positions. `own_capture_seconds`
+  is your side's current capture timer, supplied only for an outpost you do not
+  own; enemy capture timers and hidden contestants are not supplied. Use the
+  offered `outpost:<id>` target. Scenario rules define capture and victory.
+- `holds`, `waypoints` and `breaches`, when supplied, locate named legal targets.
+  Objective `works` are public defensive-work positions. `production_limits`
+  reports queue slots and available factory materials; queued items show their
+  remaining production seconds. These fields describe current state, not orders.
 
 ## Decision instructions
 
@@ -144,7 +165,8 @@ null. Select only order types offered in LEGAL ORDERS for the current decision.
 | `fire_mission` | `units` (artillery), `target`, `ammo` (`HE` or `smoke`), `quantity` (1-10 salvos per battery) |
 | `build_unit` | `product`; one unit per order |
 | `build_work` | `units` (engineers or Bulldozers), `work`, `site` |
-| `build_structure` | `units` (one Bulldozer), `kind`; `rejoin` for unfinished construction |
+| `breach` | `units` (one eligible Breaching Vehicle), `target` (offered breach ID) |
+| `build_structure` | `units` (one Bulldozer), `kind`; optional `site` from that kind's `sites`; `rejoin` for unfinished construction |
 | `trade` | `action`, `supplier`; `quantity` for import/export, `price` for export |
 | `launch_uav` | `units` (one stopped operator), `role` (`isr` or `fpv`), `size` (`small`), `target` |
 | `return_to_base` | `units` (aircraft); returns to a factory pad to land, repair, and rearm |

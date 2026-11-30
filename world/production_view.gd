@@ -2205,7 +2205,7 @@ func queue_product(product: String) -> void:
 	if production.queue(selected,product,world.economy):
 		world.notify("%s queued" % Data.PRODUCTS[product].name)
 	else:
-		world.notify(production.queue_error(selected,product,world.economy.gold,world.economy.stockpiles,production.available_population(world.economy)))
+		world.notify(production.queue_error(selected,product,world.economy.gold,world.economy.stockpiles,production.available_population(world.economy),world.economy))
 	refresh()
 
 func queue_javelin_infantry() -> void:
@@ -4588,8 +4588,8 @@ func _update_building() -> void:
 			button.text = "%s\nstats pending" % item.name
 			button.disabled = true
 			continue
-		var error := production.queue_error(selected,product,world.economy.gold,world.economy.stockpiles,avail_pop)
-		button.text = "%s\n%dg · %ds%s" % [item.name,item.cost,production.training_profile(selected,product).duration,"" if error == "" else "\n"+error]
+		var error := production.queue_error(selected,product,world.economy.gold,world.economy.stockpiles,avail_pop,world.economy)
+		button.text = "%s\n%dg · %ds%s" % [item.name,Production.price(product,world.economy),production.training_profile(selected,product).duration,"" if error == "" else "\n"+error]
 		button.disabled = error != ""
 		var steel_need := int(item.get("steel",1))
 		var need_note := " (%d Steel per order)" % steel_need if steel_need > 1 else " (one imported unit per production order)"

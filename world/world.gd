@@ -2119,6 +2119,7 @@ func _step_site(delta: float, first: bool) -> void:
 		if id == "":
 			if not done.get("free",false): # A mine's included Miner was never paid for.
 				economy.gold += float(done.get("gold_cost",ProductionView.Data.PRODUCTS[done.product].cost))
+				if done.product == "miner": economy.miners_bought = maxi(0,economy.miners_bought-1) # Refunded: frees its price tier.
 				production_view.production.refund_materials(done.building,done.get("inputs",{}),economy)
 			_notify("No room to deploy %s; refunded" % ProductionView.Data.PRODUCTS[done.product].name)
 		else:

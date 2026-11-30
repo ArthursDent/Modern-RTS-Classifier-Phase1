@@ -21,7 +21,7 @@ func _run() -> void:
 		quit(3)
 		return
 	var game = load("res://tools/fronts_pilot/world.tscn").instantiate()
-	game.map_options = {"site":"blue_north","template":"fronts","red":"balanced","blue":"balanced"}
+	game.map_options = {"site":"blue_north","template":"fronts","red":str(config.get("opponent","balanced")),"blue":"balanced"}
 	game.sim_only = true
 	root.add_child(game)
 	current_scene = game
@@ -38,7 +38,7 @@ func _run() -> void:
 	var recorder := Recorder.new()
 	var manifest: Dictionary = c.manifest({})
 	manifest.merge({"map":"fronts","map_revision":game.Map.REVISION,"balance":Balance.summary(),"pilot":true,"training_eligible":false,
-		"mode":"fronts-model-pilot","collection":config.collection,"model_side":"blue","time_limit":config.seconds,
+		"mode":"fronts-model-pilot","collection":config.collection,"model_side":"blue","opponent":str(config.get("opponent","balanced")),"time_limit":config.seconds,
 		"win":"hold both enemy outposts","rules":model.rules,"decision_seconds":10,"timing":"normal world physics; simulation paused for synchronous replies",
 		"sites":game.registry.records.keys(),"grants":"normal fronts start; none added"},true)
 	if not recorder.open(c.match_id,manifest):

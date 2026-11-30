@@ -34,7 +34,7 @@ static func text(game, side: String) -> String:
 	lines.append("- Capture: units with product \"infantry\" take an outpost by staying within %d m of its centre (the middle of its trench) for %d s in a row. Any opposing infantry or armed ground vehicle inside that circle stops the capture and resets it to zero. A lost outpost is retaken the same way." %
 		[roundi(OutpostCapture.RADIUS_M),roundi(OutpostCapture.CAPTURE_SECONDS)])
 	lines.append("- Roles: \"builder\" (Bulldozer) constructs buildings and works; \"miner\" works resource deposits; neither fights, captures or blocks a capture. \"engineer\" units build field works and breach obstacles; they block a capture but cannot capture.")
-	lines.append("- Notes: at t=0, write your opening plan and the outposts you are working toward in notes; later decisions see your notes, not your earlier reasoning.")
+	lines.append("- Memory: later decisions receive your retained notes (up to 1,500 characters) and five recent decisions, not your earlier reasoning.")
 	return "\n".join(lines)
 
 # Open-ground speed in map units per second of this side's first unit of that product; 0 when it has none.

@@ -58,6 +58,17 @@ def inspect_recording(recording, result):
         raise ValueError('Model own-unit observations have the wrong faction')
     if any('MAP BRIEFING' not in row['provider']['usage']['prompt']['system'] for row in model_rows):
         raise ValueError('A model decision was sent without the map briefing')
+    for row in model_rows:
+        prompt = row['provider']['usage']['prompt']
+        compacted = json.loads(prompt['user'].split('OBSERVATION:\n')[1].split('\nLEGAL ORDERS:')[0])
+        # Godot's HTTP JSON and recorder JSON use slightly different float precision.
+        def normalized(value):
+            return json.loads(json.dumps(value), parse_float=lambda number: round(float(number), 6))
+        for key in ('outposts', 'holds', 'waypoints', 'breaches'):
+            if key not in compacted or normalized(compacted[key]) != normalized(row['observation'].get(key)):
+                raise ValueError('Prompt omitted factual observation field: ' + key)
+        if 'breach' not in prompt['schema']['properties']['orders']['items']['properties']['type']['enum']:
+            raise ValueError('Prompt schema omitted breach')
     executions = [json.loads(line) for line in (recording / 'execution.jsonl').read_text().splitlines()]
     initial = [row for row in executions if row.get('side') == 'blue' and 'type' not in row]
     expected = sum(len(row['decision']['orders']) for row in model_rows)

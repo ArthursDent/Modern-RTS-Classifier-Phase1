@@ -24,6 +24,7 @@ const Data = preload("res://campaign/production_data.gd")
 var population := float(Data.SETTINGS.get("population_start",300.0))
 var working_age := float(Data.SETTINGS.get("population_working_start",150.0))
 var subsidize_remaining := 0.0
+var miners_bought := 0 # Miner Vehicles this side has purchased; sets the Miner price tier (Production.price).
 
 func working_age_count() -> int:
 	return floori(working_age+0.000001)

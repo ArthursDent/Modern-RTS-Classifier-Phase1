@@ -183,6 +183,47 @@ class DroppedConnections(unittest.TestCase):
 
 
 class StandardPrompt(unittest.TestCase):
+    def test_factual_state_and_eligible_ids_survive_prompt_compaction(self):
+        request = DroppedConnections._request(self)
+        observation = request["observation"]
+        observation.update(holds=[{"id": "hold:north", "position": [10, 20]}],
+                           waypoints={"pickup": [0, 2], "flank_landing": [80, 30]},
+                           breaches=[{"id": "breach:north", "position": [9, 19]}],
+                           outposts=[{"id": "outpost:north", "owner": "blue", "own_capture_seconds": 12.5}])
+        observation["objectives"] = [{"id": "outpost:north", "position": [10, 20], "works": [[9, 19]]}]
+        observation["own"]["units"] = [{"id": "breacher-1", "product": "breacher", "kind": "technical", "role": "combat",
+                                         "position": [0, 0], "hp": 100, "max_hp": 100, "breaching": True,
+                                         "order": {"type": "breach", "target": "breach:north", "status": "accepted"}}]
+        observation["own"]["economy"] = {
+            "gold": 100, "baseline_per_second": 0.25, "stockpiles": {}, "deposits": [],
+            "buildings": [{"id": "barracks", "kind": "barracks", "hp": 100, "max_hp": 100,
+                           "queue": [{"product": "infantry", "remaining": 7.5}]}],
+            "catalogue": [{"product": "infantry", "cost": 50, "seconds": 16, "error": ""}],
+            "production_limits": [{"kind": "barracks", "slots": 4, "materials": {}, "operational": True}],
+            "structures": [{"kind": "iron_mine", "cost": 250, "seconds": 45, "position": [30, 40], "error": "Gold"}]}
+        request["actions"] = {"orders": [{"type": "breach", "units": ["breacher-1"], "targets": ["breach:north"],
+                                           "constraints": "One Breaching Vehicle"},
+                                          {"type": "hold", "units": ["breacher-1"], "targets": []}], "unavailable": []}
+        memory = helper.Memory()
+        memory.notes = "Retained uncertainty"
+        user = helper.build_user(memory, observation, request["actions"], {}, [])
+        compacted = json.loads(user.split("OBSERVATION:\n")[1].split("\nLEGAL ORDERS:")[0])
+        legal = json.loads(user.split("LEGAL ORDERS:\n")[1].split("\nDecide")[0])
+        for key in ("holds", "waypoints", "breaches", "outposts"):
+            self.assertEqual(compacted[key], observation[key])
+        self.assertEqual(compacted["objectives"][0]["works"], [[9, 19]])
+        self.assertTrue(compacted["units"][0]["breaching"])
+        self.assertIn("breach:north", compacted["units"][0]["order"])
+        self.assertEqual(compacted["economy"]["buildings"][0]["queue"][0]["remaining_s"], 7.5)
+        self.assertEqual(compacted["economy"]["production_limits"][0]["slots"], 4)
+        self.assertEqual(compacted["economy"]["build_times_s"], {"infantry": 16})
+        self.assertEqual(compacted["economy"]["construction_details"]["iron_mine"]["position"], [30, 40])
+        self.assertEqual(legal["hold"]["units"], ["breacher-1"])
+        self.assertEqual(legal["breach"]["units"], ["breacher-1"])
+        self.assertIn("Retained uncertainty", user)
+        order = helper._order("breach", units=["breacher-1"], target="breach:north")
+        self.assertEqual(helper.clean_order(order), ({"type": "breach", "units": ["breacher-1"], "target": "breach:north"}, 0))
+
     def test_fire_mission_fields_reach_schema_legal_prompt_and_clean_orders(self):
         order = {"type": "fire_mission", "units": ["gun"], "target": "contact:old", "ammo": "HE", "quantity": 2}
         self.assertEqual(helper.clean_order(order)[0], order)
@@ -256,7 +297,7 @@ class NewerOrders(unittest.TestCase):
         item = helper.SCHEMA["properties"]["orders"]["items"]
         for kind in ("return_to_base", "land", "board", "unload", "build_structure", "allocate_uav", "upgrade_uav_factory", "lay_guns", "recover_guns"):
             self.assertIn(kind, item["properties"]["type"]["enum"])
-        self.assertEqual(len(helper.ORDER_TYPES), 20)
+        self.assertEqual(len(helper.ORDER_TYPES), 21)
         allocation = item["properties"]["allocation"]["anyOf"][0]
         self.assertEqual(sorted(allocation["required"]), ["large", "medium", "small"])
         self.assertEqual(sorted(item["required"]), sorted(k for k in item["properties"]))  # strict schemas need every field
@@ -320,6 +361,24 @@ class NewerOrders(unittest.TestCase):
         self.assertEqual(out["economy"]["buildings"][0]["under_construction_s"], 20)
         self.assertEqual(out["economy"]["can_construct"], {"refinery": 250})
         self.assertEqual(out["economy"]["cannot_construct"], {"helo_factory": "Needs Steel Mill"})
+
+    def test_observation_passes_economy_facts(self):
+        economy = {"gold": 600.0, "baseline_per_second": 0.25, "base_income_per_second": 0.4167, "stockpiles": {}, "deposits": [], "trade": {},
+                   "mining": {"miner_load_per_second": 1.25, "miner_trip_capacity": 50.0}, "buildings": [],
+                   "outpost_income": {"held": 2, "gold_per_second_each": 0.1667},
+                   "catalogue": [{"product": "abrams", "cost": 350.0, "seconds": 40.0, "error": "Needs 1 Steel", "materials": {"steel": 1}},
+                                 {"product": "infantry", "cost": 50.0, "seconds": 20.0, "error": ""}],
+                   "structures": [{"kind": "iron_mine", "cost": 250.0, "seconds": 45.0, "error": "", "makes": ["miner"], "unlocks": ["steel_mill"],
+                                   "unlocks_products": [], "effect": "Claims an iron deposit"}]}
+        observation = {"time": 0.0, "side": "blue", "home": [0.0, 0.0], "own": {"units": [], "economy": economy, "sites": []},
+                       "contacts": [], "reports": [], "objectives": []}
+        out = helper.compact(observation, {"decision": 1})["economy"]
+        self.assertEqual(out["base_gold_per_second"], 0.42)
+        self.assertEqual(out["mining"]["miner_trip_capacity"], 50.0)
+        self.assertEqual(out["materials_per_unit"], {"abrams": {"steel": 1}})
+        self.assertEqual(out["outpost_income"]["held"], 2)
+        self.assertEqual(out["construction_details"]["iron_mine"],
+                         {"seconds": 45.0, "makes": ["miner"], "unlocks": ["steel_mill"], "effect": "Claims an iron deposit"})
 
     def test_reply_drops_unused_null_fields(self):
         order = helper._order("board", units=["E-1"], carrier="E-9")

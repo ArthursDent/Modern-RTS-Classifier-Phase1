@@ -22,6 +22,7 @@ const Production = preload("res://campaign/production.gd")
 const Economy = preload("res://campaign/economy.gd")
 const Mining = preload("res://campaign/mining.gd")
 const Diplomacy = preload("res://campaign/diplomacy.gd")
+const FuelRules = preload("res://campaign/fuel.gd")
 const Data = preload("res://campaign/production_data.gd")
 const Knowledge = preload("res://campaign/commander/knowledge.gd")
 const Orders = preload("res://campaign/commander/orders.gd")
@@ -403,6 +404,8 @@ func _step_economy(delta: float) -> void:
 		if id == "":
 			continue
 		_built.blue += 1
+		if done.product == "miner":
+			forces._units[id]["resource"] = Mining.resource_of_mine(done.get("kind","gold_mine"))
 		if not (forces._units[id].get("aircraft",false) or forces._units[id].get("miner",false) and blue_provider != null):
 			forces.submit_move(id,done.rally)
 		if blue_provider != null:
@@ -526,9 +529,13 @@ func _red_economy_view(side := "red") -> Dictionary:
 		var spec: Dictionary = Data.PRODUCTS[product]
 		var maker: Dictionary = makers.get(product,{})
 		var error := "No %s" % Data.BUILDINGS.get(spec.get("building",""),{}).get("name","building") if maker.is_empty() \
-			else producer.queue_error(maker.id,product,bank.gold,bank.stockpiles,producer.available_population(bank))
-		catalogue.append({"product":product,"building":spec.get("building",""),"cost":float(spec.get("cost",0.0)),
-			"seconds":float(spec.get("seconds",0.0)),"error":error})
+			else producer.queue_error(maker.id,product,bank.gold,bank.stockpiles,producer.available_population(bank),bank)
+		var entry := {"product":product,"building":spec.get("building",""),"cost":Production.price(product,bank),
+			"seconds":float(spec.get("seconds",0.0)),"error":error}
+		var materials: Dictionary = Diplomacy.production_inputs(spec.get("building",""),product)
+		if not materials.is_empty():
+			entry["materials"] = materials # Per unit, besides gold: e.g. {"steel":1}.
+		catalogue.append(entry)
 	var deposits := []
 	for deposit: Dictionary in mining.deposits:
 		deposits.append({"id":deposit.id,"position":deposit.position,"owner":deposit.owner}) # Map features: public.
@@ -548,8 +555,10 @@ func _red_economy_view(side := "red") -> Dictionary:
 	if side == "red" or (blue_provider != null and (not human_mode or scenario == "fronts")):
 		for kind: String in STRUCTURE_KINDS:
 			var spot := _structure_site(kind,side)
+			var sites := _deposit_sites(kind,side,spot)
+			if Production.repeatable(kind): spot = {} if sites.is_empty() else {"position":sites[0].position}
 			var why: String = producer.requirement_error(kind)
-			if why == "" and producer.buildings.values().any(func(b): return b.kind == kind):
+			if why == "" and not Production.repeatable(kind) and producer.buildings.values().any(func(b): return b.kind == kind):
 				why = "Already built"
 			elif why == "" and spot.is_empty():
 				why = "No free site"
@@ -559,8 +568,11 @@ func _red_economy_view(side := "red") -> Dictionary:
 				why = "Needs %d workers" % producer.staff_required()
 			elif why == "" and bank.gold < Data.BUILDINGS[kind].cost:
 				why = "Needs %dg" % ceili(Data.BUILDINGS[kind].cost)
-			structures.append({"kind":kind,"cost":float(Data.BUILDINGS[kind].cost),"seconds":float(Data.BUILDINGS[kind].seconds),"error":why,
-				"position":spot.get("position",Vector2.ZERO)})
+			var offer := {"kind":kind,"cost":float(Data.BUILDINGS[kind].cost),"seconds":float(Data.BUILDINGS[kind].seconds),"error":why,
+				"position":spot.get("position",Vector2.ZERO)}
+			if Production.repeatable(kind): offer["sites"] = sites
+			offer.merge(structure_facts(kind))
+			structures.append(offer)
 	var embassy: bool = producer.buildings.values().any(func(b): return b.kind == "embassy" and producer.operational(b.id))
 	var trucks: Array = trade_office.trucks(forces).values()
 	var factories := []
@@ -576,7 +588,13 @@ func _red_economy_view(side := "red") -> Dictionary:
 			"upgrade_cost":Production.uav_upgrade_cost(level),"upgrade_seconds":Production.uav_upgrade_seconds(level),
 			"sizes":Data.UAV_SIZES.slice(0,level),"capacity":capacity,
 			"allocation":{"isr":producer.uav_allocation(building.id,"isr"),"attack":producer.uav_allocation(building.id,"attack")}})
-	return {"gold":bank.gold,"baseline_per_second":mining.baseline_rate(producer),"buildings":buildings,
+	return {"gold":bank.gold,"baseline_per_second":mining.baseline_rate(producer),"base_income_per_second":bank.income_per_minute/60.0,
+		"mining":{"miner_load_per_second":Mining.LOAD_RATE,"miner_ore_per_second":Mining.ORE_RATE,"miner_trip_capacity":Mining.CAPACITY,
+			"full_rate_miners_per_deposit":Mining.FULL_MINERS,"extra_miner_loss":Mining.CROWD_LOSS,
+			"miner_prices":[float(Data.SETTINGS.get("miner_first_cost",Data.PRODUCTS.miner.cost)),float(Data.SETTINGS.get("miner_second_cost",Data.PRODUCTS.miner.cost)),
+				float(Data.PRODUCTS.miner.cost)],"miners_bought":bank.miners_bought,
+			"note":"A Miner earns only while loading; trip income depends on deposit-to-mine distance and crowding. Moving it with an order interrupts its trip."},
+		"buildings":buildings,
 		"population":{"total":floori(bank.population+0.000001),"working_age":bank.working_age_count(),
 			"staffed":producer.staffed_workers(),"available":producer.available_population(bank),
 			"subsidize_remaining":bank.subsidize_remaining,"subsidize_cost":bank.subsidize_cost(),
@@ -585,6 +603,52 @@ func _red_economy_view(side := "red") -> Dictionary:
 		"catalogue":catalogue,"structures":structures,"deposits":deposits,"stockpiles":bank.stockpiles.duplicate(),
 		"trade":{"embassy":embassy,"suppliers":suppliers,"trucks":trucks.size(),
 			"idle_trucks":trucks.filter(func(t): return t.delivery_state == "idle").size()}}
+
+# Interface v7 (2026-11-29): what a building makes, unlocks and does, from the live rules, so a commander can judge an
+# investment. Factual only: no advice. "unlocks" lists buildings that require it; "unlocks_products" products that require it.
+static func structure_facts(kind: String) -> Dictionary:
+	var spec: Dictionary = Data.BUILDINGS.get(kind,{})
+	var facts := {"makes":spec.get("products",[]).duplicate()}
+	facts["unlocks"] = STRUCTURE_KINDS.filter(func(k): return kind in Data.BUILDINGS.get(k,{}).get("requires",[]))
+	facts["unlocks_products"] = Data.PRODUCTS.keys().filter(func(p): return kind in Data.PRODUCTS[p].get("requires",[]))
+	var effect := ""
+	match kind:
+		"gold_mine": effect = "Pays %.2f gold/s while operational; Miners deliver gold here" % Mining.BASELINE
+		"iron_mine": effect = "Claims an iron deposit; its Miners haul Iron Ore to a Steel Mill"
+		"steel_mill": effect = "Refines %d Iron Ore into 1 Steel every %d s; materials_per_unit shows which products use Steel" % [Mining.ORE_PER_STEEL,Mining.STEEL_SECONDS]
+		"rare_earth_mine": effect = "Claims a rare earth deposit; its Miners haul Rare Earth to a Chip Factory"
+		"chip_factory": effect = "Refines %d Rare Earth into 1 Semiconductor Chip every %d s" % [Mining.REE_PER_CHIP,Mining.CHIP_SECONDS]
+		"oil_well": effect = "Pumps %.1f crude/s through a pipeline to a Refinery" % FuelRules.CRUDE_RATE
+		"refinery": effect = "Refines %d crude into 1 Fuel every %.1f s; vehicles and aircraft burn Fuel" % [FuelRules.CRUDE_PER_FUEL,FuelRules.FUEL_SECONDS]
+		"munitions_foundry": effect = "Makes 1 Advanced Munitions from %d Steel, %d Chip and %d Fuel every %d s" % [int(Data.SETTINGS.get("munitions_steel",1)),
+			int(Data.SETTINGS.get("munitions_chips",1)),int(Data.SETTINGS.get("munitions_fuel",1)),int(Data.SETTINGS.get("munitions_seconds",30.0))]
+		"antiair_battery": effect = "Fixed anti-air defence; placing it uses 1 Advanced Munitions"
+		"embassy": effect = "Enables trade negotiation with suppliers"
+	if spec.get("includes","") != "":
+		effect += ("; " if effect != "" else "")+"includes one %s" % Data.PRODUCTS[spec.includes].name
+	if effect != "":
+		facts["effect"] = effect
+	return facts
+
+# Where a commander may put a mine (user, 2026-11-29): every free deposit of the resource it claims, anywhere on the map,
+# as "deposit:<id>", ordered from `default` (the map's own _structure_site choice, so it stays first) or else from the side's
+# first building. A Gold Mine is also offered "base" (the open-ground spot) while the side has none, so a start without one
+# still builds it at home. Empty for other kinds.
+func _deposit_sites(kind: String, side: String, default: Dictionary) -> Array:
+	if not Production.repeatable(kind):
+		return []
+	var producer = red_production if side == "red" else production
+	var home: Vector2 = RED_HOME if side == "red" else BASE
+	if not default.is_empty():
+		home = default.position
+	elif not producer.buildings.is_empty():
+		home = producer.buildings.values()[0].position
+	var free: Array = mining.deposits.filter(func(d): return d.get("resource","gold") == Production.claims(kind) and d.owner == "" 		and Mining.remaining(d) > 0.0)
+	free.sort_custom(func(a,b): return a.position.distance_to(home) < b.position.distance_to(home))
+	var out: Array = free.map(func(d): return {"id":"deposit:"+d.id,"position":d.position})
+	if kind == "gold_mine" and not default.is_empty() and not producer.buildings.values().any(func(b): return b.kind == kind):
+		out.push_front({"id":"base","position":default.position})
+	return out
 
 # Where a side's next building of `kind` goes: a free deposit for a mine, the nearest known reservoir for an Oil Well,
 # otherwise open ground behind home (away from the enemy), clear of that side's buildings. {} if none.

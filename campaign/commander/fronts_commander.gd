@@ -160,12 +160,21 @@ func observation(side := "red", faction_knowledge = null, faction_orders = null)
 	var view := super(side,faction_knowledge,faction_orders)
 	var all := outposts()
 	view.objectives = targets(side).map(func(s): return {"id":"outpost:"+s,"kind":"outpost","position":all[s].position,"works":_works_near(all[s].position)})
+	# Ownership is public; only the observing side's capture timer is exposed.
+	view["outposts"] = []
+	for id: String in all:
+		var point := {"id":"outpost:"+id,"position":all[id].position,"owner":all[id].owner}
+		if all[id].owner != side: point["own_capture_seconds"] = float(all[id].progress)
+		view.outposts.append(point)
 	view.home = staging(side)
 	# The outposts this side holds, by take zone (the trench middle): hold_works puts idle rifles there.
 	view.holds = (ORDER if side == "red" else BLUE_ORDER).filter(func(s): return all.has(s) and all[s].owner == side) 		.map(func(s): return {"id":"hold:"+s,"position":all[s].position})
 	var producer = red_production if side == "red" else production
 	var pickup: Vector2 = Map.hub_anchor(side)
 	var bank = red_economy if side == "red" else game.economy
+	# Interface v7: each held outpost pays the shared bank (Economy.step_outposts), so outposts are part of income.
+	view.own.economy["outpost_income"] = {"held":OutpostCapture.held(all,side),"gold_per_second_each":bank.outpost_gold_rate()/60.0,
+		"population_per_minute_each":float(Data.SETTINGS.get("outpost_population",10.0))}
 	view.own.economy["production_limits"] = []
 	for building: Dictionary in producer.buildings.values():
 		var slots: int = Data.MAX_QUEUE-building.queue.size()

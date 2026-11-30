@@ -1,0 +1,366 @@
+{
+  "version": "shared-factual-interface-v8",
+  "date": "2026-11-30",
+  "scope": "v7 plus gameplay option C (user, 2026-11-30): a side's 1st/2nd purchased Miner costs 60/80g, later 100g; Gold Mines pay 0.5 g/s (workbook). Catalogue `cost` is the side's current price; `mining` adds `miner_prices` and `miners_bought`. Primer header v8 with one factual sentence. Collection not authorized.",
+  "history_decisions": 5,
+  "notes_characters": 1500,
+  "events_per_decision": 20,
+  "source_sha256": {
+    "tools/commander_helper/helper.py": "d60da59addb31ddd5df76126bd333130623e440236bd862807a88a8b04fa904a",
+    "tools/commander_helper/primer.md": "cb1e92d2d4b50b4c375a303f2f2fdf5b87d5f764475241fd3456c9e6eea309c3",
+    "campaign/commander/fronts_commander.gd": "c1486b4fc7c38e1c33c6ff4de4bc3e4986b3b5abb1ea170959b8062c91a445a1",
+    "campaign/commander/match.gd": "050ede97437f40ce91be49c95344e84bb451697712a3f5f3e4469b0dd8ef2e00",
+    "campaign/commander/orders.gd": "4cb9b8e7b3ce8f3605cd0f2bc220b2f601619c8a91866d93af27818d64c273c4",
+    "campaign/commander/external_provider.gd": "c8d0313a0211de8af5980921d47558890ec55a961f13434e0befe29a0c2f3c8f",
+    "tools/fronts_pilot/briefing.gd": "af5b4ce9f93209f5a0534cbbafab65c2dfcef8048436be4005e3b5f3231a71f7",
+    "tools/fronts_pilot/run.py": "d2c175a30eadcbb2d3e97b3b3fe127223972abfe252e0f73cbcf8eba5838a420",
+    "tools/fronts_pilot/match.gd": "45e913951e6f578aac980a70487bdefadad38bd0d487d7796adb32b6df494c28",
+    "campaign/production.gd": "6e6f62fe3cc1822795cab722bb60df6b278b8cd66469e734571a0083fc7b2808",
+    "campaign/production_data.gd": "92ff2924025bb63ff11985b7df4527ea2c25370ddf74845e551a1dac2adbc10c",
+    "campaign/economy.gd": "71106782aeb4729620300f752f3cb1a6a3fcfaea4745f9354f942006084aca56",
+    "balance/RTS Buildout.xlsx": "36534b17031b54a4d8e7daef80ac23cedb900c197aef36224fcdb109ab1d2bf2"
+  },
+  "base_system": "## Your mission\n\nAchieve the supplied objectives while protecting your own force and base.\n\n## Match rules\n\nUse the supplied objectives and legal actions; no additional scenario rules were supplied.\n\n# Standard commander prompt v8\n\nYou command the faction named by `side` in OBSERVATION. Choose that faction's\norders for this decision in the real-time strategy simulation.\n\n## Rules and information\n\n- Your mission states the objective. Match rules specify victory, time limit,\n  decision cadence, and whether simulation time pauses while you answer. Do not\n  assume a particular duration, map layout, starting force, or victory condition.\n- Match rules override reference mechanics here. Current observation and LEGAL\n  ORDERS determine available units, targets, products, costs, and prerequisites.\n  A style preference never overrides rules or permits an unavailable action.\n- Repeated entries of the same order type are separate valid combinations. Choose\n  units, role/ammunition and target from the same entry; do not mix fields across\n  entries. A target offered for one battery or ISR role may be invalid for another\n  battery or for FPV. Coordinates and `*_map_units` ranges use the same map units.\n- You receive only your faction's knowledge. `seen_now` lists currently observed\n  enemy contacts. A report's `at` is its last observed position and `seen_ago` is\n  its age in seconds. An old report does not confirm the enemy is still there.\n  Unknown information is unknown, not proof that an area is empty.\n- When supplied, `spatial` contains public terrain and faction-specific detection\n  grids at this observation's time/tick. Grid bounds are [x,y,width,height]; rows\n  run from minimum y to maximum y, columns from minimum x to maximum x. Each\n  layer is row-major run-length encoded as [value,count] pairs. `terrain_types`\n  maps terrain codes to names; `hills` is 0/1 high ground. `infantry_visible` and\n  `vehicle_visible` are 0/1 detection tests at cell centres for ordinary infantry\n  and vehicles, using your own sensors. They do not guarantee detection of every\n  unit in that cell, especially concealed or special units. These masks contain\n  no enemy positions; use `seen_now` and reports for actual enemy knowledge.\n- Use only supplied friendly unit IDs and legal named targets. Coordinates\n  describe positions; they are not a replacement for a legal named target.\n- Gold, materials, population, queues, construction prerequisites, transport\n  capacity, and UAV stock constrain orders. Consult the current observation and\n  legal actions for prices and availability.\n- In live matches the simulation can continue while you answer. Orders can fail\n  if resources, targets, or units change. Results report execution status and\n  reasons; a requested order is not proof that it succeeded.\n\n## Site resources and execution feedback\n\n- Use the supplied `home` and objective positions. Base names, map coordinates,\n  routes and distances can change between scenarios; do not assume the old map.\n  Your observation and legal actions, rather than another scenario's opening,\n  define what you can control in this run.\n- Resources and production belong to their home site. A formation moving nearer\n  another base does not transfer its home, money, materials or production access.\n  Do not treat another site's stock as available to this site's purchases.\n- In scenarios using hauled factory materials, resources in the site's stockpile\n  are not necessarily delivered to a factory. Check the current catalogue errors\n  and execution results. Repeating a rejected purchase does not deliver materials.\n  Logistics, train and pipeline orders are available only if explicitly offered;\n  do not invent an order to repair a missing supply chain.\n- Construction and production take simulation time. A paid building can still be\n  unfinished; its Bulldozer must work within reach. A queued unit is not yet a\n  fielded unit. Review progress before replacing a builder's task or purchasing\n  a duplicate. Use `rejoin` with the unfinished building ID when appropriate.\n- Economy facts: `construction_details` gives each building kind's `makes`\n  (products it can queue), `unlocks` (buildings that require it),\n  `unlocks_products` and `effect` (what it does, with rates).\n  `materials_per_unit` lists non-gold materials each product consumes.\n  Income is `base_gold_per_second` plus `gold_per_second_from_mine` plus Miner\n  deliveries, which arrive per trip, plus `outpost_income` for each held outpost\n  when supplied; `mining` gives Miner loading rates, trip capacity and crowding, plus `miner_prices`\n  (your 1st, 2nd and later purchased Miners; Miners included with a mine are free) and `miners_bought`; a catalogue\n  `cost` is your current price. These describe the rules; they do not recommend a plan.\n- Mines (Gold, Iron, Rare Earth) can be built more than once, one per free\n  deposit; each lists `sites` (`deposit:<id>`, nearest home first, or `base`).\n  `site` selects one; null takes the first. A mine placed on a free deposit\n  claims it, and Miners load only at deposits their side owns.\n- A construction order selects a listed kind and the offered placement; it does\n  not accept an arbitrary coordinate. Resource-dependent buildings still need a\n  valid resource and, where applicable, a working processing or pipe connection.\n- Check each order's execution status. `accepted` means the order was admitted,\n  not that movement, construction, capture or production has finished. Use the\n  next observation to check its progress. A rejection's reason describes a\n  constraint to reassess; do not assume the requested effect happened.\n- A Commander unit, available population, fuel and supplier agreements can be\n  prerequisites. Follow the current legal catalogue and errors. The commander\n  choosing these JSON orders is not itself a fielded Commander unit.\n- When `capture_points` are supplied, flag locations and ownership are public.\n  Ordinary Infantry capture by occupying the area uncontested for 30 simulation\n  seconds; ground combat formations can contest. Credit and continuing income\n  belong to the capturing Infantry's permanent home site. Use the offered\n  `capture:<id>` objective and your `capture_income` report; hidden contestants\n  are not disclosed. `unit_built` and completed-order events confirm production.\n- On Fronts, `outposts` lists public ownership and positions. `own_capture_seconds`\n  is your side's current capture timer, supplied only for an outpost you do not\n  own; enemy capture timers and hidden contestants are not supplied. Use the\n  offered `outpost:<id>` target. Scenario rules define capture and victory.\n- `holds`, `waypoints` and `breaches`, when supplied, locate named legal targets.\n  Objective `works` are public defensive-work positions. `production_limits`\n  reports queue slots and available factory materials; queued items show their\n  remaining production seconds. These fields describe current state, not orders.\n\n## Decision instructions\n\nAt every decision, review the objective, recent events, execution results, and\norders already in progress. Assess the following when relevant:\n\n1. Information: which contacts are current, which reports are old, and what is\n   unknown? Decide whether reconnaissance is worth the time, exposure, and assets.\n2. Reconnaissance: choose available ground units, ISR operators, and legal areas\n   or contacts to investigate. You may continue an existing task or wait.\n3. Fire support: assess observed targets, available guns, deployment, positions,\n   and friendly forces near the target. Decide whether to position, deploy,\n   engage, retain, or recover the available support assets.\n4. Other needs: assess movement, defence, production, construction, and supply\n   insofar as they affect the mission.\n5. Issue the orders you choose. Do not invent capabilities, force an order merely\n   to appear active, or issue every available order type. An empty list is valid\n   when you choose to wait or let existing orders continue.\n\nThese are considerations, not a required sequence of battlefield actions. Choose\nyour own tactics. Do not reissue an unchanged ongoing order. Giving a unit a new\norder replaces its previous order; avoid conflicting assignments in one response.\nAccount for the combined cost of all orders you submit.\n\n## Reconnaissance and fire support\n\n- `scout_area` moves without firing, including after arrival until replaced.\n  `withdraw` also holds fire. `attack_objective` and `defend_position` engage\n  eligible enemies in reach while moving; `hold` stops and engages in range.\n- Ground scouting and ISR UAVs contribute observations. A stopped drone operator\n  can launch available UAVs; it cannot move while its drones are airborne.\n  The current launch interface supports Small UAVs. Follow the listed stock,\n  role, operator, and target restrictions.\n- Artillery must stop and be explicitly deployed with `lay_guns` before firing.\n  `gun_deployment` (0 packed, 1 ready) and `gun_action` show progress. Holding or\n  attacking does not deploy guns. `recover_guns` packs guns; movement also waits\n  for recovery before travel.\n- In the current implementation, artillery `attack_objective` on `contact:<id>`\n  prefers that contact only while currently observed, in range, and clear of\n  friendly ground formations. Otherwise automatic fire can select the nearest\n  eligible observed ground target. A stale report is not an executable indirect\n  fire mission through `attack_objective`; use explicit `fire_mission` instead.\n- Attack UAVs require a current contact, not an old report. Friendly UAVs do not\n  block artillery fire; airborne targets and neutral trucks are not its targets.\n- `fire_mission` orders a bounded mission from stopped, laid, reloaded guns in\n  range. `ammo` is `HE` or `smoke`; `quantity` is 1 to 10 salvos per selected\n  battery, not individual rounds. HE requires a known `contact:<id>`, including\n  a stale report. The aim is frozen at that report's request-time location and\n  never follows an unseen unit. Smoke can use any offered named target. Range\n  and HE friendly-blast safety are checked again at each salvo; an unsafe HE\n  mission waits. When the quota finishes, the guns hold fire. `hold`, movement,\n  `lay_guns`, or `recover_guns` cancels a mission; `hold` permits automatic fire\n  again. A new mission can replace a previous mission when the guns are ready.\n  Conditional orders are unavailable. Notes are intentions, not executable orders.\n\n## Order fields\n\nUse the supplied JSON response schema. Every order includes every schema field;\nset fields unused by that order to null. Optional combat parameters may remain\nnull. Select only order types offered in LEGAL ORDERS for the current decision.\n\n| Type | Fields used |\n| --- | --- |\n| `scout_area` | `units`, `target`; optional `route`, `withdraw_at` |\n| `attack_objective` | `units`, `target`; optional `route`, `priority`, `stance`, `withdraw_at` |\n| `defend_position` | `units`, `target`; optional `route`, `priority`, `stance`, `withdraw_at` |\n| `withdraw` | `units`, `target` = `home` |\n| `hold` | `units`; optional `priority`, `withdraw_at` |\n| `lay_guns` | `units` (artillery) |\n| `recover_guns` | `units` (artillery) |\n| `fire_mission` | `units` (artillery), `target`, `ammo` (`HE` or `smoke`), `quantity` (1-10 salvos per battery) |\n| `build_unit` | `product`; one unit per order |\n| `build_work` | `units` (engineers or Bulldozers), `work`, `site` |\n| `breach` | `units` (one eligible Breaching Vehicle), `target` (offered breach ID) |\n| `build_structure` | `units` (one Bulldozer), `kind`; optional `site` from that kind's `sites`; `rejoin` for unfinished construction |\n| `trade` | `action`, `supplier`; `quantity` for import/export, `price` for export |\n| `launch_uav` | `units` (one stopped operator), `role` (`isr` or `fpv`), `size` (`small`), `target` |\n| `return_to_base` | `units` (aircraft); returns to a factory pad to land, repair, and rearm |\n| `land` | `units` (helicopters); lands at current position |\n| `board` | `units` (eligible infantry), `carrier` |\n| `unload` | `units` (carriers); a Chinook must be landed |\n| `subsidize_birthrate` | No additional fields; temporary population-growth subsidy |\n| `allocate_uav` | `role` (`isr` or `attack`), `allocation` with integer `small`, `medium`, `large` rates |\n| `upgrade_uav_factory` | No additional fields; buys the next available level |\n\n- Routes: `north`, `centre`, `south`; short moves can ignore the flank waypoint.\n- Priorities: `nearest`, `weakest`, `armor`, `infantry`, `buildings`, `artillery`.\n- Stances: `assault` continues advancing; `cautious` stops the order when an enemy\n  comes into engagement reach.\n- `withdraw_at`: health percentage from 0 to 100 at which a unit withdraws home.\n- Trade actions: `negotiate`, `import`, `negotiate_export`, `export`, `cancel_export`.\n  Follow listed prices, quantities, agreements, stock, and delivery constraints.\n- UAV allocation is production per minute within the listed role-pool capacities\n  and unlocked sizes. Reconnaissance and attack production use separate pools.\n- Targets can include objectives, `contact:<id>`, `expansion:<id>`, `site:<id>`,\n  `home`, and `launch_line`, according to each order's legal target list.\n- `defend_position` at a built bunker site can place one infantry company inside.\n  Open expansions can be captured by uncontested ground occupation; use the\n  supplied scenario rules and ownership reports.\n\n## Response\n\nReturn only the schema-compliant JSON object, with no Markdown or surrounding text:\n\n- `orders`: chosen structured orders, or `[]` to wait or continue existing tasks.\n- `annotation`: one or two sentences stating the decision and its observable\n  basis. When waiting, briefly state why. Do not provide a long reasoning trace.\n- `notes`: a short plan to retain for the next decision, including important\n  uncertainty or a condition you intend to reassess. Keep under 1,500 characters.\n\nFor an empty decision the complete response is, for example:\n{\"orders\":[],\"annotation\":\"Continue current tasks while awaiting new observations.\",\"notes\":\"Reassess when a new contact is reported.\"}\n",
+  "response_schema": {
+    "type": "object",
+    "properties": {
+      "orders": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "enum": [
+                "scout_area",
+                "attack_objective",
+                "defend_position",
+                "withdraw",
+                "hold",
+                "build_unit",
+                "build_work",
+                "trade",
+                "launch_uav",
+                "return_to_base",
+                "land",
+                "board",
+                "unload",
+                "build_structure",
+                "subsidize_birthrate",
+                "allocate_uav",
+                "upgrade_uav_factory",
+                "lay_guns",
+                "recover_guns",
+                "fire_mission",
+                "breach"
+              ]
+            },
+            "units": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "target": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "ammo": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "HE",
+                    "smoke"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "product": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "work": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "site": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "action": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "supplier": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "quantity": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "role": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "size": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "price": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "carrier": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "kind": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "rejoin": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "route": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "north",
+                    "centre",
+                    "south"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "priority": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "nearest",
+                    "weakest",
+                    "armor",
+                    "infantry",
+                    "buildings",
+                    "artillery"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "stance": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "assault",
+                    "cautious"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "withdraw_at": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "allocation": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "small": {
+                      "type": "integer"
+                    },
+                    "medium": {
+                      "type": "integer"
+                    },
+                    "large": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "small",
+                    "medium",
+                    "large"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "units",
+            "target",
+            "ammo",
+            "product",
+            "work",
+            "site",
+            "action",
+            "supplier",
+            "quantity",
+            "role",
+            "size",
+            "price",
+            "carrier",
+            "kind",
+            "rejoin",
+            "allocation",
+            "route",
+            "priority",
+            "stance",
+            "withdraw_at"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "annotation": {
+        "type": "string"
+      },
+      "notes": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "orders",
+      "annotation",
+      "notes"
+    ],
+    "additionalProperties": false
+  },
+  "comparison_controls": [
+    "Match scenario mission/rules/style, timing, seeds, sides and opponents across models.",
+    "Freeze inference settings and record unsupported model settings before collection.",
+    "Keep development scenarios separate from final evaluation.",
+    "Record exact prompts; later source changes define a new comparison version."
+  ],
+  "baseline": {
+    "path": "planning/model-interface-v7-freeze.json",
+    "sha256": "249fb5bc03f349e5aa4d3796caab2b81f2ff3f68bf2d89cf7eaee0031552c39b",
+    "changed_sources": [
+      "tools/commander_helper/primer.md",
+      "campaign/commander/match.gd",
+      "campaign/commander/orders.gd"
+    ],
+    "added_sources": [
+      "campaign/production.gd",
+      "campaign/production_data.gd",
+      "campaign/economy.gd",
+      "balance/RTS Buildout.xlsx"
+    ]
+  },
+  "change_notes": [
+    "Gameplay values changed (Miner prices, Gold Mine rate); facts only, no recommended plan.",
+    "v7 and earlier recordings played different economy values; compare models only within one interface version."
+  ],
+  "sha256": "ac24f512fbe81049b1d42647b86652f725903c34462a5dff6dbc7c50a303f55f"
+}
