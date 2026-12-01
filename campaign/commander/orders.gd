@@ -35,6 +35,8 @@ extends RefCounted
 # at a bunker site puts an infantry company into the bunker), or "expansion:<id>" for an open neutral resource site
 # (observation "expansions"; units standing there uncontested capture it).
 
+const HardOil = preload("res://campaign/commander/hard_oil.gd")
+const ConcealedRoute = preload("res://campaign/commander/concealed_route.gd")
 const Data = preload("res://campaign/production_data.gd")
 const Diplomacy = preload("res://campaign/diplomacy.gd")
 const World = preload("res://shared/world.gd")
@@ -42,14 +44,14 @@ const Breaching = preload("res://campaign/breaching.gd")
 const Production = preload("res://campaign/production.gd")
 
 const TYPES := ["scout_area","attack_objective","defend_position","withdraw","hold","build_unit","build_work","trade","launch_uav","return_to_base","land","board","unload","build_structure",
-	"subsidize_birthrate","allocate_uav","upgrade_uav_factory","lay_guns","recover_guns","fire_mission","breach"]
+	"subsidize_birthrate","allocate_uav","upgrade_uav_factory","lay_guns","recover_guns","fire_mission","breach","build_pipeline"]
 const MOVES := ["scout_area","attack_objective","defend_position","withdraw","hold"]
 const UNAVAILABLE := {} # Order types the faction cannot use at all.
-const RED_WORKS := ["wall","bunker"]
+const RED_WORKS := ["wall","bunker","trench"]
 const BUILDER_ROLES := ["engineer","builder"] # Engineers and Bulldozers build works.
 const ARRIVED := 8.0 # Map units: a unit this close to its order's point has arrived.
 const ARTILLERY_STANDOFF := 0.8 # Artillery sent at a target stops this share of its range short.
-const ROUTES := ["north","centre","south"]
+const ROUTES := ["north","centre","south","woods"]
 const STANCES := ["assault","cautious"]
 const PRIORITIES := ["nearest","weakest","armor","infantry","buildings","artillery"] # Forces.TARGET_PRIORITIES
 const LANE_OFFSET := 110.0 # Map units a flank route's waypoint sits beside the straight line.
@@ -57,6 +59,7 @@ const LANE_MIN := 150.0 # Shorter moves ignore the route.
 const CAUTIOUS_REACH := 1.2 # A cautious order stops when an enemy is within this share of a unit's fire range.
 const FPV_LAUNCH_RANGE := 270.0 # Same launch-target limit for offers and validation.
 
+var outposts_for_oil := {}
 var next_id := 1
 var faction := "red"
 
@@ -162,7 +165,7 @@ static func available(observation: Dictionary) -> Dictionary:
 			if site.state == "built":
 				continue
 			var works: Array = site.works.filter(func(w): return RED_WORKS.has(w) and (site.state == "empty" or site.work == w))
-			open.append({"site":site.id,"works":works,"cost":works.map(func(w): return {"work":w,"gold":0.0 if site.state == "under_way" else float(Data.WORKS[w].cost),"seconds":float(Data.WORKS[w].seconds)})})
+			open.append({"site":site.id,"works":works,"cost":works.map(func(w): return {"work":w,"gold":0.0 if site.state == "under_way" else work_cost(w),"seconds":float(Data.WORKS[w].seconds)*(Breaching.Field.PIECE_FRACTION if w == "trench" else 1.0)})})
 		if open.is_empty():
 			unavailable.append({"type":"build_work","reason":"Every site is built"})
 		else:
@@ -175,6 +178,9 @@ static func available(observation: Dictionary) -> Dictionary:
 	if not buildable.is_empty():
 		legal.append({"type":"build_structure","structures":buildable.map(func(s): return _structure_offer(s)),
 			"targets":[],"units":observation.own.units.filter(func(u): return u.role == "builder").map(func(u): return u.id),"constraints":"Paid when placed; one Bulldozer in \"units\" walks to the site and builds while it stands there"})
+	var pipes: Array = economy.get("hard_oil",{}).get("pipes",[])
+	if not pipes.is_empty():
+		legal.append({"type":"build_pipeline","units":observation.own.units.filter(func(u): return u.role == "builder").map(func(u): return u.id),"sites":pipes})
 	# Trade.
 	var trade: Dictionary = economy.get("trade",{})
 	if trade.is_empty():
@@ -240,6 +246,8 @@ static func option_count(actions: Dictionary) -> Dictionary:
 				n = entry.products.size()
 			"build_structure":
 				n = entry.structures.size()
+			"build_pipeline":
+				n = entry.sites.size()
 			"build_work":
 				for site: Dictionary in entry.sites:
 					n += site.works.size()
@@ -361,6 +369,11 @@ static func validate(order: Dictionary, observation: Dictionary) -> String:
 			if item.product == order.get("product",""):
 				return item.error
 		return "Cannot build %s" % order.get("product","")
+	if type == "build_pipeline":
+		var given: Variant = order.get("units",[])
+		if not given is Array or given.size() != 1: return "build_pipeline needs one Bulldozer"
+		if not observation.own.units.any(func(u): return u.id == given[0] and u.role == "builder"): return "A Bulldozer must build pipeline"
+		return "" if observation.own.economy.get("hard_oil",{}).get("pipes",[]).any(func(p): return p.id == order.get("site","")) else "Unknown or stale pipeline site"
 	if type == "build_structure":
 		var given: Array = order.get("units",[]) if order.get("units",[]) is Array else []
 		if given.size() != 1:
@@ -486,6 +499,8 @@ static func validate(order: Dictionary, observation: Dictionary) -> String:
 		return ""
 	if type == "withdraw" and order.get("target","home") != "home":
 		return "Withdraw goes home"
+	if not order.get("target","") is String:
+		return "target must be a string"
 	if resolve(order.get("target",""),observation) == null:
 		return "Unknown target %s" % order.get("target","")
 	return ""
@@ -520,6 +535,8 @@ func execute(order: Dictionary, observation: Dictionary, forces, time: float, si
 				error = _queue(id,order.product,side,time)
 			"trade":
 				error = _trade(id,order,side,forces,time)
+			"build_pipeline":
+				error = _pipeline(id,order,side,forces,time)
 			"build_structure":
 				error = _structure(id,order,observation,side,forces,time)
 			"subsidize_birthrate":
@@ -603,6 +620,12 @@ func _beside(forces, unit: Dictionary, goal: Vector2, lane):
 
 # Route a unit to `goal`, by a flank waypoint when `lane` is north or south and the move is long enough.
 func _route_to(forces, unit: Dictionary, goal: Vector2, lane) -> bool:
+	if lane == "woods" and unit.kind == "rifle":
+		var concealed: PackedVector2Array = ConcealedRoute.route(unit.position,goal,forces.field)
+		if not concealed.is_empty():
+			unit.route = forces.avoid_buildings(unit.position,concealed)
+			unit.destination = goal
+			return true
 	if lane not in ["north","south"] or unit.position.distance_to(goal) < LANE_MIN or not forces.theatre:
 		return forces._assign_route(unit,goal)
 	var line: Vector2 = unit.position.direction_to(goal)
@@ -654,6 +677,12 @@ func track(forces, time: float) -> void:
 		if order.status != "accepted" or order.type in ["build_unit","trade","build_structure"]:
 			continue
 		var alive: Array = order.units.filter(func(u): return _roster(forces).has(u))
+		if order.type == "build_pipeline":
+			if alive.is_empty(): _end(id,"interrupted","builder lost",time)
+			elif not _roster(forces)[alive[0]].has("pipe_queue"):
+				var finished: bool = forces.pipe_network != null and order.get("sections",[]).all(func(at): return forces.pipe_network.pipes.has(at))
+				_end(id,"completed" if finished else "interrupted","" if finished else "pipe route unfinished",time)
+			continue
 		if order.type == "build_work":
 			if forces.built_at(order.point) == order.work:
 				_end(id,"completed","",time)
@@ -774,11 +803,21 @@ func _structure(id: String, order: Dictionary, observation: Dictionary, side: Di
 			for site: Dictionary in item.sites:
 				if site.id == chosen: at = site.position
 		# The observation predates this reply: an earlier order in it may have built this kind or taken the site.
-		if not Production.repeatable(order.kind) and production.buildings.values().any(func(b): return b.kind == order.kind):
+		var max_count: int = 2 if order.kind in ["barracks","vehicle_factory"] else 1
+		if not Production.repeatable(order.kind) and production.buildings.values().filter(func(b): return b.kind == order.kind).size() >= max_count:
 			return "Already built"
 		if production.buildings.values().any(func(b): return b.position.distance_to(at) < 1.0):
 			return "Site taken; order it again at the next decision"
 		var claimed: String = Production.claims(order.kind)
+		if order.kind == "oil_well":
+			if production.buildings.values().any(func(b): return b.kind == "oil_well"):
+				var live: Dictionary = HardOil.observe(production,side.economy,forces,faction,outposts_for_oil)
+				if not live.wells.any(func(w): return w.id == chosen): return "Oil site taken or no useful refinery capacity"
+			else:
+				var reservoir: Dictionary = production.oil.site_at(at,true)
+				if reservoir.is_empty() or chosen != "oil:"+reservoir.id or Production.OilNetwork.remaining(reservoir) <= 0.0: return "Needs a discovered nondepleted reservoir"
+				var infrastructure: Array = forces.route_buildings("blue").values()+forces.route_buildings("red").values()+forces._enemies.values().filter(func(u): return u.get("structure",false))
+				if infrastructure.any(func(b): return b.position.distance_to(at) < Production.SPACING): return "Oil site taken"
 		if chosen.begins_with("deposit:") and side.get("mining") != null and side.mining.free_deposit(claimed,at).is_empty():
 			return "Deposit taken; order it again at the next decision"
 		if side.economy.working_age_count() < production.staff_required():
@@ -882,6 +921,9 @@ func _air_and_transport(order: Dictionary, forces, time: float) -> String:
 	return "" if done > 0 else last_error
 
 # Send engineers to build (or rejoin) a work at a named site, paying when it starts.
+static func work_cost(kind: String) -> float:
+	return float(Data.WORKS[kind].cost)*(Breaching.Field.PIECE_FRACTION if kind == "trench" else 1.0)
+
 func _work(id: String, order: Dictionary, observation: Dictionary, side: Dictionary, forces, time: float) -> String:
 	if side.get("economy") == null:
 		return "No economy"
@@ -892,7 +934,7 @@ func _work(id: String, order: Dictionary, observation: Dictionary, side: Diction
 		var blocked: String = forces.work_error(order.work,point,faction)
 		if blocked != "":
 			return blocked
-		cost = float(Data.WORKS[order.work].cost)
+		cost = work_cost(order.work)
 		if not side.economy.spend(cost):
 			return "Needs %dg" % ceili(cost)
 	var started := 0
@@ -943,3 +985,16 @@ func order_of(unit_id: String) -> Dictionary:
 
 func export_state() -> Dictionary:
 	return {"next_id":next_id,"orders":orders.duplicate(true),"assigned":assigned.duplicate(),"queued":queued.duplicate(true)}
+
+func _pipeline(id: String, order: Dictionary, side: Dictionary, forces, time: float) -> String:
+	if side.get("production") == null or side.get("economy") == null: return "No economy"
+	var live: Dictionary = HardOil.observe(side.production,side.economy,forces,faction,outposts_for_oil)
+	for pipe: Dictionary in live.pipes:
+		if pipe.id != order.site: continue
+		var error: String = forces.order_pipeline(order.units[0],side.production.oil,pipe.sections,side.economy,faction)
+		if error != "": return error
+		_release(order.units[0],time)
+		assigned[order.units[0]] = id
+		orders[id] = {"id":id,"type":"build_pipeline","units":order.units,"target":order.site,"sections":pipe.sections.duplicate(),"point":null,"status":"accepted","issued":time,"ended":-1.0,"reason":""}
+		return ""
+	return "Unknown or stale pipeline site"

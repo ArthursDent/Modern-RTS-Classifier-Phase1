@@ -32,6 +32,7 @@ def play(plan, folder, helper, frozen, attempt, paid):
         raise ValueError('Refusing to overwrite a match recording')
     seconds = plan['time_limit_s']
     config = dict(match_id=name, port=helper['port'], seconds=seconds, opponent=OPPONENT,
+                  opponent_difficulty=plan.get('opponent_difficulty', 'easy'),
                   mission='Command Blue to capture both enemy outposts while defending your own.',
                   rules=pilot.RULES.replace('300 simulated seconds', f'{seconds} simulated seconds'), collection=frozen)
     config_path = folder / (name + '-config.json')

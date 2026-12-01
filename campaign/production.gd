@@ -81,7 +81,7 @@ func import_state(state: Dictionary) -> void:
 
 # Mines (the buildings that include a Miner) may be built more than once by a commander, one per deposit (user, 2026-11-29).
 static func repeatable(kind: String) -> bool:
-	return Data.BUILDINGS.get(kind,{}).get("includes","") == "miner"
+	return kind == "oil_well" or Data.BUILDINGS.get(kind,{}).get("includes","") == "miner"
 
 # The deposit resource a building of `kind` claims when placed on a free one: its own deposit, or gold for a Gold Mine
 # (user, 2026-11-29: a Gold Mine built on a free gold deposit claims it; infantry capture still works). "" for none.

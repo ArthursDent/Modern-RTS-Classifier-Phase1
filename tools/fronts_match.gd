@@ -7,6 +7,7 @@ extends SceneTree
 # written as JSON. tools/fronts_batch.py runs a set of these in parallel.
 const STEP := 0.05
 const Balance = preload("res://campaign/balance.gd")
+const StartingPoints = preload("res://campaign/commander/starting_points.gd")
 var game
 
 func _initialize() -> void:
@@ -22,6 +23,13 @@ func _args() -> Dictionary:
 static func _fighting(roster: Dictionary) -> int:
 	return roster.values().filter(func(u): return not u.get("structure",false) and not u.get("unarmed",false) and u.kind != "delivery_truck").size()
 
+static func _army_hp(roster: Dictionary) -> int:
+	var total := 0.0
+	for u: Dictionary in roster.values():
+		if not u.get("structure",false) and not u.get("unarmed",false) and u.kind != "delivery_truck":
+			total += float(u.get("hp",0.0))
+	return roundi(total)
+
 func _run() -> void:
 	var args := _args()
 	var red: String = args.get("red","balanced")
@@ -33,7 +41,10 @@ func _run() -> void:
 	var workbook: bool = args.get("workbook","1") != "0"
 	if workbook: Balance.load_workbook()
 	game = load(ProjectSettings.get_setting("application/run/main_scene")).instantiate()
-	game.map_options = {"site":"blue_north","template":"fronts","red":red,"blue":blue}
+	game.map_options = {"site":"blue_north","template":"fronts","red":red,"blue":blue,
+		"red_difficulty":args.get("red_difficulty","easy"),"blue_difficulty":args.get("blue_difficulty","easy"),
+		"red_flags":args.get("red_flags",""),"blue_flags":args.get("blue_flags",""),
+		"start":args.get("start","start_1")}
 	root.add_child(game)
 	current_scene = game
 	game.set_physics_process(false)
@@ -47,6 +58,7 @@ func _run() -> void:
 		quit(2)
 		return
 	var hub = game.registry.records.blue_hub.production
+	var start_audit := StartingPoints.audit(commander,args.get("start","start_1"),game)
 	var start_kinds := {"red":_finished(commander.red_production),"blue":_finished(hub)}
 	var owners := {}
 	for site: String in game.registry.outposts: owners[site] = game.registry.outposts[site].owner
@@ -59,6 +71,9 @@ func _run() -> void:
 	var works := {"red":{},"blue":{}} # side -> "own"/"enemy" outposts' works -> Trench/Bunker -> unit-seconds
 	var timeline := [] # every SAMPLE seconds: each side's gold, income, army by kind and HP, outposts held, phase
 	var phases := [] # commander phase changes: wave sent, withdrawn, regrouped
+	var outpost_seconds := {"red":0.0,"blue":0.0}
+	var army_hp := {}
+	var checkpoints := [300,600,900]
 	var lost_kinds := {"red":{},"blue":{}}
 	var kinds := {"red":_kind_of(game.forces._enemies),"blue":_kind_of(game.forces._units)}
 	var phase := {"red":commander.provider.phase,"blue":commander.blue_provider.phase}
@@ -75,6 +90,13 @@ func _run() -> void:
 				changes.append({"time":snappedf(t,0.1),"site":site,"from":owners[site],"to":now})
 				owners[site] = now
 		if fmod(t,1.0) < STEP: # Losses and production once a simulated second.
+			for site: String in owners:
+				var owner: String = owners[site]
+				if outpost_seconds.has(owner): outpost_seconds[owner] += 1.0
+			for cp: int in checkpoints:
+				var key := str(cp)
+				if not army_hp.has(key) and t >= float(cp):
+					army_hp[key] = {"red":_army_hp(game.forces._enemies),"blue":_army_hp(game.forces._units)}
 			for side: String in ["red","blue"]:
 				var roster: Dictionary = game.forces._enemies if side == "red" else game.forces._units
 				var current := _ids(roster)
@@ -110,6 +132,15 @@ func _run() -> void:
 		"new_buildings":{"red":_new(_finished(commander.red_production),start_kinds.red),"blue":_new(_finished(hub),start_kinds.blue)},
 		"rejected":commander.rejected,"works":works,"timeline":timeline,"phases":phases,"lost_kinds":lost_kinds,"workbook":Balance.summary() if workbook else "built-in values (workbook=0)"}
 	var text := JSON.stringify(summary,"  ",false)
+	summary["difficulty"] = {"red":args.get("red_difficulty","easy"),"blue":args.get("blue_difficulty","easy")}
+	summary["start_preset"] = args.get("start","start_1")
+	summary["start_audit"] = start_audit
+	summary["outpost_seconds"] = {"red":roundi(outpost_seconds.red),"blue":roundi(outpost_seconds.blue)}
+	summary["army_hp"] = army_hp
+	summary["flags"] = {"red":commander.provider.get("flags") if commander.provider.get("flags") != null else {},
+		"blue":commander.blue_provider.get("flags") if commander.blue_provider.get("flags") != null else {}}
+	summary["tactics"] = {"red":commander.provider.export_tactics(),"blue":commander.blue_provider.export_tactics()}
+	text = JSON.stringify(summary,"  ",false)
 	print(text)
 	if args.has("out"):
 		DirAccess.make_dir_recursive_absolute(str(args.out).get_base_dir())

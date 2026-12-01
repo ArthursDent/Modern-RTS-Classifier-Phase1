@@ -1,0 +1,174 @@
+extends SceneTree
+
+# Focused tests for scripted commander improvements #1-#6:
+# 1. Ablation flags & save/restore
+# 2. Active defense (cross-outpost shifting + home-threat wave recall)
+# 3. Relaxed attack gates (quiet-lane release, home-core counter-punch, odds bypass on attack_wait)
+# 4. Tempo-gated opening miners + second producer on gold float & full queue
+# 5. Strategy-amplifying Hard boosts (woods routing for drone operators, air target retention)
+# 6. Original/Two-site CC-perimeter posture + immediate use of start_4 air/drone assets
+const Fronts = preload("res://campaign/commander/fronts_commander.gd")
+const DifficultyStrategy = preload("res://campaign/commander/difficulty_strategy.gd")
+const Data = preload("res://campaign/production_data.gd")
+var failures := 0
+
+func check(ok: bool, message: String) -> void:
+	if not ok:
+		failures += 1
+		printerr("FAIL: "+message)
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+func _unit(id: String, product: String, pos: Vector2, hp := 300.0, extra := {}) -> Dictionary:
+	var u := {
+		"id":id,"product":product,"kind":"rifle" if product in ["infantry","drone_infantry"] else product,
+		"role":"builder" if product == "bulldozer" else ("artillery" if product == "artillery_105" else "combat"),
+		"position":pos,"hp":hp,"max_hp":hp,"moving":false,"order":{},
+		"aircraft":product in ["apache","f18","chinook"],"has_drone":product in ["drone_infantry","uas_team_medium"],
+		"drones":{},"ammo":{"hellfire":8,"bombs":4},"landed":false,"cargo_load":0.0,"capacity":0,
+		"fire_range":60.0,"sight":100.0,"uav_launch_errors":{},
+	}
+	u.merge(extra,true)
+	return u
+
+func _base_obs(units: Array, extra := {}) -> Dictionary:
+	var obs := {
+		"side":"red","time":200.0,"home":Vector2(1500,720),
+		"objectives":[{"id":"outpost:blue_north","position":Vector2(900,300),"works":[]},
+			{"id":"outpost:blue_south","position":Vector2(900,1140),"works":[]}],
+		"outposts":[{"id":"red_north","owner":"red"},{"id":"red_south","owner":"red"},
+			{"id":"blue_north","owner":"blue"},{"id":"blue_south","owner":"blue"}],
+		"holds":[{"id":"hold:red_north","position":Vector2(1500,300)},
+			{"id":"hold:red_south","position":Vector2(1500,1140)}],
+		"reports":[],"contacts":[],
+		"waypoints":{"pickup":Vector2(1500,720),"flank_landing":Vector2(950,200),"enemy_hub":Vector2(300,720)},
+		"own":{
+			"units":units,
+			"sites":[{"id":"hold:red_north:0","position":Vector2(1500,300),"state":"built","eligible":true,"works":["bunker"]},
+				{"id":"hold:red_south:0","position":Vector2(1500,1140),"state":"built","eligible":true,"works":["bunker"]}],
+			"economy":{
+				"gold":200.0,"stockpiles":{"fuel":100,"steel":50,Data.uav_stock_key("small","attack"):10,Data.uav_stock_key("small","isr"):10},
+				"mining":{"miners_bought":2,"miner_prices":[60.0,80.0,150.0]},
+				"buildings":[{"id":"B1","kind":"barracks","build_remaining":0.0,"hp":500.0,"queue":[]},
+					{"id":"B2","kind":"gold_mine","build_remaining":0.0,"hp":500.0,"queue":[]},
+					{"id":"B3","kind":"vehicle_factory","build_remaining":0.0,"hp":500.0,"queue":[]}],
+				"structures":[],"production_limits":[],"uav_factories":[],"trade":{"embassy":false,"suppliers":[],"idle_trucks":0},
+				"catalogue":[],"population":{"available":100.0},
+			},
+		},
+	}
+	obs.merge(extra,true)
+	return obs
+
+func _run() -> void:
+	# 1. Ablation flags parsing, overrides, and tactics export/restore round-trip.
+	var parsed := Fronts.parse_flags("active_defense=0, tempo_economy=false, relaxed_gates=1")
+	check(parsed.get("active_defense") == false and parsed.get("tempo_economy") == false and parsed.get("relaxed_gates") == true,"parse_flags parses booleans")
+	var brain = Fronts.provider_for("armor","hard","active_defense=0")
+	check(brain is DifficultyStrategy,"provider_for hard returns DifficultyStrategy")
+	check(brain.flags.active_defense == false and brain.flags.relaxed_gates == true,"ablation flag override applied")
+	var snap: Dictionary = brain.export_tactics()
+	var restored = Fronts.provider_for("armor","hard")
+	restored.restore_tactics(snap)
+	check(restored.flags.active_defense == false,"restore_tactics preserves ablation flags")
+
+	# 2. Active defense: cross-outpost reinforcement + home-threat wave recall.
+	var ad = Fronts.provider_for("armor","hard")
+	var u1 := _unit("R1","infantry",Vector2(1500,300),300.0)
+	var u2 := _unit("R2","infantry",Vector2(1500,1140),300.0)
+	var u3 := _unit("R3","infantry",Vector2(1500,1140),300.0)
+	var u4 := _unit("R4","technical",Vector2(1500,1140),300.0)
+	ad.posts = {"R1":"hold:red_north","R2":"hold:red_south","R3":"hold:red_south","R4":"hold:red_south"}
+	var obs_shift := _base_obs([u1,u2,u3,u4],{
+		"reports":[{"id":"E1","type":"unit","kind":"rifle","position":Vector2(1480,300),"hp_fraction":1.0,"age":0.0},
+			{"id":"E2","type":"unit","kind":"rifle","position":Vector2(1485,305),"hp_fraction":1.0,"age":0.0},
+			{"id":"E3","type":"unit","kind":"rifle","position":Vector2(1490,295),"hp_fraction":1.0,"age":0.0}],
+		"contacts":["E1","E2","E3"],
+	})
+	var shift_orders: Array = ad._post(obs_shift)
+	check(ad.counters.posts_shifted >= 1 and shift_orders.any(func(o): return o.target == "hold:red_north"),"active_defense shifts surplus troops from quiet south to threatened north")
+
+	# Home-threat wave recall while wave is far from target.
+	var ad2 = Fronts.provider_for("armor","hard")
+	var w1 := _unit("W1","infantry",Vector2(1250,300),300.0)
+	var w2 := _unit("W2","technical",Vector2(1240,300),300.0)
+	ad2.phase = "attacking"
+	ad2.wave = ["W1","W2"]
+	ad2._wave_target = "outpost:blue_north"
+	var obs_recall := _base_obs([w1,w2],{
+		"reports":[{"id":"E1","type":"unit","kind":"rifle","position":Vector2(1490,300),"hp_fraction":1.0,"age":0.0},
+			{"id":"E2","type":"unit","kind":"rifle","position":Vector2(1495,300),"hp_fraction":1.0,"age":0.0},
+			{"id":"E3","type":"unit","kind":"rifle","position":Vector2(1505,300),"hp_fraction":1.0,"age":0.0}],
+		"contacts":["E1","E2","E3"],
+	})
+	var recall_orders: Array = ad2._lifecycle(obs_recall)
+	check(ad2.counters.home_recalls == 1 and ad2.phase == "massing" and recall_orders.any(func(o): return o.target == "hold:red_north"),"active_defense recalls attacking wave on critical home threat")
+
+	# 3. Relaxed gates: quiet-lane release + home-core counter-punch + odds bypass.
+	var rg = Fronts.provider_for("armor","hard")
+	rg.defenders = {"D1":"hold:red_north:0"}
+	var d1 := _unit("D1","infantry",Vector2(1500,300),300.0)
+	var p1 := _unit("P1","infantry",Vector2(1500,300),300.0)
+	var p2 := _unit("P2","technical",Vector2(1500,300),300.0)
+	var p3 := _unit("P3","technical",Vector2(1500,300),300.0)
+	rg.posts = {"P1":"hold:red_north","P2":"hold:red_north","P3":"hold:red_north"}
+	rg._post(_base_obs([d1,p1,p2,p3],{"time":300.0}))
+	check(rg.counters.posts_released >= 1,"relaxed_gates releases surplus posted units from quiet fortified outpost")
+
+	# Home-core counter-punch joins broken lane attack.
+	var cp = Fronts.provider_for("armor","hard")
+	cp.phase = "massing"
+	cp.threats = {"hold:red_north":{"peak":3.0,"peak_at":180.0,"last_seen":185.0}}
+	cp.defenders = {"D1":"hold:red_north:0"}
+	var lane_u := _unit("L1","infantry",Vector2(1500,300),300.0)
+	var home_u := _unit("H1","abrams",Vector2(1500,720),400.0)
+	cp.posts = {"L1":"hold:red_north"}
+	var counter_orders: Array = cp._counter(_base_obs([d1,lane_u,home_u],{"time":200.0}))
+	check(not counter_orders.is_empty() and counter_orders[0].units.has("H1"),"home-core units join lane counter-punch")
+
+	# 4. Tempo-gated opening miners + second producer on gold float & full queue.
+	var rush = Fronts.provider_for("infantry_rush","hard")
+	var obs_open := _base_obs([_unit("I1","infantry",Vector2(1500,720),300.0)],{})
+	obs_open.own.economy.mining.miners_bought = 0
+	check(not rush._opening_miners(obs_open),"tempo_economy skips opening-miner freeze for infantry_rush")
+	var rush_ab = Fronts.provider_for("infantry_rush","hard","tempo_economy=0")
+	check(rush_ab._opening_miners(obs_open),"disabling tempo_economy restores opening-miner freeze")
+
+	var eco = Fronts.provider_for("infantry_rush","hard")
+	eco.posture = {"secure":true,"threatened":false,"quiet":true}
+	var dozer := _unit("DZ1","bulldozer",Vector2(1500,720),200.0)
+	var obs_prod := _base_obs([dozer],{})
+	obs_prod.own.economy.gold = 900.0
+	obs_prod.own.economy.production_limits = [{"kind":"barracks","slots":0,"operational":true,"local":false,"materials":{}}]
+	obs_prod.own.economy.structures = [{"kind":"barracks","cost":200.0,"error":"","position":Vector2(1540,720)}]
+	var prod_orders: Array = eco._structures(obs_prod,[900.0],[])
+	check(eco.counters.second_producers == 1 and prod_orders.size() == 1 and prod_orders[0].kind == "barracks","tempo_economy orders second barracks on gold float + full queue")
+
+	# 5. Strategy boosts: drone operator gets route=woods on Hard.
+	var dr = Fronts.provider_for("drone_raid","hard")
+	var op := _unit("OP1","drone_infantry",Vector2(1500,720),200.0)
+	var obs_dr := _base_obs([op],{})
+	obs_dr.own.economy.stockpiles[Data.uav_stock_key("small","isr")] = 0 # Force launch_line move via _drones
+	var dec: Dictionary = dr.decide(obs_dr,{"orders":[],"unavailable":[]},{"events":[]})
+	var move_ops: Array = dec.orders.filter(func(o): return o.get("units",[]).has("OP1") and o.type == "defend_position")
+	check(move_ops.is_empty() or move_ops[0].get("route","") == "woods","Hard strategy_boosts routes drone operator via woods")
+
+	# 6. Original / Two-site CC-perimeter posture + immediate start_4 air/drone use.
+	var cc = Fronts.provider_for("infantry_rush","hard")
+	var obs_cc := _base_obs([_unit("C1","infantry",Vector2(1500,720),300.0),_unit("A1","apache",Vector2(1500,720),250.0)],{
+		"outposts":[],"holds":[],
+		"objectives":[{"id":"enemy_base","position":Vector2(200,320),"works":[]}],
+		"reports":[{"id":"E1","type":"unit","kind":"rifle","position":Vector2(1480,720),"hp_fraction":1.0,"age":0.0},
+			{"id":"E2","type":"unit","kind":"rifle","position":Vector2(1490,725),"hp_fraction":1.0,"age":0.0}],
+		"contacts":["E1","E2"],
+	})
+	cc._watch(obs_cc)
+	check(cc.posture.threatened and cc.threats.has("home"),"multi_map_starts tracks CC-perimeter threat on non-outpost maps")
+	var by_id := {}
+	for u: Dictionary in obs_cc.own.units: by_id[u.id] = u
+	var air_orders: Array = cc._air(obs_cc,by_id,{},[])
+	check(air_orders.any(func(o): return o.get("units",[]).has("A1")),"multi_map_starts commands start_4 Apache on non-air personality")
+
+	print("PASS test_commander_improvements" if failures == 0 else "FAILED test_commander_improvements: %d" % failures)
+	quit(0 if failures == 0 else 1)

@@ -12,6 +12,8 @@ const OilNetwork = preload("res://campaign/oil_network.gd")
 const MapStart = preload("res://world/two_site_start.gd")
 const Field = preload("res://campaign/battlefield.gd")
 const Strategy = preload("res://campaign/commander/fronts_strategy.gd")
+const DifficultyStrategy = preload("res://campaign/commander/difficulty_strategy.gd")
+const StartingPoints = preload("res://campaign/commander/starting_points.gd")
 # Staging is the held outpost's take zone itself, the middle of its trench (user 2026-11-28: defenders hold their works;
 # it was 30 map units behind, in the open and out of the zone, so outposts fell uncontested and only attackers had cover).
 const STAGING_BACK := 0.0
@@ -58,9 +60,26 @@ var rejected := {"red":{},"blue":{}} # side -> reason -> count, for batches (too
 static func names() -> Array:
 	return FRONTS.keys()
 
-static func provider_for(personality: String):
+static func parse_flags(spec) -> Dictionary:
+	if spec is Dictionary: return spec.duplicate()
+	var out := {}
+	for token: String in str(spec).split(",",false):
+		var parts := token.strip_edges().split("=",true,1)
+		if parts.size() == 2:
+			var k := parts[0].strip_edges()
+			var v := parts[1].strip_edges().to_lower()
+			out[k] = v in ["1","true","yes","on"]
+	return out
+
+static func provider_for(personality: String, tier := "easy", flag_spec = {}):
 	var settings: Dictionary = FRONTS[personality].duplicate(true)
 	if personality == "balanced": settings["siege"] = true
+	if tier != "easy":
+		assert(tier in ["medium","hard"])
+		settings["difficulty"] = tier
+		var parsed := parse_flags(flag_spec)
+		if not parsed.is_empty(): settings["flags"] = parsed
+		return DifficultyStrategy.new(settings)
 	return Strategy.new(settings)
 
 # config: {"world", "fronts_name", "loading"}; a load restores the rest through restore_live.
@@ -68,7 +87,7 @@ func _init(config: Dictionary) -> void:
 	fronts_name = str(config.get("fronts_name","balanced"))
 	blue_name = str(config.get("blue_name",""))
 	var settings := {"scenario":"fronts","record":false,"time_limit":float(config.get("time_limit",86400.0)),
-		"provider":config.get("provider",provider_for(fronts_name)),"match_id":"fronts"}
+		"provider":config.get("provider",provider_for(fronts_name,str(config.world.map_options.get("red_difficulty","easy")),config.world.map_options.get("red_flags",{}))),"match_id":"fronts"}
 	super(config.merged(settings,true))
 	game = config.world
 	red_production.side = "red"
@@ -103,9 +122,12 @@ func _init(config: Dictionary) -> void:
 			forces._enemies[id].home_site_id = "red_hub"
 	_set_rallies()
 	if blue_name != "":
-		_start_blue(provider_for(blue_name))
+		_start_blue(provider_for(blue_name,str(game.map_options.get("blue_difficulty","easy")),game.map_options.get("blue_flags",{})))
 	_red_ids = _red_units().keys()
 	_start_counts = {"red":_red_ids.size(),"blue":forces._units.size(),"red_hp":_hp(_red_units()),"blue_hp":_hp(forces._units)}
+	var start_preset := str(game.map_options.get("start","start_1"))
+	if start_preset != "" and start_preset != "start_1":
+		StartingPoints.apply(self,start_preset,game)
 
 # Red's hub Oil Well on its own reservoir, piped to its Refinery, as Blue's hub is (two_site_start._add_rear_hub).
 func _pipe_hub() -> void:
@@ -202,7 +224,59 @@ func observation(side := "red", faction_knowledge = null, faction_orders = null)
 	var roster: Dictionary = forces._enemies if side == "red" else forces._units
 	for unit: Dictionary in view.own.units:
 		unit["breaching"] = roster[unit.id].has("breach_task")
+	# Public map geometry and the observer's own works, shared by every provider.
+	view.own.sites = _defensive_sites(side,view)
+	var controller = provider if side == "red" else blue_provider
+	if controller is DifficultyStrategy:
+		for unit: Dictionary in view.own.units: unit["sight"] = float(roster[unit.id].get("sight",0.0))
+		view.waypoints["enemy_hub"] = Map.hub_anchor("blue" if side == "red" else "red")
+		var scout_reach: float = float(Data.PRODUCTS.technical.sheet.observation)/Data.SHEET_UNITS_PER_MAP_UNIT*forces.range_scale()*0.8
+		for objective: Dictionary in view.objectives:
+			view.waypoints["recon:"+objective.id] = _open_ground(objective.position+objective.position.direction_to(view.home)*scout_reach)
+		if controller.difficulty == "hard":
+			var guns: Array = view.own.units.filter(func(u): return u.get("role","") == "artillery")
+			var gun_range: float = float(guns[0].get("fire_range",200.0)) if not guns.is_empty() else 200.0
+			for objective: Dictionary in view.objectives:
+				var back: Vector2 = objective.position.direction_to(view.home)
+				# Gun line far outside tank range (75). The main force screens it from 100; the spotter at 70 is inside
+				# infantry sight (75) and beyond rifle and light armor reach.
+				view.waypoints["gunline:"+objective.id] = _open_ground(objective.position+back*gun_range*0.8)
+				view.waypoints["spot:"+objective.id] = _open_ground(objective.position+back*70.0)
+				# Main force station: ahead of the gun nearest this objective, stopping outside tank range.
+				if not guns.is_empty():
+					var lead: Vector2 = guns.reduce(func(best,u): return u if u.position.distance_to(objective.position) < best.position.distance_to(objective.position) else best).position
+					var ahead: Vector2 = lead.move_toward(objective.position,30.0)
+					if ahead.distance_to(objective.position) < 100.0: ahead = objective.position+back*100.0
+					view.waypoints["station:"+objective.id] = _open_ground(ahead)
+			for outpost: Dictionary in view.outposts:
+				# Small ISR can observe beyond its 270-unit launch target; keep the crew behind the line.
+				view.waypoints["isr_stage:"+outpost.id] = _open_ground(outpost.position+outpost.position.direction_to(Map.hub_anchor(side))*300.0)
+		for item: Dictionary in view.own.economy.structures:
+			for site: Dictionary in item.get("sites",[]):
+				if not controller._behind(site.position,view): view.waypoints["secure:"+site.id] = site.position
 	return view
+
+func _defensive_sites(side: String, view: Dictionary) -> Array:
+	var out := []
+	for hold: Dictionary in view.holds:
+		var aim: Vector2 = view.objectives[0].position if not view.objectives.is_empty() else hold.position
+		var forward: Vector2 = hold.position.direction_to(aim)
+		var previous := {}
+		for stage in 9:
+			var kind := "bunker" if stage == 0 else "trench"
+			var point: Vector2 = forces.work_position(kind,hold.position-forward*25.0+Vector2(0,20.0)) if stage == 0 else forces.work_position(kind,hold.position+forward*(25.0+float(stage-1)*Field.FINE))
+			var built: String = forces.built_at(point)
+			var work: Dictionary = forces.work_site_at(point)
+			var eligible: bool = stage == 0 or (not previous.is_empty() and previous.state == "built" and view.own.units.any(func(u): return u.kind == "rifle" and u.position.distance_to(previous.position) <= 8.0))
+			if stage == 1: eligible = out.any(func(s): return s.id == hold.id+":0" and s.state == "built" and view.own.units.any(func(u): return u.kind == "rifle" and u.position.distance_to(s.position) <= 8.0))
+			if stage > 0 and built == "" and work.is_empty() and forces.work_error(kind,point,side) != "": break
+			var site := {"id":hold.id+":"+str(stage),"position":point,"works":[kind] if stage > 0 else ["bunker","trench"],
+				"state":"built" if built != "" else ("under_way" if not work.is_empty() else "empty"),"work":built if built != "" else work.get("kind",""),
+				"remaining":work.get("remaining",0.0),"attended":work.get("attended",false),"occupant":"","eligible":eligible,"forward":stage > 0}
+			if stage == 0 and site.state == "empty" and forces.work_error(kind,point,side) != "": continue
+			out.append(site)
+			previous = site
+	return out
 
 func blue_observation() -> Dictionary:
 	return observation("blue",blue_knowledge,blue_orders)
@@ -339,12 +413,12 @@ func restore_live(data: Dictionary) -> void:
 	super(data)
 	red_production.oil = shared
 	fronts_name = str(data.get("fronts",fronts_name))
-	provider = Strategy.new(data.settings)
+	provider = DifficultyStrategy.new(data.settings) if data.settings.get("difficulty","easy") != "easy" else Strategy.new(data.settings)
 	provider.restore_tactics(data.tactics)
 	if not data.has("blue"): return
 	var saved: Dictionary = data.blue
 	blue_name = saved.name
-	var scripted = provider_for(blue_name)
+	var scripted = provider_for(blue_name,str(saved.tactics.get("difficulty","easy")))
 	var state: Dictionary = saved.provider_state
 	scripted.phase = state.phase
 	scripted.scout = state.scout

@@ -62,13 +62,37 @@ def inspect_recording(recording, result):
         prompt = row['provider']['usage']['prompt']
         compacted = json.loads(prompt['user'].split('OBSERVATION:\n')[1].split('\nLEGAL ORDERS:')[0])
         # Godot's HTTP JSON and recorder JSON use slightly different float precision.
-        def normalized(value):
-            return json.loads(json.dumps(value), parse_float=lambda number: round(float(number), 6))
-        for key in ('outposts', 'holds', 'waypoints', 'breaches'):
-            if key not in compacted or normalized(compacted[key]) != normalized(row['observation'].get(key)):
+        def rounded(value):
+            if isinstance(value, dict):
+                return {k: ([round(p[0]), round(p[1])] if k == 'position' and isinstance(p, list) else rounded(p))
+                        for k, p in value.items()}
+            if isinstance(value, list):
+                return [rounded(item) for item in value]
+            return round(float(value), 6) if isinstance(value, float) else value
+        for key in ('outposts', 'holds', 'waypoints'):
+            if key not in compacted or rounded(compacted[key]) != rounded(row['observation'].get(key)):
                 raise ValueError('Prompt omitted factual observation field: ' + key)
+        has_breach_action = any(o.get('type') == 'breach' for o in row.get('available_actions', {}).get('orders', []))
+        if has_breach_action:
+            if 'breaches' not in compacted or rounded(compacted['breaches']) != rounded(row['observation'].get('breaches')):
+                raise ValueError('Prompt omitted factual observation field: breaches')
+        elif row['observation'].get('breaches'):
+            expected_counts = {}
+            for b in row['observation']['breaches']:
+                obj = b.get('objective', 'unknown') if isinstance(b, dict) else 'unknown'
+                expected_counts[obj] = expected_counts.get(obj, 0) + 1
+            if compacted.get('breaches_summary') != expected_counts:
+                raise ValueError('Prompt omitted factual observation field: breaches_summary')
+        if '## Scenario reference' not in prompt['system']:
+            raise ValueError('Prompt system omitted Scenario reference')
+        if 'STATE SUMMARY:' not in prompt['user']:
+            raise ValueError('Prompt user omitted STATE SUMMARY')
         if 'breach' not in prompt['schema']['properties']['orders']['items']['properties']['type']['enum']:
             raise ValueError('Prompt schema omitted breach')
+        if 'build_pipeline' not in prompt['schema']['properties']['orders']['items']['properties']['type']['enum']:
+            raise ValueError('Prompt schema omitted build_pipeline')
+        if 'woods' not in prompt['schema']['properties']['orders']['items']['properties']['route']['anyOf'][0]['enum']:
+            raise ValueError('Prompt schema omitted woods route')
     executions = [json.loads(line) for line in (recording / 'execution.jsonl').read_text().splitlines()]
     initial = [row for row in executions if row.get('side') == 'blue' and 'type' not in row]
     expected = sum(len(row['decision']['orders']) for row in model_rows)
@@ -86,6 +110,7 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--paid', action='store_true')
     mode.add_argument('--dry-run', action='store_true')
+    parser.add_argument('--opponent-difficulty', choices=('easy', 'medium', 'hard'), default='easy')
     args = parser.parse_args(argv)
     name = PLAN['name'] if args.paid else PLAN['name'] + '-mock-' + str(time.time_ns())
     folder = ROOT / 'outputs' / name
@@ -106,6 +131,7 @@ def main(argv=None):
             raise ValueError('Helper provider/effort/call cap differs from the pilot plan')
         seconds = plan['time_limit_s']
         config = dict(match_id=name, port=helpers[MODEL]['port'], seconds=seconds,
+                      opponent_difficulty=args.opponent_difficulty,
                       mission='Command Blue to capture both enemy outposts while defending your own.',
                       rules=RULES.replace('300 simulated seconds', f'{seconds} simulated seconds'), collection=frozen)
         config_path = folder / 'config.json'

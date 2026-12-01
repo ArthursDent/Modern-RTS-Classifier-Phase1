@@ -165,6 +165,8 @@ def launch(plan, folder, paid, pricing_file, helpers, processes):
                 command += ["--request-timeout", str(timeout)]
         else:
             command = [sys.executable, str(HELPER), "--port", str(port), "--backend", "mock", "--mock-name", "mock-" + short(model)]
+        if plan.get("playbook"):
+            command += ["--playbook"]
         log = open(folder / ("helper-%s.log" % short(model)), "a", encoding="utf-8")
         processes.append(subprocess.Popen(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT))
         helpers[model] = {"port": port, "info": wait_for(port)}

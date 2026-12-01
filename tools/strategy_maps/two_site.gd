@@ -1,11 +1,14 @@
 extends "res://tools/two_site_review/commander.gd"
 
 const Setup = preload("res://tools/strategy_maps/setup.gd")
+const StartingPoints = preload("res://campaign/commander/starting_points.gd")
 var rejected := {"red":{},"blue":{}}
 var accepted := {"red":0,"blue":0}
 
 func _init(game, config: Dictionary) -> void:
-	super(game,Setup.provider(config.red),Setup.provider(config.blue),str(config.match_id),float(config.time_limit),{},false)
+	var red_tier := str(config.get("red_difficulty","easy"))
+	var blue_tier := str(config.get("blue_difficulty","easy"))
+	super(game,Setup.provider(config.red,red_tier,config.get("red_flags",{})),Setup.provider(config.blue,blue_tier,config.get("blue_flags",{})),str(config.match_id),float(config.time_limit),{},false)
 	match_seed = int(config.seed)
 	forces.combat_rng.seed = match_seed
 	for side: String in ["red","blue"]:
@@ -20,6 +23,7 @@ func _init(game, config: Dictionary) -> void:
 				building.rally = building.position+Vector2(0,18)
 				building.rally_set = true
 	game.use_site("blue_south")
+	StartingPoints.apply(self,str(config.get("start","start_1")),game)
 
 func observation(side := "red", faction_knowledge = null, faction_orders = null) -> Dictionary:
 	var view := super(side,faction_knowledge,faction_orders)

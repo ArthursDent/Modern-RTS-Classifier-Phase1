@@ -18,12 +18,18 @@ python tools/strategy_batch.py --maps original two_site --out outputs/strategy-b
 # All three maps: 108 matches. Avoid duplicating an existing fronts batch.
 python tools/strategy_batch.py --out outputs/strategy-batch/all-three --jobs 3
 
+# Gate 1 sweep across difficulties and starting points (defaults: --difficulties easy --starts start_1).
+python tools/strategy_batch.py --maps original two_site fronts --difficulties easy medium hard --starts start_1 start_2 start_3 start_4 --out outputs/strategy-batch/gate1 --jobs 3
+
 # Resume only after the previous runner has stopped. Sources/settings must match.
 python tools/strategy_batch.py --maps original two_site --out outputs/strategy-batch/original-two-site-mirrored-20261129 --jobs 3 --resume
 ```
 
 The default time limit is 1800 simulated seconds. Use `--limit 120 --mirrors-only`
 for a short opening check, or `--red armor --blue air` for a selected pairing.
+`--difficulties` (`easy`, `medium`, `hard`, default `easy`) sets both sides' commander
+difficulty per slice, and `--starts` (`start_1`..`start_4`, default `start_1`) selects
+cumulative symmetric starting presets from `campaign/commander/starting_points.gd`.
 `--seed` controls Original and Two-site combat. Fronts uses its current fixed seed
 1 and rejects other seeds in this runner. These maps have fixed authored layouts;
 changing combat seed does not generate a new map.

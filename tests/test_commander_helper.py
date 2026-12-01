@@ -139,7 +139,8 @@ class RateLimits(unittest.TestCase):
             def read(self): return body.encode("utf-8")
         with patch.dict(os.environ, {"COMMANDER_HELPER_BACKEND": "openrouter", "OPENROUTER_API_KEY": "fake"}, clear=True):
             commander = helper.Commander(limits)
-            with patch.object(helper, "RATE_LIMIT_WAIT", 0),                  patch.object(helper.urllib.request, "urlopen", side_effect=[limited, Reply()]) as send:
+            with patch.object(helper, "RATE_LIMIT_WAIT", 0), patch.object(helper, "TRANSIENT_BACKOFF", (0, 0)), \
+                 patch.object(helper.urllib.request, "urlopen", side_effect=[limited, Reply()]) as send:
                 request = DroppedConnections._request(None)
                 reply = commander.decide(request)
                 self.assertEqual(reply["annotation"], "fine")
@@ -148,7 +149,7 @@ class RateLimits(unittest.TestCase):
 
 
 class DroppedConnections(unittest.TestCase):
-    """A connection reset while reading the reply is retried once, then reported as an error, never left unanswered."""
+    """A transient network/DNS/timeout error is retried with backoff, then reported as an error, never left unanswered."""
 
     def _commander(self, replies):
         class Flaky:
@@ -173,13 +174,28 @@ class DroppedConnections(unittest.TestCase):
     def test_reset_then_success_is_retried(self):
         ok = json.dumps({"orders": [], "annotation": "fine", "notes": ""})
         commander = self._commander([helper.TransientError("OpenRouter connection dropped: ConnectionResetError"), ok])
-        self.assertEqual(commander.decide(self._request())["annotation"], "fine")
+        with patch.object(helper, "TRANSIENT_BACKOFF", (0, 0)):
+            self.assertEqual(commander.decide(self._request())["annotation"], "fine")
         self.assertEqual(commander.backends[0].calls, 2)
 
-    def test_two_resets_raise_a_provider_error(self):
-        commander = self._commander([helper.TransientError("dropped")] * 2)
-        with self.assertRaises(helper.ProviderError):
-            commander.decide(self._request())
+    def test_two_transient_errors_then_success_backs_off_and_recovers(self):
+        ok = json.dumps({"orders": [], "annotation": "recovered", "notes": ""})
+        commander = self._commander([
+            helper.TransientError("OpenRouter unreachable: [Errno 11001] getaddrinfo failed"),
+            helper.TransientError("OpenRouter unreachable: [Errno 11001] getaddrinfo failed"),
+            ok,
+        ])
+        with patch.object(helper.time, "sleep") as sleeper:
+            self.assertEqual(commander.decide(self._request())["annotation"], "recovered")
+        self.assertEqual(commander.backends[0].calls, 3)
+        self.assertEqual([call.args[0] for call in sleeper.call_args_list], list(helper.TRANSIENT_BACKOFF))
+
+    def test_exhausted_transient_errors_raise_a_provider_error(self):
+        commander = self._commander([helper.TransientError("dropped")] * (len(helper.TRANSIENT_BACKOFF) + 1))
+        with patch.object(helper, "TRANSIENT_BACKOFF", (0, 0)):
+            with self.assertRaises(helper.ProviderError):
+                commander.decide(self._request())
+        self.assertEqual(commander.backends[0].calls, len(helper.TRANSIENT_BACKOFF) + 1)
 
 
 class StandardPrompt(unittest.TestCase):
@@ -216,8 +232,11 @@ class StandardPrompt(unittest.TestCase):
         self.assertIn("breach:north", compacted["units"][0]["order"])
         self.assertEqual(compacted["economy"]["buildings"][0]["queue"][0]["remaining_s"], 7.5)
         self.assertEqual(compacted["economy"]["production_limits"][0]["slots"], 4)
-        self.assertEqual(compacted["economy"]["build_times_s"], {"infantry": 16})
-        self.assertEqual(compacted["economy"]["construction_details"]["iron_mine"]["position"], [30, 40])
+        self.assertNotIn("build_times_s", compacted["economy"])
+        self.assertNotIn("construction_details", compacted["economy"])
+        ref = helper.scenario_reference(observation)
+        self.assertEqual(ref["build_times_s"], {"infantry": 16})
+        self.assertEqual(ref["structures"]["iron_mine"]["seconds"], 45)
         self.assertEqual(legal["hold"]["units"], ["breacher-1"])
         self.assertEqual(legal["breach"]["units"], ["breacher-1"])
         self.assertIn("Retained uncertainty", user)
@@ -263,14 +282,14 @@ class StandardPrompt(unittest.TestCase):
         self.assertIn(request["rules"], system)
         self.assertIn('"seen_ago":35', user)
         self.assertIn('"targets":["contact:C-1"]', user)
-        self.assertIn("An empty list is valid", system)
+        self.assertIn("An empty `orders` list (`[]`) is valid", system)
         self.assertEqual(helper.compact({**request["observation"], "spatial": {"version": "test"}}, {})["spatial"], {"version": "test"})
 
     def test_prompt_documents_every_order_and_does_not_invent_fire_missions(self):
         for kind in helper.ORDER_TYPES:
             self.assertIn("| `" + kind + "` |", helper.PRIMER)
-        self.assertIn("frozen at that report's request-time location", helper.PRIMER)
-        self.assertIn("`ammo` is `HE` or `smoke`", helper.PRIMER)
+        self.assertIn("frozen at request-time location", helper.PRIMER)
+        self.assertIn("`ammo`: `HE` or `smoke`", helper.PRIMER)
         self.assertNotIn("20-minute", helper.build_system({}))
 
 
@@ -295,15 +314,15 @@ class NewerOrders(unittest.TestCase):
 
     def test_schema_offers_all_order_types_with_every_field_required(self):
         item = helper.SCHEMA["properties"]["orders"]["items"]
-        for kind in ("return_to_base", "land", "board", "unload", "build_structure", "allocate_uav", "upgrade_uav_factory", "lay_guns", "recover_guns"):
+        for kind in ("return_to_base", "land", "board", "unload", "build_structure", "build_pipeline", "allocate_uav", "upgrade_uav_factory", "lay_guns", "recover_guns"):
             self.assertIn(kind, item["properties"]["type"]["enum"])
-        self.assertEqual(len(helper.ORDER_TYPES), 21)
+        self.assertEqual(len(helper.ORDER_TYPES), 22)
         allocation = item["properties"]["allocation"]["anyOf"][0]
         self.assertEqual(sorted(allocation["required"]), ["large", "medium", "small"])
         self.assertEqual(sorted(item["required"]), sorted(k for k in item["properties"]))  # strict schemas need every field
         for key in ("carrier", "kind", "rejoin", "price", "allocation", "route", "priority", "stance", "withdraw_at"):
             self.assertIn(key, item["properties"])
-        self.assertEqual(item["properties"]["route"]["anyOf"][0]["enum"], ["north", "centre", "south"])
+        self.assertEqual(item["properties"]["route"]["anyOf"][0]["enum"], ["north", "centre", "south", "woods"])
 
     def test_primer_offers_no_removed_order(self):
         self.assertNotIn("set_economy", helper.PRIMER)
@@ -375,10 +394,107 @@ class NewerOrders(unittest.TestCase):
         out = helper.compact(observation, {"decision": 1})["economy"]
         self.assertEqual(out["base_gold_per_second"], 0.42)
         self.assertEqual(out["mining"]["miner_trip_capacity"], 50.0)
-        self.assertEqual(out["materials_per_unit"], {"abrams": {"steel": 1}})
         self.assertEqual(out["outpost_income"]["held"], 2)
-        self.assertEqual(out["construction_details"]["iron_mine"],
+        ref = helper.scenario_reference(observation)
+        self.assertEqual(ref["materials_per_unit"], {"abrams": {"steel": 1}})
+        self.assertEqual(ref["structures"]["iron_mine"],
                          {"seconds": 45.0, "makes": ["miner"], "unlocks": ["steel_mill"], "effect": "Claims an iron deposit"})
+
+    def test_v9_diet_deduplicates_legal_groups_and_trims_inactive_state(self):
+        units = ["u1", "u2", "u3", "u4"]
+        targets = ["outpost:red_north", "outpost:red_south", "contact:E-1"]
+        actions = {
+            "orders": [
+                {"type": "attack_objective", "units": units, "targets": targets},
+                {"type": "defend_position", "units": units, "targets": targets},
+                {"type": "hold", "units": units, "targets": []},
+                {"type": "breach", "units": ["b1"], "targets": ["breach:1"]},
+            ],
+            "unavailable": [],
+        }
+        summary = helper.legal_summary(actions)
+        self.assertEqual(summary["unit_groups"], {"G1": units})
+        self.assertEqual(summary["target_groups"], {"T1": targets})
+        self.assertEqual(summary["attack_objective"]["units"], "@G1")
+        self.assertEqual(summary["attack_objective"]["targets"], "@T1")
+        self.assertEqual(summary["breach"]["units"], ["b1"])
+
+        obs = {"time": 10.0, "side": "blue", "home": [1.4, 2.6], "contacts": [], "reports": [], "objectives": [],
+               "breaches": [{"id": "breach:1", "objective": "outpost:red_north", "position": [1515.1, 294.6]}],
+               "own": {"units": [], "economy": {
+                   "gold": 100.0, "baseline_per_second": 0.5, "stockpiles": {"steel": 0, "fuel": 50}, "deposits": [],
+                   "trade": {"embassy": False, "suppliers": [{"supplier": "steel"}]},
+                   "buildings": [], "catalogue": [],
+                   "production_limits": [{"kind": "barracks", "slots": 5, "local": False, "operational": True,
+                                          "materials": {"steel": 0, "fuel": 50}}],
+                   "structures": [{"kind": "barracks", "cost": 100.0, "seconds": 30.0, "error": "Already built"}],
+               }, "sites": []}}
+        no_breach = helper.compact(obs, {}, {"orders": [], "unavailable": []})
+        self.assertNotIn("breaches", no_breach)
+        self.assertEqual(no_breach["breaches_summary"], {"outpost:red_north": 1})
+        self.assertEqual(no_breach["economy"]["trade"], {"embassy": False})
+        self.assertEqual(no_breach["economy"]["stockpiles"], {"fuel": 50})
+        self.assertEqual(no_breach["economy"]["production_limits"][0]["materials"], {"fuel": 50})
+        self.assertNotIn("cannot_construct", no_breach["economy"])
+        with_breach = helper.compact(obs, {}, actions)
+        self.assertEqual(with_breach["breaches"][0]["position"], [1515, 295])
+
+    def test_v10_state_summary_and_nonempty_history_horizon(self):
+        obs = {
+            "time": 120.0, "side": "blue", "home": [100.0, 700.0],
+            "outposts": [
+                {"id": "outpost:blue_north", "owner": "blue", "position": [500.0, 300.0]},
+                {"id": "outpost:red_north", "owner": "red", "position": [1500.0, 300.0], "own_capture_seconds": 12.4},
+            ],
+            "contacts": [{"id": "E-1"}],
+            "reports": [{"id": "E-1", "kind": "infantry", "type": "unit", "position": [1400, 300], "age": 20, "hp_fraction": 1.0},
+                        {"id": "E-2", "kind": "infantry", "type": "unit", "position": [1400, 300], "age": 95, "hp_fraction": 1.0}],
+            "objectives": [],
+            "own": {
+                "units": [
+                    {"id": "B-1", "product": "bulldozer", "kind": "bulldozer", "role": "support", "position": [100, 700], "hp": 100, "max_hp": 100},
+                    {"id": "M-1", "product": "miner", "kind": "miner", "role": "support", "position": [110, 700], "hp": 100, "max_hp": 100},
+                    {"id": "R-1", "product": "infantry", "kind": "infantry", "role": "combat", "position": [510, 310], "hp": 100, "max_hp": 100},
+                    {"id": "R-2", "product": "infantry", "kind": "infantry", "role": "combat", "position": [900, 500], "hp": 100, "max_hp": 100, "moving": True,
+                     "order": {"type": "attack_objective", "target": "outpost:red_north", "status": "accepted"}},
+                ],
+                "economy": {
+                    "gold": 420.0, "baseline_per_second": 0.5, "base_income_per_second": 0.1667,
+                    "outpost_income": {"held": 1, "gold_per_second_each": 0.1667},
+                    "mining": {"miner_load_per_second": 1.25}, "stockpiles": {}, "trade": {},
+                    "buildings": [{"id": "b1", "kind": "barracks", "hp": 100, "max_hp": 100, "queue": [{"product": "infantry", "remaining": 8.0}]}],
+                    "catalogue": [],
+                    "deposits": [{"id": "neutral_center_north_gold", "position": [1200, 540], "owner": "none"},
+                                 {"id": "blue_hub:IRON", "position": [120, 720], "owner": "blue"}],
+                },
+                "sites": [],
+            },
+        }
+        summary = helper.state_summary(obs)
+        self.assertEqual(summary["outposts"], {"own": ["outpost:blue_north"], "enemy": ["outpost:red_north"]})
+        self.assertEqual(summary["capturing_s"], {"outpost:red_north": 12.4})
+        self.assertEqual(summary["economy"]["gold"], 420)
+        self.assertAlmostEqual(summary["economy"]["passive_gold_per_s"], 0.83, places=2)
+        self.assertEqual(summary["economy"]["miners"], 1)
+        self.assertEqual(summary["economy"]["idle_bulldozers"], ["B-1"])
+        self.assertEqual(summary["economy"]["queued_units"], {"infantry": 1})
+        self.assertEqual(summary["economy"]["free_deposits"], {"gold": 1})
+        self.assertEqual(summary["forces"], {"combat_by_area": {"outpost:blue_north": 1}, "in_transit": 1, "idle_combat": 1})
+        self.assertEqual(summary["intel"], {"seen_now": 1, "reports_under_60s": 1})
+
+        mem = helper.Memory()
+        for i in range(12):
+            mem.history.append({"time": i * 10, "orders": [{"type": "build_unit", "product": "infantry"}], "annotation": f"turn {i}"})
+        for i in range(3):
+            mem.history.append({"time": 120 + i * 10, "orders": [], "annotation": "waiting"})
+        user = helper.build_user(mem, obs, {"orders": [], "unavailable": []}, {}, [])
+        self.assertIn("STATE SUMMARY:", user)
+        self.assertIn("YOUR RECENT NON-EMPTY DECISIONS", user)
+        self.assertNotIn("t=0s:", user)
+        self.assertNotIn("t=10s:", user)
+        self.assertIn("t=20s:", user)
+        self.assertIn("t=110s:", user)
+        self.assertIn("(3 wait turns since last order)", user)
 
     def test_reply_drops_unused_null_fields(self):
         order = helper._order("board", units=["E-1"], carrier="E-9")
@@ -416,6 +532,207 @@ class LocalCallersOnly(unittest.TestCase):
             for method, path in (("GET", "/info"), ("GET", "/probe"), ("POST", "/decide"), ("POST", "/quit")):
                 self.assertEqual(status(method, path, headers), 403, (method, path, headers))
         self.assertEqual(status("GET", "/info", {}), 200)
+
+
+class PlaybookRAGTests(unittest.TestCase):
+    def _base_obs(self, **overrides):
+        obs = {
+            "time": 120.0,
+            "side": "blue",
+            "home": [100, 100],
+            "contacts": [],
+            "reports": [],
+            "objectives": [],
+            "outposts": [
+                {"id": "blue_north", "owner": "blue", "position": [200, 100]},
+                {"id": "blue_south", "owner": "blue", "position": [200, 300]},
+                {"id": "red_north", "owner": "red", "position": [800, 100]},
+                {"id": "red_south", "owner": "red", "position": [800, 300]},
+            ],
+            "own": {
+                "units": [
+                    {"id": "B-1", "product": "bulldozer", "kind": "bulldozer", "role": "support", "position": [100, 100], "hp": 100, "max_hp": 100},
+                ],
+                "economy": {
+                    "gold": 800,
+                    "baseline_per_second": 0.5,
+                    "base_income_per_second": 0.17,
+                    "buildings": [
+                        {"id": "B-bar", "kind": "barracks", "hp": 100, "max_hp": 100, "queue": [{"product": "infantry", "remaining": 10}, {"product": "infantry", "remaining": 26}]},
+                        {"id": "B-veh", "kind": "vehicle_factory", "hp": 100, "max_hp": 100, "queue": []},
+                    ],
+                    "catalogue": [{"product": "infantry", "cost": 50, "error": ""}, {"product": "technical", "cost": 100, "error": ""}],
+                    "structures": [
+                        {"kind": "gold_mine", "cost": 250, "error": ""},
+                    ],
+                    "deposits": [{"id": "gold_mid", "position": [400, 200], "owner": "none"}],
+                },
+                "sites": [],
+            },
+        }
+        obs.update(overrides)
+        return obs
+
+    def test_playbook_off_by_default_preserves_v10_prompt(self):
+        mem = helper.Memory()
+        obs = self._base_obs()
+        user_off = helper.build_user(mem, obs, {"orders": [], "unavailable": []}, {}, [])
+        self.assertNotIn("TACTICAL HINTS", user_off)
+        user_on = helper.build_user(mem, obs, {"orders": [], "unavailable": []}, {}, [], playbook=True)
+        self.assertIn("TACTICAL HINTS (retrieved for current state):", user_on)
+        self.assertIn("[econ_gold_mine]", user_on)
+        self.assertIn("[econ_use_vehicle_factory]", user_on)
+
+    def test_rejection_hints_prioritized_and_bounded(self):
+        obs = self._base_obs()
+        obs["outposts"][0]["owner"] = "red"  # lost blue_north
+        results = [
+            ({"type": "build_unit", "product": "infantry"}, {"status": "rejected", "reason": "No building can queue infantry now"}),
+            ({"type": "build_structure", "units": ["B-1"], "rejoin": "B-1"}, {"status": "rejected", "reason": "Unknown unfinished building for rejoin"}),
+        ]
+        hints = helper.retrieve_playbook_hints(obs, {"orders": [], "unavailable": []}, results, [])
+        ids = [cid for cid, _ in hints]
+        self.assertLessEqual(len(hints), 4)
+        self.assertIn("reject_queue_full", ids)
+        self.assertIn("reject_rejoin_id", ids)
+        self.assertIn("defense_recapture_home", ids)
+        self.assertEqual(ids[0], "reject_queue_full")
+
+    def test_hard_policy_garrison_cap_and_recon_hints(self):
+        obs = self._base_obs()
+        for i in range(5):
+            obs["own"]["units"].append(
+                {"id": f"I-{i}", "product": "infantry", "kind": "infantry", "role": "combat", "position": [205, 105], "hp": 100, "max_hp": 100}
+            )
+        obs["own"]["economy"]["gold"] = 50
+        obs["own"]["economy"]["deposits"] = []
+        actions = {"orders": [{"type": "scout_area", "units": ["I-0"], "targets": ["outpost:red_north"]}], "unavailable": []}
+        hints = helper.retrieve_playbook_hints(obs, actions, [], [])
+        ids = [cid for cid, _ in hints]
+        self.assertIn("defense_cap_garrison", ids)
+        self.assertIn("combat_mass_push", ids)
+        self.assertIn("recon_blind_map", ids)
+
+    def test_dead_unit_id_and_empty_units_rejection_hints(self):
+        obs = self._base_obs()
+        results = [
+            ({"type": "attack_objective", "units": ["blue_hub_R-161", "B-1"], "target": "outpost:red_north"},
+             {"status": "rejected", "reason": "Unit blue_hub_R-161 is not available"}),
+            ({"type": "defend_position", "units": [], "target": "outpost:blue_north"},
+             {"status": "rejected", "reason": "No units assigned"}),
+        ]
+        hints = dict(helper.retrieve_playbook_hints(obs, {"orders": [], "unavailable": []}, results, []))
+        self.assertIn("reject_dead_unit_id", hints)
+        self.assertIn("blue_hub_R-161", hints["reject_dead_unit_id"])
+        self.assertNotIn("B-1", hints["reject_dead_unit_id"])
+        self.assertIn("YOUR NOTES", hints["reject_dead_unit_id"])
+        self.assertIn("reject_no_units", hints)
+
+    def test_commander_playbook_flag_without_budget(self):
+        with patch.dict(os.environ, {"COMMANDER_HELPER_BACKEND": "mock"}, clear=True):
+            cmd = helper.Commander({"playbook": True})
+            self.assertIsNone(cmd.budget)
+            self.assertTrue(cmd.info()["playbook"])
+
+    def test_hard_commander_schema_oil_and_playbook_hints(self):
+        self.assertIn("build_pipeline", helper.ORDER_TYPES)
+        self.assertIn("woods", helper.SCHEMA["properties"]["orders"]["items"]["properties"]["route"]["anyOf"][0]["enum"])
+        cleaned, dropped = helper.clean_order({"type": "build_pipeline", "units": ["B-1"], "site": "pipe:R1:W2:1:30", "route": "woods"})
+        self.assertEqual(cleaned, {"type": "build_pipeline", "units": ["B-1"], "site": "pipe:R1:W2:1:30"})
+        self.assertEqual(dropped, 1)
+
+        obs = self._base_obs()
+        obs["own"]["economy"]["deposits"] = []
+        obs["own"]["economy"]["hard_oil"] = {
+            "capacity": 2,
+            "well_count": 2,
+            "fuel_per_minute": 1.5,
+            "wells": [],
+            "pipes": [{"id": "pipe:R1:W2:1:30", "well": "W2", "refinery": "R1", "cost": 30.0, "position": [150.2, 120.7]}],
+        }
+        obs["own"]["units"].append(
+            {"id": "A-1", "product": "artillery", "kind": "artillery", "role": "artillery", "position": [180, 110],
+             "hp": 100, "max_hp": 100, "fire_range": 200.0}
+        )
+        obs["own"]["units"].append(
+            {"id": "E-1", "product": "engineer", "kind": "engineer", "role": "engineer", "position": [200, 100], "hp": 100, "max_hp": 100}
+        )
+        actions = {
+            "orders": [
+                {"type": "attack_objective", "units": ["A-1"], "targets": ["outpost:red_north"]},
+                {"type": "build_pipeline", "units": ["B-1"], "sites": obs["own"]["economy"]["hard_oil"]["pipes"]},
+                {"type": "build_work", "units": ["E-1"], "sites": [{"site": "bn_trench", "works": ["trench"], "cost": [{"work": "trench", "gold": 40.0, "seconds": 20.0}]}]},
+            ],
+            "unavailable": [],
+        }
+        compacted = helper.compact(obs, {"decision": 1}, actions)
+        self.assertEqual(compacted["economy"]["oil"], {"well_count": 2, "refinery_well_capacity": 2, "fuel_per_min": 1.5, "unconnected_wells": 1})
+        summary = helper.state_summary(obs)
+        self.assertEqual(summary["economy"]["unconnected_oil_wells"], 1)
+        legal = helper.legal_summary(actions)
+        self.assertIn("woods", legal["combat_parameters"]["route"])
+        self.assertEqual(legal["build_pipeline"]["bulldozers"], ["B-1"])
+        self.assertEqual(legal["build_pipeline"]["sites"][0]["cost"], 30)
+
+        hints = dict(helper.retrieve_playbook_hints(obs, actions, [], [], max_cards=8))
+        self.assertIn("econ_connect_pipeline", hints)
+        self.assertIn("pipe:R1:W2:1:30", hints["econ_connect_pipeline"])
+        self.assertIn("combat_artillery_standoff", hints)
+        self.assertIn("defense_fortify_outpost", hints)
+        self.assertIn("trench", hints["defense_fortify_outpost"])
+
+    def test_hard_improvements_2_to_6_primer_and_playbook_hints(self):
+        # v10 factual primer includes 2-producer cap and working_age note
+        self.assertIn("Up to 2 `barracks` and 2 `vehicle_factory`", helper.PRIMER)
+        self.assertIn("population.working_age", helper.PRIMER)
+
+        # Cross-lane shifting + home recall + second producer + air assets + woods route
+        obs = self._base_obs()
+        obs["outposts"][1]["position"] = [200, 450]  # keep blue_south quiet (> THREAT_RADIUS from contact)
+        obs["contacts"] = [{"id": "c-1", "position": [210, 105]}]  # threatens blue_north & near home [100,100]
+        obs["own"]["economy"]["deposits"] = []
+        obs["own"]["economy"]["gold"] = 750
+        obs["own"]["economy"]["population"] = {"total": 120, "working_age": 48, "staffed": 30, "available": 18}
+        obs["own"]["economy"]["buildings"][0]["queue"] = [
+            {"product": "infantry", "remaining": 10},
+            {"product": "infantry", "remaining": 20},
+            {"product": "infantry", "remaining": 30},
+        ]
+        obs["own"]["economy"]["structures"] = [{"kind": "barracks", "cost": 200, "error": ""}]
+        for i in range(3):
+            obs["own"]["units"].append(
+                {"id": f"S-{i}", "product": "infantry", "kind": "infantry", "role": "combat", "position": [205, 455], "hp": 100, "max_hp": 100}
+            )
+        obs["own"]["units"].append(
+            {"id": "FAR-1", "product": "infantry", "kind": "infantry", "role": "combat", "position": [700, 100], "hp": 100, "max_hp": 100}
+        )
+        obs["own"]["units"].append(
+            {"id": "AIR-1", "product": "apache", "kind": "apache", "role": "air", "position": [110, 110], "hp": 100, "max_hp": 100}
+        )
+        obs["own"]["units"].append(
+            {"id": "DR-1", "product": "drone_infantry", "kind": "drone_infantry", "role": "combat", "position": [150, 150], "hp": 100, "max_hp": 100}
+        )
+        hints = dict(helper.retrieve_playbook_hints(obs, {"orders": [], "unavailable": []}, [], [], max_cards=10))
+        self.assertIn("defense_recall_home", hints)
+        self.assertIn("defense_shift_cross_lane", hints)
+        self.assertIn("blue_south", hints["defense_shift_cross_lane"])
+        self.assertIn("econ_second_producer", hints)
+        self.assertIn("barracks", hints["econ_second_producer"])
+        self.assertIn("combat_use_air_assets", hints)
+        self.assertIn("AIR-1", hints["combat_use_air_assets"])
+        self.assertIn("combat_woods_route", hints)
+
+        # Non-outpost (Original / Two-site) home recall + worker headroom guard
+        obs2 = self._base_obs()
+        obs2["outposts"] = []
+        obs2["contacts"] = [{"id": "c-home", "position": [150, 120]}]
+        obs2["own"]["economy"]["deposits"] = []
+        obs2["own"]["economy"]["gold"] = 300
+        obs2["own"]["economy"]["population"] = {"total": 60, "working_age": 12, "staffed": 30, "available": 0}
+        obs2["own"]["economy"]["structures"] = [{"kind": "iron_mine", "cost": 150, "error": "Needs 20 workers"}]
+        hints2 = dict(helper.retrieve_playbook_hints(obs2, {"orders": [], "unavailable": []}, [], [], max_cards=8))
+        self.assertIn("defense_recall_home", hints2)
+        self.assertIn("econ_worker_headroom", hints2)
 
 
 if __name__ == "__main__":

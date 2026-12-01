@@ -52,8 +52,18 @@ func observation(side := "red", faction_knowledge = null, faction_orders = null)
 		seen.objectives.append({"id":"capture:"+point.id,"kind":"capture_point","position":point.position})
 	return seen
 
-func _red_sites(_side := "red") -> Array:
-	return [] # No authored defensive-work sites in this first integration fixture.
+func _red_sites(side := "red") -> Array:
+	var out := []
+	var home: Vector2 = Map.site_anchor(side+"_south")
+	for offset: Vector2 in [Vector2(-25,20),Vector2(0,25),Vector2(25,20)]:
+		var point: Vector2 = forces.work_position("trench",home+offset)
+		var built: String = forces.built_at(point)
+		var work: Dictionary = forces.work_site_at(point)
+		if built == "" and work.is_empty() and forces.work_error("trench",point,side) != "": continue
+		out.append({"id":side+"_trench_"+str(out.size()),"position":point,"works":["trench"],
+			"state":"built" if built != "" else ("under_way" if not work.is_empty() else "empty"),
+			"work":built if built != "" else work.get("kind",""),"remaining":work.get("remaining",0.0),"attended":work.get("attended",false),"occupant":""})
+	return out
 
 func _structure_site(kind: String, side := "red") -> Dictionary:
 	var producer = red_production if side == "red" else production

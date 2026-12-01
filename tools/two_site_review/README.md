@@ -15,6 +15,11 @@ Run `tools/run_regression.py test_two_site_commander_review` for the free
 five-minute scripted test. The check verifies actual map homes, faction ownership,
 separate spending, repeated decisions and one economy advance per actual tick,
 including early terminal runs.
+The review world's worker lookup also supplies scripted `build_project`
+assignments to normal production, using Match's existing completion/interruption
+handling. `tools/run_regression.py test_two_site_scripted_construction` checks the
+natural helicopter-strategy opening on both sides: Iron Mines advance and finish,
+completion feedback arrives, then Steel Mills are ordered without rejections.
 Recordings stay in the checkout's ignored `data/matches/pilot-*` directories.
 
 Fix candidate `two-site-review-fixes-20261127` follows the frozen model-tested

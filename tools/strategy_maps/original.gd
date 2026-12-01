@@ -1,6 +1,7 @@
 extends "res://campaign/commander/match.gd"
 
 const Setup = preload("res://tools/strategy_maps/setup.gd")
+const StartingPoints = preload("res://campaign/commander/starting_points.gd")
 const Fuel = preload("res://campaign/fuel.gd")
 const Layout = preload("res://tools/strategy_maps/original_layout.gd")
 const Trade = preload("res://tools/strategy_maps/original_trade.gd")
@@ -9,8 +10,10 @@ var rejected := {"red":{},"blue":{}}
 var accepted := {"red":0,"blue":0}
 
 func _init(config: Dictionary) -> void:
+	var red_tier := str(config.get("red_difficulty","easy"))
+	var blue_tier := str(config.get("blue_difficulty","easy"))
 	super(config.merged({"scenario":"economy","condition":"accelerated","fixed_interval":true,"win":"construction_center",
-		"record":false,"provider":Setup.provider(config.red),"blue_provider":Setup.provider(config.blue)},true))
+		"record":false,"provider":Setup.provider(config.red,red_tier,config.get("red_flags",{})),"blue_provider":Setup.provider(config.blue,blue_tier,config.get("blue_flags",{}))},true))
 	Layout.apply()
 	_mirror_start()
 	# Both sides start with the same connected oil chain; commanders cannot lay pipes.
@@ -34,6 +37,7 @@ func _init(config: Dictionary) -> void:
 	_red_ids = _red_units().keys()
 	_blue_ids = _red_units("blue").keys()
 	_start_counts = {"red":_red_ids.size(),"blue":_blue_ids.size(),"red_hp":_hp(_red_units()),"blue_hp":_hp(_red_units("blue"))}
+	StartingPoints.apply(self,str(config.get("start","start_1")))
 	forces._update_observations()
 
 func _mirror_start() -> void:

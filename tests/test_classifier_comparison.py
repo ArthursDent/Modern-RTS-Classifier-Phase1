@@ -29,6 +29,29 @@ def record(step=0):
 
 
 class ComparisonTests(unittest.TestCase):
+    def test_v5_breach_survives_all_export_modalities(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            r = record()
+            order = {"type": "breach", "units": ["R-1"], "target": "breach:obstacle"}
+            r["decision"]["orders"] = [order]
+            self.source(root, "breach", [r])
+            out = root / "export"
+            summary = comparison.prepare(root, ["breach"], out, window=1)
+            self.assertEqual(summary["version"], "commander-comparison-v3")
+            self.assertIn("order_breach", summary["feature_columns"])
+            row = json.loads((out / "index.jsonl").read_text())
+            self.assertEqual(row["label"], "example/model-a")
+            inputs = json.loads((out / row["structured_path"]).read_text())
+            self.assertEqual(inputs["orders"], [order])
+            with (out / "baseline.csv").open() as stream:
+                baseline = next(comparison.csv.DictReader(stream))
+            self.assertEqual(float(baseline["order_breach"]), 1.0)
+            self.assertEqual(float(baseline["order_fire_mission"]), 0.0)
+            y = summary["action_panel_rows"].index("breach") * 11 + 4
+            with comparison.Image.open(out / row["image_path"]) as image:
+                self.assertEqual(image.getpixel((comparison.MAP_WIDTH + 4, y)), (207, 130, 255))
+
     def test_interrupted_valid_json_is_not_a_completed_training_recording(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

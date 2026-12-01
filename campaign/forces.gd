@@ -45,19 +45,27 @@ func order_rebuild_rail(id: String, section_id: String, fallback_economy = null)
 # join the end of that Bulldozer's queue; laying over unbuilt sections costs nothing and sends it back to them.
 var pipe_network = null # The player's oil network, set by the world each tick.
 
-func order_pipeline(id: String, network, sections: Array, bank) -> String:
-	var unit: Dictionary = controlled_units().get(id,{})
+func order_pipeline(id: String, network, sections: Array, bank, faction := "") -> String:
+	var roster: Dictionary = controlled_units() if faction == "" else (_enemies if faction == "red" else _units)
+	var unit: Dictionary = roster.get(id,{})
 	if unit.is_empty() or not unit.get("builder",false):
 		return "Select a Bulldozer to build pipeline"
+	if faction != "" and (pipe_network == null or network != pipe_network):
+		return "This commander's pipeline network is not active"
 	var error: String = network.build(sections,bank)
 	if error != "":
 		return error
-	pipe_network = network
+	if faction == "": pipe_network = network
 	var wanted: Array = sections.filter(func(at): return network.sites.has(at))
 	if wanted.is_empty():
 		return ""
 	if not unit.has("pipe_queue"):
-		submit_stop(id)
+		if faction == "":
+			submit_stop(id)
+		else:
+			unit.destination = null
+			unit.route = PackedVector2Array()
+			for key: String in ["build_project","work_queue","work_cell","work_queue_error","rail_site","rail_queue","boarding","freight_order","disengage"]: unit.erase(key)
 	var queue: Array = unit.get("pipe_queue",[]).duplicate()
 	for at: Vector2i in wanted:
 		if not queue.has(at): queue.append(at)
@@ -67,10 +75,10 @@ func order_pipeline(id: String, network, sections: Array, bank) -> String:
 func _step_pipes(delta: float) -> void:
 	if pipe_network == null:
 		return
-	var builders: Array = controlled_units().values().filter(func(u): return u.get("builder",false) and float(u.get("hp",0.0)) > 0.0)
+	var builders: Array = (_units.values()+_enemies.values()).filter(func(u): return u.get("builder",false) and float(u.get("hp",0.0)) > 0.0)
 	var standing: Array[Vector2] = []
 	for unit: Dictionary in builders:
-		if unit.destination == null: standing.append(unit.position)
+		if unit.destination == null and (controlled_units().has(unit.id) or unit.has("pipe_queue")): standing.append(unit.position)
 	pipe_network.step_construction(delta,standing,WORK_REACH)
 	for unit: Dictionary in builders:
 		if not unit.has("pipe_queue"):
@@ -155,7 +163,7 @@ func _endpoint_label(kind: String, id: String, site_id: String) -> String:
 func freight_endpoints(side := "") -> Array[Dictionary]:
 	var who := controlled_side if side == "" else side
 	var out: Array[Dictionary] = []
-	var buildings := route_buildings()
+	var buildings := route_buildings(who)
 	var site_ids: Array = []
 	for sid: String in site_economies:
 		if sid.begins_with(who+"_") or (not sid.begins_with("blue_") and not sid.begins_with("red_")):
@@ -224,7 +232,7 @@ func _train_endpoint(train_id: String, side := "") -> Dictionary:
 # "building:<id>" endpoints are the factories and producers hauling trucks visit; they are not listed for players.
 func _building_endpoint(building_id: String, side := "") -> Dictionary:
 	var who := controlled_side if side == "" else side
-	var b: Dictionary = route_buildings().get(building_id,{})
+	var b: Dictionary = route_buildings(who).get(building_id,{})
 	if b.is_empty() or b.get("side","blue") != who or float(b.get("hp",0.0)) <= 0.0 or float(b.get("build_remaining",0.0)) > 0.000001:
 		return {}
 	return {"id":"building:"+building_id,"kind":"building","site_id":b.get("home_site_id",""),"building_id":building_id,
@@ -232,7 +240,7 @@ func _building_endpoint(building_id: String, side := "") -> Dictionary:
 
 # The producer, Embassy or UAV Factory whose footprint is at `point`, for a hand-ordered pickup; {} for none.
 func pickup_building_at(point: Vector2, side := "") -> Dictionary:
-	for building: Dictionary in route_buildings().values():
+	for building: Dictionary in route_buildings(side).values():
 		if (Hauling.PRODUCERS.has(building.kind) or building.kind in ["embassy","uav_factory"]) and _footprint(building).grow(2.0).has_point(point):
 			var ep := _building_endpoint(building.id,side)
 			if not ep.is_empty(): return ep
@@ -294,7 +302,7 @@ func _take_from_endpoint(ep: Dictionary, side: String, good: String, amount: int
 	if amount <= 0 or ep.is_empty():
 		return 0
 	if ep.kind == "building": # A producer's output, or goods held at a UAV Factory or Embassy.
-		var b: Dictionary = route_buildings().get(ep.building_id,{})
+		var b: Dictionary = route_buildings(side).get(ep.building_id,{})
 		if b.is_empty():
 			return 0
 		var taken := mini(amount,int(Hauling.collectable(b).get(good,0)))
@@ -348,7 +356,7 @@ func _give_to_endpoint(ep: Dictionary, side: String, good: String, amount: int) 
 	if amount <= 0 or ep.is_empty():
 		return
 	if ep.kind == "building": # A factory's own store, or the Embassy's export goods.
-		var b: Dictionary = route_buildings().get(ep.building_id,{})
+		var b: Dictionary = route_buildings(side).get(ep.building_id,{})
 		if b.get("kind","") == "embassy":
 			Hauling.add_held(b,good,amount)
 		elif not b.is_empty():
@@ -522,7 +530,7 @@ func trade_book(site: String):
 	return trade_books.get(site,trade_books.get(""))
 
 func export_hub(side: String, site: String) -> Dictionary:
-	for building: Dictionary in route_buildings().values():
+	for building: Dictionary in route_buildings(side).values():
 		if building.get("export_hub",false) and building.get("side","blue") == side and (site == "" or building.get("home_site_id","") == site):
 			return building
 	return {}
@@ -531,10 +539,11 @@ func export_hub(side: String, site: String) -> Dictionary:
 func rail_link(side: String, site: String) -> String:
 	var hub := export_hub(side,site)
 	if hub.is_empty() or not rail.stations.has(hub.id): return ""
-	var ids := route_buildings().keys()
+	var buildings := route_buildings(side)
+	var ids := buildings.keys()
 	ids.sort()
 	for id: String in ids:
-		var b: Dictionary = route_buildings()[id]
+		var b: Dictionary = buildings[id]
 		if b.kind != "rail_station" or b.get("export_hub",false) or b.get("side","blue") != side or (site != "" and b.get("home_site_id","") != site): continue
 		if float(b.get("build_remaining",0.0)) > 0.000001 or float(b.get("hp",0.0)) <= 0.0: continue
 		if rail.connected_stations(id,hub.id): return id
@@ -624,13 +633,13 @@ func _near_bay(unit: Dictionary, target_id: String, point: Vector2) -> bool:
 	var ep := freight_endpoint(target_id, side)
 	return not ep.is_empty() and point.distance_to(ep.position) <= BAY_QUEUE_RADIUS
 
-func _bay_capacity(target_id: String) -> int:
+func _bay_capacity(target_id: String, side := "") -> int:
 	if target_id.begins_with("building:"):
-		var b: Dictionary = route_buildings().get(target_id.trim_prefix("building:"), {})
+		var b: Dictionary = route_buildings(side).get(target_id.trim_prefix("building:"), {})
 		return maxi(1, int(b.get("logistics_level", 1)))
 	if target_id.begins_with("site:"):
 		var site_id := target_id.trim_prefix("site:")
-		for b: Dictionary in route_buildings().values():
+		for b: Dictionary in route_buildings(side).values():
 			if b.get("kind", "") == "logistics_center" and b.get("home_site_id", "") == site_id:
 				return maxi(1, int(b.get("logistics_level", 1)))
 	return BAY_CAPACITY
@@ -677,7 +686,7 @@ func _step_freight(delta: float) -> void:
 							_abort_freight(unit)
 						continue
 					var bay_id := String(order.get("source", ""))
-					var bay_scale := minf(1.0, float(_bay_capacity(bay_id)) / float(maxi(1, int(_bay_busy_counts.get(bay_id, 1)))))
+					var bay_scale := minf(1.0, float(_bay_capacity(bay_id,side)) / float(maxi(1, int(_bay_busy_counts.get(bay_id, 1)))))
 					order.timer = maxf(0.0, float(order.get("timer", 0.0)) - delta * bay_scale)
 					if float(order.timer) <= 0.000001:
 						if order.has("export"):
@@ -736,7 +745,7 @@ func _step_freight(delta: float) -> void:
 							unit.erase("freight_order")
 						continue
 					var bay_id := String(order.get("dest", ""))
-					var bay_scale := minf(1.0, float(_bay_capacity(bay_id)) / float(maxi(1, int(_bay_busy_counts.get(bay_id, 1)))))
+					var bay_scale := minf(1.0, float(_bay_capacity(bay_id,side)) / float(maxi(1, int(_bay_busy_counts.get(bay_id, 1)))))
 					order.timer = maxf(0.0, float(order.get("timer", 0.0)) - delta * bay_scale)
 					if float(order.timer) <= 0.000001:
 						var book = trade_book(unit.get("home_site_id","")) if order.has("export") else null

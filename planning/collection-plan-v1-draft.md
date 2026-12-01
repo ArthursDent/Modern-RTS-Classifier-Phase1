@@ -1,141 +1,119 @@
-# DRAFT: Four-Model Multi-Map Research Collection Plan (v1)
+﻿# DRAFT: Four-model, three-map research collection plan (v1)
 
-> **STATUS: DRAFT.** Adapted from [research-run-plan-20261127.md](research-run-plan-20261127.md) for all three maps (Original, Two-site, Fronts).
-> **Dependency:** Depends on the **GPT-OSS-20B pilot** ($1 cap) that the main session will run to confirm prompt size, latency, and data validity before any formal collection is authorized. Paid collection is **not authorized**.
+Updated 2026-11-29. **Planning only: formal collection and additional paid calls are not authorized.** This corrects the earlier matrix and cost draft and adapts [the original research plan](research-run-plan-20261127.md). See [readiness evidence and implementation gaps](collection-readiness-20261129.md).
 
-## Models and scope
+The separately authorized Fronts GPT-OSS pilot is complete: 31 model decisions, $0.00329868 including probe, 6/7 orders accepted (85.7%), no purchases or captures. Transport/recording passed; the 95% order-legality target failed. Its prompt predates factual interface v5. Exclude this historical development pilot from the matrix below and do not reset its allowance.
 
-| Model ID | Developer country | Proposed single host | Input / output USD per million tokens |
+## Frozen factual comparison contract
+
+Compare four models against scripted opponents using identical factual interfaces within a matched group. Preserve [interface v5](model-interface-v5-freeze.json): shared schema/primer/compaction, five recent decisions, 1,500 retained note characters and 20 events per decision. The [audit](model-interface-audit-20261129.md) explains the baseline. No model-specific coaching or automatic tactical repair. Version further interface changes; never treat older prompts as v5.
+
+Freeze gameplay/workbook, layout, initial state, scenario rules, opponent, inference settings, scheduling seed and partitions separately. Interface hashes are not a complete collection freeze. Gameplay fixes require a fresh collection fingerprint even when interface hashes stay identical.
+
+| Model ID | Developer country | Proposed single host | Historical input / output USD per million tokens |
 | --- | --- | --- | --- |
 | `openai/gpt-oss-20b` | OpenAI, US | Darkbloom | 0.0153 / 0.0765 |
-| `qwen/qwen3.6-35b-a3b` | Alibaba, China | Darkbloom (or CoreWeave reasoning-off if benchmarked) | 0.05 / 0.70 |
+| `qwen/qwen3.6-35b-a3b` | Alibaba, China | Darkbloom | 0.05 / 0.70 |
 | `meta-llama/llama-4-scout` | Meta, US | DeepInfra standard | 0.10 / 0.30 |
-| `deepseek/deepseek-v4.1-flash-1017` | DeepSeek, China | Pearl Research FP8 (structured outputs verified) | 0.15 / 0.60 |
+| `deepseek/deepseek-v4.1-flash-1017` | DeepSeek, China | Pearl Research FP8 candidate | 0.15 / 0.60 |
 
-Host-specific prices are carried from [research-run-plan-20261127.md](research-run-plan-20261127.md) (checked Nov 27, 2026; DeepSeek host updated to Pearl Research FP8 per `tools/two_site_review/README.md` since DeepSeek's direct host failed structured-output compatibility). Standard endpoint prices without caching discounts. No silent fallback or model replacement.
+**Historical planning prices, unverified for this revision.** Nov 27 supplied the price assumptions; Two-site review later selected Pearl after the direct DeepSeek host failed schema compatibility. A host change does not establish identical pricing. Verify endpoint/precision/schema/effective settings and reprice before paid-pilot approval. CoreWeave reasoning-off Qwen remains a separate historical candidate. No fallback or silent model replacement. Country describes developer organization; two developers per country do not identify a causal country effect.
 
-## Multi-map adaptation (Original, Two-site, Fronts)
+## Maps and fixtures to finish
 
-Instead of running all 16 matched groups on a single frozen map, the 128 main runs and 32 pilot runs are split across all three maps:
+| Map | Candidate base and objective | Current limit |
+| --- | --- | --- |
+| Original | `tools/strategy_maps/original.gd`, `original_mirrored_west_v1`; destroy enemy Construction Center | Equal accelerated starts and connected oil chains exist. Scripted adapter sets `record:false` and scripted providers; old research runner does not automatically use it. |
+| Two-site | `tools/strategy_maps/two_site.gd`, opposing southern bases, `two_site_hub_resources_v1`; destroy enemy Construction Center | Scripted adapter adds Red's missing Bulldozer. Paid review runner is a different Blue-only path; separate economies, hauling and layouts need explicit acceptance. |
+| Fronts | Normal Fronts physics, rear hubs and two forward outposts/side; hold both enemy outposts | Both scripted sides exist. Existing model pilot is Blue-only versus balanced Red; Blue Export Hub/hauling versus Red instant production remain differences. Current scripted batch accepts only seed 1. |
 
-1. **Original map (`theatre`, `tools/experiments/run_experiment.py`)**:
-   - Single-base economy + combat map (`match.gd`, `scenario=economy`, `win=construction_center`).
-   - Uses existing seeded terrain + Development / Pressure / Opportunity / Recovery fixtures.
-2. **Two-site map (`two_site_hub_resources_v1`, `tools/two_site_review/run.py`)**:
-   - Prepared opposing southern bases (`blue_south` vs `red_south`), site-local economies, hauled materials, and workbook balance.
-   - Note: `tests/test_two_site_commander_review.gd` currently hardcodes Blue=balanced / Red=aggressive; multi-map collection requires parameterizing `side` and `seed` in the two-site runner.
-3. **Fronts map (`fronts`, `world/two_site_start.gd` + `fronts_commander.gd`)**:
-   - 10 x 6 km map with rear logistics hub, V-roads, two forward outposts per side, shared economy, and 30 s unopposed outpost capture win condition.
-   - Requires the scripted Blue commander (currently in progress by main session) and start-parity / Export Hub parity resolution (see `tests/test_start_parity.gd`).
+Use exact adapter/layout/grant/initial-state hashes, not map labels alone. Exclude the superseded unmirrored Original sweep. Preserve map identity and faction-private sight; explicitly define model/opponent role swaps and all parity differences.
 
-## Run matrix and partitions (128 main + 32 pilot = 160 runs)
+Development, Pressure, Opportunity and Recovery retain the choice/acceptance definitions in the original plan. Exact per-map realizations are **unimplemented**, not aliases for six strategies or old conditions. Specify stocks, legal ISR/fire support, contacts, independent terrain/combat seeds, routes and event timings. Adapt objectives for Fronts. Both sides must have the intended legal opening choices without privileged contacts or unavoidable defeat.
 
-Each matched group contains all four models on both sides (**8 runs per matched group**: 4 models x 2 sides against the map's scripted opponent). A side swap is a separate run against the scripted opponent, never model-vs-model.
+## One matrix: 16 main groups / 128 runs + 4 pilot groups / 32 runs
 
-| Map | Pilot groups (300 s) | Pilot runs | Train groups | Dev groups | Test groups | Main groups | Main runs (900 s) | Total runs |
+A matched group = four models x two model sides = **8 fresh runs** against the same scripted policy. Side swaps are separate model-versus-scripted runs. All models, sides, windows and reruns of a group stay in its partition. Clear history/notes between runs. Main runs stop at 900 simulated seconds or victory; pilots at 300 or victory. Retain early/failed/empty runs in coverage reports.
+
+| Map | Pilot groups | Pilot runs | Train groups | Dev groups | Test groups | Main groups | Main runs | Total runs |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Original (`theatre`) | 1 (seed 2190) | 8 | 3 | 1 | 2 | 6 | 48 | 56 |
-| Two-site (`prepared`) | 1 (seed 2290) | 8 | 3 | 1 | 1 | 5 | 40 | 48 |
-| Fronts (`fronts`) | 2 (seeds 2390, 2490) | 16 | 2 | 1 | 1 | 4 (or 5)* | 40 | 56 |
-| **Total** | **4** | **32** | **8** | **3** | **4** | **16** | **128** | **160** |
+| Original | 1 | 8 | 3 | 1 | 2 | 6 | 48 | 56 |
+| Two-site | 1 | 8 | 3 | 1 | 1 | 5 | 40 | 48 |
+| Fronts | 2 | 16 | 2 | 2 | 1 | 5 | 40 | 56 |
+| **Total** | **4** | **32** | **8** | **4** | **4** | **16** | **128** | **160** |
 
-*\*Note on group split: 6 + 5 + 5 = 16 matched groups (128 main runs): 8 train (64 runs), 4 dev (32 runs), 4 test (32 runs) by allocating 3/1/2 on Original, 3/1/1 on Two-site, and 2/2/1 on Fronts (or 3/1/1 on Fronts and 2/2/2 on Original). Fronts receives 2 pilot groups (16 runs) because it introduces multi-site Tab/hub+outpost state and outpost-capture win rules.*
+Explicit proposed assignments follow. D/P/O/R = Development/Pressure/Opportunity/Recovery. These are specifications to implement, not executable arguments. Freeze authored terrain independently of combat seed; record an execution-order seed separately.
 
-Full runs stop at **900 simulation seconds** or map victory (Construction Center destruction on Original/Two-site; holding both enemy outposts on Fronts). Decisions occur at `t=0` and every `10` simulation seconds: at most **91 decisions/run** for main runs, **31 decisions/run** for 300 s pilots.
+| Group | Map | Family | Partition | Combat seed |
+| --- | --- | --- | --- | --- |
+| O-01 | Original | D | train | 3101 |
+| O-02 | Original | P | train | 3102 |
+| O-03 | Original | O | train | 3103 |
+| O-04 | Original | R | dev | 3104 |
+| O-05 | Original | D | test | 3105 |
+| O-06 | Original | P | test | 3106 |
+| T-01 | Two-site | R | train | 3201 |
+| T-02 | Two-site | D | train | 3202 |
+| T-03 | Two-site | P | train | 3203 |
+| T-04 | Two-site | O | dev | 3204 |
+| T-05 | Two-site | R | test | 3205 |
+| F-01 | Fronts | O | train | 3301 |
+| F-02 | Fronts | R | train | 3302 |
+| F-03 | Fronts | D | dev | 3303 |
+| F-04 | Fronts | P | dev | 3304 |
+| F-05 | Fronts | O | test | 3305 |
+| pilot-O-D | Original | D | pilot only | 2190 |
+| pilot-T-P | Two-site | P | pilot only | 2290 |
+| pilot-F-O | Fronts | O | pilot only | 2390 |
+| pilot-F-R | Fronts | R | pilot only | 2490 |
 
-- Main ceiling: 128 runs x 91 = **11,648 decision requests** (2,912/model).
-- Pilot ceiling: 32 runs x 31 = **992 decision requests** (248/model).
-- Combined ceiling: **160 runs, 12,640 decision requests** (before bounded retries).
+Each family has 2 train / 1 dev / 1 test groups overall. Every main partition includes all maps. This budget does **not** fully cross map x family; map/family/opponent effects remain confounded. The paid pilot covers one map/family combination per family, not every main combination. Free-check every listed combination. If broader paid coverage is required, revise counts/scope/budget before approval. Do not claim each map/family passed a paid gate.
 
-## Per-map data-validity gates (mandatory before full collection on each map)
+Proposed new collection ID: `commander-comparison-v3-multimap-v5`. Never resume v2/old pilots. Pilot IDs/flags must force export exclusion even after folder renaming. This split tests new runs within known maps/families, not held-out-map generalization. Retain the original plan's aligned 1/3/6/12-decision analysis, training-only preprocessing, equal run weighting and matched-group uncertainty; report per-map coverage/results. Four test groups remain exploratory.
 
-Full collection on a map **must not start** until that map passes its own pilot data-validity gate using free mock checks first and then its designated pilot group(s):
+## Cadence, inference and recordings
 
-### Gate 1: Original map (`theatre`)
-- **Prerequisite:** Free `--dry-run` passes on all planned conditions and both sides (`run_experiment.py`).
-- **Pilot validity:** The 8-run Original pilot produces complete `decisions.jsonl`, `execution.jsonl`, `outcome.jsonl`, and `manifest.json` with matching `collection.sha256`.
-- **Thresholds:** >=95% schema-valid responses; >=95% request-time legal orders; >=1 uninterrupted 12-decision segment per model; 0 unrecoverable Godot hangs/crashes; outcome accurately records `blue_won` / `red_won` / `timeout`.
+Decide at t=0 and every 10 simulated seconds, paused for synchronous replies: at most 91 main / 31 pilot slots. Main = 128 x 91 = **11,648 requests**; pilot = 32 x 31 = **992**; total = **12,640**, or **3,160/model**, before retries. No event-driven extra calls or skipped tick-jump slots. A simulation time-limit outcome is distinct from a wall-clock hang/provider failure.
 
-### Gate 2: Two-site map (`prepared`)
-- **Prerequisite:** `test_two_site_commander_review` passes in scripted mode on both sides; runner supports `model_side` swap (Blue and Red) and deterministic seeds.
-- **Pilot validity:** The 8-run Two-site pilot produces complete recordings under `data/matches/`, atomic `recording-status.json == "complete"` for all 8 slots, and passes `prepare_comparison.py --review-only` export without schema or window-alignment errors.
-- **Thresholds:** >=95% schema-valid responses; >=95% request-time legal orders; independent site economy/production verified (`blue_south` vs `red_south` step counts match ticks); 0 timeouts/crashes.
+Propose temperature 0.7, top_p 1.0, max 8,192 total billed output tokens, timeout 180 s, low effort where supported; omit for Scout if unsupported and record the difference. These controls are not all wired through today's runners. Verify effective settings, schema, pinned host and disabled fallback. At most one transient transport/rate-limit retry; do not resample genuine empty decisions or undesirable actions. Every attempt and billed reasoning count; failed decisions break consecutive history.
 
-### Gate 3: Fronts map (`fronts`)
-- **Prerequisite:** Scripted Blue commander is implemented; `test_start_parity` differences (notably Blue-only Export Hub and `delivery_truck` placement) are documented or resolved; GPT-OSS-20B pilot ($1 cap, main session) confirms usable prompt size and response latency on the larger 10 x 6 km state.
-- **Pilot validity:** Both Fronts pilot groups (16 runs) produce complete `decisions.jsonl`, `execution.jsonl`, and `outcome` logs across hub + north + south sites, with valid outpost-capture transitions and no tick-jump skipped decisions.
-- **Thresholds:** >=95% schema-valid responses; >=95% request-time legal orders; >=1 uninterrupted 12-decision segment per model; prompt token count fits within budget envelope (rebudget before Gate 3 main if >8,000 planning / >24,000 stress tokens).
+Each slot needs complete/failed/interrupted status and collection/source hashes. Preserve exact prompts/raw responses, decisions, request-time validation, later execution, outcomes/captures, images, usage, latency and ledgers. Opponent hidden contacts/timers stay private. Atomic completion does not guarantee recovery during every row write. Resume completed slots only with matching hashes; interrupted matches restart as identified reruns, not from ordinary development saves.
 
-If any gate fails on a map, fix the harness/fixture for that map and repeat only that map's affected pilot cells within its pilot allocation. Other maps that pass their gates remain unblocked only for their own pilots; formal main collection requires all three gates or an explicit scope-reduction decision.
+## Gates and authorization
 
-## Inference controls
+1. **Free gate:** complete the readiness checklist on every listed map/family and both sides. Finish execution/balance work and freeze the comparison. Free mock checks include no network pricing check or paid schema probe.
+2. **Paid-pilot approval:** present free evidence, verified endpoint/settings and cumulative pilot/model caps for explicit authorization. Schema probes may spend money and belong in caps. No existing allowance authorizes this matrix.
+3. **Pilot gate:** assess each model/designated pilot group and summarize per map: >=95% of due slots schema-valid; no output-limit truncation; >=95% of issued orders request-time legal; >=1 uninterrupted 12-decision segment/model/group across its two side runs; no unrecoverable script errors/hangs or missing provenance. Zero issued orders gives undefined legality, requiring activity-coverage review. Report later execution failures separately. Inspect contacts/actions, images/state timing, token distributions, billed reasoning and median/p95 latency.
+4. **Main approval:** require all three maps' designated pilots, revised cost/time forecast and explicit authorization for the frozen 128-run plan. A passed map may proceed only to its separately authorized pilots. Scope reduction requires a revised matrix and explicit decision.
 
-Carry forward [research-run-plan-20261127.md](research-run-plan-20261127.md):
-- `temperature = 0.7`, `top_p = 1.0`, `max_tokens = 8192`, `request_timeout_s = 180` (with `effort = low` where supported; omit for Scout if unsupported).
-- Require JSON schema support (`structured_outputs`) on pinned single host, fallback disabled.
-- At most 1 retry per transient transport/rate-limit failure; charge every attempt to a persistent per-model ledger.
+Retain failures and rerun only affected pilot cells within approved cumulative caps. Interface/fixture changes require refreshed fingerprints and comparability review. Do not hide failed variants, coach one model, or require a desired behavior to pass.
 
-## Recomputed token budget ($100 combined ceiling)
+## Historical-price budget: proposed, not configured spending permission
 
-Planning case assumes **8,000 input tokens and 1,000 total billed output tokens per attempt** (no cache savings, full-length runs, no retries). Stress case assumes **24,000 input and 8,192 output tokens per attempt**.
-*Note: Fronts observations include 3 locations (hub + 2 outposts) and larger map state; the GPT-OSS-20B pilot will measure actual input tokens on Fronts. If Fronts prompts exceed 8,000 input tokens, rebudget before authorizing Gate 3 main runs.*
+Planning = 8,000 input + 1,000 billed output tokens/attempt. Stress = 24,000 input + 8,192 output. No cache savings/retries. Cost = calls x `(input_tokens * input_price + output_tokens * output_price) / 1,000,000`.
 
-### Cost by map (planning case: 8k in / 1k out)
+Per model: Original = 2 x 31 + 12 x 91 = **1,154 calls**; Two-site = 2 x 31 + 10 x 91 = **972**; Fronts = 4 x 31 + 10 x 91 = **1,034**. Across four models: 4,616 + 3,888 + 4,136 = 12,640.
 
-| Model | Original (56 runs, 4,616 calls) | Two-site (48 runs, 3,960 calls) | Fronts (56 runs, 4,064 calls*) | Combined (160 runs, 12,640 calls) | Stress case combined (24k in / 8,192 out) |
-| --- | --- | --- | --- | --- | --- |
-| `openai/gpt-oss-20b` | $0.46 (max? no: $0.92)* | — | — | — | — |
-
-Wait—let's compute exact figures:
-Calls per model:
-- Original: 1 pilot group (31 calls/model) + 6 main groups (6 x 91 = 546 calls/model) = **577 calls/model** (x 4 models x 2 sides? Wait: 1 group = 2 sides per model = 2 runs/model! Let's be exact!).
-
-Let's check the call math carefully!
-In `research-run-plan-20261127.md`:
-- 1 matched group = 4 models x 2 sides = 8 runs = 2 runs per model.
-- Main: 16 groups = 32 runs per model x 91 decisions = **2,912 calls/model** (11,648 total).
-- Pilot: 4 groups = 8 runs per model x 31 decisions = **248 calls/model** (992 total).
-- Combined: **3,160 calls/model** (12,640 total).
-
-Per map (per model):
-- **Original** (1 pilot + 6 main = 7 groups = 14 runs/model): `(1 * 2 * 31) + (6 * 2 * 91) = 62 + 1,092 = 1,154 calls/model` (4,616 total across 4 models).
-- **Two-site** (1 pilot + 5 main = 6 groups = 12 runs/model): `(1 * 2 * 31) + (5 * 2 * 91) = 62 + 910 = 972 calls/model` (3,888 total across 4 models).
-- **Fronts** (2 pilot + 5 main = 7 groups = 14 runs/model): `(2 * 2 * 31) + (5 * 2 * 91) = 124 + 910 = 1,034 calls/model` (4,136 total across 4 models).
-- **Check sum:** `1,154 + 972 + 1,034 = 3,160 calls/model` (`4,616 + 3,888 + 4,136 = 12,640 total`). Exact!
-
-Now let's compute exact USD per model (`calls * (8000 * in_price + 1000 * out_price) / 1e6`):
-- **GPT-OSS** ($0.0153/M in, $0.0765/M out -> $0.0001989/call planning, $0.0009939/call stress):
-  - Original (1,154): $0.23
-  - Two-site (972): $0.19
-  - Fronts (1,034): $0.21
-  - Combined (3,160): **$0.63** (Stress: **$3.14**)
-- **Qwen** ($0.05/M in, $0.70/M out -> $0.00110/call planning, $0.0069344/call stress):
-  - Original (1,154): $1.27
-  - Two-site (972): $1.07
-  - Fronts (1,034): $1.14
-  - Combined (3,160): **$3.48** (Stress: **$21.91**)
-- **Scout** ($0.10/M in, $0.30/M out -> $0.00110/call planning, $0.0048576/call stress):
-  - Original (1,154): $1.27
-  - Two-site (972): $1.07
-  - Fronts (1,034): $1.14
-  - Combined (3,160): **$3.48** (Stress: **$15.35**)
-- **DeepSeek** ($0.15/M in, $0.60/M out -> $0.00180/call planning, $0.0085152/call stress):
-  - Original (1,154): $2.08
-  - Two-site (972): $1.75
-  - Fronts (1,034): $1.86
-  - Combined (3,160): **$5.69** (Stress: **$26.91**)
-- **Total planning:** `$0.63 + $3.48 + $3.48 + $5.69 = $13.27` (Original $4.85, Two-site $4.08, Fronts $4.34).
-- **Total stress:** `$3.14 + $21.91 + $15.35 + $26.91 = $67.31` (+25% contingency = **$16.59 planning / $84.14 stress**).
-
-| Model | Original (1,154 calls) | Two-site (972 calls) | Fronts (1,034 calls) | Combined planning (3,160 calls) | Stress combined | Hard ceiling |
+| Model | Original planning | Two-site planning | Fronts planning | Combined planning | Combined stress | Proposed ceiling |
 | --- | --- | --- | --- | --- | --- | --- |
 | GPT-OSS | $0.23 | $0.19 | $0.21 | $0.63 | $3.14 | $5 |
 | Qwen | $1.27 | $1.07 | $1.14 | $3.48 | $21.91 | $30 |
 | Scout | $1.27 | $1.07 | $1.14 | $3.48 | $15.35 | $25 |
 | DeepSeek | $2.08 | $1.75 | $1.86 | $5.69 | $26.91 | $40 |
-| **Total** | **$4.85** | **$4.08** | **$4.34** | **$13.27** | **$67.31** | **$100** |
+| **Total from unrounded values** | **$4.85** | **$4.08** | **$4.34** | **$13.27** | **$67.31** | **$100** |
 
-Per-stage spending caps (within the $100 combined ceiling):
-- **GPT-OSS-20B pre-gate pilot (main session):** $1 cap (separate from or credited against GPT-OSS's $5 ceiling).
-- **Pilot allocations (32 runs):** $12 total ($1 GPT-OSS, $4 Qwen, $3 Scout, $4 DeepSeek).
-- **Main allocations (128 runs):** $88 total ($4 GPT-OSS, $26 Qwen, $22 Scout, $36 DeepSeek).
+25% contingency = **$16.59 planning / $84.14 stress**. It does not fund a retry at every slot. 6,320 attempts/model with one retry/slot is a call ceiling, not a funded promise. Probes and uncertain/interrupted attempts also count. Fees/taxes and hardware/electricity excluded.
+
+| Model | Proposed pilot allocation | Proposed main allocation | Combined |
+| --- | --- | --- | --- |
+| GPT-OSS | $1 | $4 | $5 |
+| Qwen | $4 | $26 | $30 |
+| Scout | $3 | $22 | $25 |
+| DeepSeek | $4 | $36 | $40 |
+| **Total** | **$12** | **$88** | **$100** |
+
+The historical completed $1-cap pilot is separate development expenditure, excluded from these proposed 160 runs/$100. Its actual charge remains recorded. This creates no allowance. Implement cumulative model AND stage AND combined guards across restarts/reruns, reserving worst-case cost before attempts; stop at the first cap. Never increase/reset automatically.
+
+Measure largest free prompt conservatively for every map/family and both sides. Do not truncate facts to hit estimates. Rebudget above 8,000 planning / 24,000 stress input tokens. v5 paid usage/latency remain unmeasured; old Fronts prompts cannot establish them. Sequential API waiting alone is 17.6/35.1/70.2 h at 5/10/20 s per response, before simulation/probes/retries. Use measured pilot forecasts, not the old 4-6 h guess.
+
+Planning acceptance: matrix/count/cost arithmetic checked locally; evidence and gaps identified on all three maps. This deliverable creates no executable plan, gameplay/interface edit, paid call or new allowance.

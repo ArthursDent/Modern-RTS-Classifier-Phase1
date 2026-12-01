@@ -14,7 +14,7 @@ from PIL import Image, ImageDraw
 
 from build_dataset import ORDER_TYPES, features
 
-VERSION = "commander-comparison-v2"
+VERSION = "commander-comparison-v3"
 SIZE = 256
 MAP_WIDTH = 224
 COLORS = {"friendly": "#5ab9ff", "visible": "#ff6262", "remembered": "#e6ad51"}

@@ -33,6 +33,10 @@ func _structures(observation: Dictionary, budget: Array, notes: Array) -> Array:
 	if jets: personality.jets = observation.own.units.any(func(u): return u.product == "apache")
 	var out := super(observation,budget,notes)
 	if jets: personality.jets = true
+	var building: bool = observation.own.economy.buildings.any(func(b): return float(b.get("build_remaining",0.0)) > 0.0)
+	var builder: bool = observation.own.units.any(func(u): return u.get("role","") == "builder")
+	if personality.get("transport",false) and (not out.is_empty() or (building and builder)):
+		budget[0] = 0.0 # Save the next lift-chain payment while the builder works.
 	return out
 
 func _gap(counts: Dictionary, legal: Dictionary, waiting: Dictionary) -> String:
@@ -50,12 +54,18 @@ func _trade(observation: Dictionary, budget: Array, notes: Array) -> Array:
 	if _fuel_needed and trade.get("embassy",false):
 		for supplier: Dictionary in trade.suppliers:
 			if supplier.supplier != "fuel": continue
-			if not supplier.agreed and budget[0] >= supplier.meeting_fee:
+			if not supplier.agreed:
+				if budget[0] < supplier.meeting_fee:
+					budget[0] = 0.0
+					return []
 				budget[0] -= supplier.meeting_fee
 				return [{"type":"trade","action":"negotiate","supplier":"fuel"}]
 			var have: int = int(observation.own.economy.stockpiles.get("fuel",0))+int(supplier.in_transit)
 			var price: float = 20.0*supplier.unit_price
-			if supplier.agreed and have < 40 and trade.idle_trucks > 0 and budget[0] >= price:
+			if supplier.agreed and have < 40 and trade.idle_trucks > 0:
+				if budget[0] < price:
+					budget[0] = 0.0
+					return []
 				budget[0] -= price
 				return [{"type":"trade","action":"import","supplier":"fuel","quantity":20}]
 	if personality.get("raid",false) and trade.get("embassy",false):
@@ -63,7 +73,8 @@ func _trade(observation: Dictionary, budget: Array, notes: Array) -> Array:
 			if supplier.supplier == "uas" and not supplier.agreed and budget[0] >= supplier.meeting_fee:
 				budget[0] -= supplier.meeting_fee
 				out.append({"type":"trade","action":"negotiate","supplier":"uas"})
-	if _air_threat and personality.get("trade",{}).is_empty():
+	var steel_short: bool = observation.own.economy.get("catalogue",[]).any(func(item): return personality.mix.has(item.product) and str(item.error).trim_suffix(" in store").ends_with(" Steel"))
+	if (_air_threat or steel_short) and personality.get("trade",{}).is_empty():
 		personality.trade = {"supplier":"steel","batch":10}
 	out.append_array(super(observation,budget,notes))
 	return out
@@ -134,19 +145,34 @@ func _defenders(at: Vector2, observation: Dictionary) -> float:
 func _waves(observation: Dictionary, actions: Dictionary, context: Dictionary) -> Dictionary:
 	# Operators and troops reserved for a lift must not be taken by a ground wave.
 	var seen := observation.duplicate(true)
+	var reserved := _lift_reserve(seen)
 	for unit: Dictionary in seen.own.units:
 		if unit.get("has_drone",false) or unit.product == "s300": unit.role = "support"
-		if personality.get("transport",false) and unit.product == "infantry" and unit.position.distance_to(seen.waypoints.pickup) <= HOME_RADIUS:
-			unit.role = "lift"
+		if reserved.has(unit.id): unit.role = "lift"
 	var threshold: float = personality.attack_at
 	if personality.get("breach",false) and phase in ["start","massing"]:
 		var equipped: bool = seen.own.units.any(func(u): return u.product == "breacher") and seen.own.units.any(func(u): return u.role == "artillery")
 		if not equipped: personality.attack_at = INF
-	if personality.get("transport",false) and phase in ["start","massing"]:
-		if not seen.own.units.any(func(u): return u.product == "chinook" and float(u.cargo_load) > 0.0): personality.attack_at = INF
+	# Coordinate the first ground wave with the first lift; returning/empty transports do not gate later waves.
+	if personality.get("transport",false) and _lift_aim.is_empty(): personality.attack_at = INF
 	var result := super(seen,actions,context)
 	personality.attack_at = threshold
 	return result
+
+func _lift_reserve(observation: Dictionary) -> Dictionary:
+	var reserved := {}
+	if not personality.get("transport",false): return reserved
+	for carrier: Dictionary in observation.own.units:
+		if carrier.product != "chinook" or not carrier.landed or float(carrier.cargo_load) > 0.0 or carrier.position.distance_to(observation.waypoints.pickup) > 12.0: continue
+		var room := int(carrier.capacity)
+		for rider: Dictionary in observation.own.units:
+			if rider.product != "infantry" or rider.role != "combat" or reserved.has(rider.id) or wave.has(rider.id) or rider.position.distance_to(observation.waypoints.pickup) > HOME_RADIUS: continue
+			if rider.order.get("type","") == "attack_objective" or (_boarding.has(rider.id) and _boarding[rider.id] != carrier.id): continue
+			var members := ceili(12.0*rider.hp/rider.max_hp)
+			if members > room: continue
+			room -= members
+			reserved[rider.id] = carrier.id
+	return reserved
 
 func _air(observation: Dictionary, by_id: Dictionary, garrisoned: Dictionary, notes: Array) -> Array:
 	if not personality.get("air",false): return []
@@ -194,7 +220,7 @@ func _air(observation: Dictionary, by_id: Dictionary, garrisoned: Dictionary, no
 		elif not unit.landed:
 			out.append({"type":"land","units":[unit.id]})
 		elif not walking:
-			var riders: Array = observation.own.units.filter(func(u): return u.product == "infantry" and not garrisoned.has(u.id) \
+			var riders: Array = observation.own.units.filter(func(u): return u.product == "infantry" and u.role == "lift" and not garrisoned.has(u.id) \
 				and not wave.has(u.id) and not _boarding.has(u.id) and u.position.distance_to(pickup) <= HOME_RADIUS)
 			var room: int = int(unit.capacity)
 			for rider: Dictionary in riders:
@@ -214,7 +240,7 @@ func _raid_target(unit: Dictionary, observation: Dictionary, reach: float) -> St
 	for report: Dictionary in observation.reports:
 		if report.id not in observation.contacts or report.get("aircraft",false) or report.get("uav",false) or unit.position.distance_to(report.position) > reach: continue
 		var value := 1.0
-		if report.get("miner",false) or report.get("cargo_truck",false) or report.kind == "delivery_truck": value = 5.0
+		if report.get("miner",false) or report.get("cargo_truck",false) or report.get("kind","") == "delivery_truck": value = 5.0
 		elif report.get("artillery",false): value = 4.0
 		elif report.get("product","") in ["abrams","bradley","bmp2"]: value = 3.0
 		var candidate: float = value*1000.0-unit.position.distance_to(report.position)
@@ -286,7 +312,7 @@ func _breach(observation: Dictionary, out: Array) -> void:
 func export_tactics() -> Dictionary:
 	return {"phase":phase,"scout":scout,"wave":wave.duplicate(),"initial":_initial_strength,"wave_strength":_wave_strength,"wave_target":_wave_target,
 		"boarding":_boarding.duplicate(),"sent_home":_sent_home.duplicate(),"expander":_expander,"held":_held.duplicate(),
-		"air_threat":_air_threat,"smoke_until":_smoke_until,"lift_stage":_lift_stage.duplicate(),"lift_aim":_lift_aim.duplicate()}
+		"air_threat":_air_threat,"smoke_until":_smoke_until,"lift_stage":_lift_stage.duplicate(),"lift_aim":_lift_aim.duplicate(),"trade":personality.trade.duplicate()}
 
 func restore_tactics(state: Dictionary) -> void:
 	phase = state.phase
@@ -303,3 +329,4 @@ func restore_tactics(state: Dictionary) -> void:
 	_smoke_until = state.smoke_until
 	_lift_stage = state.lift_stage.duplicate()
 	_lift_aim = state.lift_aim.duplicate()
+	personality.trade = state.trade.duplicate()

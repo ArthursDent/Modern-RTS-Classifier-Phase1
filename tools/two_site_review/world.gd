@@ -1,5 +1,7 @@
 extends "res://world/world.gd"
 
+const ReviewHauling = preload("res://campaign/hauling.gd")
+
 # Isolated review harness: two opposing single-site templates, normal world ticks.
 # No changes to the game's ordinary starts or development save format.
 var review_sites := {}
@@ -69,6 +71,16 @@ func _each_site(step: Callable) -> void:
 func _step_site(delta: float, first: bool) -> void:
 	if review_sites.has(map_site_id): review_steps[map_site_id] += 1
 	super._step_site(delta,first)
+	# Forces advances both rosters' freight, but its automatic dispatcher runs only for the final (Blue) view.
+	if player_side() == "red" and forces.hauling and forces._haul_wait <= delta:
+		ReviewHauling.assign(forces,"red",forces._enemies,forces.haul_blocked)
+
+func builder_workers() -> Array:
+	var workers := super.builder_workers()
+	# Scripted construction uses build_project; the normal world reads build_queue.
+	if review_controller != null:
+		workers.append_array(review_controller._builders(player_side()))
+	return workers
 
 func _commander_unit_built(building: String, id: String) -> void:
 	if review_controller != null:

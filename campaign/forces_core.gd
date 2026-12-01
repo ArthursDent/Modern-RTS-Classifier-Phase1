@@ -74,8 +74,15 @@ func add_controlled_product(product: String, at: Vector2) -> String:
 	roster[id] = unit
 	return id
 
-func route_buildings() -> Dictionary:
-	return controlled_buildings if controlled_side == "red" else _world_buildings
+func route_buildings(side := "") -> Dictionary:
+	if side == "" or side == controlled_side:
+		return controlled_buildings if controlled_side == "red" else _world_buildings
+	# Opposing-site freight keeps running after the active view returns to the other faction.
+	var out := {}
+	for book: Dictionary in linked_buildings+[_world_buildings,controlled_buildings]:
+		for id: String in book:
+			if book[id].get("side","blue") == side: out[id] = book[id]
+	return out
 
 var ew_reports := {} # Approximate launch areas; never visual contacts or attack targets.
 const BATTERIES := {"mortar":190.0,"105mm":300.0,"M777":460.0}
@@ -3447,7 +3454,7 @@ func _refresh_traffic_counts() -> void:
 func _near_bay(_unit: Dictionary, _target_id: String, _point: Vector2) -> bool:
 	return false
 
-func _bay_capacity(_target_id: String) -> int:
+func _bay_capacity(_target_id: String, _side := "") -> int:
 	return BAY_CAPACITY
 
 func traffic_status(unit: Dictionary) -> String:
@@ -3458,7 +3465,7 @@ func traffic_status(unit: Dictionary) -> String:
 		var phase := String(order.get("phase",""))
 		if phase in ["load","unload","move_load","move_unload"]:
 			var target_id := String(order.get("source","") if phase in ["load","move_load"] else order.get("dest",""))
-			var cap := _bay_capacity(target_id)
+			var cap := _bay_capacity(target_id,"red" if _enemies.has(unit.id) else "blue")
 			if phase in ["load","unload"] and int(_bay_busy_counts.get(target_id,0)) > cap:
 				return "bay busy (%d/%d)" % [int(_bay_busy_counts.get(target_id,0)),cap]
 			if phase in ["move_load","move_unload"] and int(_bay_queue_counts.get(target_id,0)) > cap and _near_bay(unit,target_id,unit.position):
@@ -3486,7 +3493,7 @@ func _logistics_move_scale(unit: Dictionary, ground: String, point: Vector2) -> 
 		var phase := String(order.get("phase",""))
 		if phase in ["move_load","move_unload"]:
 			var target_id := String(order.get("source","") if phase == "move_load" else order.get("dest",""))
-			if int(_bay_queue_counts.get(target_id,0)) > _bay_capacity(target_id) and _near_bay(unit,target_id,point):
+			if int(_bay_queue_counts.get(target_id,0)) > _bay_capacity(target_id,"red" if _enemies.has(unit.id) else "blue") and _near_bay(unit,target_id,point):
 				scale *= BAY_CROWD_SCALE
 	return scale
 

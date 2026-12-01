@@ -103,7 +103,10 @@ get paths from selected friendly units. Unsupported/unresolved named targets and
 out-of-bounds position occurrences are counted in the index, not silently treated
 as complete visual coverage. IDs, model names, faction names, and prose are not
 printed in images. The legacy `set_economy` row remains for historical records;
-the current three additional order types have dedicated rows/features.
+artillery actions and `breach` have dedicated rows/features. Export format
+`commander-comparison-v3` adds the `breach` row and `order_breach` feature for the
+shared factual interface v5. Re-export older datasets before comparing numeric
+columns or image panels; keep the original collection/prompt provenance.
 
 This image format does not encode all structured attributes: numeric order
 parameters, exact report ages, resources, and detailed unit types are not fully

@@ -19,6 +19,7 @@ extends RefCounted
 
 const Forces = preload("res://campaign/forces.gd")
 const Production = preload("res://campaign/production.gd")
+const HardOil = preload("res://campaign/commander/hard_oil.gd")
 const Economy = preload("res://campaign/economy.gd")
 const Mining = preload("res://campaign/mining.gd")
 const Diplomacy = preload("res://campaign/diplomacy.gd")
@@ -495,6 +496,7 @@ func _red_sites(side := "red") -> Array:
 		return out
 	for original: Dictionary in RED_SITES:
 		var spec: Dictionary = original.duplicate(true)
+		if not spec.works.has("trench"): spec.works.append("trench")
 		if side == "blue": spec.position = BASE+Vector2(RED_HOME.x-spec.position.x,spec.position.y-RED_HOME.y)
 		var cell: Vector2i = forces.field.cell_at(spec.position)
 		var built: String = forces.built_at(spec.position)
@@ -516,6 +518,10 @@ func _red_economy_view(side := "red") -> Dictionary:
 	var producer = red_production if side == "red" else production
 	var bank = red_economy if side == "red" else blue_economy
 	var trade_office = red_diplomacy if side == "red" else blue_diplomacy
+	var oil_posts: Dictionary = call("outposts") if has_method("outposts") else {}
+	(orders if side == "red" else blue_orders).outposts_for_oil = oil_posts
+	var oil_state := HardOil.observe(producer,bank,forces,side,call("outposts") if has_method("outposts") else {})
+	for pipe: Dictionary in oil_state.pipes: pipe.erase("sections")
 	var buildings := []
 	var makers := {}
 	for building: Dictionary in producer.buildings.values():
@@ -555,10 +561,16 @@ func _red_economy_view(side := "red") -> Dictionary:
 	if side == "red" or (blue_provider != null and (not human_mode or scenario == "fronts")):
 		for kind: String in STRUCTURE_KINDS:
 			var spot := _structure_site(kind,side)
-			var sites := _deposit_sites(kind,side,spot)
+			var sites: Array = oil_state.wells if kind == "oil_well" else _deposit_sites(kind,side,spot)
+			# The first well unlocks the Refinery; preserve bare-start construction before there is pipe capacity.
+			if kind == "oil_well" and not spot.is_empty() and not producer.buildings.values().any(func(b): return b.kind == "oil_well"):
+				var reservoir: Dictionary = producer.oil.site_at(spot.position,true)
+				if not reservoir.is_empty() and Production.OilNetwork.remaining(reservoir) > 0.0:
+					sites = [{"id":"oil:"+reservoir.id,"position":reservoir.position}]
 			if Production.repeatable(kind): spot = {} if sites.is_empty() else {"position":sites[0].position}
 			var why: String = producer.requirement_error(kind)
-			if why == "" and not Production.repeatable(kind) and producer.buildings.values().any(func(b): return b.kind == kind):
+			var max_count: int = 2 if kind in ["barracks","vehicle_factory"] else 1
+			if why == "" and not Production.repeatable(kind) and producer.buildings.values().filter(func(b): return b.kind == kind).size() >= max_count:
 				why = "Already built"
 			elif why == "" and spot.is_empty():
 				why = "No free site"
@@ -594,7 +606,7 @@ func _red_economy_view(side := "red") -> Dictionary:
 			"miner_prices":[float(Data.SETTINGS.get("miner_first_cost",Data.PRODUCTS.miner.cost)),float(Data.SETTINGS.get("miner_second_cost",Data.PRODUCTS.miner.cost)),
 				float(Data.PRODUCTS.miner.cost)],"miners_bought":bank.miners_bought,
 			"note":"A Miner earns only while loading; trip income depends on deposit-to-mine distance and crowding. Moving it with an order interrupts its trip."},
-		"buildings":buildings,
+		"buildings":buildings,"hard_oil":oil_state,
 		"population":{"total":floori(bank.population+0.000001),"working_age":bank.working_age_count(),
 			"staffed":producer.staffed_workers(),"available":producer.available_population(bank),
 			"subsidize_remaining":bank.subsidize_remaining,"subsidize_cost":bank.subsidize_cost(),
@@ -666,7 +678,7 @@ func _structure_site(kind: String, side := "red") -> Dictionary:
 	if kind == "oil_well":
 		var best := {}
 		for reservoir: Dictionary in producer.oil.reservoirs:
-			if reservoir.known and reservoir.position.distance_to(home) < 250.0 \
+			if reservoir.known and Production.OilNetwork.remaining(reservoir) > 0.0 and reservoir.position.distance_to(home) < 250.0 \
 					and producer.buildings.values().all(func(b): return b.position.distance_to(reservoir.position) >= 14.0) \
 					and (best.is_empty() or reservoir.position.distance_to(home) < best.position.distance_to(home)):
 				best = reservoir

@@ -180,7 +180,7 @@ func _waves(observation: Dictionary, actions: Dictionary, context: Dictionary) -
 		by_id[unit.id] = unit
 	var notes := []
 	var budget := [float(observation.own.economy.gold)]
-	var orders := _policy(observation,notes)
+	var orders := _policy(observation,budget,notes)
 	orders.append_array(_trade(observation,budget,notes))
 	orders.append_array(_structures(observation,budget,notes))
 	orders.append_array(_works(observation,budget,notes))
@@ -307,9 +307,10 @@ func _structures(observation: Dictionary, budget: Array, notes: Array) -> Array:
 	var offered := {}
 	for item: Dictionary in observation.own.economy.structures:
 		offered[item.kind] = item
+	var owned: Array = observation.own.economy.buildings.map(func(b): return b.kind)
 	for kind: String in _plan():
 		var item: Dictionary = offered.get(kind,{})
-		if item.is_empty() or item.error == "Already built":
+		if item.is_empty() or item.error == "Already built" or owned.has(kind): # Mines repeat now; the plan builds one of each.
 			continue
 		if item.error == "" and budget[0] >= float(item.cost) and not dozers.is_empty():
 			budget[0] -= float(item.cost)
@@ -427,11 +428,13 @@ func _drones(observation: Dictionary, notes: Array) -> Array:
 	return out
 
 # Trigger Subsidize Birthrate when working-age population runs low and surplus Gold allows.
-func _policy(observation: Dictionary, notes: Array) -> Array:
+func _policy(observation: Dictionary, budget: Array, notes: Array) -> Array:
 	var population: Dictionary = observation.own.economy.get("population",{})
 	if population.is_empty() or population.get("subsidize_error","") != "":
 		return []
-	if int(population.get("working_age",0)) < 40 and float(observation.own.economy.get("gold",0.0)) >= 300.0:
+	var cost: float = float(population.get("subsidize_cost",200.0))
+	if int(population.get("working_age",0)) < 40 and budget[0] >= maxf(300.0,cost):
+		budget[0] -= cost
 		notes.append("Subsidize Birthrate.")
 		return [{"type":"subsidize_birthrate"}]
 	return []
@@ -475,6 +478,7 @@ func _trade(observation: Dictionary, budget: Array, notes: Array) -> Array:
 			continue
 		if not supplier.agreed:
 			if budget[0] < supplier.meeting_fee:
+				budget[0] = 0.0 # Do not spend the supplier fund on cheaper units forever.
 				return []
 			budget[0] -= supplier.meeting_fee
 			notes.append("Meet the %s supplier (%dg)." % [supplier.resource,roundi(supplier.meeting_fee)])
@@ -482,7 +486,10 @@ func _trade(observation: Dictionary, budget: Array, notes: Array) -> Array:
 		var have := int(observation.own.economy.stockpiles.get(supplier.supplier,0))+int(supplier.in_transit)
 		var batch := maxi(int(plan.batch),int(supplier.get("minimum_order",10)))
 		var price: float = batch*float(supplier.unit_price)
-		if have < batch and trade.idle_trucks > 0 and budget[0] >= price:
+		if have < batch and trade.idle_trucks > 0:
+			if budget[0] < price:
+				budget[0] = 0.0
+				return []
 			budget[0] -= price
 			notes.append("Import %d %s." % [batch,supplier.resource])
 			return [{"type":"trade","action":"import","supplier":supplier.supplier,"quantity":batch}]
@@ -567,6 +574,8 @@ func _builds(observation: Dictionary, actions: Dictionary, budget: Array, notes:
 	for building: Dictionary in observation.own.economy.buildings:
 		for item: Dictionary in building.queue:
 			counts[item.product] = int(counts.get(item.product,0))+1
+	var miner_prices: Array = observation.own.economy.get("mining",{}).get("miner_prices",[])
+	var miners_bought: int = int(observation.own.economy.get("mining",{}).get("miners_bought",0))
 	var orders := []
 	for i in int(personality.get("builds",BUILDS_PER_DECISION)):
 		var choice := ""
@@ -585,11 +594,18 @@ func _builds(observation: Dictionary, actions: Dictionary, budget: Array, notes:
 				for product: String in waiting:
 					if waiting[product] == "gold": short_of_gold[product] = true
 				choice = _gap(counts,legal,short_of_gold)
-		if choice == "" or not legal.has(choice) or legal[choice] > budget[0]:
+		if choice == "" or not legal.has(choice):
+			break
+		var price: float = float(legal[choice])
+		if choice == "miner" and not miner_prices.is_empty():
+			price = float(miner_prices[mini(miners_bought,miner_prices.size()-1)])
+		if price > budget[0]:
 			break
 		orders.append({"type":"build_unit","product":choice})
-		budget[0] -= legal[choice]
+		budget[0] -= price
 		counts[choice] = int(counts.get(choice,0))+1
+		if choice == "miner":
+			miners_bought += 1
 	if not orders.is_empty():
 		notes.append("Build %s." % ", ".join(orders.map(func(o): return o.product)))
 	elif waiting.has(_gap(counts,legal,waiting)):

@@ -87,6 +87,62 @@ func production_choices() -> void:
 		view.own.units = [{"product":"s300"},{"product":"s300"}]
 		check(scripted._builds(view,legal,[10000.0],[]).is_empty(),name+" caps the AA response at two")
 
+func lift_capacity() -> void:
+	var scripted = Fronts.provider_for("helicopter_flank")
+	var view := {"waypoints":{"pickup":Vector2.ZERO},"own":{"units":[]}}
+	for index in 6:
+		view.own.units.append({"id":"r%d" % index,"product":"infantry","role":"combat","position":Vector2.ZERO,"hp":300.0,"max_hp":300.0,"order":{}})
+	check(scripted._lift_reserve(view).is_empty(),"No infantry is reserved before a transport exists")
+	var carrier := {"id":"lift","product":"chinook","position":Vector2.ZERO,"landed":true,"cargo_load":0,"capacity":24}
+	view.own.units.append(carrier)
+	check(scripted._lift_reserve(view).size() == 2,"Reserve only two full companies for 24 seats, leaving four for ground waves")
+	scripted.wave = ["r0"]
+	check(not scripted._lift_reserve(view).has("r0"),"Lift does not steal an active ground-wave member")
+	carrier.position = Vector2(100,0)
+	check(scripted._lift_reserve(view).is_empty(),"An away transport reserves no fresh infantry")
+
+func supplier_saving() -> void:
+	var scripted = Fronts.provider_for("turtle")
+	var supplier := {"supplier":"steel","resource":"Steel","agreed":true,"meeting_fee":100.0,"in_transit":0,"minimum_order":10,"unit_price":10.0}
+	var view := {"own":{"units":[],"economy":{"buildings":[],"structures":[],"stockpiles":{"steel":0},"trade":{"embassy":true,"idle_trucks":1,"suppliers":[supplier]}}}}
+	var budget := [75.0]
+	check(scripted._trade(view,budget,[]).is_empty() and budget[0] == 0.0,"Save 75g toward a required 100g import instead of spending it on infantry")
+	budget[0] = 100.0
+	check(scripted._trade(view,budget,[]).any(func(o): return o.action == "import") and budget[0] == 0.0,"The saved fund buys the minimum Steel shipment")
+	supplier.in_transit = 10
+	budget[0] = 75.0
+	check(scripted._trade(view,budget,[]).is_empty() and budget[0] == 75.0,"Materials already on the road leave money for ordinary production")
+	supplier.agreed = false
+	check(scripted._trade(view,budget,[]).is_empty() and budget[0] == 0.0,"Save for the supplier meeting too")
+	scripted = Fronts.provider_for("air")
+	scripted._fuel_needed = true
+	supplier.supplier = "fuel"
+	supplier.agreed = true
+	supplier.in_transit = 0
+	budget[0] = 150.0
+	check(scripted._trade(view,budget,[]).is_empty() and budget[0] == 0.0,"Save for the required 200g fuel batch")
+	scripted = Fronts.provider_for("helicopter_flank")
+	supplier.supplier = "steel"
+	view.own.economy.catalogue = [{"product":"chinook","error":"Needs 1 Steel"}]
+	budget[0] = 75.0
+	check(scripted._trade(view,budget,[]).is_empty() and budget[0] == 0.0 and scripted.personality.trade.get("supplier","") == "steel","A required Chinook material starts supplier saving without waiting for an enemy aircraft sighting")
+	scripted.personality.trade.clear()
+	view.own.economy.catalogue[0].error = "Needs 1 Steel in store"
+	budget[0] = 75.0
+	check(scripted._trade(view,budget,[]).is_empty() and budget[0] == 0.0 and scripted.personality.trade.get("supplier","") == "steel","Hauled factory shortages also start supplier saving")
+	var restored = Fronts.provider_for("helicopter_flank")
+	restored.restore_tactics(scripted.export_tactics())
+	check(restored.personality.trade == scripted.personality.trade,"The dynamically enabled supplier plan survives tactics restore even when a later catalogue masks the shortage")
+	view.own.economy.buildings = [{"kind":"iron_mine","build_remaining":30.0}]
+	view.own.units = [{"role":"builder"}]
+	budget[0] = 150.0
+	scripted._structures(view,budget,[])
+	check(budget[0] == 0.0,"While the lift chain is under construction, save for its next payment")
+	view.own.units.clear()
+	budget[0] = 150.0
+	scripted._structures(view,budget,[])
+	check(budget[0] == 150.0,"A lost builder leaves funds available for its replacement")
+
 func natural_start() -> void:
 	await start("drone_raid","drone_raid")
 	var original_red: Array = roster("red").keys()
@@ -178,6 +234,19 @@ func lift_and_save() -> void:
 		var history: Array = book(side).orders.values()
 		check(history.any(func(o): return o.type == "attack_objective" and o.target.begins_with("outpost:")),side+" also sends a ground attack")
 		check(game.commander.rejected[side].is_empty(),side+" lift has no rejected orders: %s" % [game.commander.rejected[side]])
+	# A completed first sortie must not require another loaded carrier to release a later ground wave.
+	var fresh := add("red","infantry",seen("red").home)
+	var view := seen("red").duplicate(true)
+	var scratch = Fronts.provider_for("helicopter_flank")
+	scratch.restore_tactics(provider("red").export_tactics())
+	scratch.phase = "massing"
+	scratch.wave.clear()
+	scratch.personality.attack_at = 1.0
+	scratch.personality.push_after = 0.0
+	scratch.personality.odds = 0.0
+	view.own.units = view.own.units.filter(func(u): return u.product != "chinook")
+	var later: Dictionary = scratch._waves(view,Orders.available(view),{"events":[]})
+	check(later.orders.any(func(o): return o.type == "attack_objective" and fresh in o.get("units",[])),"After the first lift, a fresh ground wave leaves even with no surviving carrier")
 
 func armor_breaches() -> void:
 	await start("armor","armor")
@@ -277,6 +346,8 @@ func raid_strikes() -> void:
 func _run() -> void:
 	check(Fronts.names() == ["balanced","infantry_technical","armor","air","turtle","infantry_rush","helicopter_flank","drone_raid"],"Old and new fronts names stay available")
 	production_choices()
+	lift_capacity()
+	supplier_saving()
 	await natural_start()
 	await armor_breaches()
 	await raid_strikes()

@@ -132,7 +132,14 @@ func _run() -> void:
 	check(r.status == "accepted","first barracks order is accepted (%s)" % r)
 	var paid: float = m3.blue_economy.gold
 	r = m3.blue_orders.execute(build,obs,m3.forces,0.0,side)
-	check(r.status == "rejected" and r.reason == "Already built" and m3.blue_economy.gold == paid,"repeated barracks order is refused and not charged (%s)" % r)
+	check(r.status == "rejected" and m3.blue_economy.gold == paid,"same-site repeated barracks order is refused and not charged (%s)" % r)
+	# A second barracks on a fresh observation succeeds, while a third is rejected as Already built.
+	obs = blue_view(m3)
+	r = m3.blue_orders.execute(build,obs,m3.forces,0.0,side)
+	check(r.status == "accepted","second barracks on fresh observation is accepted (%s)" % r)
+	obs = blue_view(m3)
+	r = m3.blue_orders.execute(build,obs,m3.forces,0.0,side)
+	check(r.status == "rejected" and r.reason == "Already built","third barracks is rejected as Already built (%s)" % r)
 	var factory: String = obs.own.economy.uav_factories[0].id
 	r = m3.blue_orders.execute({"type":"allocate_uav","role":"isr","allocation":{"small":4.0}},obs,m3.forces,0.0,side)
 	check(r.status == "accepted" and m3.production.uav_allocation(factory,"isr").small == 4,"allocate 4 small ISR/min (%s)" % r)

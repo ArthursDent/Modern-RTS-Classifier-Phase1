@@ -36,6 +36,11 @@ _budget_module = importlib.util.module_from_spec(_budget_spec)
 _budget_spec.loader.exec_module(_budget_module)
 RequestBudget = _budget_module.RequestBudget
 BudgetLimit = _budget_module.BudgetLimit
+_playbook_spec = importlib.util.spec_from_file_location("commander_playbook", HERE / "playbook.py")
+_playbook_module = importlib.util.module_from_spec(_playbook_spec)
+_playbook_spec.loader.exec_module(_playbook_module)
+retrieve_playbook_hints = _playbook_module.retrieve_hints
+format_playbook_hints = _playbook_module.format_hints
 PRIMER = (HERE / "primer.md").read_text(encoding="utf-8")
 VERSION = "0.1"
 OPENROUTER_MODEL = os.environ.get("COMMANDER_OPENROUTER_MODEL", "anthropic/claude-haiku-5.5")
@@ -44,14 +49,18 @@ EFFORT = os.environ.get("COMMANDER_EFFORT", "medium")
 MAX_TOKENS = 16000
 # Seconds to wait for one OpenRouter reply before the connection counts as dropped.
 REQUEST_TIMEOUT = 180.0
-# Seconds to wait after a host says it is rate-limited (HTTP 429) before the one retry.
+# Seconds to wait after a host says it is rate-limited (HTTP 429) before retrying.
 RATE_LIMIT_WAIT = 5.0
-HISTORY = 5  # previous decisions shown to the model
+# Seconds to back off before each retry of a transient network/DNS/timeout error in decide()/probe().
+TRANSIENT_BACKOFF = (3.0, 8.0)
+HISTORY = 5  # legacy constant retained for compatibility
+HISTORY_NONEMPTY = 10  # recent non-empty decisions shown to extend strategic horizon
+STAGING_RADIUS = 140.0  # map units (~580 m) to group forces near a hub or outpost
 
 ORDER_TYPES = ["scout_area", "attack_objective", "defend_position", "withdraw", "hold",
                "build_unit", "build_work", "trade", "launch_uav",
                "return_to_base", "land", "board", "unload", "build_structure",
-               "subsidize_birthrate", "allocate_uav", "upgrade_uav_factory", "lay_guns", "recover_guns", "fire_mission", "breach"]
+               "subsidize_birthrate", "allocate_uav", "upgrade_uav_factory", "lay_guns", "recover_guns", "fire_mission", "breach", "build_pipeline"]
 NULLABLE_STRING = {"anyOf": [{"type": "string"}, {"type": "null"}]}
 SCHEMA = {
     "type": "object",
@@ -77,7 +86,7 @@ SCHEMA = {
                     "carrier": NULLABLE_STRING,
                     "kind": NULLABLE_STRING,
                     "rejoin": NULLABLE_STRING,
-                    "route": {"anyOf": [{"type": "string", "enum": ["north", "centre", "south"]}, {"type": "null"}]},
+                    "route": {"anyOf": [{"type": "string", "enum": ["north", "centre", "south", "woods"]}, {"type": "null"}]},
                     "priority": {"anyOf": [{"type": "string", "enum": ["nearest", "weakest", "armor", "infantry", "buildings", "artillery"]},
                                            {"type": "null"}]},
                     "stance": {"anyOf": [{"type": "string", "enum": ["assault", "cautious"]}, {"type": "null"}]},
@@ -117,6 +126,7 @@ FIELDS_BY_TYPE = {
     "lay_guns": {"units"}, "recover_guns": {"units"},
     "fire_mission": {"units", "target", "ammo", "quantity"},
     "breach": {"units", "target"},
+    "build_pipeline": {"units", "site"},
 }
 
 
@@ -327,7 +337,41 @@ def _xy(point):
     return [round(point[0]), round(point[1])] if isinstance(point, list) else point
 
 
-def compact(observation, context):
+def _round_sites(sites):
+    out = []
+    for site in sites:
+        if isinstance(site, dict) and "position" in site:
+            out.append({**site, "position": _xy(site["position"])})
+        else:
+            out.append(site)
+    return out
+
+
+def scenario_reference(observation):
+    """Static economy and construction facts sent once in the cacheable system prompt."""
+    economy = (observation or {}).get("own", {}).get("economy", {})
+    if not economy:
+        return {}
+    ref = {}
+    catalogue = economy.get("catalogue", [])
+    build_times = {c["product"]: c["seconds"] for c in catalogue if "seconds" in c}
+    materials = {c["product"]: c["materials"] for c in catalogue if c.get("materials")}
+    if build_times:
+        ref["build_times_s"] = build_times
+    if materials:
+        ref["materials_per_unit"] = materials
+    structures = {}
+    for s in sorted(economy.get("structures", []), key=lambda item: item.get("kind", "")):
+        detail = {k: s[k] for k in ("seconds", "makes", "unlocks", "unlocks_products", "effect")
+                  if k in s and s[k] not in ([], "")}
+        if detail:
+            structures[s["kind"]] = detail
+    if structures:
+        ref["structures"] = structures
+    return ref
+
+
+def compact(observation, context, actions=None):
     """Faction observation, trimmed for the model without adding tactical advice."""
     economy = observation["own"].get("economy", {})
     units = []
@@ -375,9 +419,25 @@ def compact(observation, context):
                           for o in observation["objectives"]]}
     if observation.get("spatial"):
         out["spatial"] = observation["spatial"]
-    for key in ("capture_points", "capture_income", "outposts", "holds", "waypoints", "breaches"):
+    for key in ("capture_points", "capture_income", "waypoints"):
         if key in observation:
             out[key] = observation[key]
+    for key in ("outposts", "holds"):
+        if key in observation:
+            out[key] = [({**item, "position": _xy(item["position"])} if isinstance(item, dict) and "position" in item else item)
+                        for item in observation[key]]
+    if "breaches" in observation:
+        breaches = observation["breaches"]
+        can_breach = actions is None or any(o.get("type") == "breach" for o in actions.get("orders", []))
+        if can_breach:
+            out["breaches"] = [({**b, "position": _xy(b["position"])} if isinstance(b, dict) and "position" in b else b)
+                               for b in breaches]
+        elif breaches:
+            counts = {}
+            for b in breaches:
+                obj = b.get("objective", "unknown") if isinstance(b, dict) else "unknown"
+                counts[obj] = counts.get(obj, 0) + 1
+            out["breaches_summary"] = counts
     if observation.get("expansions"):
         out["expansions"] = []
         for x in observation["expansions"]:
@@ -391,13 +451,15 @@ def compact(observation, context):
                 entry["capture_progress_pct"] = round(100 * x["capture_progress"])
             out["expansions"].append(entry)
     if economy:
+        raw_trade = economy.get("trade", {})
+        trade = raw_trade if raw_trade.get("embassy") else ({"embassy": False} if raw_trade else {})
         out["economy"] = {
             "gold": round(economy["gold"]),
             "gold_per_second_from_mine": round(economy["baseline_per_second"], 2),
             **({"base_gold_per_second": round(economy["base_income_per_second"], 2)} if "base_income_per_second" in economy else {}),
             **({"mining": economy["mining"]} if "mining" in economy else {}),
             **({"outpost_income": economy["outpost_income"]} if "outpost_income" in economy else {}),
-            "stockpiles": economy.get("stockpiles", {}),
+            "stockpiles": {k: v for k, v in economy.get("stockpiles", {}).items() if v},
             "buildings": [dict({"id": b["id"], "kind": b["kind"], "hp": round(100 * b["hp"] / max(b["max_hp"], 0.001)),
                                 "queue": [{"product": q["product"], "remaining_s": round(q["remaining"], 2)} for q in b["queue"]]},
                                **({"under_construction_s": round(b["build_remaining"])} if b.get("build_remaining", 0) > 0 else {}))
@@ -405,13 +467,20 @@ def compact(observation, context):
             "can_build": {c["product"]: round(c["cost"]) for c in economy["catalogue"] if c["error"] == ""},
             "cannot_build": {c["product"]: c["error"] for c in economy["catalogue"]
                              if c["error"] not in ("", "Stats pending")},
-            "build_times_s": {c["product"]: c["seconds"] for c in economy["catalogue"] if "seconds" in c},
-            "materials_per_unit": {c["product"]: c["materials"] for c in economy["catalogue"] if c.get("materials")},
             "deposits": [{"id": d["id"], "at": _xy(d["position"]), "owner": d["owner"]} for d in economy["deposits"]],
-            "trade": economy.get("trade", {}),
+            "trade": trade,
         }
         if "production_limits" in economy:
-            out["economy"]["production_limits"] = economy["production_limits"]
+            limits = []
+            for item in economy["production_limits"]:
+                row = {"kind": item["kind"], "slots": item["slots"], "operational": item.get("operational", True)}
+                nonzero = {k: v for k, v in (item.get("materials") or {}).items() if v}
+                if nonzero:
+                    row["materials"] = nonzero
+                if item.get("local"):
+                    row["local"] = True
+                limits.append(row)
+            out["economy"]["production_limits"] = limits
         population = economy.get("population")
         if population:
             out["economy"]["population"] = {
@@ -430,10 +499,19 @@ def compact(observation, context):
         structures = economy.get("structures", [])
         if structures:
             out["economy"]["can_construct"] = {s["kind"]: round(s["cost"]) for s in structures if s["error"] == ""}
-            out["economy"]["cannot_construct"] = {s["kind"]: s["error"] for s in structures if s["error"] != ""}
-            out["economy"]["construction_details"] = {s["kind"]: {k: s[k] for k in ("position", "seconds", "makes", "unlocks", "unlocks_products", "effect", "sites")
-                                                           if k in s and s[k] not in ([], "")}
-                                                       for s in structures}
+            cannot_construct = {s["kind"]: s["error"] for s in structures if s["error"] not in ("", "Already built")}
+            if cannot_construct:
+                out["economy"]["cannot_construct"] = cannot_construct
+        hard_oil = economy.get("hard_oil")
+        if isinstance(hard_oil, dict) and (hard_oil.get("capacity") or hard_oil.get("wells") or hard_oil.get("pipes")):
+            oil_out = {
+                "well_count": hard_oil.get("well_count", 0),
+                "refinery_well_capacity": hard_oil.get("capacity", 0),
+                "fuel_per_min": round(float(hard_oil.get("fuel_per_minute", 0.0)), 2),
+            }
+            if hard_oil.get("pipes"):
+                oil_out["unconnected_wells"] = len(hard_oil["pipes"])
+            out["economy"]["oil"] = oil_out
         out["sites"] = [{"id": s["id"], "state": s["state"], "work": s["work"], "occupant": s["occupant"],
                          "allowed": s["works"]} for s in observation["own"].get("sites", [])]
     return out
@@ -453,9 +531,16 @@ def legal_summary(actions):
             out.setdefault(kind, []).append(entry)
         elif kind == "build_structure":
             out[kind] = {"bulldozers": entry["units"], "structures": {s["kind"]: s["cost"]["gold"] for s in entry["structures"]}}
-            sites = {s["kind"]: s["sites"] for s in entry["structures"] if s.get("sites")}
+            sites = {s["kind"]: _round_sites(s["sites"]) for s in entry["structures"] if s.get("sites")}
             if sites:
                 out[kind]["sites"] = sites
+        elif kind == "build_pipeline":
+            out[kind] = {
+                "bulldozers": entry["units"],
+                "sites": [{"id": s["id"], "well": s.get("well", ""), "refinery": s.get("refinery", ""),
+                           "cost": round(float(s.get("cost", 0.0))), "position": _xy(s.get("position"))}
+                          for s in entry.get("sites", [])],
+            }
         elif kind == "board":
             out[kind] = {"infantry": entry["units"], "carriers": entry["carriers"]}
         elif kind in ("return_to_base", "land", "unload", "lay_guns", "recover_guns"):
@@ -473,8 +558,32 @@ def legal_summary(actions):
             out[kind] = {"units": entry["units"], "targets": entry["targets"]}
             if "constraints" in entry:
                 out[kind]["constraints"] = entry["constraints"]
+    # Deduplicate identical unit or target lists of length >= 3 that appear in 2+ order entries.
+    prefixes = {}
+    for field, group_key, prefix in (("units", "unit_groups", "G"), ("targets", "target_groups", "T")):
+        counts = {}
+        for val in out.values():
+            if isinstance(val, dict) and isinstance(val.get(field), list) and len(val[field]) >= 3:
+                sig = tuple(val[field])
+                counts[sig] = counts.get(sig, 0) + 1
+        repeated = [sig for sig, count in counts.items() if count >= 2]
+        if repeated:
+            groups = {}
+            sig_to_tag = {}
+            for index, sig in enumerate(repeated, 1):
+                tag = "%s%d" % (prefix, index)
+                groups[tag] = list(sig)
+                sig_to_tag[sig] = "@" + tag
+            for val in out.values():
+                if isinstance(val, dict) and isinstance(val.get(field), list):
+                    tag = sig_to_tag.get(tuple(val[field]))
+                    if tag:
+                        val[field] = tag
+            prefixes[group_key] = groups
+    if prefixes:
+        out = {**prefixes, **out}
     if "attack_objective" in out or "defend_position" in out:
-        out["combat_parameters"] = {"route": ["north", "centre", "south"], "priority": ["nearest", "weakest", "armor", "infantry", "buildings", "artillery"],
+        out["combat_parameters"] = {"route": ["north", "centre", "south", "woods"], "priority": ["nearest", "weakest", "armor", "infantry", "buildings", "artillery"],
                                     "stance": ["assault", "cautious"], "withdraw_at": "0-100 (percent health)"}
     out["unavailable"] = sorted({"%s: %s" % (u["type"], u["reason"]) for u in actions["unavailable"]
                                  if u["type"] != "build_unit"})
@@ -485,35 +594,162 @@ class Memory:
     def __init__(self):
         self.notes = ""
         self.history = []  # [{"time", "orders", "annotation", "results"}]
+        self.reference = None
 
 
-def build_system(request):
+def build_system(request, reference=None):
     """One rules/instructions template shared by every commander backend."""
     mission = request.get("mission") or "Achieve the supplied objectives while protecting your own force and base."
     rules = request.get("rules") or "Use the supplied objectives and legal actions; no additional scenario rules were supplied."
     personality = request.get("personality", "")
+    ref = scenario_reference(request.get("observation")) if reference is None else reference
+    ref_block = ("\n\n## Scenario reference\n\n" + json.dumps(ref, separators=(",", ":"), sort_keys=True)) if ref else ""
     return ("## Your mission\n\n" + mission + "\n\n## Match rules\n\n" + rules + "\n\n"
-            + PRIMER + ("\n\n## Your style\n\n" + personality if personality else ""))
+            + PRIMER + ref_block + ("\n\n## Your style\n\n" + personality if personality else ""))
 
 
-def build_user(memory, observation, actions, context, results):
+def state_summary(observation):
+    """Compact factual ground-truth rollup computed strictly from the current observation."""
+    side = observation.get("side", "red")
+    out = {}
+    outposts = observation.get("outposts")
+    if outposts:
+        by_owner = {"own": [], "enemy": [], "neutral": []}
+        capturing = {}
+        for op in outposts:
+            oid = op.get("id", "")
+            owner = op.get("owner", "neutral")
+            bucket = "own" if owner == side else ("neutral" if owner in ("neutral", "none", "") else "enemy")
+            by_owner[bucket].append(oid)
+            if op.get("own_capture_seconds", 0) > 0:
+                capturing[oid] = round(op["own_capture_seconds"], 1)
+        out["outposts"] = {k: v for k, v in by_owner.items() if v}
+        if capturing:
+            out["capturing_s"] = capturing
+
+    economy = observation.get("own", {}).get("economy", {})
+    units = observation.get("own", {}).get("units", [])
+    if economy:
+        base_g = float(economy.get("base_income_per_second", 0.0))
+        mine_g = float(economy.get("baseline_per_second", 0.0))
+        op_inc = economy.get("outpost_income") or {}
+        op_g = float(op_inc.get("held", 0)) * float(op_inc.get("gold_per_second_each", 0.0))
+        ec_sum = {
+            "gold": round(economy.get("gold", 0)),
+            "passive_gold_per_s": round(base_g + mine_g + op_g, 2),
+        }
+        miners = sum(1 for u in units if (u.get("product") or u.get("kind")) == "miner")
+        if miners or "mining" in economy:
+            ec_sum["miners"] = miners
+        idle_builders = [u["id"] for u in units if (u.get("product") or u.get("kind")) == "bulldozer" and not u.get("order")]
+        if idle_builders:
+            ec_sum["idle_bulldozers"] = idle_builders
+        queued = {}
+        constructing = []
+        for b in economy.get("buildings", []):
+            if b.get("build_remaining", 0) > 0:
+                constructing.append({"kind": b["kind"], "remaining_s": round(b["build_remaining"])})
+            for q in b.get("queue", []):
+                prod = q.get("product", "?")
+                queued[prod] = queued.get(prod, 0) + 1
+        if queued:
+            ec_sum["queued_units"] = queued
+        if constructing:
+            ec_sum["under_construction"] = constructing
+        free_deposits = {}
+        for dep in economy.get("deposits", []):
+            if dep.get("owner") in ("none", "neutral", "", None):
+                did = dep.get("id", "")
+                kind = "gold" if "gold" in did.lower() else ("iron" if "iron" in did.lower() else ("ree" if "ree" in did.lower() else "other"))
+                free_deposits[kind] = free_deposits.get(kind, 0) + 1
+        if free_deposits:
+            ec_sum["free_deposits"] = free_deposits
+        hard_oil = economy.get("hard_oil")
+        if isinstance(hard_oil, dict) and hard_oil.get("pipes"):
+            ec_sum["unconnected_oil_wells"] = len(hard_oil["pipes"])
+        out["economy"] = ec_sum
+
+    if units:
+        anchors = [("home", observation.get("home"))]
+        for op in (outposts or []):
+            if isinstance(op, dict) and op.get("position"):
+                anchors.append((op.get("id", "op"), op["position"]))
+        combat_by_loc = {}
+        in_transit = 0
+        idle_combat = 0
+        for u in units:
+            if u.get("role") not in ("combat", "artillery", "recon"):
+                continue
+            if not u.get("order") and not u.get("moving"):
+                idle_combat += 1
+            pos = u.get("position")
+            nearest = None
+            best_d2 = STAGING_RADIUS * STAGING_RADIUS
+            if isinstance(pos, list) and len(pos) >= 2:
+                for name, anchor in anchors:
+                    if isinstance(anchor, list) and len(anchor) >= 2:
+                        d2 = (pos[0] - anchor[0]) ** 2 + (pos[1] - anchor[1]) ** 2
+                        if d2 <= best_d2:
+                            best_d2 = d2
+                            nearest = name
+            if nearest:
+                combat_by_loc[nearest] = combat_by_loc.get(nearest, 0) + 1
+            elif u.get("moving"):
+                in_transit += 1
+            else:
+                combat_by_loc["field"] = combat_by_loc.get("field", 0) + 1
+        out["forces"] = {
+            "combat_by_area": combat_by_loc,
+            "in_transit": in_transit,
+            "idle_combat": idle_combat,
+        }
+
+    contacts = observation.get("contacts") or []
+    reports = observation.get("reports") or []
+    recent_reports = sum(1 for r in reports if r.get("age", 9999) <= 60)
+    if contacts or recent_reports:
+        out["intel"] = {"seen_now": len(contacts), "reports_under_60s": recent_reports}
+    return out
+
+
+def build_user(memory, observation, actions, context, results, playbook=False):
     lines = []
     if memory.history:
-        lines.append("YOUR RECENT DECISIONS (oldest first):")
-        for past in memory.history[-HISTORY:]:
-            orders = ", ".join(_describe(o) for o in past["orders"]) or "none"
-            lines.append("- t=%ss: %s. Why: %s" % (past["time"], orders, past["annotation"]))
-        lines.append("")
+        nonempty = [past for past in memory.history if past.get("orders")]
+        waits_since = 0
+        for past in reversed(memory.history):
+            if past.get("orders"):
+                break
+            waits_since += 1
+        if nonempty:
+            lines.append("YOUR RECENT NON-EMPTY DECISIONS (oldest first):")
+            for past in nonempty[-HISTORY_NONEMPTY:]:
+                orders = ", ".join(_describe(o) for o in past["orders"])
+                why = (past.get("annotation") or "")[:160]
+                lines.append("- t=%ss: %s. Why: %s" % (past["time"], orders, why))
+            if waits_since:
+                lines.append("- (%d wait turn%s since last order)" % (waits_since, "" if waits_since == 1 else "s"))
+            lines.append("")
+        elif waits_since:
+            lines.append("YOUR RECENT DECISIONS: %d wait turn%s (no orders issued yet)." % (waits_since, "" if waits_since == 1 else "s"))
+            lines.append("")
     if results:
         lines.append("RESULTS OF YOUR LAST ORDERS: " + "; ".join(
             "%s %s%s" % (_describe(o), r["status"], (" (" + r["reason"] + ")") if r.get("reason") else "")
             for o, r in results))
     events = context.get("events", [])
     if events:
-        lines.append("EVENTS SINCE LAST DECISION: " + json.dumps(events[:20]))
+        lines.append("EVENTS SINCE LAST DECISION: " + json.dumps(events[:20], separators=(",", ":")))
+    summary = state_summary(observation)
+    if summary:
+        lines.append("STATE SUMMARY: " + json.dumps(summary, separators=(",", ":")))
+    if playbook:
+        hint_block = format_playbook_hints(retrieve_playbook_hints(observation, actions, results, memory.history))
+        if hint_block:
+            lines.append(hint_block)
     lines.append("YOUR NOTES: " + (memory.notes or "(none yet)"))
     lines.append("")
-    lines.append("OBSERVATION:\n" + json.dumps(compact(observation, context), separators=(",", ":")))
+    lines.append("OBSERVATION:\n" + json.dumps(compact(observation, context, actions), separators=(",", ":")))
     lines.append("\nLEGAL ORDERS:\n" + json.dumps(legal_summary(actions), separators=(",", ":")))
     lines.append("\nDecide your faction's orders now.")
     return "\n".join(lines)
@@ -534,7 +770,8 @@ class Commander:
     def __init__(self, limits=None):
         self.lock = threading.Lock()
         self.limits = limits or {}
-        self.budget = RequestBudget(self.limits.get("max_cost"), self.limits.get("max_calls"), self.limits.get("ledger")) if self.limits else None
+        has_budget = self.limits.get("max_cost") is not None or self.limits.get("max_calls") is not None
+        self.budget = RequestBudget(self.limits.get("max_cost"), self.limits.get("max_calls"), self.limits.get("ledger")) if has_budget else None
         self.backends = []
         mode = os.environ.get("COMMANDER_HELPER_BACKEND", "auto")
         if mode == "mock":
@@ -561,6 +798,7 @@ class Commander:
             backend = self.backend()
             return {"backend": backend.name, "model": backend.model, "version": VERSION, "effort": self.limits.get("effort", EFFORT),
                     "provider": self.limits.get("provider") or "",
+                    "playbook": bool(self.limits.get("playbook")),
                     "spent": round(self.spent, 4), "calls": self.calls,
                     "budget": self.budget.describe() if self.budget else {}}
         except ProviderError as error:
@@ -592,15 +830,21 @@ class Commander:
     def probe(self):
         """One real, tiny request through the configured backend and budget: the model must answer in the order schema."""
         try:
-            for attempt in range(2):  # Same single retry as decide(): a rate limit or dropped connection is asked again.
+            max_attempts = len(TRANSIENT_BACKOFF) + 1
+            for attempt in range(max_attempts):  # Same bounded transient backoff as decide().
                 try:
                     text, usage, backend = self._ask("Reply with JSON in the required schema: no orders.",
                                                      "Probe: send an empty orders list, annotation 'ok' and notes ''.")
                     break
                 except TransientError as error:
-                    print("[helper] probe: %s; %s" % (error, "asking again" if attempt == 0 else "giving up"), flush=True)
-                    if attempt == 1:
-                        raise
+                    if attempt + 1 < max_attempts:
+                        wait = TRANSIENT_BACKOFF[attempt]
+                        print("[helper] probe: %s; retrying in %.1fs" % (error, wait), flush=True)
+                        if wait > 0:
+                            time.sleep(wait)
+                        continue
+                    print("[helper] probe: %s; giving up" % error, flush=True)
+                    raise
             with self.lock:
                 self.spent += usage["cost"]
                 self.calls += 1
@@ -614,20 +858,30 @@ class Commander:
     def decide(self, request):
         match_id = request.get("match_id", "match")
         memory = self.matches.setdefault(match_id, Memory())
-        system = build_system(request)
+        if memory.reference is None:
+            memory.reference = scenario_reference(request.get("observation"))
+        system = build_system(request, memory.reference)
         user = build_user(memory, request["observation"], request["actions"], request["context"],
-                          request.get("results", []))
+                          request.get("results", []), playbook=bool(self.limits.get("playbook")))
         started = time.time()
         reply = None
         combined_usage = {"input_tokens": 0, "output_tokens": 0, "cost": 0.0}
         text = ""
-        for attempt in range(2):  # A reply cut short (not valid JSON) or a dropped connection is asked for once more.
+        transient_retries = 0
+        json_retries = 0
+        while True:
             try:
                 text, usage, backend = self._ask(system, user)
             except TransientError as error:
-                print("[helper] %s; %s" % (error, "asking again" if attempt == 0 else "giving up"), flush=True)
-                if attempt == 0:
+                if transient_retries < len(TRANSIENT_BACKOFF):
+                    wait = TRANSIENT_BACKOFF[transient_retries]
+                    transient_retries += 1
+                    print("[helper] %s; retrying in %.1fs (%d/%d)" % (
+                        error, wait, transient_retries, len(TRANSIENT_BACKOFF)), flush=True)
+                    if wait > 0:
+                        time.sleep(wait)
                     continue
+                print("[helper] %s; giving up" % error, flush=True)
                 raise
             for field in combined_usage:
                 combined_usage[field] += usage.get(field, 0)
@@ -638,7 +892,11 @@ class Commander:
                 break
             except json.JSONDecodeError:
                 print("[helper] reply was not JSON (%s, %d chars); %s" % (
-                    usage.get("finish", ""), len(text), "asking again" if attempt == 0 else "giving up"), flush=True)
+                    usage.get("finish", ""), len(text), "asking again" if json_retries == 0 else "giving up"), flush=True)
+                if json_retries == 0:
+                    json_retries += 1
+                    continue
+                break
         if reply is None:
             raise ProviderError("Model reply was not JSON: %s" % text[:200])
         cleaned = [clean_order(order) for order in reply.get("orders", [])]
@@ -753,6 +1011,8 @@ def main():
     parser.add_argument("--provider", help="OpenRouter host, or comma-separated ordered allowlist for fallback")
     parser.add_argument("--request-timeout", type=float, default=180.0,
                         help="seconds to wait for one OpenRouter reply before treating the connection as dropped")
+    parser.add_argument("--playbook", action="store_true",
+                        help="retrieve situational tactical and rejection-repair hint cards into the user prompt")
     args = parser.parse_args()
     port = args.port
     global COMMANDER, OPENROUTER_MODEL, ANTHROPIC_MODEL, REQUEST_TIMEOUT
@@ -797,6 +1057,8 @@ def main():
             entry = next(item for item in models.values() if item["id"] == args.model)
             if entry.get("endpoint_parameters") is not None:
                 limits["supported_parameters"] = list(entry["endpoint_parameters"])
+    if args.playbook:
+        limits["playbook"] = True
     COMMANDER = Commander(limits)
     info = COMMANDER.info()
     print("[helper] listening on 127.0.0.1:%d  backend=%s model=%s %s" % (

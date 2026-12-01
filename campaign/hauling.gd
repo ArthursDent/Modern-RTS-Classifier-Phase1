@@ -104,7 +104,7 @@ static func priority(building: Dictionary) -> int:
 # One pass for one side: give every idle hauling truck of each site with a Logistics Center a job.
 # `forces` is untyped to avoid a preload cycle; `blocked` is {building id: seconds left}.
 static func assign(forces, side: String, roster: Dictionary, blocked: Dictionary) -> void:
-	var buildings: Dictionary = forces.route_buildings()
+	var buildings: Dictionary = forces.route_buildings(side)
 	for center: Dictionary in forces.freight_endpoints(side):
 		if center.kind != "site":
 			continue
@@ -143,7 +143,7 @@ static func _add_export_jobs(jobs: Array, forces, side: String, site: String, tr
 	if book == null or hub.is_empty() or blocked.has(hub.id):
 		return
 	var rank := NORMAL
-	for building: Dictionary in forces.route_buildings().values():
+	for building: Dictionary in forces.route_buildings(side).values():
 		if building.kind == "embassy" and building.get("side","blue") == side and (site == "" or building.get("home_site_id","") == site):
 			rank = priority(building)
 			break

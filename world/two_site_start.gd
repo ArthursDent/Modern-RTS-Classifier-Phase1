@@ -362,6 +362,7 @@ static func _setup_site(game, site: String, template: String, oil = null) -> voi
 		building.rally += offset
 		building["credited_site_id"] = site
 		building["home_site_id"] = site
+		building["side"] = production.side
 		if red and building.kind == "refinery":
 			building.position = anchor+Vector2(-208.3333333333,125.0)/World.METRES_PER_UNIT
 			building.rally = Production.default_rally("refinery",building.position)
