@@ -12,12 +12,28 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from build_dataset import ORDER_TYPES, features
+from build_dataset import ORDER_TYPES, features, label_of
 
-VERSION = "commander-comparison-v3"
-SIZE = 256
-MAP_WIDTH = 224
+VERSION = "commander-comparison-v5"
+SIZE = 512  # v5: was 256; Two-site units crowded into a few pixels.
+MAP_WIDTH = SIZE - 32  # Right-hand action-count panel stays 32 px.
 COLORS = {"friendly": "#5ab9ff", "visible": "#ff6262", "remembered": "#e6ad51"}
+# Model 1 logistic regression, 2 causal self-attention, 3 CNN with order parameters (drawn + vector), 4 CNN image only.
+MODELS = {"1": "logistic_regression", "2": "structured_attention", "3": "cnn_with_order_parameters", "4": "cnn_image_only"}
+# Order-parameter columns from build_dataset.features (what was chosen and how), the exact side input of model 3.
+PARAM_PREFIXES = ("order_", "orders", "target_", "build_", "sent_", "mission_", "route_", "priority_", "stance_",
+                  "withdraw_at_", "set_share_", "alloc_", "launch_", "units_per_move_order", "move_groups", "attack_hp_committed_share")
+UAV_SIZE_PX = {"small": 3, "medium": 5, "large": 7}
+
+
+def param_vector(numeric, orders):
+    """Exact order parameters for model 3: the build_dataset order columns plus ones it has no column for."""
+    vector = {k: v for k, v in numeric.items() if k.startswith(PARAM_PREFIXES)}
+    vector["trade_quantity"] = float(sum(o.get("quantity", 0) or 0 for o in orders if o.get("type") == "trade"))
+    for size in UAV_SIZE_PX:
+        vector["launch_size_" + size] = float(sum(1 for o in orders if o.get("type") == "launch_uav" and o.get("size") == size))
+    vector["lay_guns_automatic"] = float(sum(1 for o in orders if o.get("type") == "lay_guns" and o.get("automatic")))
+    return vector
 
 
 def dump(path, value):
@@ -88,8 +104,11 @@ def target_positions(observation):
     return targets
 
 
-def snapshot(record, home, enemy, path):
-    """Draw only request-time knowledge plus chosen orders, never evaluation/world state."""
+def snapshot(record, home, enemy, path, parameters=False):
+    """Draw only request-time knowledge plus chosen orders, never evaluation/world state.
+
+    parameters=True (model 3) also draws the spatial order parameters: route bends, priority end markers,
+    fire-mission blast discs (ring width = salvos), UAV launch rings (size, role) and withdraw thresholds."""
     obs, orders = record["observation"], record["decision"]["orders"]
     image = Image.new("RGB", (SIZE, SIZE), "#101923")
     draw = ImageDraw.Draw(image)
@@ -148,6 +167,31 @@ def snapshot(record, home, enemy, path):
         symbol(report["position"], COLORS["visible" if visible else "remembered"],
                "building" if report.get("type") != "unit" else report.get("kind", "unit"),
                report.get("hp_fraction"))
+    def end_marker(end, order, line_color):
+        x, y = end
+        kind = order.get("type")
+        if kind == "fire_mission":
+            radius_m = max([units[u].get("blast_radius", 0) or 0 for u in order.get("units") or [] if u in units] or [0])
+            edge = point([destination_of(order)[0] + radius_m, destination_of(order)[1]]) if radius_m else None
+            r = max(3, round(math.dist(end, edge))) if edge else 3
+            draw.ellipse((x-r, y-r, x+r, y+r), outline=line_color, width=max(1, min(int(order.get("quantity", 1) or 1), 5)))
+        elif kind == "launch_uav":
+            r = UAV_SIZE_PX.get(order.get("size"), 3)
+            draw.ellipse((x-r, y-r, x+r, y+r), outline="#ff8a4c" if order.get("role") in ("attack", "fpv") else "#6fe3e0", width=2)
+        elif order.get("priority") == "weakest":
+            draw.polygon([(x, y-4), (x+4, y), (x, y+4), (x-4, y)], outline=line_color)
+        elif order.get("priority") == "armor":
+            draw.rectangle((x-3, y-3, x+3, y+3), fill=line_color)
+        elif order.get("priority") == "infantry":
+            draw.ellipse((x-3, y-3, x+3, y+3), fill=line_color)
+        elif order.get("priority") == "artillery":
+            draw.polygon([(x, y-4), (x-4, y+3), (x+4, y+3)], outline=line_color)
+        else:
+            draw.rectangle((x-2, y-2, x+2, y+2), outline=line_color)
+
+    def destination_of(order):
+        return targets.get(order.get("target"))
+
     targets = target_positions(obs)
     for order in orders:
         line_color = ("#ffca60" if order.get("ammo") == "HE" else "#d8e8eb") if order.get("type") == "fire_mission" else "#cf82ff"
@@ -160,8 +204,22 @@ def snapshot(record, home, enemy, path):
                 if uid in units:
                     start = point(units[uid]["position"])
                     if start and end:
-                        draw.line((start, end), fill=line_color, width=1)
-                        draw.rectangle((end[0]-2, end[1]-2, end[0]+2, end[1]+2), outline=line_color)
+                        if parameters and order.get("route") in ("north", "south"):
+                            # Bend through a lane point: north is world -y, offset 20% of the home-objective span.
+                            span = math.dist(home, enemy) * 0.2 * (-1 if order["route"] == "north" else 1)
+                            middle = [(units[uid]["position"][0]+destination[0])/2, (units[uid]["position"][1]+destination[1])/2 + span]
+                            bend = project(middle, home, enemy, bounds)
+                            draw.line((start, bend, end), fill=line_color, width=1)
+                        else:
+                            draw.line((start, end), fill=line_color, width=1)
+                        if not parameters:
+                            draw.rectangle((end[0]-2, end[1]-2, end[0]+2, end[1]+2), outline=line_color)
+                        if parameters and isinstance(order.get("withdraw_at"), (int, float)):
+                            r = 3 + round(6 * max(0.0, min(1.0, float(order["withdraw_at"]))))
+                            draw.ellipse((start[0]-r, start[1]-r, start[0]+r, start[1]+r), outline="#f2f2f2")
+                if parameters and end:
+                    end_marker(end, order, line_color)
+
     # A fixed action-count panel makes non-movement decisions and waiting visible.
     draw.rectangle((MAP_WIDTH, 0, SIZE-1, SIZE-1), fill="#202a35")
     counts = Counter(o["type"] for o in orders)
@@ -209,7 +267,7 @@ def prepare(matches, match_ids, out, window=6, stride=3, review_only=False):
     (out / "provenance").mkdir()
     (out / "provenance/prompts").mkdir()
     index, windows, exclusions, run_segments = [], [], Counter(), []
-    baseline = []
+    baseline, params = [], []
     for match_id, manifest, records in sources:
         dump(out / "provenance" / (match_id + ".json"), manifest)
         group = ("%s-seed%s" % (manifest["condition"], manifest["seed"])) if manifest.get("condition") else match_id
@@ -229,10 +287,13 @@ def prepare(matches, match_ids, out, window=6, stride=3, review_only=False):
                         run_segments.append(segment)
                     segment, previous = [], None
                     continue
-                if not provider.get("model"):
+                current_label = provider.get("model")
+                if not current_label and review_only:
+                    # Scripted stand-ins exercise the pipeline in inspection exports only; never training data.
+                    current_label = label_of(record, {"red": manifest.get("commander", {}), "blue": manifest.get("blue", {})}, side)[0]
+                if not current_label:
                     exclusions["not_model_labelled"] += 1
                     continue
-                current_label = provider["model"]
                 if label is not None and label != current_label:
                     raise ValueError("Model changed within run: " + run_id)
                 label = current_label
@@ -261,8 +322,10 @@ def prepare(matches, match_ids, out, window=6, stride=3, review_only=False):
                           "options": record.get("options", {}), "orders": record["decision"]["orders"]}
                 dump(out / (stem + ".json"), inputs)
                 visual = snapshot(record, *anchor, out / (stem + ".png"))
+                snapshot(record, *anchor, out / (stem + "-params.png"), parameters=True)
                 row = {"sample_id": sample_id, "run_id": run_id, "group": group, "label": label,
                        "decision": step, "time_s": time, "structured_path": stem+".json", "image_path": stem+".png",
+                       "param_image_path": stem+"-params.png",
                        "source_line": line_number, **visual}
                 prompt = provider.get("usage", {}).get("prompt")
                 row["prompt_sha256"] = ""
@@ -283,6 +346,7 @@ def prepare(matches, match_ids, out, window=6, stride=3, review_only=False):
                     numeric["spatial_"+key+"_share"] = sum(spatial[1][key])/len(spatial[1][key]) if spatial else 0.0
                 for key in ("executions_rejected", "rejected_share"):
                     numeric.pop(key)
+                params.append({"sample_id": sample_id, **param_vector(numeric, record["decision"]["orders"])})
                 segment.append((row, numeric))
                 previous = (step, time)
             if segment:
@@ -306,7 +370,14 @@ def prepare(matches, match_ids, out, window=6, stride=3, review_only=False):
             writer = csv.DictWriter(stream, fieldnames=list(baseline[0]))
             writer.writeheader()
             writer.writerows(baseline)
-    summary = {"version": VERSION, "review_only": review_only, "training_eligible": not review_only,
+    with (out / "params.csv").open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.DictWriter(stream, fieldnames=list(params[0]))
+        writer.writeheader()
+        writer.writerows(params)
+    summary = {"version": VERSION, "models": MODELS,
+               "model_inputs": {"1": "baseline.csv", "2": "samples/*.json via windows.jsonl", "3": "samples/*-params.png + params.csv",
+                                "4": "samples/*.png"},
+               "param_columns": [k for k in params[0] if k != "sample_id"], "review_only": review_only, "training_eligible": not review_only,
                "window": window, "stride": stride, "samples": len(index), "windows": len(windows),
                "groups": len({r["group"] for r in index}), "runs": len({r["run_id"] for r in index}),
                "labels": dict(Counter(r["label"] for r in index)), "exclusions": dict(exclusions),

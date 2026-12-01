@@ -1,0 +1,6 @@
+{"status": "draft: hosts and prices from planning/collection-plan-v1-draft.md (Nov 27 assumptions), unverified; reverify endpoint, structured output and price before any paid approval",
+ "models": {
+  "openai/gpt-oss-20b": {"developer": "OpenAI", "country": "US", "host": "Darkbloom", "usd_per_m_in": 0.0153, "usd_per_m_out": 0.0765},
+  "qwen/qwen3.6-35b-a3b": {"developer": "Alibaba", "country": "China", "host": "Darkbloom", "usd_per_m_in": 0.05, "usd_per_m_out": 0.70},
+  "meta-llama/llama-4-scout": {"developer": "Meta", "country": "US", "host": "DeepInfra", "usd_per_m_in": 0.10, "usd_per_m_out": 0.30},
+  "deepseek/deepseek-v4.1-flash-1017": {"developer": "DeepSeek", "country": "China", "host": "Pearl Research", "usd_per_m_in": 0.15, "usd_per_m_out": 0.60}}}

@@ -38,7 +38,7 @@ class ComparisonTests(unittest.TestCase):
             self.source(root, "breach", [r])
             out = root / "export"
             summary = comparison.prepare(root, ["breach"], out, window=1)
-            self.assertEqual(summary["version"], "commander-comparison-v3")
+            self.assertEqual(summary["version"], "commander-comparison-v5")
             self.assertIn("order_breach", summary["feature_columns"])
             row = json.loads((out / "index.jsonl").read_text())
             self.assertEqual(row["label"], "example/model-a")
@@ -122,6 +122,47 @@ class ComparisonTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "synchronized"):
                 comparison.spatial_layers(r)
 
+    def test_model3_draws_and_exports_order_parameters_model4_image_stays_count_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            images = {}
+            for route in ("north", "south"):
+                r = record()
+                r["decision"]["orders"] = [{"type": "attack_objective", "units": ["R-1"], "target": "enemy_base", "route": route}]
+                for parameters in (False, True):
+                    path = root / ("%s-%s.png" % (route, parameters))
+                    comparison.snapshot(r, [0, 0], [300, 0], path, parameters=parameters)
+                    images[route, parameters] = path.read_bytes()
+            self.assertEqual(images["north", False], images["south", False])  # Model 4: route is invisible.
+            self.assertNotEqual(images["north", True], images["south", True])  # Model 3: route bends the path.
+            r = record()
+            r["decision"]["orders"] = [{"type": "attack_objective", "units": ["R-1"], "target": "enemy_base", "route": "north"},
+                                       {"type": "trade", "action": "buy", "supplier": "steel", "quantity": 4}]
+            self.source(root, "a", [r])
+            summary = comparison.prepare(root, ["a"], root / "out", window=1)
+            self.assertEqual(summary["models"]["4"], "cnn_image_only")
+            row = json.loads((root / "out/index.jsonl").read_text())
+            self.assertTrue((root / "out" / row["param_image_path"]).exists())
+            with (root / "out/params.csv").open() as stream:
+                params = next(comparison.csv.DictReader(stream))
+            self.assertEqual(params["sample_id"], row["sample_id"])
+            self.assertEqual((float(params["route_north"]), float(params["trade_quantity"])), (1.0, 4.0))
+            self.assertEqual(list(params)[1:], summary["param_columns"])
+
+    def test_scripted_labels_only_in_inspection_exports(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            r = record()
+            r["provider"] = {}
+            self.source(root, "s", [r])
+            comparison.dump(root / "s/manifest.json", {"condition": "test", "seed": 7, "decision_seconds": 10,
+                                                       "commander": {"id": "scripted-commander", "personality": {"name": "armor"}}})
+            with self.assertRaisesRegex(ValueError, "No eligible"):
+                comparison.prepare(root, ["s"], root / "blocked", window=1)
+            summary = comparison.prepare(root, ["s"], root / "inspection", window=1, review_only=True)
+            self.assertEqual(summary["labels"], {"scripted:armor": 1})
+            self.assertFalse(summary["training_eligible"])
+
     def source(self, root, name, records):
         folder = root / name
         folder.mkdir()
@@ -154,7 +195,7 @@ class ComparisonTests(unittest.TestCase):
                 self.assertNotIn("match_id", inputs["context"])
                 self.assertNotIn("executions", inputs)
                 with comparison.Image.open(out / row["image_path"]) as image:
-                    self.assertEqual(image.size, (256, 256))
+                    self.assertEqual(image.size, (comparison.SIZE, comparison.SIZE))
             for line in (out / "windows.jsonl").read_text().splitlines():
                 window = json.loads(line)
                 decisions = [by_id[s]["decision"] for s in window["sample_ids"]]

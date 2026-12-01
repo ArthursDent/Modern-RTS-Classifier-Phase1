@@ -1,12 +1,27 @@
 # Commander classifier data
 
-Prepare matched data for three separate commander-identification classifiers:
+Prepare matched data for four separate commander-identification classifiers
+(`dataset.json:models` numbers them):
 
-| Model | Input for a shared decision window |
-| --- | --- |
-| Logistic regression baseline | Mean of numeric situation and order features |
-| Structured model with causal self-attention | Ordered situation, legal choices, and chosen-order records; elapsed times |
-| CNN | One overhead tactical PNG per decision, including chosen-order overlays; combine frame probabilities over the same window |
+| # | Model | Input for a shared decision window |
+| --- | --- | --- |
+| 1 | Logistic regression baseline | Mean of numeric situation and order features (`baseline.csv`) |
+| 2 | Structured model with causal self-attention | Ordered situation, legal choices, and chosen-order records; elapsed times |
+| 3 | CNN with order parameters | `samples/*-params.png` (spatial parameters drawn) plus the exact `params.csv` vector, joined before the classifier head; combine frame probabilities over the window |
+| 4 | CNN, image only | `samples/*.png`: chosen-order overlays and order-type counts, no parameters; combine frame probabilities over the window |
+
+Model 3 sees the same order numbers as model 1, so it is a hybrid. Model 4 keeps the
+image-only question ("does seeing the battlefield help?") clean.
+
+Model 3's image adds, over model 4's: route bends (north/south lane through a point offset
+20% of the home-objective span), end markers by strike priority, fire-mission discs sized by
+the firing unit's blast radius with ring width = salvos (max 5), UAV launch rings sized by
+airframe and coloured by role, and withdraw-threshold rings around ordered units.
+`params.csv` holds the build_dataset order columns (`dataset.json:param_columns`) plus
+`trade_quantity`, `launch_size_*` and `lay_guns_automatic`. Fit its scaler on training groups only.
+
+`--review-only` also labels scripted commanders (`scripted:<personality>`) so scripted
+stand-in recordings can exercise the pipeline; those exports stay `training_eligible: false`.
 
 These compare complete approaches, including representations and access to temporal
 structure. They do not isolate architecture as the only experimental difference.
@@ -46,7 +61,7 @@ for training. Absence of a status file preserves the historical recording contra
 - `samples/*.json`: request-time observation, legal actions, legal-option counts,
   events, and chosen orders. No current execution outcomes, provider information,
   model annotations, retained prose, privileged evaluation state, or state hash.
-- `samples/*.png`: synchronized 256 x 256 overhead diagrams reconstructed from
+- `samples/*.png`: synchronized 512 x 512 overhead diagrams reconstructed from
   that exact observation, with chosen-order overlays. These are not 3D screenshots.
 - `windows.jsonl`: ordered sample references and times shared by all three models.
   A failure or missing decision breaks a sequence. When cadence is recorded, a
