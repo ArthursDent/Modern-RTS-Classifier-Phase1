@@ -87,6 +87,7 @@ func _run() -> void:
 		seen.own.units.append(dozer)
 		var contested := Vector2(1200,720)
 		seen.own.economy.structures = [{"kind":"gold_mine","cost":250.0,"error":"","sites":[{"id":"deposit:test","position":contested}]}]
+		seen.waypoints["secure:deposit:test"] = contested # Commander view adds this for every structure site not behind the line.
 		p.mine_next = 0.0
 		p.mine_project = p._choose_mine(seen)
 		check(not p.mine_project.is_empty(),"Funded useful contested mine can be selected, "+side)

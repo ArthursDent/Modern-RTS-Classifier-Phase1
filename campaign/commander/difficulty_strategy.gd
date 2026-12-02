@@ -149,7 +149,8 @@ func _development(seen: Dictionary) -> void:
 		developed = true
 		if _needs_steel() and personality.get("trade",{}).is_empty() and not personality.get("air",false): personality.trade = {"supplier":"steel","batch":4}
 		return
-	if _ground(seen).size() >= 6:
+	# Medium develops only after the opening fight; earlier, Steel tech starved its army against Easy (Gate 1, 2026-12-01).
+	if _ground(seen).size() >= 6 and float(seen.time) >= 300.0 and float(seen.own.economy.gold) >= 600.0:
 		developed = true
 		personality.miners = maxi(int(personality.miners),3)
 		personality.trade = {"supplier":"steel","batch":4}
@@ -364,7 +365,7 @@ func _builds(seen: Dictionary, actions: Dictionary, budget: Array, notes: Array)
 		# Save the first operator payment instead of spending it on cheaper mix units.
 		return _limit_builds(out,seen)
 	var prev_engineers: int = int(personality.get("engineers",0))
-	if difficulty == "hard" and _flag("multi_map_starts") and seen.own.sites.is_empty():
+	if difficulty != "easy" and _flag("multi_map_starts") and seen.own.sites.is_empty():
 		personality.engineers = 0
 	out.append_array(super(seen,actions,budget,notes))
 	personality.engineers = prev_engineers
@@ -804,6 +805,8 @@ func _waves(seen: Dictionary, actions: Dictionary, context: Dictionary) -> Dicti
 		attack_wait = float(seen.time)
 	if _flag("relaxed_gates") and phase == "massing" and ready and attack_wait >= 0.0 and base_odds > 0.0:
 		var waited: float = float(seen.time)-attack_wait
+		# Medium relaxes its odds gate sooner so a full wave does not idle while Easy strikes first.
+		if difficulty == "medium": waited = INF if _cc_map else waited*ODDS_RELAX_TIME/45.0 # CC maps: waiting only hands the enemy the first strike.
 		if waited >= ODDS_BYPASS_TIME:
 			personality.odds = 0.0
 			counters.odds_bypassed += 1
@@ -818,7 +821,7 @@ func _waves(seen: Dictionary, actions: Dictionary, context: Dictionary) -> Dicti
 	var breach: bool = personality.get("breach",false)
 	# A missing support unit is a bounded preparation wait, never a permanent veto.
 	if phase == "massing" and ready:
-		if seen.time-attack_wait >= 180.0: personality.breach = false
+		if difficulty == "hard" and seen.time-attack_wait >= 180.0: personality.breach = false # Medium waits for breach gear like Easy.
 	var before := phase
 	lifecycle.readiness = _readiness(view,threshold)
 	if difficulty == "hard" and phase == "massing":
