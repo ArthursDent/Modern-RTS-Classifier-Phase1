@@ -7,7 +7,7 @@
 #   bash tools/model_runner/ec2_pilot_launch.sh
 #
 # Optional overrides:
-#   JOBS=8                       # Concurrent Godot matches (default: 8 = 1 full matched group)
+#   JOBS=4                       # Concurrent Godot matches (default: 4)
 #   OUT_DIR=outputs/commander-comparison-v4-pilot-20261202
 #   PLAN=experiments/commander-comparison-v4-multimap-v10/pilot-plan.json
 #   STAGE=pilot
@@ -23,7 +23,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$REPO_ROOT"
 
 GODOT_VERSION="${GODOT_VERSION:-4.7.2-stable}"
-JOBS="${JOBS:-8}"
+JOBS="${JOBS:-4}"
 PLAN="${PLAN:-experiments/commander-comparison-v4-multimap-v10/pilot-plan.json}"
 STAGE="${STAGE:-pilot}"
 OUT_DIR="${OUT_DIR:-outputs/commander-comparison-v4-pilot-20261202}"
