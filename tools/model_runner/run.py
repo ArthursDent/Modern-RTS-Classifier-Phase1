@@ -5,10 +5,11 @@ group-scheduled plans (plan["groups"] with per-group map, seed, start, opponent,
 playbook, partition, and time_limit_s).
 
   python tools/model_runner/run.py plan.json --list
-  python tools/model_runner/run.py plan.json --dry-run [--limit N] [--time-limit S]
-  python tools/model_runner/run.py plan.json --paid --out <dir> [--stage pilot|main]
+  python tools/model_runner/run.py plan.json --dry-run [--limit N] [--time-limit S] [--jobs N]
+  python tools/model_runner/run.py plan.json --paid --out <dir> [--stage pilot|main] [--jobs N]
 """
-import argparse, hashlib, itertools, json, os, subprocess, sys, time
+import argparse, hashlib, itertools, json, os, subprocess, sys, threading, time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -19,11 +20,12 @@ import run as fronts  # RULES, inspect_recording for Fronts recordings
 
 
 class BudgetLedger:
-    """Persistent cumulative spend ledger enforcing per-model, per-stage, and total caps."""
+    """Thread-safe persistent cumulative spend ledger enforcing per-model, per-stage, and total caps."""
 
     def __init__(self, path: Path, budget_spec: dict):
         self.path = Path(path)
         self.spec = dict(budget_spec or {})
+        self._lock = threading.Lock()
         self.data = {
             'total_spent_usd': 0.0,
             'spent_by_model': {},
@@ -33,34 +35,40 @@ class BudgetLedger:
         if self.path.exists():
             self.data = json.loads(self.path.read_text(encoding='utf-8'))
 
-    def save(self):
+    def _save_unlocked(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         pending = self.path.with_suffix('.tmp')
         pending.write_text(json.dumps(self.data, indent=2) + '\n', encoding='utf-8')
         pending.replace(self.path)
 
+    def save(self):
+        with self._lock:
+            self._save_unlocked()
+
     def check_can_launch(self, model: str, stage: str):
-        total_cap = self.spec.get('total_max_cost_usd')
-        if total_cap is not None and self.data['total_spent_usd'] >= float(total_cap):
-            raise ValueError(f"Total budget cap reached: ${self.data['total_spent_usd']:.4f} >= ${float(total_cap):.4f}")
-        stage_caps = self.spec.get('stage_max_cost_usd') or {}
-        if stage in stage_caps:
-            spent_s = float(self.data['spent_by_stage'].get(stage, 0.0))
-            if spent_s >= float(stage_caps[stage]):
-                raise ValueError(f"Stage '{stage}' budget cap reached: ${spent_s:.4f} >= ${float(stage_caps[stage]):.4f}")
-        model_caps = self.spec.get('per_model_max_cost_usd') or {}
-        if model in model_caps:
-            spent_m = float(self.data['spent_by_model'].get(model, 0.0))
-            if spent_m >= float(model_caps[model]):
-                raise ValueError(f"Model '{model}' budget cap reached: ${spent_m:.4f} >= ${float(model_caps[model]):.4f}")
+        with self._lock:
+            total_cap = self.spec.get('total_max_cost_usd')
+            if total_cap is not None and self.data['total_spent_usd'] >= float(total_cap):
+                raise ValueError(f"Total budget cap reached: ${self.data['total_spent_usd']:.4f} >= ${float(total_cap):.4f}")
+            stage_caps = self.spec.get('stage_max_cost_usd') or {}
+            if stage in stage_caps:
+                spent_s = float(self.data['spent_by_stage'].get(stage, 0.0))
+                if spent_s >= float(stage_caps[stage]):
+                    raise ValueError(f"Stage '{stage}' budget cap reached: ${spent_s:.4f} >= ${float(stage_caps[stage]):.4f}")
+            model_caps = self.spec.get('per_model_max_cost_usd') or {}
+            if model in model_caps:
+                spent_m = float(self.data['spent_by_model'].get(model, 0.0))
+                if spent_m >= float(model_caps[model]):
+                    raise ValueError(f"Model '{model}' budget cap reached: ${spent_m:.4f} >= ${float(model_caps[model]):.4f}")
 
     def record(self, match_id: str, model: str, stage: str, spent_usd: float):
         spent = max(0.0, float(spent_usd or 0.0))
-        self.data['total_spent_usd'] = round(float(self.data['total_spent_usd']) + spent, 6)
-        self.data['spent_by_model'][model] = round(float(self.data['spent_by_model'].get(model, 0.0)) + spent, 6)
-        self.data['spent_by_stage'][stage] = round(float(self.data['spent_by_stage'].get(stage, 0.0)) + spent, 6)
-        self.data['entries'].append({'match_id': match_id, 'model': model, 'stage': stage, 'spent_usd': round(spent, 6)})
-        self.save()
+        with self._lock:
+            self.data['total_spent_usd'] = round(float(self.data['total_spent_usd']) + spent, 6)
+            self.data['spent_by_model'][model] = round(float(self.data['spent_by_model'].get(model, 0.0)) + spent, 6)
+            self.data['spent_by_stage'][stage] = round(float(self.data['spent_by_stage'].get(stage, 0.0)) + spent, 6)
+            self.data['entries'].append({'match_id': match_id, 'model': model, 'stage': stage, 'spent_usd': round(spent, 6)})
+            self._save_unlocked()
 
 
 def fingerprint(plan):
@@ -240,6 +248,54 @@ def start_helper_pools(plan, todo, folder, paid):
     return helpers, processes
 
 
+def run_cells(plan, todo, helpers, folder, frozen, ledger, paid=False, jobs=1):
+    """Run cells sequentially (jobs=1) or concurrently (jobs>1) with thread-safe ledger and JSONL output."""
+    jobs = max(1, int(jobs))
+    (folder / 'configs').mkdir(parents=True, exist_ok=True)
+    results_lock = threading.Lock()
+    stop_event = threading.Event()
+    stop_errors = []
+
+    def _run_one(cell):
+        if (ROOT / 'data/matches' / cell['match_id']).exists():
+            with results_lock:
+                print(cell['match_id'], 'skipped (already recorded)', flush=True)
+            return 0
+        if stop_event.is_set():
+            return 0
+        if paid:
+            try:
+                ledger.check_can_launch(cell['model'], cell.get('stage', 'pilot'))
+            except ValueError as err:
+                stop_event.set()
+                with results_lock:
+                    stop_errors.append(str(err))
+                    print(cell['match_id'], 'stopped:', err, flush=True)
+                return 1
+        row = play(plan, cell, helpers, folder, frozen, paid=paid)
+        ledger.record(cell['match_id'], cell['model'], cell.get('stage', 'pilot'), row.get('model_spent', 0.0))
+        is_err = int('error' in row or 'recording_error' in row)
+        with results_lock:
+            with open(folder / 'results.jsonl', 'a', encoding='utf-8') as out:
+                out.write(json.dumps(row) + '\n')
+            print(row['match_id'], row.get('result', row.get('error')), row.get('recording_error', 'recording ok'),
+                  'decisions', row.get('decisions'), flush=True)
+        return is_err
+
+    failed = 0
+    if jobs == 1:
+        for cell in todo:
+            failed += _run_one(cell)
+            if stop_event.is_set():
+                break
+    else:
+        with ThreadPoolExecutor(max_workers=jobs) as pool:
+            futures = [pool.submit(_run_one, cell) for cell in todo]
+            for fut in as_completed(futures):
+                failed += fut.result()
+    return failed, stop_errors
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument('plan')
@@ -251,7 +307,10 @@ def main():
     parser.add_argument('--out', type=Path, default=None, help='Persistent output/ledger directory (required for --paid)')
     parser.add_argument('--limit', type=int)
     parser.add_argument('--time-limit', type=float)
+    parser.add_argument('--jobs', type=int, default=1, help='Number of concurrent matches (default: 1)')
     args = parser.parse_args()
+    if args.jobs < 1:
+        parser.error('--jobs must be at least 1')
     plan_path = Path(args.plan).resolve()
     plan = json.loads(plan_path.read_text(encoding='utf-8'))
     todo = list(cells(plan, stage=args.stage))[:args.limit]
@@ -286,23 +345,15 @@ def main():
 
     helpers, processes = start_helper_pools(plan, todo, folder, args.paid)
     failed = 0
+    stop_errors = []
     try:
-        for cell in todo:
-            if (ROOT / 'data/matches' / cell['match_id']).exists():
-                print(cell['match_id'], 'skipped (already recorded)', flush=True)
-                continue
-            if args.paid:
-                ledger.check_can_launch(cell['model'], cell.get('stage', 'pilot'))
-            row = play(plan, cell, helpers, folder, frozen, paid=args.paid)
-            ledger.record(cell['match_id'], cell['model'], cell.get('stage', 'pilot'), row.get('model_spent', 0.0))
-            failed += 'error' in row or 'recording_error' in row
-            with open(folder / 'results.jsonl', 'a', encoding='utf-8') as out:
-                out.write(json.dumps(row) + '\n')
-            print(row['match_id'], row.get('result', row.get('error')), row.get('recording_error', 'recording ok'), 'decisions', row.get('decisions'), flush=True)
+        failed, stop_errors = run_cells(plan, todo, helpers, folder, frozen, ledger, paid=args.paid, jobs=args.jobs)
     finally:
         for process in processes:
             process.terminate()
-    return 1 if failed else 0
+    if stop_errors:
+        print('Budget cap stop:', '; '.join(stop_errors), flush=True)
+    return 1 if (failed or stop_errors) else 0
 
 
 if __name__ == '__main__':

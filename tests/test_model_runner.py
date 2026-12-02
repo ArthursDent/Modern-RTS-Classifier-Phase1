@@ -1,9 +1,13 @@
 """Offline unit tests for tools/model_runner/run.py (group scheduling, Fronts Red/Blue, BudgetLedger)."""
 import importlib.util
+import json
 from pathlib import Path
 import sys
 import tempfile
+import threading
+import time
 import unittest
+from unittest import mock
 
 RUNNER_PATH = Path(__file__).resolve().parents[1] / "tools/model_runner/run.py"
 spec = importlib.util.spec_from_file_location("model_runner", RUNNER_PATH)
@@ -65,6 +69,57 @@ class ModelRunnerTests(unittest.TestCase):
         self.assertEqual({c["playbook"] for c in main_cells}, {True})
         self.assertEqual({c["time_limit_s"] for c in main_cells}, {1800.0})
         self.assertEqual(len({c["match_id"] for c in all_cells}), 8)
+
+    def test_run_cells_parallel_jobs_is_thread_safe_and_enforces_caps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            budget = {
+                "total_max_cost_usd": 10.0,
+                "stage_max_cost_usd": {"pilot": 10.0},
+                "per_model_max_cost_usd": {"openai/gpt-oss-20b": 10.0},
+            }
+            ledger = runner.BudgetLedger(folder / "budget-ledger.json", budget)
+            todo = [
+                {"match_id": f"par-test-{i}", "model": "openai/gpt-oss-20b", "stage": "pilot"}
+                for i in range(6)
+            ]
+            active = 0
+            peak = 0
+            lock = threading.Lock()
+
+            def fake_play(plan, cell, helpers, f, frozen, paid=False):
+                nonlocal active, peak
+                with lock:
+                    active += 1
+                    peak = max(peak, active)
+                time.sleep(0.05)
+                with lock:
+                    active -= 1
+                return {"match_id": cell["match_id"], "result": "timeout", "decisions": {"blue": 3, "red": 3}, "model_spent": 0.25}
+
+            with mock.patch.object(runner, "play", side_effect=fake_play):
+                failed, stop_errors = runner.run_cells({}, todo, {}, folder, {"sha256": "abc"}, ledger, paid=True, jobs=3)
+
+            self.assertEqual(failed, 0)
+            self.assertEqual(stop_errors, [])
+            self.assertGreaterEqual(peak, 2)
+            rows = [json.loads(line) for line in (folder / "results.jsonl").read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(len(rows), 6)
+            self.assertEqual(len({r["match_id"] for r in rows}), 6)
+            self.assertAlmostEqual(ledger.data["total_spent_usd"], 1.50, places=4)
+
+            # Verify cap stops subsequent launches cleanly
+            tight_ledger = runner.BudgetLedger(folder / "tight-ledger.json", {
+                "total_max_cost_usd": 0.20,
+                "stage_max_cost_usd": {"pilot": 0.20},
+                "per_model_max_cost_usd": {"openai/gpt-oss-20b": 0.20},
+            })
+            tight_ledger.record("pre", "openai/gpt-oss-20b", "pilot", 0.20)
+            with mock.patch.object(runner, "play", side_effect=fake_play) as patched:
+                failed2, stop_errors2 = runner.run_cells({}, todo[:2], {}, folder, {"sha256": "abc"}, tight_ledger, paid=True, jobs=2)
+            self.assertGreaterEqual(failed2, 1)
+            self.assertTrue(stop_errors2)
+            self.assertEqual(patched.call_count, 0)
 
 
 if __name__ == "__main__":
