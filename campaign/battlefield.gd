@@ -54,11 +54,13 @@ static var paved_cells: Dictionary = {}
 static var bridge_cells: Dictionary = {}
 # Built oil pipeline pieces: fine key -> true (synced from OilNetwork.pipes). Pipes block vehicles unless a road or bridge crosses them.
 static var pipe_cells: Dictionary = {}
+static var pipe_revision := 0
 
 static func sync_pipes(pipes: Dictionary) -> void:
 	pipe_cells.clear()
 	for cell: Vector2i in pipes:
 		pipe_cells[Vector2i(cell.x + FINE_BASE, cell.y)] = true
+	pipe_revision += 1
 
 static func new_bridge_id() -> int:
 	var highest := 0
@@ -100,7 +102,12 @@ func _has_vehicle_obstacles() -> bool:
 		if structures[cell] == "trench" and not bridge_cells.has(cell): return true
 	return false
 var _coarse_roads: Dictionary = {} # coarse cell -> Array of the road pieces inside it (route helper)
-var _coarse_roads_size := -1
+var _coarse_roads_key := [] # [road_revision, road count, bridge count] the cache was built from
+var _coarse_grids := {} # vehicle bool -> AStarGrid2D over coarse cells, rebuilt with the map, roads or solids
+var _coarse_grids_key := []
+# Bumped on every change to road_cells / bridge_cells made through game rules or a save restore. Route caches also
+# compare the set sizes, so fixtures that add or remove pieces directly still invalidate them.
+static var road_revision := 0
 
 
 static func terrain_at(point: Vector2) -> String:
@@ -211,6 +218,7 @@ static func pave_pad(point: Vector2) -> void:
 			var key := origin+Vector2i(dx,dy)
 			if _landform_at(key_center(key)) == "Mountain":
 				road_cells[key] = true
+	road_revision += 1
 
 
 # True when a vehicle can drive the whole straight leg: every sample (twice per piece) is open ground, a road piece on a
@@ -226,17 +234,39 @@ static func road_drivable(start: Vector2, end: Vector2) -> bool:
 	return true
 
 
-# The road pieces inside each coarse cell, rebuilt when the set grows.
+# The road pieces inside each coarse cell, rebuilt when the road or bridge set changes.
 func _roads_by_cell() -> Dictionary:
-	var pieces := road_cells.keys()+bridge_cells.keys().filter(func(k): return _landform_at(key_center(k)) == "River")
-	if _coarse_roads_size != pieces.size():
+	var key := [road_revision,road_cells.size(),bridge_cells.size()]
+	if _coarse_roads_key != key:
 		_coarse_roads.clear()
-		for key: Vector2i in pieces:
-			var cell := cell_at(key_center(key))
+		for piece: Vector2i in road_cells.keys()+bridge_cells.keys().filter(func(k): return _landform_at(key_center(k)) == "River"):
+			var cell := cell_at(key_center(piece))
 			if not _coarse_roads.has(cell): _coarse_roads[cell] = []
-			_coarse_roads[cell].append(key)
-		_coarse_roads_size = pieces.size()
+			_coarse_roads[cell].append(piece)
+		_coarse_roads_key = key
 	return _coarse_roads
+
+
+# One coarse A* grid per unit class, kept until the map, the road set or the landform cells change.
+func _coarse_grid(vehicle: bool) -> AStarGrid2D:
+	if vehicle and _vehicle_solids.is_empty():
+		_cache_landform_cells()
+	var roads := _roads_by_cell() if vehicle else {}
+	var key := [Map.generation,BOUNDS,_coarse_roads_key,_vehicle_solids.size(),pipe_revision,pipe_cells.size()]
+	if _coarse_grids_key != key:
+		_coarse_grids.clear()
+		_coarse_grids_key = key
+	if _coarse_grids.has(vehicle): return _coarse_grids[vehicle]
+	var grid := AStarGrid2D.new()
+	grid.region = Rect2i(Vector2i.ZERO, Vector2i((BOUNDS.size / CELL_SIZE).ceil()))
+	grid.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
+	grid.update()
+	if vehicle:
+		for cell in _vehicle_solids:
+			if not roads.has(cell): # A mountain cell holding road pieces is open; the legs inside it are routed on the 5 m grid.
+				grid.set_point_solid(cell)
+	_coarse_grids[vehicle] = grid
+	return grid
 
 
 # The road piece of `cell` nearest `to`, as a map point.
@@ -315,7 +345,7 @@ func place(kind: String, point: Vector2) -> bool:
 func route(start: Vector2, target: Vector2, kind: String = "rifle") -> PackedVector2Array:
 	if _map_generation != Map.generation:
 		_vehicle_solids.clear()
-		_coarse_roads_size = -1
+		_coarse_roads_key = []
 		_map_generation = Map.generation
 	if not passable(target, kind):
 		return PackedVector2Array()
@@ -342,17 +372,7 @@ func route(start: Vector2, target: Vector2, kind: String = "rifle") -> PackedVec
 		if not near.is_empty():
 			return near
 
-	var grid := AStarGrid2D.new()
-	grid.region = Rect2i(Vector2i.ZERO, Vector2i((BOUNDS.size / CELL_SIZE).ceil()))
-	grid.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
-	grid.update()
-	if vehicle:
-		if _vehicle_solids.is_empty():
-			_cache_landform_cells()
-		var roads := _roads_by_cell()
-		for cell in _vehicle_solids:
-			if not roads.has(cell): # A mountain cell holding road pieces is open; the legs inside it are routed on the 5 m grid.
-				grid.set_point_solid(cell)
+	var grid := _coarse_grid(vehicle)
 	if vehicle:
 		start_cell = _anchor(grid, start)
 		target_cell = _anchor(grid, target)
@@ -481,12 +501,16 @@ func _has_walls() -> bool:
 	return false
 
 
+const FINE_ROUTE_CELLS := 120000 # Bounds the 5 m detour grid so unreachable cross-map calls never stall.
+
 # A* over 5 m cells in a window around the blocked leg (grown until a way round is found).
 func _fine_route(a: Vector2, b: Vector2, vehicle: bool) -> PackedVector2Array:
 	for margin in [40.0,160.0,480.0]:
 		var window := Rect2(a,Vector2.ZERO).expand(b).grow(margin).intersection(BOUNDS)
 		var origin := Vector2i((window.position/FINE).floor())
 		var size := Vector2i((window.size/FINE).ceil())+Vector2i.ONE
+		if size.x * size.y > FINE_ROUTE_CELLS:
+			break
 		var grid := AStarGrid2D.new()
 		grid.region = Rect2i(origin,size)
 		grid.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
@@ -649,6 +673,8 @@ static func _sync_definition() -> void:
 		bridge_cells.clear()
 		pipe_cells.clear()
 		_search_ground.clear()
+		road_revision += 1
+		pipe_revision += 1
 		_road_generation = Map.generation
 
 

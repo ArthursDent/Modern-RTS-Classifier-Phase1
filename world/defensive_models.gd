@@ -70,20 +70,6 @@ static func _box(root: Node3D, label: String, size: Vector3, at: Vector3, color:
 	root.add_child(node)
 	return node
 
-static func _disc(root: Node3D, label: String, radius: float, height: float, at: Vector3, color: String) -> void:
-	var node := MeshInstance3D.new()
-	node.name = label
-	node.set_meta("detail", label)
-	var mesh := CylinderMesh.new()
-	mesh.top_radius = radius * 0.9
-	mesh.bottom_radius = radius
-	mesh.height = height
-	mesh.radial_segments = 12
-	node.mesh = mesh
-	node.position = at
-	node.material_override = _material(color)
-	root.add_child(node)
-
 static func _wall(root: Node3D, cell: float, post_mask := 3) -> void:
 	var spans := 1 if cell <= 5.5 else maxi(1, int(floor(cell / 5.0)))
 	var total := spans * 5.0

@@ -228,6 +228,8 @@ def snapshot(record, home, enemy, path, parameters=False, viewport=None, mirror_
     for order in orders:
         line_color = ("#ffca60" if order.get("ammo") == "HE" else "#d8e8eb") if order.get("type") == "fire_mission" else "#cf82ff"
         destination = targets.get(order.get("target"))
+        if parameters and order.get("route") == "woods":
+            line_color = "#5fcf7a"  # Concealed route: green, not lane-bent.
         if order.get("target") and destination is None:
             unresolved += 1
         if destination is not None:

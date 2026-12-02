@@ -230,6 +230,9 @@ func _init() -> void:
 	Battlefield.paved_cells.clear()
 	Battlefield.bridge_cells.clear()
 	Battlefield.pipe_cells.clear()
+	Battlefield.road_revision += 1
+	Battlefield.pipe_revision += 1
+	works_revision += 1
 	super(false)
 	combat_rng.seed = 20261114
 
@@ -2608,6 +2611,7 @@ func _work_obstacle(unit: Dictionary, delta: float) -> void:
 	if unit.breach_remaining <= 0.000001:
 		field.remove_structure(cell)
 		wall_axes.erase(cell)
+		works_revision += 1
 		unit.breach_cell = null
 		unit.breach_remaining = 0.0
 		_update_observations()
@@ -2723,6 +2727,7 @@ const WORK_REACH := Battlefield.CELL_SIZE*0.5+6.0
 const ROAD_REACH := WORK_REACH # A stopped Bulldozer this close (map units) to a road piece builds it.
 var work_sites := {} # Vector2i cell -> {"kind","remaining","attended","blocked"}
 var wall_axes := {} # Finished wall cell -> cardinal line direction; collision remains cell-based.
+var works_revision := 0 # Bumped when work_sites, structures, wall_axes, or piece_poses change.
 
 # Preserve the full reservation and 15 m earth pad, with 5 m placement steps.
 # Cell-local snapping keeps the pad inside the cell; existing sites never move
@@ -2784,6 +2789,7 @@ func _pose_pieces(cells: Array[Vector2i], placed: Array[Vector2i]) -> void:
 	var poses := line_poses(cells)
 	for cell in placed:
 		if poses.has(cell): piece_poses[cell] = poses[cell]
+	if not placed.is_empty(): works_revision += 1
 
 # Line works (wall, trench, minefield, road): a chain of 5 m pieces from wall_cells, paid per piece and queued on one
 # builder. Pieces already built or pending are joined, not charged twice. A road line must grow from road (road_line_pieces).
@@ -2860,15 +2866,19 @@ func demolish(cell: Vector2i) -> String:
 		var span: int = Battlefield.bridge_cells[cell]
 		for piece: Vector2i in Battlefield.bridge_cells.keys():
 			if Battlefield.bridge_cells[piece] == span: Battlefield.bridge_cells.erase(piece)
+		Battlefield.road_revision += 1
+		works_revision += 1
 		replan_vehicles()
 	elif work_sites.erase(cell):
 		for unit: Dictionary in _units.values()+_enemies.values():
 			if unit.get("work_cell") == cell: unit.erase("work_cell")
 			if unit.has("work_queue"): unit.work_queue.erase(cell)
+		works_revision += 1
 	else:
 		field.remove_structure(cell)
 		wall_axes.erase(cell)
 		hostile_buildings.erase(cell)
+		works_revision += 1
 	_update_cover()
 	_update_observations()
 	return ""
@@ -2920,6 +2930,7 @@ func order_line(kind: String, id: String, start: Vector2i, finish: Vector2i, ban
 			work_sites[cell] = _new_site(kind,cell,Battlefield.key_center(cell),controlled_side,along)
 		if kind == "wall": work_sites[cell]["axis"] = along
 		elif along == Vector2i.DOWN: work_sites[cell]["facing"] = along
+	works_revision += 1
 	_pose_pieces(cells,pending)
 	bank.spend(cost)
 	if behind: unit["work_queue"] = unit.get("work_queue",[]) + pending
@@ -3040,6 +3051,7 @@ func order_work(id: String, kind: String, point: Vector2, facing := Vector2i.RIG
 		if site.is_empty():
 			piece_poses.erase(cell)
 			work_sites[cell] = _new_site(kind,cell,center,team,facing)
+			works_revision += 1
 		var waiting: Array = unit.get("work_queue",[])
 		if not waiting.has(cell) and unit.get("work_cell") != cell: waiting.append(cell)
 		unit["work_queue"] = waiting
@@ -3073,6 +3085,7 @@ func order_work(id: String, kind: String, point: Vector2, facing := Vector2i.RIG
 	if site.is_empty():
 		piece_poses.erase(cell)
 		work_sites[cell] = _new_site(kind,cell,center,team,facing)
+		works_revision += 1
 	unit.erase("pipe_queue") # Also when it was already in reach and did not have to move.
 	unit["work_cell"] = cell
 	return ""
@@ -3200,11 +3213,13 @@ func _step_works(delta: float) -> void:
 		work_sites.erase(cell)
 		if site.kind == "road":
 			Battlefield.road_cells[cell] = true
+			Battlefield.road_revision += 1
 		else:
 			field.structures[cell] = site.kind
 			if site.kind == "bunker": field.structure_positions[cell] = site.get("position",field.center_of(cell))
 			if site.kind == "wall": wall_axes[cell] = site.get("axis",Vector2i.RIGHT)
 			elif site.kind == "trench" and site.get("facing",Vector2i.RIGHT) == Vector2i.DOWN: wall_axes[cell] = Vector2i.DOWN # Only turned trenches are stored.
+		works_revision += 1
 		for unit: Dictionary in _units.values()+_enemies.values():
 			if unit.get("work_cell") == cell:
 				unit.erase("work_cell")
@@ -3387,6 +3402,7 @@ func _step_once(delta: float) -> void:
 		var mine := _mine_stepped_on(enemy)
 		if mine != Vector2i(-1,-1):
 			field.remove_structure(mine)
+			works_revision += 1
 			_hit(damage, enemy.id, MINE_DAMAGE)
 	for unit: Dictionary in _units.values():
 		if unit.special_forces and not unit.spotted:
@@ -4564,7 +4580,8 @@ func _theatre_combat(delta: float) -> void:
 		var reach: float = ENEMY_REACH*range_scale()*ground_weapon_range_scale()
 		if enemy.has("dps"):
 			reach = maxf(enemy.fire_range+bunker_range_bonus(enemy),enemy.get("secondary",{}).get("range",0.0))
-		var target := {} if holds_fire else _nearest(enemy, red_targets, reach)
+		var skip_target: bool = holds_fire or (enemy.reload > 0.000001 and _moves_before_combat(enemy) and not enemy.get("pursues_reports",false))
+		var target := {} if skip_target else _nearest(enemy, red_targets, reach)
 		if target.is_empty():
 			if enemy.get("garrison",false):
 				continue
@@ -4602,6 +4619,7 @@ func _theatre_combat(delta: float) -> void:
 		var mine := _mine_stepped_on(enemy)
 		if mine != Vector2i(-1,-1):
 			field.remove_structure(mine)
+			works_revision += 1
 			_hit(damage, enemy.id, MINE_DAMAGE)
 			blue_credit[enemy.id] = true
 	_clear_target_grids()

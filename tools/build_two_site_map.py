@@ -14,9 +14,9 @@ def build():
         raw = (ROOT / "planning" / filename).read_bytes()
         result[key] = json.loads(raw)
         result["provenance"][key] = {"source": "planning/" + filename, "sha256": hashlib.sha256(raw).hexdigest()}
-    raw = (ROOT / "outputs/layout-fit/source-audit.json").read_bytes()
+    raw = (ROOT / "planning/two-site-source-audit.json").read_bytes()
     result["source_audit"] = json.loads(raw)
-    result["provenance"]["source_audit"] = {"source": "outputs/layout-fit/source-audit.json", "sha256": hashlib.sha256(raw).hexdigest()}
+    result["provenance"]["source_audit"] = {"source": "planning/two-site-source-audit.json", "sha256": hashlib.sha256(raw).hexdigest()}
     return json.dumps(result, indent=2, ensure_ascii=False) + "\n"
 
 

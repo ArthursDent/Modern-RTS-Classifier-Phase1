@@ -93,6 +93,21 @@ func balanced() -> void:
 		var decisions: int = loaded.decision
 		run(30.0,func(): return false)
 		check(loaded.decision > decisions,"The reloaded commander keeps deciding")
+		var pipe_cell := Vector2i(120,140)
+		loaded.red_production.oil.pipes[pipe_cell] = true
+		loaded.Field.sync_pipes(loaded.red_production.oil.pipes)
+		var pipe_snap: Dictionary = loaded.export_live()
+		loaded.restore_live(pipe_snap)
+		check(loaded.Field.pipe_cells.has(pipe_cell+Vector2i(loaded.Field.FINE_BASE,0)),"Fronts restore_live keeps shared pipe_cells for vehicle pathing")
+		loaded.red_production.oil.pipes.erase(pipe_cell)
+		loaded.Field.sync_pipes(loaded.red_production.oil.pipes)
+		var ext_snap: Dictionary = loaded.export_live()
+		ext_snap["external"] = true
+		ext_snap["settings"] = {"name":"free","focus":"drones"}
+		ext_snap["provider_state"] = {"helper":{},"spent":0.0,"errors":0,"results":[],"host":"127.0.0.1","port":8765}
+		ext_snap["tactics"] = {}
+		loaded.restore_live(ext_snap)
+		check(loaded.provider is FrontsCommander.External,"Fronts restore_live keeps an External provider")
 	DirAccess.remove_absolute(path)
 
 func turtle() -> void:
@@ -151,6 +166,13 @@ func balance_rules() -> void:
 	odds = armor._odds({"objectives":[{"id":"outpost:blue_north","position":Vector2.ZERO,"works":[Vector2(50,5)]}],"reports":reports},sent)
 	check(is_equal_approx(odds.enemy,2.5),"A unit in the target's works counts double: %s" % [odds])
 	check(armor.personality.odds == 2.0 and FrontsCommander.names().all(func(n): return FrontsCommander.FRONTS[n].odds == 2.0),"Every fronts personality waits for 2:1")
+	for name: String in ["air","drone_raid"]:
+		var dev = FrontsCommander.provider_for(name,"medium")
+		dev.developed = true
+		var tactics: Dictionary = dev.export_tactics()
+		var restored_dev = FrontsCommander.provider_for(name,"medium")
+		restored_dev.restore_tactics(tactics)
+		check(not restored_dev.personality.mix.has("bradley"),"Developed %s restore_tactics does not inject bradley" % name)
 
 func _run() -> void:
 	create_timer(900.0).timeout.connect(func(): printerr("FAIL: timed out"); quit(2))

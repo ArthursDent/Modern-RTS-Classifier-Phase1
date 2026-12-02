@@ -16,7 +16,7 @@
       "sha256": "c1d3cea9643a3113bf85902ed18eb4adaea9e62b3c1f6465819ddccbaf2439a3"
     },
     "source_audit": {
-      "source": "outputs/layout-fit/source-audit.json",
+      "source": "planning/two-site-source-audit.json",
       "sha256": "646b6e5f93eb80c913c6e6a1fe9482448731075c498cf1f312ba277646b1abac"
     }
   },

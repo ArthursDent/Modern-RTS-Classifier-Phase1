@@ -112,7 +112,7 @@ func local_to_theatre(point: Vector2) -> Vector2:
 func friendly_positions() -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	var forces: Variant = world.get("forces")
-	for unit: Dictionary in world.player_snapshot():
+	for unit: Dictionary in world.player_units().values():
 		result.append({"id":unit.id,"position":unit.position})
 	return result
 

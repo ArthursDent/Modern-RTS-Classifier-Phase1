@@ -418,6 +418,7 @@ func reset() -> void:
 	wall_anchor = null
 	wall_preview.clear()
 	_wall_shape.clear()
+	_works_stamp = []
 	rail_anchor = null
 	rail_hover_snap.clear()
 	rail_plan.clear()
@@ -510,6 +511,7 @@ func begin_placing(kind: String) -> void:
 	wall_anchor = null
 	wall_preview.clear()
 	_wall_shape.clear()
+	_works_stamp = []
 	rail_anchor = null
 	rail_hover_snap.clear()
 	rail_plan.clear()
@@ -2011,8 +2013,42 @@ func _sync_main_roads() -> void:
 		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		main_road_node.add_child(mesh)
 
-func _sync_works() -> void:
+var _works_stamp := []
+
+func _sync_work_site(view: Dictionary, site: Dictionary) -> void:
+	var work: Dictionary = Data.WORKS[site.kind]
+	var full: float = work_seconds(site.kind)*(world.forces.road_time_scale(World.from_metres(Vector2(view.root.position.x,view.root.position.z))) if site.kind == "road" else 1.0)
+	var done: float = clampf(1.0-site.remaining/full,0.0,1.0)
+	view.root.scale.y = lerpf(0.15,1.0,done)
+	var state := "%d%%" % roundi(done*100) if site.attended else "waiting for an engineer"
+	if site.get("blocked",false):
+		state = "clear the ground to finish"
+	var next_text := "%s · %s" % [work.name,state]
+	if view.label.text != next_text: view.label.text = next_text # A Label3D rebuilds its mesh on every write.
+
+func _sync_works(force := true) -> void:
 	var forces = world.forces
+	var has_terrain: bool = world.map_view.ground_material != null if world.Map.enabled else world.terrain != null
+	var stamp := [forces.works_revision,forces.field.road_revision,forces.field.structures.hash(),forces.field.road_cells.size(),forces.field.bridge_cells.size(),forces.work_sites.size(),forces.piece_poses.size(),forces.field.main_roads.size(),world.spectator_mode,has_terrain]
+	var has_enemy_mine_site := false
+	for site: Dictionary in forces.work_sites.values():
+		if site.kind == "minefield" and site.get("side",forces.controlled_side) != forces.controlled_side:
+			has_enemy_mine_site = true
+			break
+	var dirty: bool = force or _works_stamp != stamp or has_enemy_mine_site
+	if not dirty:
+		for cell: Vector2i in forces.work_sites:
+			if not work_nodes.has(cell):
+				dirty = true
+				break
+	if not dirty:
+		for cell: Vector2i in forces.work_sites:
+			var view: Dictionary = work_nodes[cell]
+			if view.site: _sync_work_site(view,forces.work_sites[cell])
+		_sync_occupancy_tags()
+		_sync_work_selection()
+		return
+	_works_stamp = stamp
 	var present := {}
 	var regrade := _cut_ground()
 	if regrade: # New cuts change the ground under neighbouring road surfaces: rebuild those.
@@ -2136,15 +2172,7 @@ func _sync_works() -> void:
 		if view.kind in ["wall","trench"] and forces.piece_poses.has(cell): view.root.rotation.y = -float(forces.piece_poses[cell].angle)
 		view.label.visible = view.site and not Field.is_fine(cell)
 		if view.site:
-			var site: Dictionary = forces.work_sites[cell]
-			var work: Dictionary = Data.WORKS[site.kind]
-			var full: float = work_seconds(site.kind)*(world.forces.road_time_scale(World.from_metres(Vector2(view.root.position.x,view.root.position.z))) if site.kind == "road" else 1.0)
-			var done: float = clampf(1.0-site.remaining/full,0.0,1.0)
-			view.root.scale.y = lerpf(0.15,1.0,done)
-			var state := "%d%%" % roundi(done*100) if site.attended else "waiting for an engineer"
-			if site.get("blocked",false):
-				state = "clear the ground to finish"
-			view.label.text = "%s · %s" % [work.name,state]
+			_sync_work_site(view,forces.work_sites[cell])
 	_sync_occupancy_tags()
 	_sync_work_selection()
 
@@ -2249,7 +2277,7 @@ func cancel_item(index: int) -> void:
 
 # ---------------------------------------------------------------- views
 
-func sync(_delta: float) -> void:
+func sync(_delta: float, refresh_due := true) -> void:
 	var buildings: Dictionary = world.all_buildings()
 	for id: String in nodes.keys():
 		if buildings.has(id):
@@ -2302,11 +2330,18 @@ func sync(_delta: float) -> void:
 				state = " · %d%%" % roundi(owner_production.progress(id)*100) if building.get("attended",true) else " · waiting for Bulldozer"
 		elif not building.queue.is_empty():
 			state = " · %d queued" % building.queue.size()
-		view.label.text = Production.display_name(building)+state
+		var label_text: String = Production.display_name(building)+state
+		if view.label.text != label_text: view.label.text = label_text # A Label3D rebuilds its mesh on every write.
 		_sync_bay(view,building,spec)
 	_sync_pads()
-	_sync_works()
-	refresh()
+	_sync_works(false)
+	if refresh_due or _queue_second_changed(): refresh() # The panel follows the world's 10 Hz HUD beat; input and whole-second queue ticks refresh at once.
+
+func _queue_second_changed() -> bool:
+	if selected == "" or queue_labels.is_empty(): return false
+	var building: Dictionary = production.buildings.get(selected,{})
+	if building.is_empty() or building.queue.is_empty(): return false
+	return queue_labels[0].text != "%ds" % ceili(float(building.queue[0].remaining))
 
 func _create(building: Dictionary) -> void:
 	var spec: Dictionary = Data.BUILDINGS[building.kind]

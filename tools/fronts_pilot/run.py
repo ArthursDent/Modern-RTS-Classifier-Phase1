@@ -3,6 +3,7 @@ import argparse
 import importlib.util
 import json
 import os
+import shutil
 from pathlib import Path
 import sys
 import time
@@ -118,10 +119,12 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--paid', action='store_true')
     mode.add_argument('--dry-run', action='store_true')
+    parser.add_argument('--cleanup', action='store_true', help='with --dry-run: delete the mock evidence and recording after a clean pass')
     parser.add_argument('--opponent-difficulty', choices=('easy', 'medium', 'hard'), default='easy')
     args = parser.parse_args(argv)
     name = PLAN['name'] if args.paid else PLAN['name'] + '-mock-' + str(time.time_ns())
     folder = ROOT / 'outputs' / name
+    clean = False
     if folder.exists():
         raise SystemExit('Pilot evidence/ledger already exists; refusing another allowance or overwrite')
     recording = ROOT / 'data/matches' / name
@@ -166,12 +169,16 @@ def main(argv=None):
         (folder / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
         save_status(recording, result)
         print(json.dumps(result), flush=True)
+        clean = complete and args.cleanup and not args.paid
         return 0 if complete else 1
     finally:
         os.environ.pop('FRONTS_PILOT_CONFIG', None)
         for process in processes:
             process.terminate()
             process.wait(timeout=10)
+        if clean:
+            shutil.rmtree(recording, ignore_errors=True)
+            shutil.rmtree(folder, ignore_errors=True)
 
 
 if __name__ == '__main__':

@@ -267,7 +267,7 @@ def run_suite(suite, path, out_dir, root=ROOT, timeout=900, godot=GODOT, fail_fa
     """Run one Godot or Python test suite in an isolated APPDATA profile."""
     profile = out_dir / 'profiles' / suite
     profile.mkdir(parents=True, exist_ok=True)
-    env = dict(os.environ, APPDATA=str(profile))
+    env = dict(os.environ, APPDATA=str(profile), PYTHON=sys.executable)
     log = out_dir / (suite + '.log')
     begin = time.monotonic()
     timed_out = False

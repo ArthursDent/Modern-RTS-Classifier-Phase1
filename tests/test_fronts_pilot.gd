@@ -4,9 +4,10 @@ func _run() -> void:
 	if OS.has_environment("FRONTS_PILOT_CONFIG"):
 		await super()
 		return
-	var python := "C:/Users/Andrew/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe"
+	var python := OS.get_environment("PYTHON")
+	if python == "": python = "python" if OS.get_name() == "Windows" else "python3"
 	var output := []
-	var code := OS.execute(python,["tools/fronts_pilot/run.py","--dry-run"],output,true)
+	var code := OS.execute(python,["tools/fronts_pilot/run.py","--dry-run","--cleanup"],output,true)
 	if code == 0: print("PASS: free fronts pilot transport, cadence, faction observations, recordings and execution feedback")
 	else: printerr("FAIL: fronts mock pilot: ",output)
 	quit(code)

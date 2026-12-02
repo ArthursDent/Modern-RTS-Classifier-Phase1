@@ -149,6 +149,28 @@ class ComparisonTests(unittest.TestCase):
             self.assertEqual((float(params["route_north"]), float(params["trade_quantity"])), (1.0, 4.0))
             self.assertEqual(list(params)[1:], summary["param_columns"])
 
+    def test_build_pipeline_and_woods_route_survive_export(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            r = record()
+            r["decision"]["orders"] = [{"type": "build_pipeline", "units": ["R-1"], "site": "pipe-1"},
+                                       {"type": "defend_position", "units": ["R-1"], "target": "enemy_base", "route": "woods"}]
+            self.source(root, "woods", [r])
+            summary = comparison.prepare(root, ["woods"], root / "out", window=1)
+            self.assertIn("build_pipeline", summary["action_panel_rows"])
+            self.assertIn("order_build_pipeline", summary["feature_columns"])
+            self.assertIn("route_woods", summary["param_columns"])
+            with (root / "out/baseline.csv").open() as stream:
+                self.assertEqual(float(next(comparison.csv.DictReader(stream))["order_build_pipeline"]), 1.0)
+            with (root / "out/params.csv").open() as stream:
+                self.assertEqual(float(next(comparison.csv.DictReader(stream))["route_woods"]), 1.0)
+            images = {}
+            for route in ("woods", "north"):
+                r["decision"]["orders"] = [{"type": "defend_position", "units": ["R-1"], "target": "enemy_base", "route": route}]
+                images[route] = root / (route + ".png")
+                comparison.snapshot(r, [0, 0], [300, 0], images[route], parameters=True)
+            self.assertNotEqual(images["woods"].read_bytes(), images["north"].read_bytes())
+
     def test_scripted_labels_only_in_inspection_exports(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

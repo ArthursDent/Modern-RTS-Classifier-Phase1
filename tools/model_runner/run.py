@@ -213,8 +213,12 @@ def play(plan, cell, helpers, folder, frozen, paid=False):
     if fingerprint(plan)['sha256'] != frozen['sha256']:
         raise SystemExit('Sources changed before match launch')
     timeout_s = (1800 if paid else 180) + 4 * int(seconds)
-    done = subprocess.run([exp.godot_path(), '--headless', '--path', str(ROOT)] + command, cwd=ROOT, env=env, capture_output=True,
-                          text=True, encoding='utf-8', errors='replace', timeout=timeout_s)
+    try:
+        done = subprocess.run([exp.godot_path(), '--headless', '--path', str(ROOT)] + command, cwd=ROOT, env=env, capture_output=True,
+                              text=True, encoding='utf-8', errors='replace', timeout=timeout_s)
+    except subprocess.TimeoutExpired:
+        return dict(cell, error='match wall timeout (%ds)' % timeout_s, timed_out=True,
+                    collection_sha256=frozen['sha256'], match_id=cell['match_id'])
     row = next((json.loads(l.split(' ', 1)[1]) for l in done.stdout.splitlines() if l.startswith('RESULT_JSON ')),
                dict(error='no result (exit %d): %s' % (done.returncode, (done.stderr or done.stdout)[-300:])))
     row = dict(cell, **row, collection_sha256=frozen['sha256'])
@@ -229,6 +233,38 @@ def play(plan, cell, helpers, folder, frozen, paid=False):
     return row
 
 
+def split_budget(plan, todo, live_models, regimes):
+    """Per-regime budgets whose per-model caps sum to at most the plan's cap (cells-in-todo proportional)."""
+    budget = plan.get('budget') or {}
+    costs = budget.get('per_model_max_cost_usd')
+    if len(regimes) < 2 or not costs:
+        return {}
+    calls = budget.get('per_model_max_calls')
+    out = {pb: dict(budget, per_model_max_cost_usd={}) for pb in regimes}
+    pool_calls = {pb: [] for pb in regimes}
+    for m in live_models:
+        counts = [sum(1 for c in todo if c['model'] == m and bool(c.get('playbook', False)) == pb) for pb in regimes]
+        total = sum(counts)
+        if not total or m not in costs:
+            continue
+        micro = round(float(costs[m]) * 1e6)
+        left_usd, left_calls = micro, (int(calls) if calls is not None else None)
+        active = [i for i, n in enumerate(counts) if n]
+        for i in active:
+            last = i == active[-1]  # exact remainder on the last regime, so shares never sum past the cap
+            usd = left_usd if last else micro * counts[i] // total
+            n_calls = None if calls is None else left_calls if last else int(calls) * counts[i] // total
+            left_usd -= usd
+            if calls is not None:
+                left_calls -= n_calls
+                pool_calls[regimes[i]].append(n_calls)
+            out[regimes[i]]['per_model_max_cost_usd'][m] = usd / 1e6
+    for pb in regimes:  # launch() takes one per-model call cap for the pool: use the smallest share
+        if calls is not None and pool_calls[pb]:
+            out[pb]['per_model_max_calls'] = min(pool_calls[pb])
+    return out
+
+
 def start_helper_pools(plan, todo, folder, paid):
     """Start separate helper pools for playbook=False and playbook=True regimes present in todo."""
     live_models = [m for m in plan['models'] if not m.startswith('scripted:')]
@@ -237,8 +273,14 @@ def start_helper_pools(plan, todo, folder, paid):
     regimes = sorted({bool(c.get('playbook', False)) for c in todo})
     base_port = int(plan.get('helper_port_base', 19071))
     helpers, processes = {}, []
+    budgets = split_budget(plan, todo, live_models, regimes)
     for idx, pb in enumerate(regimes):
-        sub_plan = dict(plan, models=live_models, playbook=pb, helper_port_base=base_port + idx * 20)
+        pool_models = [m for m in live_models if any(c['model'] == m and bool(c.get('playbook', False)) == pb for c in todo)]
+        if not pool_models:
+            continue
+        sub_plan = dict(plan, models=pool_models, playbook=pb, helper_port_base=base_port + idx * 20)
+        if budgets:
+            sub_plan['budget'] = budgets[pb]
         sub_folder = folder / ('helpers-pb-' + ('on' if pb else 'off'))
         sub_folder.mkdir(exist_ok=True)
         h_map, procs = exp.start_helpers(sub_plan, sub_folder, paid)

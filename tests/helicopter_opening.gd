@@ -78,7 +78,7 @@ func _run() -> void:
 		if tick % (rate*60) == 0:
 			rows.append(row)
 			print("OPENING ",map," ",row.t," delivered=",delivered," ground=",ground)
-			var checkpoint := FileAccess.open("res://outputs/helicopter-acceptance-20261129/"+map+"-checkpoint.json",FileAccess.WRITE)
+			var checkpoint := FileAccess.open("res://outputs/helicopter-acceptance-20261129/"+map+"-"+tier+"-checkpoint.json",FileAccess.WRITE)
 			if checkpoint != null:
 				checkpoint.store_string(JSON.stringify(Recorder.plain(row),"  "))
 				checkpoint.close()
@@ -89,9 +89,10 @@ func _run() -> void:
 		check(delivered.has(side),map+" "+side+" naturally produces a Chinook and delivers an actual passenger")
 		check(book.orders.values().any(func(o): return o.type == "build_unit" and o.target == "chinook" and o.status == "completed"),side+" paid Chinook order completes through normal production")
 		check(controller.rejected[side].is_empty(),side+" no rejected orders: "+str(controller.rejected[side]))
-	var file := FileAccess.open("res://outputs/helicopter-acceptance-20261129/"+map+".json",FileAccess.WRITE)
-	file.store_string(JSON.stringify(Recorder.plain({"fixture":"paid economy; first ground waves held until both actual deliveries; no economic grants; ground eligibility checked separately in test_fronts_strategies","delivered":delivered,"ground":ground,"carried":carried,"checkpoints":rows}),"  "))
-	file.close()
+	var file := FileAccess.open("res://outputs/helicopter-acceptance-20261129/"+map+"-"+tier+".json",FileAccess.WRITE)
+	if file != null:
+		file.store_string(JSON.stringify(Recorder.plain({"fixture":"paid economy; first ground waves held until both actual deliveries; no economic grants; ground eligibility checked separately in test_fronts_strategies","delivered":delivered,"ground":ground,"carried":carried,"checkpoints":rows}),"  "))
+		file.close()
 	if game != null:
 		if map == "two_site":
 			controller.finish_review()

@@ -115,6 +115,8 @@ static func restore(game, data: Variant) -> String:
 	forces.field.road_cells.merge(data.road_cells)
 	forces.field.bridge_cells.clear()
 	forces.field.bridge_cells.merge(data.bridge_cells)
+	forces.Battlefield.road_revision += 1
+	forces.works_revision += 1
 	forces.rail.import_state(data.rail)
 	forces.hostile_buildings = data.hostile_buildings.duplicate(true)
 	forces._next_number = data.next_number

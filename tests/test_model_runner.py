@@ -121,6 +121,42 @@ class ModelRunnerTests(unittest.TestCase):
             self.assertTrue(stop_errors2)
             self.assertEqual(patched.call_count, 0)
 
+    def test_mixed_playbook_pools_split_per_model_caps(self):
+        models = ["openai/gpt-oss-20b", "mistralai/mistral-nemo"]
+        plan = {"models": models, "budget": {"per_model_max_cost_usd": {models[0]: 15.0, models[1]: 10.0},
+                                              "per_model_max_calls": 1001}}
+        todo = ([{"model": models[0], "playbook": False}] * 1 + [{"model": models[0], "playbook": True}] * 2
+                + [{"model": models[1], "playbook": False}] * 3)
+        started = []
+
+        def fake_start(sub_plan, folder, paid):
+            started.append(sub_plan)
+            return {m: {"port": 1} for m in sub_plan["models"]}, []
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(runner.exp, "start_helpers", side_effect=fake_start):
+            runner.start_helper_pools(plan, todo, Path(tmp), True)
+        self.assertEqual([(p["playbook"], p["models"]) for p in started], [(False, models), (True, [models[0]])])
+        for m, cap in plan["budget"]["per_model_max_cost_usd"].items():
+            shares = [p["budget"]["per_model_max_cost_usd"][m] for p in started if m in p["models"]]
+            self.assertLessEqual(sum(shares), cap)
+            self.assertAlmostEqual(sum(shares), cap, places=6)
+        self.assertEqual(started[0]["budget"]["per_model_max_cost_usd"][models[0]], 5.0)
+        self.assertEqual(started[1]["budget"]["per_model_max_cost_usd"], {models[0]: 10.0})
+        self.assertLessEqual(sum(p["budget"]["per_model_max_calls"] for p in started), 1001)
+
+    def test_play_records_match_wall_timeout_as_error_row(self):
+        cell = {"match_id": "timeout-test", "map": "original", "model": "scripted:x", "model_side": "blue",
+                "time_limit_s": 1.0}
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(runner, "fingerprint", return_value={"sha256": "abc"}), \
+                mock.patch.object(runner.exp, "godot_path", return_value="godot"), \
+                mock.patch.object(runner.exp, "rules_text", return_value=""), \
+                mock.patch.object(runner.subprocess, "run", side_effect=runner.subprocess.TimeoutExpired("godot", 184)):
+            row = runner.play({}, cell, {}, Path(tmp), {"sha256": "abc"})
+        self.assertTrue(row["timed_out"])
+        self.assertIn("match wall timeout (184s)", row["error"])
+        self.assertEqual((row["match_id"], row["collection_sha256"]), ("timeout-test", "abc"))
+
 
 if __name__ == "__main__":
     unittest.main()

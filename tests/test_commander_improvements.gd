@@ -170,9 +170,10 @@ func _run() -> void:
 	var air_orders: Array = cc._air(obs_cc,by_id,{},[])
 	check(air_orders.any(func(o): return o.get("units",[]).has("A1")),"multi_map_starts commands start_4 Apache on non-air personality")
 
-	# Hard on CC maps stops saving for an unaffordable gap (bmp2) after SAVE_TIMEOUT s without a mix purchase.
+	# Hard on Two-site stops saving for an unaffordable gap (bmp2) after SAVE_TIMEOUT s without a mix purchase.
 	var saver = Fronts.provider_for("armor","hard")
 	saver._cc_map = true
+	saver._two_site_map = true
 	var counts := {"infantry":1}
 	var legal := {"infantry":50.0}
 	var waiting := {"bmp2":"gold"}
@@ -180,20 +181,35 @@ func _run() -> void:
 	saver._save_now = 30.0
 	check(saver._gap(counts,legal,waiting) == "bmp2","Hard keeps saving for bmp2 before the timeout")
 	saver._save_now = 60.0
-	check(saver._gap(counts,legal,waiting) == "infantry","Hard buys affordable infantry once the save stalls")
+	check(saver._gap(counts,legal,waiting) == "infantry" and saver.last_mix_buy == 60.0,"Hard buys affordable infantry once the save stalls and resets last_mix_buy immediately")
+	check(saver._gap(counts,legal,waiting) == "bmp2","Second build slot in the same stalled decision returns to saving")
+	saver._two_site_map = false
+	saver.last_mix_buy = 0.0
+	check(saver._gap(counts,legal,waiting) == "bmp2","Original CC maps without capture_points keep saving")
+	saver._two_site_map = true
 	saver._cc_map = false
 	check(saver._gap(counts,legal,waiting) == "bmp2","Outpost maps (Fronts) keep the old save")
 	saver._cc_map = true
 	saver.last_mix_buy = 60.0
 	check(not saver._stalled(100.0) and saver._stalled(120.0),"Stall resets after a mix purchase")
+	# Full _builds() call buys at most 1 filler per stalled decision instead of draining all build slots.
+	var stall_obs := _base_obs([_unit("M1","miner",Vector2(1500,720),100.0),_unit("M2","miner",Vector2(1500,720),100.0),_unit("M3","miner",Vector2(1500,720),100.0),_unit("R1","infantry",Vector2(1500,720),300.0)],{"time":120.0})
+	stall_obs.own.economy.gold = 300.0
+	stall_obs.own.economy.production_limits = [{"kind":"barracks","slots":5,"operational":true,"local":false,"materials":{}}]
+	var stall_actions := {"orders":[{"type":"build_unit","products":[{"product":"infantry","cost":{"gold":50.0}}]}],"unavailable":[{"type":"build_unit","product":"bmp2","reason":"Needs 350g"}]}
+	saver.last_mix_buy = 0.0
+	saver._save_now = 120.0
+	var filler_orders: Array = saver._builds(stall_obs,stall_actions,[300.0],[])
+	check(filler_orders.size() == 1 and filler_orders[0].product == "infantry","Stalled decision buys at most one filler unit")
 	var medium_saver = Fronts.provider_for("armor","medium")
 	medium_saver._cc_map = true
+	medium_saver._two_site_map = true
 	medium_saver._save_now = 600.0
 	check(medium_saver._gap(counts,legal,waiting) == "bmp2","Medium is unchanged")
 	var snap_save: Dictionary = saver.export_tactics()
 	var restored_save = Fronts.provider_for("armor","hard")
 	restored_save.restore_tactics(snap_save)
-	check(restored_save.last_mix_buy == 60.0,"restore_tactics preserves last_mix_buy")
+	check(restored_save.last_mix_buy == 120.0,"restore_tactics preserves last_mix_buy")
 
 	print("PASS test_commander_improvements" if failures == 0 else "FAILED test_commander_improvements: %d" % failures)
 	quit(0 if failures == 0 else 1)

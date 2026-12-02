@@ -395,7 +395,7 @@ func _structure_site(kind: String, side := "red") -> Dictionary:
 func export_live() -> Dictionary:
 	var data := super()
 	data["fronts"] = fronts_name
-	data["tactics"] = provider.export_tactics()
+	data["tactics"] = provider.export_tactics() if provider.has_method("export_tactics") else {}
 	data.red_production.erase("oil") # The world saves the shared pipe network.
 	if blue_provider != null:
 		data["blue"] = {"name":blue_name,"provider_state":{"phase":blue_provider.phase,"scout":blue_provider.scout,"wave":blue_provider.wave.duplicate(),
@@ -412,9 +412,11 @@ func restore_live(data: Dictionary) -> void:
 	data.red_production["oil"] = red_production.oil.export_state()
 	super(data)
 	red_production.oil = shared
+	Field.sync_pipes(shared.pipes) # The scratch import cleared the shared pipe cells vehicles path round.
 	fronts_name = str(data.get("fronts",fronts_name))
-	provider = DifficultyStrategy.new(data.settings) if data.settings.get("difficulty","easy") != "easy" else Strategy.new(data.settings)
-	provider.restore_tactics(data.tactics)
+	if not data.get("external",false): # The base restore already rebuilt an external red helper.
+		provider = DifficultyStrategy.new(data.settings) if data.settings.get("difficulty","easy") != "easy" else Strategy.new(data.settings)
+		provider.restore_tactics(data.get("tactics",{}))
 	if not data.has("blue"): return
 	var saved: Dictionary = data.blue
 	blue_name = saved.name

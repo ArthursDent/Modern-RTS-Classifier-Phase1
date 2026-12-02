@@ -9,6 +9,7 @@ var memory: SubViewport
 var combined: SubViewport
 var overlay: MeshInstance3D
 var circles := {}
+var _last := {} # id -> [position, radius]
 var pixels_per_meter := 4.0
 # Set before adding to the tree. Defaults match the 128 m trial fixture.
 var size_px := Vector2i(512,512)
@@ -21,7 +22,7 @@ func _ready() -> void:
 	combined.name = "CombinedVisibility"
 	combined.disable_3d = true
 	combined.size = size_px
-	combined.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	combined.render_target_update_mode = SubViewport.UPDATE_ONCE
 	add_child(combined)
 	var black := ColorRect.new()
 	black.size = Vector2(size_px)
@@ -34,7 +35,7 @@ func _ready() -> void:
 	memory.transparent_bg = true
 	memory.size = size_px
 	memory.render_target_clear_mode = SubViewport.CLEAR_MODE_NEVER
-	memory.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	memory.render_target_update_mode = SubViewport.UPDATE_ONCE
 	container.add_child(memory)
 	var material := ShaderMaterial.new()
 	material.shader = load("res://prototype3d/fog_overlay.gdshader")
@@ -55,12 +56,16 @@ func _ready() -> void:
 	add_child(overlay)
 
 func sync(units: Dictionary) -> void:
+	var changed := false
 	for id: String in circles.keys():
 		if not units.has(id):
 			for circle in circles[id]:
 				circle.queue_free()
 			circles.erase(id)
+			_last.erase(id)
+			changed = true
 	for id: String in units:
+		var fresh := false
 		if not circles.has(id):
 			var trail = Circle.new()
 			trail.color = Color(0.36,0.36,0.36)
@@ -69,10 +74,26 @@ func sync(units: Dictionary) -> void:
 			current.color = Color.WHITE
 			combined.add_child(current)
 			circles[id] = [trail,current]
-		for circle in circles[id]:
-			circle.position = (units[id].at - origin_m) * pixels_per_meter
-			circle.radius = units[id].sight * pixels_per_meter
-			circle.queue_redraw()
+			fresh = true
+		var pos: Vector2 = (units[id].at - origin_m) * pixels_per_meter
+		var rad: float = units[id].sight * pixels_per_meter
+		var prev: Array = _last.get(id,[])
+		var pos_changed: bool = fresh or prev.is_empty() or not (prev[0] as Vector2).is_equal_approx(pos)
+		var rad_changed: bool = fresh or prev.is_empty() or absf(float(prev[1]) - rad) > 0.001
+		if pos_changed or rad_changed:
+			_last[id] = [pos,rad]
+			for circle in circles[id]:
+				circle.position = pos
+				if rad_changed:
+					circle.radius = rad
+					circle.queue_redraw()
+			changed = true
+	if changed:
+		memory.render_target_update_mode = SubViewport.UPDATE_ONCE
+		combined.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 func set_enabled(enabled: bool) -> void:
 	overlay.visible = enabled
+	if enabled and memory != null and combined != null:
+		memory.render_target_update_mode = SubViewport.UPDATE_ONCE
+		combined.render_target_update_mode = SubViewport.UPDATE_ONCE

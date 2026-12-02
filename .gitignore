@@ -34,3 +34,6 @@ __pycache__/
 
 # Per-machine editor settings (the Godot path holds the Windows user folder).
 /.vscode/settings.json
+
+# Local virtual environments.
+/.venv*

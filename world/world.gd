@@ -780,21 +780,26 @@ func _sync_deposits() -> void:
 			continue
 		var resource: String = deposit.get("resource","gold")
 		if Map.enabled and altitude >= 3000.0:
-			label.text = "◆ "+{"gold":"G","iron":"I","rare_earth":"RE"}[resource]
-			label.font_size = 20
+			var short_text: String = "◆ "+{"gold":"G","iron":"I","rare_earth":"RE"}[resource]
+			if label.text != short_text: label.text = short_text
+			if label.font_size != 20: label.font_size = 20
 			continue
-		label.font_size = 26
+		if label.font_size != 26: label.font_size = 26
 		if resource != "gold":
 			# Legacy deep mines need an approach road; development-map edge pads meet Open ground.
 			var mine_name: String = ProductionView.Data.BUILDINGS[Mining.mine_of(resource)].name
 			var free := "free: build a %s%s" % [mine_name,""]
 			var ownership := "your mine" if deposit.owner == player_side() else ("enemy mine" if deposit.owner != "" else free)
-			label.text = "◆ %s deposit · %s · %s" % [Mining.RESOURCE_NAMES[resource].replace(" Ore",""),ownership,_left_text(deposit)]
-			label.modulate = DEPOSIT_LABEL_COLORS[resource] if deposit.owner in ["",player_side()] else Color("#c9c4b4")
+			var next_text := "◆ %s deposit · %s · %s" % [Mining.RESOURCE_NAMES[resource].replace(" Ore",""),ownership,_left_text(deposit)]
+			if label.text != next_text: label.text = next_text
+			var next_color: Color = DEPOSIT_LABEL_COLORS[resource] if deposit.owner in ["",player_side()] else Color("#c9c4b4")
+			if label.modulate != next_color: label.modulate = next_color
 			continue
 		var state := "yours" if deposit.owner == player_side() else ("enemy" if deposit.owner != "" else ("capturing %d%%" % roundi(deposit.capture/Mining.CAPTURE_SECONDS*100.0) if deposit.capture > 0.0 else "neutral"))
-		label.text = "◆ Gold deposit · %s · %s" % [state,_left_text(deposit)]
-		label.modulate = Color("#f2d16b") if deposit.owner == player_side() else Color("#c9c4b4")
+		var gold_text := "◆ Gold deposit · %s · %s" % [state,_left_text(deposit)]
+		if label.text != gold_text: label.text = gold_text
+		var gold_color := Color("#f2d16b") if deposit.owner == player_side() else Color("#c9c4b4")
+		if label.modulate != gold_color: label.modulate = gold_color
 
 func _left_text(deposit: Dictionary) -> String:
 	var left := Mining.remaining(deposit)
@@ -1265,11 +1270,17 @@ func _apply_detail() -> void:
 	RifleVisual.frozen = altitude >= ANIMATION_FREEZE # and stop above this height (a rifleman is ~4 px tall).
 	for id: String in unit_nodes:
 		var view: Dictionary = unit_nodes[id]
-		if show_models and view.get("detail_dirty",false):
-			var unit: Dictionary = player_units().get(id,{})
-			if not unit.is_empty(): _pose(view,unit,0.0)
+		var chosen := is_selected(id)
+		var unit: Dictionary = player_units().get(id,{})
+		if show_models and view.get("detail_dirty",false) and not unit.is_empty():
+			_pose(view,unit,0.0)
 		if view.group.visible != show_models: view.group.visible = show_models
-		_set_label_alpha(view.symbol,lerpf(0.0,1.0,symbol_alpha) if not is_selected(id) else maxf(0.8,symbol_alpha))
+		if not unit.is_empty():
+			var tag := _player_symbol_text(unit,chosen,show_models)
+			if view.symbol.text != tag: view.symbol.text = tag
+		var size := 30 if show_models or chosen else 22
+		if view.symbol.font_size != size: view.symbol.font_size = size
+		_set_label_alpha(view.symbol,lerpf(0.0,1.0,symbol_alpha) if not chosen else maxf(0.8,symbol_alpha))
 	for id: String in enemy_nodes:
 		var view: Dictionary = enemy_nodes[id]
 		var seen: bool = spectator_mode or forces._visible.has(id)
@@ -1278,6 +1289,10 @@ func _apply_detail() -> void:
 			if not unit.is_empty(): _pose(view,unit,0.0)
 		if view.group.visible != (show_models and seen): view.group.visible = show_models and seen
 		if view.symbol.visible != seen: view.symbol.visible = seen
+		var tag := "✕ "+(_symbol_id(id) if not show_models else id)
+		if view.symbol.text != tag: view.symbol.text = tag
+		var size := 30 if show_models else 22
+		if view.symbol.font_size != size: view.symbol.font_size = size
 		_set_label_alpha(view.symbol,lerpf(0.25,1.0,symbol_alpha))
 	for id: String in neutral_nodes:
 		var view: Dictionary = neutral_nodes[id]
@@ -1287,7 +1302,31 @@ func _apply_detail() -> void:
 			if not unit.is_empty(): _pose(view,unit,0.0)
 		if view.group.visible != (show_models and seen): view.group.visible = show_models and seen
 		if view.symbol.visible != seen: view.symbol.visible = seen
+		var tag := "◇ "+(_symbol_id(id) if not show_models else id)
+		if view.symbol.text != tag: view.symbol.text = tag
+		var size := 30 if show_models else 22
+		if view.symbol.font_size != size: view.symbol.font_size = size
 		_set_label_alpha(view.symbol,lerpf(0.25,1.0,symbol_alpha))
+	for id: String in stale_symbols:
+		var label: Label3D = stale_symbols[id]
+		var tag := "? "+(_symbol_id(id) if not show_models else id)
+		if label.text != tag: label.text = tag
+		var size := 26 if show_models else 20
+		if label.font_size != size: label.font_size = size
+
+static func _symbol_id(id: String) -> String:
+	var s := id.trim_prefix("E_")
+	for prefix: String in ["blue_north_","blue_south_","blue_hub_","red_north_","red_south_","red_hub_"]:
+		if s.begins_with(prefix): return s.trim_prefix(prefix)
+	return s
+
+func _player_symbol_text(unit: Dictionary, chosen: bool, show_models: bool) -> String:
+	var led: bool = unit.has("commander") # A Commander rides inside: gold-shifted symbol and a CDR tag.
+	var label_id: String = unit.id if (show_models or chosen) else _symbol_id(unit.id)
+	var cdr := ""
+	if led:
+		cdr = " ◆CDR %d%s" % [int(unit.commander.kills)," ▸"+Formations.TAGS[unit.commander.script] if Formations.TAGS.has(unit.commander.get("script","")) else ""] if (show_models or chosen) else " ◆CDR"
+	return "▮ %s%s" % [label_id,cdr]
 
 # Label3D rebuilds its mesh on any property write, so alpha changes are written only when they differ.
 func _set_label_alpha(label: Label3D, alpha: float) -> void:
@@ -1643,7 +1682,8 @@ func _pose(view: Dictionary, unit: Dictionary, delta: float) -> void:
 	if marker != null:
 		marker.visible = Forces.Combat.suppressible(unit) and meter >= SUPPRESSION_MARKER_MIN
 		if marker.visible:
-			marker.text = "▼ SUPPRESSED %d%%" % roundi(meter)
+			var next_text := "▼ SUPPRESSED %d%%" % roundi(meter)
+			if marker.text != next_text: marker.text = next_text
 
 # Resume from current state, without replaying hidden volleys or accumulating
 # a single huge wheel movement. Cosmetic animation phase is paused while hidden.
@@ -1696,7 +1736,7 @@ func _sync_enemies(delta: float) -> void:
 	for report: Dictionary in [] if spectator_mode else forces.contacts_last_seen():
 		stale[report.id] = report
 		if not stale_symbols.has(report.id):
-			stale_symbols[report.id] = _label("? "+report.id,Vector3.ZERO,26,STALE)
+			stale_symbols[report.id] = _label("? "+(_symbol_id(report.id) if altitude >= MODEL_CUTOFF else report.id),Vector3.ZERO,20 if altitude >= MODEL_CUTOFF else 26,STALE)
 		stale_symbols[report.id].position = ground(report.position,6.0)
 	for id: String in stale_symbols.keys():
 		if not stale.has(id):
@@ -1784,7 +1824,7 @@ func _sync_units(delta: float) -> void:
 	if ew_view == null:
 		ew_view = EWReports.new(self)
 	ew_view.sync()
-	var roster := player_snapshot()
+	var roster: Array = player_units().values() # Read only: views never write to the unit dictionaries.
 	var present := {}
 	for unit: Dictionary in roster:
 		present[unit.id] = true
@@ -1795,7 +1835,7 @@ func _sync_units(delta: float) -> void:
 		var chosen := is_selected(unit.id)
 		if view.ring.visible != chosen: view.ring.visible = chosen
 		var led: bool = unit.has("commander") # A Commander rides inside: gold-shifted symbol and a CDR tag.
-		var tag := "▮ %s%s" % [unit.id," ◆CDR %d%s" % [int(unit.commander.kills)," ▸"+Formations.TAGS[unit.commander.script] if Formations.TAGS.has(unit.commander.get("script","")) else ""] if led else ""]
+		var tag := _player_symbol_text(unit,chosen,altitude < MODEL_CUTOFF)
 		if view.symbol.text != tag: view.symbol.text = tag
 		var tint := Color(SELECTED if chosen else ((RED if player_side() == "red" else BLUE).lerp(Color("#f2d16b"),0.4) if led else (RED if player_side() == "red" else BLUE)),view.symbol.modulate.a)
 		if view.symbol.modulate != tint: view.symbol.modulate = tint # A Label3D rebuilds on every write.
@@ -1817,11 +1857,11 @@ func _sync_units(delta: float) -> void:
 	if not smoke_button.visible:
 		targeting_smoke = false
 	smoke_button.text = "Pick target..." if targeting_smoke else "Fire smoke"
-	production_view.sync(delta)
-	if range_rings != null: range_rings.sync(ranges_held)
 	# Cosmetic panels refresh ten times a second in real play; an explicit sync (delta 0) always refreshes.
 	hud_wait += delta
 	var hud_due := delta <= 0.0 or hud_wait >= HUD_PERIOD
+	production_view.sync(delta,hud_due)
+	if range_rings != null: range_rings.sync(ranges_held)
 	if hud_due or fog_enabled:
 		_sync_revealers = revealers()
 	if hud_due:
@@ -2559,15 +2599,18 @@ func _refresh() -> void:
 		var provider_name := "SCRIPTED"
 		if commander.provider is LiveCommander.External:
 			provider_name = "EXTERNAL %s %s" % [description.helper.backend,description.helper.model]
-		commander_label.text = "RED: %s | %s / %s | %02d:%02d / 20:00%s" % [provider_name,str(profile.get("focus","drones")).capitalize(),
-			str(profile.name).capitalize(),int(commander.time())/60,int(commander.time())%60,
-			" | "+commander.result if commander.result != "" else " | Destroy red Construction Center"]
+		var fronts: bool = registry != null and not registry.outposts.is_empty()
+		var clock := "%02d:%02d" % [int(commander.time())/60,int(commander.time())%60]
+		var red_line := "RED: %s | %s / %s | %s%s" % [provider_name,str(profile.get("focus","drones")).capitalize(),str(profile.name).capitalize(),
+			clock if fronts else clock+" / 20:00",
+			" | "+commander.result if commander.result != "" else ("" if fronts else " | Destroy red Construction Center")]
+		commander_label.text = commander_label.text+"\n"+red_line if fronts else red_line
 		if spectator_mode:
 			var bp = commander.blue_provider
 			duel_pause.text = "Resume" if duel_paused else "Pause"
-			commander_label.text = "SPECTATOR | %02d:%02d / 20:00 | %s | %s\nBLUE: %s %s | decisions %d | $%.4f | %s\nRED: %s %s | decisions %d | $%.4f | %s" % [
-				int(commander.time())/60,int(commander.time())%60,"PAUSED" if duel_paused else str(duel_speed)+"x",
-				commander.result if commander.result != "" else "Destroy opposing Construction Center",
+			commander_label.text = "SPECTATOR | %s | %s | %s\nBLUE: %s %s | decisions %d | $%.4f | %s\nRED: %s %s | decisions %d | $%.4f | %s" % [
+				clock if fronts else clock+" / 20:00","PAUSED" if duel_paused else str(duel_speed)+"x",
+				commander.result if commander.result != "" else ("Take both enemy outposts" if fronts else "Destroy opposing Construction Center"),
 				bp.helper.get("backend","connecting"),bp.helper.get("model",""),commander.blue_decision,bp.spent,
 				bp.last_error if bp.last_error != "" else ("thinking" if not commander.blue_request.is_empty() else "ready"),
 				commander.provider.helper.get("backend","connecting"),commander.provider.helper.get("model",""),commander.decision,commander.provider.spent,

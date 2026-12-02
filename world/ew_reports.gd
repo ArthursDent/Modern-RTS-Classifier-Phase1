@@ -44,4 +44,5 @@ func sync() -> void:
 				mesh.surface_add_vertex(world.ground(point,1.2))
 		mesh.surface_end()
 		view.label.position = world.ground(report.position,15)
-		view.label.text = "EW · estimated UAV launch area\n±%d units · %ds" % [report.radius,ceili(report.remaining)] if report.has("remaining") else "Jammer on"
+		var next_text := "EW · estimated UAV launch area\n±%d units · %ds" % [report.radius,ceili(report.remaining)] if report.has("remaining") else "Jammer on"
+		if view.label.text != next_text: view.label.text = next_text

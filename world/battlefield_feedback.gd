@@ -165,9 +165,10 @@ func _draw() -> void:
 		var at: Variant = _screen(target.at)
 		if at != null: _brackets(at,14+_pulse(target.key)*4,ATTACK)
 	var drawn: Array[Rect2] = [] # One bar where several would pile up (a line of wall pieces seen from far off).
+	var footer_y: float = get_viewport_rect().size.y - 38.0
 	for bar: Dictionary in bars:
 		var at: Variant = _screen(bar.at)
-		if at == null: continue
+		if at == null or at.y > footer_y: continue
 		var rect := Rect2(at-Vector2(BAR.x*0.5,BAR.y+6),BAR)
 		if drawn.any(func(other: Rect2) -> bool: return other.intersects(rect)): continue
 		drawn.append(rect)
