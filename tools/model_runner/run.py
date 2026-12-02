@@ -8,7 +8,7 @@ playbook, partition, and time_limit_s).
   python tools/model_runner/run.py plan.json --dry-run [--limit N] [--time-limit S] [--jobs N]
   python tools/model_runner/run.py plan.json --paid --out <dir> [--stage pilot|main] [--jobs N]
 """
-import argparse, hashlib, itertools, json, os, subprocess, sys, threading, time
+import argparse, hashlib, itertools, json, os, subprocess, sys, threading, time, urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
@@ -298,6 +298,35 @@ def run_cells(plan, todo, helpers, folder, frozen, ledger, paid=False, jobs=1):
     stop_event = threading.Event()
     stop_errors = []
 
+    charged_seen = {}
+
+    def _helper_charged(cell):
+        info = helpers.get((cell['model'], bool(cell.get('playbook', False))))
+        if not info:
+            return None
+        try:
+            with urllib.request.urlopen('http://127.0.0.1:%d/info' % info['port'], timeout=5) as reply:
+                return float(json.load(reply)['budget']['charged'])
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    def _spent_since(cell, row):
+        """Spend from the helper's own reservation ledger, so timeouts and crashed matches still count."""
+        charged = _helper_charged(cell)
+        if charged is None:
+            return row.get('model_spent', 0.0)
+        key = (cell['model'], bool(cell.get('playbook', False)))
+        with results_lock:
+            delta = max(0.0, charged - charged_seen.get(key, charged))
+            charged_seen[key] = charged
+        return delta
+
+    if paid:
+        for cell in todo:
+            key = (cell['model'], bool(cell.get('playbook', False)))
+            if key not in charged_seen:
+                charged_seen[key] = _helper_charged(cell) or 0.0
+
     def _run_one(cell):
         if (ROOT / 'data/matches' / cell['match_id']).exists():
             with results_lock:
@@ -314,8 +343,13 @@ def run_cells(plan, todo, helpers, folder, frozen, ledger, paid=False, jobs=1):
                     stop_errors.append(str(err))
                     print(cell['match_id'], 'stopped:', err, flush=True)
                 return 1
-        row = play(plan, cell, helpers, folder, frozen, paid=paid)
-        ledger.record(cell['match_id'], cell['model'], cell.get('stage', 'pilot'), row.get('model_spent', 0.0))
+        try:
+            row = play(plan, cell, helpers, folder, frozen, paid=paid)
+        except SystemExit:
+            raise
+        except Exception as error:  # the match may already have spent money: still book it
+            row = dict(cell, error='runner exception: %s: %s' % (type(error).__name__, error), match_id=cell['match_id'])
+        ledger.record(cell['match_id'], cell['model'], cell.get('stage', 'pilot'), _spent_since(cell, row))
         is_err = int('error' in row or 'recording_error' in row)
         with results_lock:
             with open(folder / 'results.jsonl', 'a', encoding='utf-8') as out:

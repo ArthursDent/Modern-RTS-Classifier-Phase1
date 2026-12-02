@@ -4,7 +4,7 @@
 #
 # Usage on a fresh Ubuntu x86_64 EC2 instance (from the repo root):
 #   export OPENROUTER_API_KEY="sk-or-..."
-#   bash tools/model_runner/ec2_pilot_launch.sh
+#   CONFIRM_PAID=1 bash tools/model_runner/ec2_pilot_launch.sh
 #
 # Optional overrides:
 #   JOBS=4                       # Concurrent Godot matches (default: 4)
@@ -15,9 +15,13 @@
 #   TMUX_SESSION=pilot-v4
 #   INSTALL_CLASSIFIER_DEPS=1    # Install numpy + pillow in .venv-pilot for post-pilot validation
 #   SMOKE=0                      # Set SMOKE=1 to run a free 2-cell 20 s mock dry-run before paid launch
+#   CONFIRM_PAID=1               # Required to start the paid Pilot (otherwise the script stops before spending)
 #   SETUP_ONLY=0                 # Set SETUP_ONLY=1 to install deps/Godot without launching paid runs
 
 set -euo pipefail
+
+# The paid run spends real money: require an explicit opt-in (setup and SMOKE=1 stay free).
+CONFIRM_PAID="${CONFIRM_PAID:-0}"
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$REPO_ROOT"
@@ -68,6 +72,8 @@ if [ -z "${GODOT:-}" ]; then
     TMP_DIR="$(mktemp -d)"
     echo "Downloading Godot ${GODOT_VERSION} from ${URL} ..."
     curl -fsSL "$URL" -o "$TMP_DIR/$ZIP_NAME"
+    curl -fsSL "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/SHA512-SUMS.txt" -o "$TMP_DIR/SHA512-SUMS.txt"
+    (cd "$TMP_DIR" && grep " ${ZIP_NAME}\$" SHA512-SUMS.txt | sha512sum -c -)
     unzip -q "$TMP_DIR/$ZIP_NAME" -d "$TMP_DIR"
     mv "$TMP_DIR/$BIN_NAME" "$HOME/.local/bin/godot"
     chmod +x "$HOME/.local/bin/godot"
@@ -114,6 +120,10 @@ if [ "$SETUP_ONLY" = "1" ]; then
 fi
 
 # 6. Verify OpenRouter key and launch detached tmux session
+if [ "$CONFIRM_PAID" != "1" ]; then
+  echo "ERROR: this launches the paid Pilot (up to the plan's budget). Re-run with CONFIRM_PAID=1 to proceed." >&2
+  exit 1
+fi
 if [ -z "${OPENROUTER_API_KEY:-}" ]; then
   echo "ERROR: OPENROUTER_API_KEY is not set in the environment." >&2
   exit 1
@@ -126,11 +136,10 @@ fi
 
 mkdir -p "$OUT_DIR"
 tmux start-server
-tmux set-environment -g OPENROUTER_API_KEY "$OPENROUTER_API_KEY"
-tmux set-environment -g GODOT "$GODOT"
-LAUNCH_CMD="cd '$REPO_ROOT' && '$PYTHON_BIN' -u tools/model_runner/run.py '$PLAN' --paid --stage '$STAGE' --jobs '$JOBS' --out '$OUT_DIR' 2>&1 | tee -a '$OUT_DIR/runner.log'"
+# Key goes only into this session's environment, not tmux's global one.
+LAUNCH_CMD="set -o pipefail; cd '$REPO_ROOT' && '$PYTHON_BIN' -u tools/model_runner/run.py '$PLAN' --paid --stage '$STAGE' --jobs '$JOBS' --out '$OUT_DIR' 2>&1 | tee -a '$OUT_DIR/runner.log'"
 
-tmux new-session -d -s "$TMUX_SESSION" "bash -lc \"$LAUNCH_CMD; echo '=== PILOT EXITED (\$?) ==='; exec bash\""
+tmux new-session -d -s "$TMUX_SESSION" -e OPENROUTER_API_KEY="$OPENROUTER_API_KEY" -e GODOT="$GODOT" "bash -lc \"$LAUNCH_CMD; echo '=== PILOT EXITED (\$?) ==='; exec bash\""
 
 echo ""
 echo "Pilot launched in tmux session '$TMUX_SESSION' (--jobs $JOBS, \$15.00 hard cap)."

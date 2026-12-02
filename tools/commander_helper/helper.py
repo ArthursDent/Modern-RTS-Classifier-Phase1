@@ -251,7 +251,10 @@ class OpenRouter:
             raise ProviderError("OpenRouter: %s" % data["error"])
         choice = data["choices"][0]
         text = choice["message"].get("content") or ""
-        usage = data.get("usage", {})
+        usage = data.get("usage") or {}
+        if not isinstance(usage, dict) or not usage:
+            # Retry through Commander so capped requests retain their uncertain-cost reservation.
+            raise TransientError("OpenRouter response missing usage dict")
         return text, {"input_tokens": usage.get("prompt_tokens", 0), "output_tokens": usage.get("completion_tokens", 0),
                       "cost": usage.get("cost"), "finish": choice.get("finish_reason", ""),
                       "provider": data.get("provider", "")}
@@ -926,6 +929,9 @@ class Commander:
 COMMANDER = Commander()
 
 
+MAX_REQUEST_BYTES = 4 * 1024 * 1024
+
+
 class Handler(BaseHTTPRequestHandler):
     # HTTP/1.1 keeps the connection open after a reply (Content-Length is always sent), so the game reads the whole
     # body before anything closes. Under HTTP/1.0 the helper closed the socket right after replying, and a game that
@@ -961,7 +967,14 @@ class Handler(BaseHTTPRequestHandler):
             self._send(404, {"error": "unknown path"})
 
     def do_POST(self):
-        length = int(self.headers.get("Content-Length", 0))
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            length = -1
+        if not 0 <= length <= MAX_REQUEST_BYTES:
+            self.close_connection = True  # Body is not read, so the connection cannot be reused.
+            self._send(400, {"error": "bad Content-Length"})
+            return
         body = self.rfile.read(length)  # Read before refusing, so the caller receives the refusal.
         if self._refused():
             return
