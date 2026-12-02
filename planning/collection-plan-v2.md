@@ -7,13 +7,13 @@ Supersedes [collection-plan-v1-draft.md](collection-plan-v1-draft.md) based on G
 ## 1. Agreed Comparison Contract
 
 - **Interface:** Frozen factual **Interface v10** ([model-interface-v10-freeze.json](model-interface-v10-freeze.json)), split **50/50 Playbook RAG OFF vs ON** at the matched-group level (all 4 models and both sides inside a group always share the identical RAG setting — zero confounding). This maximizes tactical/behavioral variance and enables three evaluations from one dataset: pooled group-disjoint CV, RAG OFF vs ON separability, and cross-regime generalization (train OFF → test ON and vice versa).
-- **Models (4):** Keep all 4 draft models across US/China developers. Verify endpoint, structured output, reasoning/effort controls, and live pricing for Qwen3.6-35B and Llama-4-Scout before any paid pilot call:
-  | Model ID | Developer | Host | Pricing status (USD / 1M in / out) |
-  | --- | --- | --- | --- |
-  | `openai/gpt-oss-20b` | OpenAI (US) | Darkbloom | Measured 2026-12-01 (`0.0153 / 0.0765`) |
-  | `qwen/qwen3.6-35b-a3b` | Alibaba (China) | Darkbloom | Unverified draft (`0.05 / 0.70`) — verify pre-pilot |
-  | `meta-llama/llama-4-scout` | Meta (US) | DeepInfra | Unverified draft (`0.10 / 0.30`) — verify pre-pilot |
-  | `deepseek/deepseek-v4.1-flash-1017` | DeepSeek (China) | Pearl Research | Measured 2026-12-01 (`0.15 / 0.60`) |
+- **Models (4):** All 4 lineup models across US/China developers verified **2026-12-02** via OpenRouter's free `/api/v1/models/<id>/endpoints` catalog (recorded in `tools/model_runner/lineup.json`; zero paid calls made):
+  | Model ID | Developer | Host (`tag`, quant) | Verified Pricing (USD / 1M in / out / cache) | Capabilities |
+  | --- | --- | --- | --- | --- |
+  | `openai/gpt-oss-20b` | OpenAI (US) | Darkbloom (`darkbloom/fp4`, fp4) | `0.017 / 0.085 / 0.0085` (was `0.0153 / 0.0765`) | `structured_outputs`, `reasoning`, 131k ctx |
+  | `qwen/qwen3.6-35b-a3b` | Alibaba (China) | Darkbloom (`darkbloom/fp4`, fp4) | `0.05 / 0.70 / 0.025` (exact match) | `structured_outputs`, `reasoning`, 262k ctx |
+  | `meta-llama/llama-4-scout` | Meta (US) | DeepInfra (`deepinfra/fp8`, fp8) | `0.10 / 0.30` (exact match; flex `0.08/0.24`, priority `0.15/0.45`) | `structured_outputs`, **no `reasoning`** (auto-omitted by `helper.py`), 327k ctx / 16k max_out |
+  | `deepseek/deepseek-v4.1-flash-1017` | DeepSeek (China) | Pearl Research (`pearl-research/fp4`, fp4) | `0.06 / 0.30 / 0.003` (down from `0.15 / 0.60`) | `structured_outputs`, `reasoning`, 1M ctx |
 - **Matched group definition:** 1 group = 1 fixed setup (`map` × `start_preset` × `opponent` × `difficulty` × `playbook` × `combat_seed`) played by **all 4 models on both sides (Red & Blue)** = **8 runs/group**. All 8 runs stay in the same Train / Dev / Test partition (verified group-disjoint by `validate_classifiers.py`).
 - **Match durations & cadence:** Decision every 10 simulated seconds (`t = 0, 10, ...`, simulation paused for synchronous replies):
   - **Pilot runs:** `300 s` (≤ 31 slots/run) on all 3 maps.
@@ -90,11 +90,11 @@ Realistic forecast uses today's measured Fronts token profile (`~14k` input / `~
 
 | Model | Realistic (72 runs) | Stress (72 runs) | Proposed Pilot Cap | Proposed Main Cap | Total Hard Cap |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `openai/gpt-oss-20b` | ~\$3.20 | ~\$10 | \$1.50 | \$10.50 | **\$12** |
-| `qwen/qwen3.6-35b-a3b` | ~\$19.00 | ~\$54 | \$4.50 | \$55.50 | **\$60** |
-| `meta-llama/llama-4-scout` | ~\$16.00 | ~\$40 | \$3.50 | \$41.50 | **\$45** |
-| `deepseek/deepseek-v4.1-flash-1017` | ~\$11–\$25 | ~\$46 | \$5.50 | \$57.50 | **\$63** |
-| **Combined** | **~\$49–\$63** | **~\$150** | **\$15.00** | **\$165.00** | **\$180** |
+| `openai/gpt-oss-20b` | ~\$3.55 | ~\$8.70 | \$1.50 | \$10.50 | **\$12** |
+| `qwen/qwen3.6-35b-a3b` | ~\$19.30 | ~\$54.60 | \$4.50 | \$55.50 | **\$60** |
+| `meta-llama/llama-4-scout` | ~\$13–\$17 | ~\$38.25 | \$3.50 | \$41.50 | **\$45** |
+| `deepseek/deepseek-v4.1-flash-1017` | ~\$12.50 | ~\$30.70 | \$5.50 | \$57.50 | **\$63** |
+| **Combined** | **~\$48–\$52** | **~\$132** | **\$15.00** | **\$165.00** | **\$180** |
 
 The runner ledger enforces per-model, per-stage (pilot vs main), and combined cumulative caps across restarts/reruns, stopping before exceeding any cap. Re-forecast Qwen & Scout costs from measured pilot telemetry before authorizing the main stage.
 

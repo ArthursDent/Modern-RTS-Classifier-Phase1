@@ -1,6 +1,65 @@
-{"status": "draft: hosts and prices from planning/collection-plan-v1-draft.md (Nov 27 assumptions), unverified; reverify endpoint, structured output and price before any paid approval",
- "models": {
-  "openai/gpt-oss-20b": {"developer": "OpenAI", "country": "US", "host": "Darkbloom", "usd_per_m_in": 0.0153, "usd_per_m_out": 0.0765},
-  "qwen/qwen3.6-35b-a3b": {"developer": "Alibaba", "country": "China", "host": "Darkbloom", "usd_per_m_in": 0.05, "usd_per_m_out": 0.70},
-  "meta-llama/llama-4-scout": {"developer": "Meta", "country": "US", "host": "DeepInfra", "usd_per_m_in": 0.10, "usd_per_m_out": 0.30},
-  "deepseek/deepseek-v4.1-flash-1017": {"developer": "DeepSeek", "country": "China", "host": "Pearl Research", "usd_per_m_in": 0.15, "usd_per_m_out": 0.60}}}
+{
+  "status": "verified 2026-12-02 via free OpenRouter /api/v1/models/<id>/endpoints catalog (no paid inference calls); live /probe still runs at authorized pilot launch",
+  "models": {
+    "openai/gpt-oss-20b": {
+      "developer": "OpenAI",
+      "country": "US",
+      "host": "Darkbloom",
+      "endpoint_tag": "darkbloom/fp4",
+      "quantization": "fp4",
+      "context_length": 131072,
+      "max_completion_tokens": 117964,
+      "usd_per_m_in": 0.017,
+      "usd_per_m_out": 0.085,
+      "usd_per_m_cache_read": 0.0085,
+      "structured_outputs": true,
+      "reasoning_supported": true,
+      "verified_date": "2026-12-02"
+    },
+    "qwen/qwen3.6-35b-a3b": {
+      "developer": "Alibaba",
+      "country": "China",
+      "host": "Darkbloom",
+      "endpoint_tag": "darkbloom/fp4",
+      "quantization": "fp4",
+      "context_length": 262144,
+      "max_completion_tokens": 235929,
+      "usd_per_m_in": 0.05,
+      "usd_per_m_out": 0.70,
+      "usd_per_m_cache_read": 0.025,
+      "structured_outputs": true,
+      "reasoning_supported": true,
+      "verified_date": "2026-12-02"
+    },
+    "meta-llama/llama-4-scout": {
+      "developer": "Meta",
+      "country": "US",
+      "host": "DeepInfra",
+      "endpoint_tag": "deepinfra/fp8",
+      "quantization": "fp8",
+      "context_length": 327680,
+      "max_completion_tokens": 16384,
+      "usd_per_m_in": 0.10,
+      "usd_per_m_out": 0.30,
+      "usd_per_m_cache_read": null,
+      "structured_outputs": true,
+      "reasoning_supported": false,
+      "verified_date": "2026-12-02"
+    },
+    "deepseek/deepseek-v4.1-flash-1017": {
+      "developer": "DeepSeek",
+      "country": "China",
+      "host": "Pearl Research",
+      "endpoint_tag": "pearl-research/fp4",
+      "quantization": "fp4",
+      "context_length": 1048576,
+      "max_completion_tokens": 943718,
+      "usd_per_m_in": 0.06,
+      "usd_per_m_out": 0.30,
+      "usd_per_m_cache_read": 0.003,
+      "structured_outputs": true,
+      "reasoning_supported": true,
+      "verified_date": "2026-12-02"
+    }
+  }
+}

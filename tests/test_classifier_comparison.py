@@ -282,18 +282,18 @@ class ComparisonTests(unittest.TestCase):
 
 
     def test_two_site_corridor_viewport_is_symmetric_and_magnifies_active_zone(self):
-        # Mirror symmetry under TWO_SITE_VIEWPORT
-        p_blue = comparison.project([30, 20], [0, 0], [300, 0], viewport=comparison.TWO_SITE_VIEWPORT)
-        p_red = comparison.project([270, -20], [300, 0], [0, 0], viewport=comparison.TWO_SITE_VIEWPORT)
+        # Horizontal mirror symmetry (North stays up for both Blue and Red) under TWO_SITE_VIEWPORT
+        p_blue = comparison.project([30, 20], [0, 0], [300, 0], viewport=comparison.TWO_SITE_VIEWPORT, mirror_y=True)
+        p_red = comparison.project([270, 20], [300, 0], [0, 0], viewport=comparison.TWO_SITE_VIEWPORT, mirror_y=True)
         self.assertEqual(p_blue, p_red)
         # Magnification vs full 2400x1440 bounds
         full_a = comparison.project([860, 1140], [860, 1140], [1540, 1140], bounds=[0, 0, 2400, 1440])
         full_b = comparison.project([1540, 1140], [860, 1140], [1540, 1140], bounds=[0, 0, 2400, 1440])
         crop_a = comparison.project([860, 1140], [860, 1140], [1540, 1140], bounds=[0, 0, 2400, 1440],
-                                    viewport=comparison.TWO_SITE_VIEWPORT)
+                                    viewport=comparison.TWO_SITE_VIEWPORT, mirror_y=True)
         crop_b = comparison.project([1540, 1140], [860, 1140], [1540, 1140], bounds=[0, 0, 2400, 1440],
-                                    viewport=comparison.TWO_SITE_VIEWPORT)
-        self.assertGreater(crop_b[0] - crop_a[0], (full_b[0] - full_a[0]) * 1.35)
+                                    viewport=comparison.TWO_SITE_VIEWPORT, mirror_y=True)
+        self.assertGreater(crop_b[0] - crop_a[0], (full_b[0] - full_a[0]) * 1.45)
 
 
 if __name__ == "__main__":
