@@ -43,7 +43,7 @@ def _pid_running(pid):
 
 class RunRegressionTests(unittest.TestCase):
     def _run_temp_godot_script(self, script_name, source, timeout=15, fail_fast=False):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             tmp_dir = Path(tmp)
             tests_dir = tmp_dir / "tests"
             tests_dir.mkdir()
@@ -132,7 +132,7 @@ class RunRegressionTests(unittest.TestCase):
         self.assertIn("FAIL: stop early", log_text)
 
     def test_grandchild_processes_are_terminated_on_script_error(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             tmp_dir = Path(tmp)
             tests_dir = tmp_dir / "tests"
             tests_dir.mkdir()

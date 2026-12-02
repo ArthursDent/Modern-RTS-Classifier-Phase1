@@ -63,7 +63,9 @@ func _run() -> void:
 	manifest.merge({"map":c.map,"map_revision":controller.Layout.REVISION if c.map == "original" else game.Map.REVISION,
 		"balance":Balance.summary(),"mode":"model-runner","collection":c.get("collection",{}),"model_side":c.model_side,
 		"opponent":c.opponent,"opponent_difficulty":c.difficulty,"start_preset":c.start,"seed":int(c.seed),
-		"time_limit":float(c.time_limit_s),"rules":c.rules,"training_eligible":false,
+		"condition":str(c.get("group","")),"playbook":bool(c.get("playbook",false)),"capture_spatial":true,
+		"pilot":bool(c.get("pilot",true)),"training_eligible":bool(c.get("training_eligible",false)),
+		"time_limit":float(c.time_limit_s),"rules":c.rules,
 		"grants":"scripted start preset "+str(c.start)+"; none added for the model"},true)
 	if not recorder.open(str(c.match_id),manifest): return _finish({"error":"cannot open recording"},4)
 	controller.model_recorder = recorder

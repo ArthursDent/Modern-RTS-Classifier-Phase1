@@ -29,6 +29,36 @@ func advance(delta: float, _world) -> void:
 		_outcome(false)
 	tick += maxi(1,roundi(delta*TICKS_PER_SECOND))
 
+func _decide(trigger: String) -> void:
+	if provider is Scripted:
+		super._decide(trigger)
+		return
+	if targets().is_empty(): return
+	_set_rallies()
+	for event: Dictionary in _pending_events:
+		if str(event.get("kind","")).begins_with("order_"):
+			_record("execution",{"side":"red","order":event.order,"type":event.type,"time":event.time,
+				"status":str(event.kind).trim_prefix("order_"),"reason":orders.orders.get(event.order,{}).get("reason","")})
+	var seen := observation()
+	var actions := Orders.available(seen)
+	var context := {"match_id":match_id+"/red","side":"red","time":time(),"tick":tick,"decision":decision,"trigger":trigger,"events":_pending_events.duplicate(true)}
+	var choice: Dictionary = provider.decide(seen,actions,context)
+	var issued: Array = choice.get("orders",[])
+	var executions := []
+	for order: Dictionary in issued:
+		var done: Dictionary = orders.execute(order,seen,forces,time(),{"production":red_production,"economy":red_economy,"diplomacy":red_diplomacy,"mining":mining})
+		executions.append(done)
+		_record("execution",done.merged({"side":"red"}))
+		if done.status == "rejected": _tally("red","%s: %s" % [order.get("type",""),done.reason])
+	if provider.has_method("report"):
+		provider.report(issued,executions)
+	_record("decisions",{"side":"red","context":context,"observation":seen,"available_actions":actions,"options":Orders.option_count(actions),
+		"decision":{"orders":issued,"executions":executions},"annotation":choice.get("annotation",""),"provider":choice.get("meta",{})})
+	_record("inputs",{"tick":tick,"side":"red","decision":decision,"orders":issued})
+	decision += 1
+	_last_decision_tick = tick
+	_pending_events.clear()
+
 func _decide_blue() -> void:
 	for event: Dictionary in _blue_events:
 		if str(event.get("kind","")).begins_with("order_"):
@@ -45,7 +75,8 @@ func _decide_blue() -> void:
 		executions.append(done)
 		_record("execution",done.merged({"side":"blue"}))
 		if done.status == "rejected": _tally("blue","%s: %s" % [order.get("type",""),done.reason])
-	blue_provider.report(issued,executions)
+	if blue_provider.has_method("report"):
+		blue_provider.report(issued,executions)
 	_record("decisions",{"side":"blue","context":context,"observation":seen,"available_actions":actions,"options":Orders.option_count(actions),
 		"decision":{"orders":issued,"executions":executions},"annotation":choice.get("annotation",""),"provider":choice.get("meta",{})})
 	_record("inputs",{"tick":tick,"side":"blue","decision":blue_decision,"orders":issued})

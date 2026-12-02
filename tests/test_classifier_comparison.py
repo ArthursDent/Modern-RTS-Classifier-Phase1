@@ -251,5 +251,50 @@ class ComparisonTests(unittest.TestCase):
                 comparison.prepare(root, ["a", "a"], root/"duplicate")
 
 
+    def test_fronts_outpost_capture_keeps_static_mirrored_anchor(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            outposts = [
+                {"id": "outpost:blue_north", "position": [885.0, 300.0], "owner": "blue"},
+                {"id": "outpost:blue_south", "position": [885.0, 1140.0], "owner": "blue"},
+                {"id": "outpost:red_north", "position": [1515.0, 300.0], "owner": "red"},
+                {"id": "outpost:red_south", "position": [1515.0, 1140.0], "owner": "red"},
+            ]
+            r0, r1 = record(0), record(1)
+            for r in (r0, r1):
+                r["side"] = "blue"
+                r["observation"]["side"] = "blue"
+                r["observation"]["outposts"] = json.loads(json.dumps(outposts))
+            r0["observation"]["home"] = [885.0, 300.0]
+            r0["observation"]["objectives"] = [{"id": "outpost:red_north", "position": [1515.0, 300.0]}]
+            # Outpost flips on step 1: home and objectives[0] shift, but static Fronts anchor stays fixed
+            r1["observation"]["home"] = [885.0, 1140.0]
+            r1["observation"]["objectives"] = [{"id": "outpost:red_south", "position": [1515.0, 1140.0]}]
+            r1["observation"]["outposts"][0]["owner"] = "red"
+            self.source(root, "fronts", [r0, r1])
+            summary = comparison.prepare(root, ["fronts"], root / "out", window=2, stride=1)
+            self.assertEqual(summary["samples"], 2)
+            self.assertEqual(summary["windows"], 1)
+            # Mirrored anchor check
+            h_blue, e_blue = comparison.map_anchor(r0["observation"], "blue")
+            h_red, e_red = comparison.map_anchor(r0["observation"], "red")
+            self.assertEqual((h_blue, e_blue), (e_red, h_red))
+
+
+    def test_two_site_corridor_viewport_is_symmetric_and_magnifies_active_zone(self):
+        # Mirror symmetry under TWO_SITE_VIEWPORT
+        p_blue = comparison.project([30, 20], [0, 0], [300, 0], viewport=comparison.TWO_SITE_VIEWPORT)
+        p_red = comparison.project([270, -20], [300, 0], [0, 0], viewport=comparison.TWO_SITE_VIEWPORT)
+        self.assertEqual(p_blue, p_red)
+        # Magnification vs full 2400x1440 bounds
+        full_a = comparison.project([860, 1140], [860, 1140], [1540, 1140], bounds=[0, 0, 2400, 1440])
+        full_b = comparison.project([1540, 1140], [860, 1140], [1540, 1140], bounds=[0, 0, 2400, 1440])
+        crop_a = comparison.project([860, 1140], [860, 1140], [1540, 1140], bounds=[0, 0, 2400, 1440],
+                                    viewport=comparison.TWO_SITE_VIEWPORT)
+        crop_b = comparison.project([1540, 1140], [860, 1140], [1540, 1140], bounds=[0, 0, 2400, 1440],
+                                    viewport=comparison.TWO_SITE_VIEWPORT)
+        self.assertGreater(crop_b[0] - crop_a[0], (full_b[0] - full_a[0]) * 1.35)
+
+
 if __name__ == "__main__":
     unittest.main()

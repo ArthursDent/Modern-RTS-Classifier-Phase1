@@ -21,9 +21,23 @@ func _run() -> void:
 		quit(3)
 		return
 	var game = load("res://tools/fronts_pilot/world.tscn").instantiate()
+	var model_side := str(config.get("model_side","blue"))
+	if model_side not in ["blue","red"]:
+		printerr("Invalid model_side: ",model_side)
+		quit(2)
+		return
+	var opponent := str(config.get("opponent","balanced"))
 	var opponent_difficulty := str(config.get("opponent_difficulty","easy"))
 	var start_preset := str(config.get("start","start_1"))
-	game.map_options = {"site":"blue_north","template":"fronts","red":str(config.get("opponent","balanced")),"blue":"balanced","red_difficulty":opponent_difficulty,"start":start_preset}
+	var match_seed := int(config.get("seed",1))
+	game.map_options = {
+		"site":"blue_north","template":"fronts",
+		"red":opponent if model_side == "blue" else "balanced",
+		"blue":"balanced" if model_side == "blue" else opponent,
+		"red_difficulty":opponent_difficulty if model_side == "blue" else "easy",
+		"blue_difficulty":"easy" if model_side == "blue" else opponent_difficulty,
+		"start":start_preset,"seed":match_seed,
+	}
 	game.sim_only = true
 	root.add_child(game)
 	current_scene = game
@@ -31,18 +45,27 @@ func _run() -> void:
 	game.set_process(false)
 	await process_frame
 	var c = game.commander
-	var briefing := Briefing.text(game,"blue")
+	var briefing := Briefing.text(game,model_side)
 	model.rules = str(config.rules)+("\n\n"+briefing if bool(config.get("briefing",true)) else "")
 	c.match_id = str(config.match_id)
 	c.fixed_interval = true
-	c.blue_provider = model
-	model.match_id = c.match_id+"/blue"
+	c.capture_spatial = bool(config.get("capture_spatial",true))
+	c.match_seed = match_seed
+	if c.forces != null and c.forces.combat_rng != null:
+		c.forces.combat_rng.seed = match_seed
+	if model_side == "blue":
+		c.blue_provider = model
+	else:
+		c.provider = model
+	model.match_id = c.match_id+"/"+model_side
 	var recorder := Recorder.new()
 	var manifest: Dictionary = c.manifest({})
-	manifest.merge({"map":"fronts","map_revision":game.Map.REVISION,"balance":Balance.summary(),"pilot":true,"training_eligible":false,
-		"mode":"fronts-model-pilot","collection":config.collection,"model_side":"blue","opponent":str(config.get("opponent","balanced")),"opponent_difficulty":opponent_difficulty,"start_preset":start_preset,"time_limit":config.seconds,
+	manifest.merge({"map":"fronts","map_revision":game.Map.REVISION,"balance":Balance.summary(),
+		"pilot":bool(config.get("pilot",true)),"training_eligible":bool(config.get("training_eligible",false)),
+		"condition":str(config.get("group","")),"seed":match_seed,"capture_spatial":c.capture_spatial,
+		"mode":"fronts-model-pilot","collection":config.collection,"model_side":model_side,"opponent":opponent,"opponent_difficulty":opponent_difficulty,"start_preset":start_preset,"time_limit":config.seconds,
 		"win":"hold both enemy outposts","rules":model.rules,"decision_seconds":10,"timing":"normal world physics; simulation paused for synchronous replies",
-		"sites":game.registry.records.keys(),"grants":"normal fronts start; none added"},true)
+		"sites":game.registry.records.keys(),"grants":"scripted start preset "+start_preset+"; none added for the model"},true)
 	if not recorder.open(c.match_id,manifest):
 		printerr("Cannot open pilot recording")
 		quit(4)
@@ -62,7 +85,8 @@ func _run() -> void:
 				c._record("scenario",event)
 				owners[site] = owner
 		if c.tick % 600 == 0:
-			print("PILOT_PROGRESS ",roundi(c.time())," s; model decisions ",c.blue_decision,"; charged $",model.spent)
+			var model_decisions: int = c.blue_decision if model_side == "blue" else c.decision
+			print("PILOT_PROGRESS ",roundi(c.time())," s; model decisions ",model_decisions,"; charged $",model.spent)
 			await process_frame
 	var result: String = game.fronts_result()
 	c.result = "blue_won" if result == "victory" else ("red_won" if result == "defeat" else ("model_error" if model.errors > 0 else "timeout"))

@@ -17,6 +17,8 @@ from build_dataset import ORDER_TYPES, features, label_of
 VERSION = "commander-comparison-v5"
 SIZE = 512  # v5: was 256; Two-site units crowded into a few pixels.
 MAP_WIDTH = SIZE - 32  # Right-hand action-count panel stays 32 px.
+# Fixed symmetric normalized viewport (low_x, high_x, low_y, high_y) for Two-site so active corridor fills the frame.
+TWO_SITE_VIEWPORT = (-0.75, 1.75, -0.65, 0.65)
 COLORS = {"friendly": "#5ab9ff", "visible": "#ff6262", "remembered": "#e6ad51"}
 # Model 1 logistic regression, 2 causal self-attention, 3 CNN with order parameters (drawn + vector), 4 CNN image only.
 MODELS = {"1": "logistic_regression", "2": "structured_attention", "3": "cnn_with_order_parameters", "4": "cnn_image_only"}
@@ -40,7 +42,28 @@ def dump(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def project(position, home, enemy, bounds=None):
+def map_anchor(obs, side=None):
+    """Return a static (home, primary_enemy) anchor pair for image projection.
+
+    On multi-outpost Fronts maps, obs['home'] and obs['objectives'][0] shift when an outpost
+    is captured; use the fixed midpoint of starting own vs enemy outposts from obs['outposts'].
+    """
+    outposts = obs.get("outposts") or []
+    s = side or obs.get("side")
+    if outposts and s in ("blue", "red"):
+        other = "red" if s == "blue" else "blue"
+        own_pts = [o["position"] for o in outposts if o.get("id", "").startswith("outpost:" + s + "_") and "position" in o]
+        enemy_pts = [o["position"] for o in outposts if o.get("id", "").startswith("outpost:" + other + "_") and "position" in o]
+        if own_pts and enemy_pts:
+            home = [sum(p[0] for p in own_pts) / len(own_pts), sum(p[1] for p in own_pts) / len(own_pts)]
+            enemy = [sum(p[0] for p in enemy_pts) / len(enemy_pts), sum(p[1] for p in enemy_pts) / len(enemy_pts)]
+            return home, enemy
+    if not obs.get("objectives"):
+        raise ValueError("Primary objective required for image orientation")
+    return obs["home"], obs["objectives"][0]["position"]
+
+
+def project(position, home, enemy, bounds=None, viewport=None):
     """Own home at (0,0), primary objective at (1,0); same scale and rotation per run."""
     dx, dy = enemy[0] - home[0], enemy[1] - home[1]
     span2 = dx * dx + dy * dy
@@ -48,6 +71,10 @@ def project(position, home, enemy, bounds=None):
         raise ValueError("Home and primary objective must differ")
     px, py = position[0] - home[0], position[1] - home[1]
     x, y = (px * dx + py * dy) / span2, (-px * dy + py * dx) / span2
+    if viewport is not None:
+        low_x, high_x, low_y, high_y = viewport
+        scale = min((MAP_WIDTH - 1) / (high_x - low_x), (SIZE - 1) / (high_y - low_y))
+        return round((x - (low_x + high_x) / 2) * scale + (MAP_WIDTH - 1) / 2), round((y - (low_y + high_y) / 2) * scale + (SIZE - 1) / 2)
     if bounds is not None:
         bx, by, width, height = bounds
         corners = []
@@ -104,7 +131,7 @@ def target_positions(observation):
     return targets
 
 
-def snapshot(record, home, enemy, path, parameters=False):
+def snapshot(record, home, enemy, path, parameters=False, viewport=None):
     """Draw only request-time knowledge plus chosen orders, never evaluation/world state.
 
     parameters=True (model 3) also draws the spatial order parameters: route bends, priority end markers,
@@ -126,13 +153,13 @@ def snapshot(record, home, enemy, path, parameters=False):
                 color = palette.get(grid["terrain_types"][layers["terrain"][i]], (16, 25, 35))
                 light = 1 if layers["infantry_visible"][i] else 0.65 if layers["vehicle_visible"][i] else 0.3
                 color = tuple(min(255, round(c*light+(10 if layers["hills"][i] else 0))) for c in color)
-                corners = [project([bx+(x+cx)*width/grid["columns"], by+(y+cy)*height/grid["rows"]], home, enemy, bounds)
+                corners = [project([bx+(x+cx)*width/grid["columns"], by+(y+cy)*height/grid["rows"]], home, enemy, bounds, viewport)
                            for cx, cy in ((0, 0), (1, 0), (1, 1), (0, 1))]
                 draw.polygon(corners, fill=color)
 
     def point(position):
         nonlocal clipped
-        p = project(position, home, enemy, bounds)
+        p = project(position, home, enemy, bounds, viewport)
         if not (0 <= p[0] < MAP_WIDTH and 0 <= p[1] < SIZE):
             clipped += 1
             return None
@@ -208,7 +235,7 @@ def snapshot(record, home, enemy, path, parameters=False):
                             # Bend through a lane point: north is world -y, offset 20% of the home-objective span.
                             span = math.dist(home, enemy) * 0.2 * (-1 if order["route"] == "north" else 1)
                             middle = [(units[uid]["position"][0]+destination[0])/2, (units[uid]["position"][1]+destination[1])/2 + span]
-                            bend = project(middle, home, enemy, bounds)
+                            bend = project(middle, home, enemy, bounds, viewport)
                             draw.line((start, bend, end), fill=line_color, width=1)
                         else:
                             draw.line((start, end), fill=line_color, width=1)
@@ -308,9 +335,7 @@ def prepare(matches, match_ids, out, window=6, stride=3, review_only=False):
                         run_segments.append(segment)
                     segment = []
                     exclusions["sequence_gap"] += 1
-                if not obs.get("objectives"):
-                    raise ValueError("Primary objective required for image orientation")
-                geometry = (obs["home"], obs["objectives"][0]["position"])
+                geometry = map_anchor(obs, side)
                 if anchor is not None and geometry != anchor:
                     raise ValueError("Map anchor changed within run: " + run_id)
                 anchor = geometry
@@ -321,8 +346,9 @@ def prepare(matches, match_ids, out, window=6, stride=3, review_only=False):
                           "context": {"time": time, "decision": step, "events": ctx.get("events", [])},
                           "options": record.get("options", {}), "orders": record["decision"]["orders"]}
                 dump(out / (stem + ".json"), inputs)
-                visual = snapshot(record, *anchor, out / (stem + ".png"))
-                snapshot(record, *anchor, out / (stem + "-params.png"), parameters=True)
+                viewport = TWO_SITE_VIEWPORT if manifest.get("map") == "two_site" else None
+                visual = snapshot(record, *anchor, out / (stem + ".png"), viewport=viewport)
+                snapshot(record, *anchor, out / (stem + "-params.png"), parameters=True, viewport=viewport)
                 row = {"sample_id": sample_id, "run_id": run_id, "group": group, "label": label,
                        "decision": step, "time_s": time, "structured_path": stem+".json", "image_path": stem+".png",
                        "param_image_path": stem+"-params.png",

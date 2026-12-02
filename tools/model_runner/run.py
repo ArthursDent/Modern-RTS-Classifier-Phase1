@@ -1,9 +1,12 @@
-"""Gate 2: one plan-driven model runner over Original, Two-site and Fronts.
+"""Gate 2 / Collection v2: unified plan-driven model runner over Original, Two-site and Fronts.
 
-A plan lists maps x models x model sides x opponents x difficulties x starts (see plan-example.json). Fronts cells
-use tools/fronts_pilot; Original/Two-site cells use tools/model_runner/match.gd. Dry-run only here: free mock helpers.
+Supports both Cartesian plans (maps x models x sides x opponents x difficulties x starts) and
+group-scheduled plans (plan["groups"] with per-group map, seed, start, opponent, difficulty,
+playbook, partition, and time_limit_s).
+
   python tools/model_runner/run.py plan.json --list
-  python tools/model_runner/run.py plan.json --dry-run [--limit N]
+  python tools/model_runner/run.py plan.json --dry-run [--limit N] [--time-limit S]
+  python tools/model_runner/run.py plan.json --paid --out <dir> [--stage pilot|main]
 """
 import argparse, hashlib, itertools, json, os, subprocess, sys, time
 from pathlib import Path
@@ -13,6 +16,51 @@ sys.path.insert(0, str(ROOT / 'tools/experiments'))
 import run_experiment as exp
 sys.path.insert(0, str(ROOT / 'tools/fronts_pilot'))
 import run as fronts  # RULES, inspect_recording for Fronts recordings
+
+
+class BudgetLedger:
+    """Persistent cumulative spend ledger enforcing per-model, per-stage, and total caps."""
+
+    def __init__(self, path: Path, budget_spec: dict):
+        self.path = Path(path)
+        self.spec = dict(budget_spec or {})
+        self.data = {
+            'total_spent_usd': 0.0,
+            'spent_by_model': {},
+            'spent_by_stage': {},
+            'entries': [],
+        }
+        if self.path.exists():
+            self.data = json.loads(self.path.read_text(encoding='utf-8'))
+
+    def save(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        pending = self.path.with_suffix('.tmp')
+        pending.write_text(json.dumps(self.data, indent=2) + '\n', encoding='utf-8')
+        pending.replace(self.path)
+
+    def check_can_launch(self, model: str, stage: str):
+        total_cap = self.spec.get('total_max_cost_usd')
+        if total_cap is not None and self.data['total_spent_usd'] >= float(total_cap):
+            raise ValueError(f"Total budget cap reached: ${self.data['total_spent_usd']:.4f} >= ${float(total_cap):.4f}")
+        stage_caps = self.spec.get('stage_max_cost_usd') or {}
+        if stage in stage_caps:
+            spent_s = float(self.data['spent_by_stage'].get(stage, 0.0))
+            if spent_s >= float(stage_caps[stage]):
+                raise ValueError(f"Stage '{stage}' budget cap reached: ${spent_s:.4f} >= ${float(stage_caps[stage]):.4f}")
+        model_caps = self.spec.get('per_model_max_cost_usd') or {}
+        if model in model_caps:
+            spent_m = float(self.data['spent_by_model'].get(model, 0.0))
+            if spent_m >= float(model_caps[model]):
+                raise ValueError(f"Model '{model}' budget cap reached: ${spent_m:.4f} >= ${float(model_caps[model]):.4f}")
+
+    def record(self, match_id: str, model: str, stage: str, spent_usd: float):
+        spent = max(0.0, float(spent_usd or 0.0))
+        self.data['total_spent_usd'] = round(float(self.data['total_spent_usd']) + spent, 6)
+        self.data['spent_by_model'][model] = round(float(self.data['spent_by_model'].get(model, 0.0)) + spent, 6)
+        self.data['spent_by_stage'][stage] = round(float(self.data['spent_by_stage'].get(stage, 0.0)) + spent, 6)
+        self.data['entries'].append({'match_id': match_id, 'model': model, 'stage': stage, 'spent_usd': round(spent, 6)})
+        self.save()
 
 
 def fingerprint(plan):
@@ -37,7 +85,7 @@ def inspect(cell, row):
     if manifest['collection']['sha256'] != row['collection_sha256']:
         raise ValueError('manifest collection fingerprint differs from the frozen one')
     if cell['map'] == 'fronts':
-        return fronts.inspect_recording(folder, row)
+        return fronts.inspect_recording(folder, row, model_side=cell['model_side'])
     rows = [json.loads(l) for l in (folder / 'decisions.jsonl').read_text(encoding='utf-8').splitlines()]
     mine = [r for r in rows if r.get('side') == cell['model_side']]
     if len(mine) != row['decisions'][cell['model_side']] or not mine:
@@ -47,39 +95,105 @@ def inspect(cell, row):
         raise ValueError('model cadence is not 10 simulated seconds')
     if any(r['observation']['side'] != cell['model_side'] for r in mine):
         raise ValueError('model observation has the wrong faction')
+    if manifest.get('capture_spatial') and any(not r['observation'].get('spatial') for r in mine):
+        raise ValueError('Missing spatial-v1 capture on model decision')
     return dict(model_decisions=len(mine))
 
 
-def cells(plan):
+def cells(plan, stage=None):
     lineup = json.loads((Path(__file__).parent / 'lineup.json').read_text(encoding='utf-8'))['models']
     unknown = [m for m in plan['models'] if m not in lineup and not m.startswith('scripted:')]
     if unknown:
         raise SystemExit('Models missing from tools/model_runner/lineup.json: %s' % unknown)
+
+    if 'groups' in plan:
+        sides = plan.get('model_sides', ['blue', 'red'])
+        for grp in plan['groups']:
+            partition = grp.get('partition', 'pilot')
+            grp_stage = 'pilot' if partition == 'pilot' else 'main'
+            if stage and grp_stage != stage:
+                continue
+            for model, side in itertools.product(plan['models'], sides):
+                if grp['map'] == 'fronts' and model.startswith('scripted:'):
+                    continue  # fronts_pilot/match.gd only takes a helper-backed model.
+                cell = {
+                    'group': grp['group'],
+                    'partition': partition,
+                    'stage': grp_stage,
+                    'pilot': partition == 'pilot',
+                    'map': grp['map'],
+                    'model': model,
+                    'model_side': side,
+                    'opponent': grp['opponent'],
+                    'difficulty': grp['difficulty'],
+                    'start': grp['start'],
+                    'seed': int(grp['seed']),
+                    'playbook': bool(grp.get('playbook', False)),
+                    'time_limit_s': float(grp.get('time_limit_s', plan.get('time_limit_s', 900))),
+                }
+                cell['match_id'] = '-'.join([plan['name'], grp['group'], exp.short(model).replace(':', '-'), side])
+                yield cell
+        return
+
     keys = ['map', 'model', 'model_side', 'opponent', 'difficulty', 'start']
     plural = dict(map='maps', model='models', model_side='model_sides', opponent='opponents', difficulty='difficulties', start='starts')
     for values in itertools.product(*[plan[plural[k]] for k in keys]):
         cell = dict(zip(keys, values))
-        if cell['map'] == 'fronts' and cell['model_side'] != 'blue':
-            continue  # The Fronts model path is Blue-only today (tools/fronts_pilot/match.gd).
         if cell['map'] == 'fronts' and cell['model'].startswith('scripted:'):
             continue  # fronts_pilot/match.gd only takes a helper-backed model.
+        cell['seed'] = int(plan.get('seed', 2711))
+        cell['playbook'] = bool(plan.get('playbook', False))
+        cell['time_limit_s'] = float(plan.get('time_limit_s', 900))
+        cell['group'] = cell.get('group', '')
+        cell['partition'] = 'pilot'
+        cell['stage'] = 'pilot'
+        cell['pilot'] = True
         cell['match_id'] = '-'.join([plan['name'], cell['map'], exp.short(cell['model']).replace(':', '-'), cell['model_side'],
                                      cell['opponent'], cell['difficulty'], cell['start']])
         yield cell
 
 
-def play(plan, cell, helpers, folder, frozen):
+def _fronts_rules(side: str, seconds: float) -> tuple[str, str]:
+    if side == 'red':
+        mission = 'Command Red to capture both enemy outposts while defending your own.'
+        rules = (fronts.RULES
+                 .replace('You command Blue', 'You command Red')
+                 .replace('you lose if Red holds both of yours.', 'you lose if Blue holds both of yours.')
+                 .replace('300 simulated seconds', '%g simulated seconds' % seconds))
+        return mission, rules
+    mission = 'Command Blue to capture both enemy outposts while defending your own.'
+    rules = fronts.RULES.replace('300 simulated seconds', '%g simulated seconds' % seconds)
+    return mission, rules
+
+
+def play(plan, cell, helpers, folder, frozen, paid=False):
     recording = ROOT / 'data/matches' / cell['match_id']
     if recording.exists():
         raise SystemExit('Refusing to overwrite recording %s' % recording)
-    seconds = plan['time_limit_s']
-    config = dict(cell, port=helpers.get(cell['model'], {}).get('port', 0), seed=plan.get('seed', 2711), time_limit_s=seconds, seconds=seconds,
-                  mission=plan['mission'], rules=exp.rules_text(plan, cell['model_side']), timeout_ms=395000, collection=frozen)
+    seconds = float(cell.get('time_limit_s', plan.get('time_limit_s', 900)))
+    playbook = bool(cell.get('playbook', False))
+    helper_key = (cell['model'], playbook)
+    port = helpers.get(helper_key, helpers.get(cell['model'], {})).get('port', 0)
+    is_pilot = bool(cell.get('pilot', True)) or not paid
+    training_eligible = bool(paid and not cell.get('pilot', True))
+    config = dict(
+        cell,
+        port=port,
+        seed=int(cell.get('seed', plan.get('seed', 2711))),
+        time_limit_s=seconds,
+        seconds=seconds,
+        pilot=is_pilot,
+        training_eligible=training_eligible,
+        capture_spatial=True,
+        mission=plan.get('mission', 'Defeat the enemy commander.'),
+        rules=exp.rules_text({"decision_interval_s": 10, **plan, "time_limit_s": seconds}, cell['model_side']) if cell['map'] != 'fronts' else '',
+        timeout_ms=395000,
+        collection=frozen,
+    )
     env = dict(os.environ)
     if cell['map'] == 'fronts':
-        config.update(opponent_difficulty=cell['difficulty'],
-                      mission='Command Blue to capture both enemy outposts while defending your own.',
-                      rules=fronts.RULES.replace('300 simulated seconds', '%g simulated seconds' % seconds))
+        mission, rules = _fronts_rules(cell['model_side'], seconds)
+        config.update(opponent_difficulty=cell['difficulty'], mission=mission, rules=rules)
     path = folder / 'configs' / (cell['match_id'] + '.json')
     path.parent.mkdir(exist_ok=True)
     path.write_text(json.dumps(config, indent=2), encoding='utf-8')
@@ -90,8 +204,9 @@ def play(plan, cell, helpers, folder, frozen):
         command = ['--script', 'res://tools/model_runner/match.gd', '--', '--config', str(path)]
     if fingerprint(plan)['sha256'] != frozen['sha256']:
         raise SystemExit('Sources changed before match launch')
+    timeout_s = (1800 if paid else 180) + 4 * int(seconds)
     done = subprocess.run([exp.godot_path(), '--headless', '--path', str(ROOT)] + command, cwd=ROOT, env=env, capture_output=True,
-                          text=True, encoding='utf-8', errors='replace', timeout=1800 + 4 * seconds)
+                          text=True, encoding='utf-8', errors='replace', timeout=timeout_s)
     row = next((json.loads(l.split(' ', 1)[1]) for l in done.stdout.splitlines() if l.startswith('RESULT_JSON ')),
                dict(error='no result (exit %d): %s' % (done.returncode, (done.stderr or done.stdout)[-300:])))
     row = dict(cell, **row, collection_sha256=frozen['sha256'])
@@ -106,33 +221,80 @@ def play(plan, cell, helpers, folder, frozen):
     return row
 
 
+def start_helper_pools(plan, todo, folder, paid):
+    """Start separate helper pools for playbook=False and playbook=True regimes present in todo."""
+    live_models = [m for m in plan['models'] if not m.startswith('scripted:')]
+    if not live_models:
+        return {}, []
+    regimes = sorted({bool(c.get('playbook', False)) for c in todo})
+    base_port = int(plan.get('helper_port_base', 19071))
+    helpers, processes = {}, []
+    for idx, pb in enumerate(regimes):
+        sub_plan = dict(plan, models=live_models, playbook=pb, helper_port_base=base_port + idx * 20)
+        sub_folder = folder / ('helpers-pb-' + ('on' if pb else 'off'))
+        sub_folder.mkdir(exist_ok=True)
+        h_map, procs = exp.start_helpers(sub_plan, sub_folder, paid)
+        processes.extend(procs)
+        for m, info in h_map.items():
+            helpers[(m, pb)] = info
+    return helpers, processes
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument('plan')
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--list', action='store_true')
     mode.add_argument('--dry-run', action='store_true')
+    mode.add_argument('--paid', action='store_true')
+    parser.add_argument('--stage', choices=('pilot', 'main'), default=None)
+    parser.add_argument('--out', type=Path, default=None, help='Persistent output/ledger directory (required for --paid)')
     parser.add_argument('--limit', type=int)
     parser.add_argument('--time-limit', type=float)
     args = parser.parse_args()
     plan_path = Path(args.plan).resolve()
     plan = json.loads(plan_path.read_text(encoding='utf-8'))
-    todo = list(cells(plan))[:args.limit]
+    todo = list(cells(plan, stage=args.stage))[:args.limit]
     if args.list:
         print('\n'.join(c['match_id'] for c in todo), '\n%d cells' % len(todo), sep='')
         return 0
     if args.time_limit:
-        plan['time_limit_s'] = args.time_limit
-    folder = plan_path.parent / ('dry-' + str(time.time_ns()))
-    folder.mkdir()
-    live = dict(plan, models=[m for m in plan['models'] if not m.startswith('scripted:')])
-    helpers, processes = exp.start_helpers(live, folder, False) if live['models'] else ({}, [])
+        for c in todo:
+            c['time_limit_s'] = float(args.time_limit)
+        plan['time_limit_s'] = float(args.time_limit)
+    if args.paid:
+        if args.out is None:
+            raise SystemExit('--paid requires --out <dir> for a persistent cumulative budget ledger')
+        budget = plan.get('budget') or {}
+        if not budget.get('total_max_cost_usd') or not budget.get('per_model_max_cost_usd'):
+            raise SystemExit('--paid requires budget.total_max_cost_usd and budget.per_model_max_cost_usd in the plan')
+        folder = args.out.resolve()
+        folder.mkdir(parents=True, exist_ok=True)
+    else:
+        folder = args.out.resolve() if args.out else (plan_path.parent / ('dry-' + str(time.time_ns())))
+        folder.mkdir(parents=True, exist_ok=True)
+
+    ledger = BudgetLedger(folder / 'budget-ledger.json', plan.get('budget') or {})
     frozen = fingerprint(plan)
-    (folder / 'collection.json').write_text(json.dumps(frozen, indent=2), encoding='utf-8')
+    collection_path = folder / 'collection.json'
+    if collection_path.exists():
+        prev = json.loads(collection_path.read_text(encoding='utf-8'))
+        if prev.get('sha256') != frozen['sha256']:
+            raise SystemExit('Existing collection.json fingerprint differs; use a fresh --out directory')
+    else:
+        collection_path.write_text(json.dumps(frozen, indent=2), encoding='utf-8')
+
+    helpers, processes = start_helper_pools(plan, todo, folder, args.paid)
     failed = 0
     try:
         for cell in todo:
-            row = play(plan, cell, helpers, folder, frozen)
+            if (ROOT / 'data/matches' / cell['match_id']).exists():
+                print(cell['match_id'], 'skipped (already recorded)', flush=True)
+                continue
+            if args.paid:
+                ledger.check_can_launch(cell['model'], cell.get('stage', 'pilot'))
+            row = play(plan, cell, helpers, folder, frozen, paid=args.paid)
+            ledger.record(cell['match_id'], cell['model'], cell.get('stage', 'pilot'), row.get('model_spent', 0.0))
             failed += 'error' in row or 'recording_error' in row
             with open(folder / 'results.jsonl', 'a', encoding='utf-8') as out:
                 out.write(json.dumps(row) + '\n')

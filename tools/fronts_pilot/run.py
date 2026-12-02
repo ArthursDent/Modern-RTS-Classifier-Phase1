@@ -45,17 +45,25 @@ def save_status(recording, value):
     pending.replace(path)
 
 
-def inspect_recording(recording, result):
+def inspect_recording(recording, result, model_side=None):
+    manifest = json.loads((recording / 'manifest.json').read_text(encoding='utf-8')) if (recording / 'manifest.json').exists() else {}
+    side = model_side or manifest.get('model_side', 'blue')
     decisions = [json.loads(line) for line in (recording / 'decisions.jsonl').read_text().splitlines()]
-    model_rows = [row for row in decisions if row.get('side') == 'blue']
-    if len(model_rows) != result['decisions']['blue'] or not model_rows:
+    model_rows = [row for row in decisions if row.get('side') == side]
+    if len(model_rows) != result['decisions'][side] or not model_rows:
         raise ValueError('Model decision recording count does not match the result')
     times = [row['context']['time'] for row in model_rows]
     if any(abs(b - a - 10) > 0.06 for a, b in zip(times, times[1:])):
         raise ValueError('Model cadence is not 10 simulated seconds')
-    if any(row['observation']['side'] != 'blue' or any(u['id'].startswith('E_') or u['id'].startswith('E-')
-                                                     for u in row['observation']['own']['units']) for row in model_rows):
-        raise ValueError('Model own-unit observations have the wrong faction')
+    if side == 'blue':
+        if any(row['observation']['side'] != 'blue' or any(u['id'].startswith('E_') or u['id'].startswith('E-')
+                                                         for u in row['observation']['own']['units']) for row in model_rows):
+            raise ValueError('Model own-unit observations have the wrong faction')
+    else:
+        if any(row['observation']['side'] != 'red' for row in model_rows):
+            raise ValueError('Model own-unit observations have the wrong faction')
+    if manifest.get('capture_spatial') and any(not row['observation'].get('spatial') for row in model_rows):
+        raise ValueError('Missing spatial-v1 capture on Fronts decision')
     if any('MAP BRIEFING' not in row['provider']['usage']['prompt']['system'] for row in model_rows):
         raise ValueError('A model decision was sent without the map briefing')
     for row in model_rows:
@@ -94,7 +102,7 @@ def inspect_recording(recording, result):
         if 'woods' not in prompt['schema']['properties']['orders']['items']['properties']['route']['anyOf'][0]['enum']:
             raise ValueError('Prompt schema omitted woods route')
     executions = [json.loads(line) for line in (recording / 'execution.jsonl').read_text().splitlines()]
-    initial = [row for row in executions if row.get('side') == 'blue' and 'type' not in row]
+    initial = [row for row in executions if row.get('side') == side and 'type' not in row]
     expected = sum(len(row['decision']['orders']) for row in model_rows)
     if len(initial) != expected:
         raise ValueError('Missing model execution records')

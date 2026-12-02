@@ -791,7 +791,8 @@ func _waves(seen: Dictionary, actions: Dictionary, context: Dictionary) -> Dicti
 		# A counter-attacking unit's new order replaces any posting order issued this decision.
 		if not counter.is_empty(): extras = extras.filter(func(o): return not o.get("units",[]).any(func(id): return counter[0].units.has(id)))
 		extras.append_array(counter)
-	extras.append_array(_muster(seen,extras))
+	# Medium keeps spare troops in its outposts' works like Easy instead of mustering them home (Gate 1, 2026-12-02).
+	if difficulty == "hard": extras.append_array(_muster(seen,extras))
 	var view := seen.duplicate(true)
 	for unit: Dictionary in view.own.units:
 		if defenders.has(unit.id) or posts.has(unit.id) or lifecycle.garrisons.has(unit.id) or unit.id == expansion_guard or raid_ids.has(unit.id) or unit.id == recon_id or extras.any(func(o): return o.type == "withdraw" and o.units.has(unit.id)): unit.role = "reserved"
@@ -806,7 +807,8 @@ func _waves(seen: Dictionary, actions: Dictionary, context: Dictionary) -> Dicti
 	if _flag("relaxed_gates") and phase == "massing" and ready and attack_wait >= 0.0 and base_odds > 0.0:
 		var waited: float = float(seen.time)-attack_wait
 		# Medium relaxes its odds gate sooner so a full wave does not idle while Easy strikes first.
-		if difficulty == "medium": waited = INF if _cc_map else waited*ODDS_RELAX_TIME/45.0 # CC maps: waiting only hands the enemy the first strike.
+		# Medium: on CC maps waiting only hands the enemy the first strike; at fortified outposts it keeps Easy's odds gate.
+		if difficulty == "medium": waited = INF if _cc_map else 0.0
 		if waited >= ODDS_BYPASS_TIME:
 			personality.odds = 0.0
 			counters.odds_bypassed += 1
@@ -1105,6 +1107,7 @@ func _technical_recon(seen: Dictionary, out: Array) -> void:
 
 func _raids(seen: Dictionary, out: Array) -> void:
 	if _cc_map and _flag("multi_map_starts"): return
+	if difficulty == "medium" and raid_ids.is_empty(): return # Medium's raid took its best vehicles out of the wave on Fronts (Gate 1, 2026-12-02).
 	var alive: Array = seen.own.units.filter(func(u): return raid_ids.has(u.id))
 	var strength: float = alive.reduce(func(hp,u): return hp+u.hp,0.0)
 	if not raid_ids.is_empty():

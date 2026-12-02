@@ -200,7 +200,7 @@ class OpenRouter:
 
     def quote(self, system, user):
         size = len(self.payload(system, user))
-        if size > self.limits.get("max_prompt_bytes", 60000):
+        if size > self.limits.get("max_prompt_bytes", 120000):
             raise ProviderError("prompt too large: request exceeds prompt byte limit")
         prices = self.limits.get("prices")
         if not prices:
@@ -869,9 +869,10 @@ class Commander:
         text = ""
         transient_retries = 0
         json_retries = 0
+        ask_user = user
         while True:
             try:
-                text, usage, backend = self._ask(system, user)
+                text, usage, backend = self._ask(system, ask_user)
             except TransientError as error:
                 if transient_retries < len(TRANSIENT_BACKOFF):
                     wait = TRANSIENT_BACKOFF[transient_retries]
@@ -892,9 +893,11 @@ class Commander:
                 break
             except json.JSONDecodeError:
                 print("[helper] reply was not JSON (%s, %d chars); %s" % (
-                    usage.get("finish", ""), len(text), "asking again" if json_retries == 0 else "giving up"), flush=True)
-                if json_retries == 0:
+                    usage.get("finish", ""), len(text), "asking again" if json_retries < 2 else "giving up"), flush=True)
+                if json_retries < 2:
                     json_retries += 1
+                    if usage.get("finish", "") == "length":
+                        ask_user = user + "\n[RETRY: Previous reply hit the token limit before closing JSON. Keep reasoning brief and emit at most 4 orders.]"
                     continue
                 break
         if reply is None:
@@ -1004,7 +1007,7 @@ def main():
     parser.add_argument("--max-cost", type=float, help="local USD guard for this helper's lifetime")
     parser.add_argument("--max-calls", type=int, help="maximum outbound attempts, including failures/retries")
     parser.add_argument("--max-tokens", type=int, default=4096, help="capped run output token limit")
-    parser.add_argument("--max-prompt-bytes", type=int, default=60000)
+    parser.add_argument("--max-prompt-bytes", type=int, default=120000)
     parser.add_argument("--pricing-file", help="verified preflight JSON for a capped OpenRouter run")
     parser.add_argument("--ledger", help="persist reservations across helper restarts")
     parser.add_argument("--effort", choices=["off", "low", "medium", "high"], default=EFFORT)
@@ -1036,7 +1039,7 @@ def main():
     if args.max_cost is not None or args.max_calls is not None:
         if args.backend not in ("mock", "openrouter"):
             parser.error("Capped runs require an explicit mock or openrouter backend")
-        if not 1 <= args.max_tokens <= 16000 or not 1 <= args.max_prompt_bytes <= 60000:
+        if not 1 <= args.max_tokens <= 16000 or not 1 <= args.max_prompt_bytes <= 120000:
             parser.error("Invalid prompt/output limit")
         limits = {"max_cost": args.max_cost, "max_calls": args.max_calls, "max_tokens": args.max_tokens,
                   "max_prompt_bytes": args.max_prompt_bytes, "ledger": args.ledger, "effort": args.effort,
