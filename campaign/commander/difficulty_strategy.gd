@@ -150,11 +150,13 @@ func _development(seen: Dictionary) -> void:
 		if _needs_steel() and personality.get("trade",{}).is_empty() and not personality.get("air",false): personality.trade = {"supplier":"steel","batch":4}
 		return
 	# Medium develops only after the opening fight; earlier, Steel tech starved its army against Easy (Gate 1, 2026-12-01).
-	if _ground(seen).size() >= 6 and float(seen.time) >= 300.0 and float(seen.own.economy.gold) >= 600.0:
+	if _ground(seen).size() >= 6 and (not _cc_map or (float(seen.time) >= 300.0 and float(seen.own.economy.gold) >= 600.0)):
 		developed = true
 		personality.miners = maxi(int(personality.miners),3)
-		personality.trade = {"supplier":"steel","batch":4}
-		personality.mix["bradley"] = maxf(float(personality.mix.get("bradley",0)),1.0)
+		# Like Hard, air (and drone) strategies skip the Steel trade: saving for it starved their own units on Fronts.
+		if not personality.get("air",false) and personality.get("focus","") != "drones":
+			personality.trade = {"supplier":"steel","batch":4}
+			personality.mix["bradley"] = maxf(float(personality.mix.get("bradley",0)),1.0)
 	# Transport remains a transport strategy. Other strategies add air only after fielding their core.
 	if difficulty == "hard" and not personality.get("air",false) and _ground(seen).size() >= 8 and float(seen.own.economy.gold) >= 600.0:
 		air_unlocked = true
@@ -196,7 +198,8 @@ func _structures(seen: Dictionary, budget: Array, notes: Array) -> Array:
 	# Optional infrastructure cannot spend the last recruitment payment or stop recruitment while saving.
 	var opening: bool = ["barracks","gold_mine","vehicle_factory"].any(func(k): return not seen.own.economy.buildings.any(func(b): return b.kind == k))
 	var cc_direct: bool = _cc_map and _flag("multi_map_starts")
-	var reserve: float = 0.0 if (opening or cc_direct) else UNIT_RESERVE
+	# Medium spends like Easy: the reserve and investment ring-fence hoarded gold and starved its army (Gate 1, 2026-12-02).
+	var reserve: float = 0.0 if (opening or cc_direct or difficulty != "hard") else UNIT_RESERVE
 	var available := [maxf(0.0,float(budget[0])-reserve)]
 	var out := super(seen,available,notes)
 	if opening or cc_direct or not out.is_empty(): budget[0] = available[0]+reserve
@@ -212,7 +215,7 @@ func _structures(seen: Dictionary, budget: Array, notes: Array) -> Array:
 		if not offered.is_empty(): next = offered[0]
 		break
 	if not next.is_empty():
-		if not cc_direct:
+		if not cc_direct and difficulty == "hard":
 			_save_investment(str(next.kind),float(next.cost),budget)
 		return []
 	if difficulty == "hard" and not cc_direct and posture.secure and developed and seen.own.units.any(func(u): return u.get("has_drone",false)):
@@ -712,7 +715,8 @@ func _allocate(seen: Dictionary) -> Array:
 			var target: String = "secure:"+str(mine_project.site)
 			if guards[0].order.get("target","") != target: out.append({"type":"defend_position","units":[expansion_guard],"target":target})
 	for site: Dictionary in seen.own.sites:
-		if slots <= 0 or _core_count(pool,seen) < CORE: break
+		# Medium leaves its works to the base garrison logic like Easy; side defenders emptied its trenches (Gate 1, 2026-12-02).
+		if difficulty == "medium" or slots <= 0 or _core_count(pool,seen) < CORE: break
 		if not site.get("eligible",false) or (site.state != "built" and not _safe(site.position,seen)) or (site.get("forward",false) and difficulty != "hard"): continue
 		if difficulty == "hard" and not site.get("forward",false): continue # Bunkers were garrisoned above.
 		# Every earlier stage needs its own occupied assignment before extending the line.
@@ -731,7 +735,7 @@ func _allocate(seen: Dictionary) -> Array:
 		slots -= 1
 		if unit.order.get("target","") != "site:"+site.id: out.append({"type":"defend_position","units":[unit.id],"target":"site:"+site.id})
 	for unit: Dictionary in seen.own.units:
-		if old.has(unit.id) and not defenders.has(unit.id) and unit.id != expansion_guard and not wave.has(unit.id):
+		if difficulty != "medium" and old.has(unit.id) and not defenders.has(unit.id) and unit.id != expansion_guard and not wave.has(unit.id):
 			out.append({"type":"withdraw","units":[unit.id],"target":"home"})
 	return out
 
