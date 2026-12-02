@@ -170,5 +170,30 @@ func _run() -> void:
 	var air_orders: Array = cc._air(obs_cc,by_id,{},[])
 	check(air_orders.any(func(o): return o.get("units",[]).has("A1")),"multi_map_starts commands start_4 Apache on non-air personality")
 
+	# Hard on CC maps stops saving for an unaffordable gap (bmp2) after SAVE_TIMEOUT s without a mix purchase.
+	var saver = Fronts.provider_for("armor","hard")
+	saver._cc_map = true
+	var counts := {"infantry":1}
+	var legal := {"infantry":50.0}
+	var waiting := {"bmp2":"gold"}
+	saver.last_mix_buy = 0.0
+	saver._save_now = 30.0
+	check(saver._gap(counts,legal,waiting) == "bmp2","Hard keeps saving for bmp2 before the timeout")
+	saver._save_now = 60.0
+	check(saver._gap(counts,legal,waiting) == "infantry","Hard buys affordable infantry once the save stalls")
+	saver._cc_map = false
+	check(saver._gap(counts,legal,waiting) == "bmp2","Outpost maps (Fronts) keep the old save")
+	saver._cc_map = true
+	saver.last_mix_buy = 60.0
+	check(not saver._stalled(100.0) and saver._stalled(120.0),"Stall resets after a mix purchase")
+	var medium_saver = Fronts.provider_for("armor","medium")
+	medium_saver._cc_map = true
+	medium_saver._save_now = 600.0
+	check(medium_saver._gap(counts,legal,waiting) == "bmp2","Medium is unchanged")
+	var snap_save: Dictionary = saver.export_tactics()
+	var restored_save = Fronts.provider_for("armor","hard")
+	restored_save.restore_tactics(snap_save)
+	check(restored_save.last_mix_buy == 60.0,"restore_tactics preserves last_mix_buy")
+
 	print("PASS test_commander_improvements" if failures == 0 else "FAILED test_commander_improvements: %d" % failures)
 	quit(0 if failures == 0 else 1)

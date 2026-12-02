@@ -65,6 +65,11 @@ var developed := false
 var air_unlocked := false
 var construction_fund := 0.0
 var construction_kind := ""
+# Hard on CC maps whose saves (supplier fee/import, unaffordable mix gap) buy no unit for SAVE_TIMEOUT s spends
+# one decision on affordable mix units, so the army still grows (Two-site Gate 1, 2026-12-02).
+const SAVE_TIMEOUT := 60.0
+var last_mix_buy := 0.0
+var _save_now := 0.0
 var operation := {}
 var isr_operator := ""
 var isr_drone := ""
@@ -303,7 +308,10 @@ func _trade(seen: Dictionary, budget: Array, notes: Array) -> Array:
 			if supplier.supplier == "uas" and not supplier.agreed and budget[0] >= float(supplier.meeting_fee)+50.0:
 				budget[0] -= float(supplier.meeting_fee)
 				return [{"type":"trade","action":"negotiate","supplier":"uas"}]
+	var before: float = budget[0]
 	var out := super(seen,budget,notes)
+	# The base saves for the next supplier fee/import by zeroing the budget.
+	if _stalled(float(seen.time)) and out.is_empty() and budget[0] == 0.0: budget[0] = before
 	if difficulty != "hard" or not out.is_empty() or not posture.secure: return out
 	var trade: Dictionary = seen.own.economy.trade
 	if not trade.embassy or trade.idle_trucks < 1: return out
@@ -370,9 +378,18 @@ func _builds(seen: Dictionary, actions: Dictionary, budget: Array, notes: Array)
 	var prev_engineers: int = int(personality.get("engineers",0))
 	if difficulty != "easy" and _flag("multi_map_starts") and seen.own.sites.is_empty():
 		personality.engineers = 0
+	_save_now = float(seen.time)
 	out.append_array(super(seen,actions,budget,notes))
 	personality.engineers = prev_engineers
 	out = _limit_builds(out,seen)
+	out = _keep_workers(out,seen)
+	if out.any(func(o): return personality.mix.has(o.product)): last_mix_buy = float(seen.time)
+	return out
+
+func _stalled(now: float) -> bool:
+	return difficulty == "hard" and _cc_map and now-last_mix_buy >= SAVE_TIMEOUT
+
+func _keep_workers(out: Array, seen: Dictionary) -> Array:
 	# Keep 20 working-age workers in reserve while any planned tech building is still unbuilt.
 	if difficulty == "hard" and not (_cc_map and _flag("multi_map_starts") and _ground(seen).size() < 6) and _plan(true).any(func(k): return not seen.own.economy.buildings.any(func(b): return b.kind == k)):
 		var reserve_wa: int = int(seen.own.economy.get("population",{}).get("working_age",100))-20
@@ -384,6 +401,12 @@ func _builds(seen: Dictionary, actions: Dictionary, budget: Array, notes: Array)
 			kept.append(order)
 		return kept
 	return out
+
+func _gap(counts: Dictionary, legal: Dictionary, waiting: Dictionary) -> String:
+	var choice := super(counts,legal,waiting)
+	if choice == "" or legal.has(choice) or not _stalled(_save_now): return choice
+	var filler := super(counts,legal,{}) # Only items it can buy now; the other gaps are just as unaffordable.
+	return choice if filler == "" else filler
 
 func _drones(seen: Dictionary, notes: Array) -> Array:
 	var out := super(seen,notes)
@@ -1198,7 +1221,7 @@ func export_tactics() -> Dictionary:
 	state["lifecycle"] = lifecycle.duplicate(true)
 	state["extra"] = {"defenders":defenders.duplicate(),"raid_ids":raid_ids.duplicate(),"raid_until":raid_until,"raid_next":raid_next,"raid_strength":raid_strength,"raid_reached":raid_reached,
 		"recon_at":recon_at,"recon_id":recon_id,"recon_target":recon_target,"recon_complete":recon_complete,"attack_wait":attack_wait,"expansion_guard":expansion_guard,
-		"mine_project":mine_project.duplicate(true),"mine_next":mine_next,"developed":developed,"air_unlocked":air_unlocked,"construction_fund":construction_fund,"construction_kind":construction_kind,"operation":operation.duplicate(true),"counters":counters.duplicate(),"export_next":personality.get("export_next",0.0),"flags":flags.duplicate(),"flank_wait_since":flank_wait_since}
+		"mine_project":mine_project.duplicate(true),"mine_next":mine_next,"developed":developed,"air_unlocked":air_unlocked,"construction_fund":construction_fund,"construction_kind":construction_kind,"operation":operation.duplicate(true),"counters":counters.duplicate(),"export_next":personality.get("export_next",0.0),"flags":flags.duplicate(),"flank_wait_since":flank_wait_since,"last_mix_buy":last_mix_buy}
 	state["posture"] = {"posts":posts.duplicate(),"threats":threats.duplicate(true),"prep":prep.duplicate(true)}
 	return state
 
@@ -1235,6 +1258,7 @@ func restore_tactics(state: Dictionary) -> void:
 	personality.export_next = extra.export_next
 	if extra.has("flags"): flags = DEFAULT_FLAGS.merged(extra.flags,true)
 	flank_wait_since = float(extra.get("flank_wait_since",-1.0))
+	last_mix_buy = float(extra.get("last_mix_buy",0.0))
 	posts = state.posture.posts.duplicate()
 	threats = state.posture.threats.duplicate(true)
 	prep = state.posture.prep.duplicate(true)
