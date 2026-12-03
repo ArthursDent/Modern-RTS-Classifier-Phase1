@@ -489,11 +489,21 @@ func _watch(seen: Dictionary) -> void:
 func _secure(seen: Dictionary) -> bool:
 	if seen.get("outposts",[]).is_empty(): return not posture.threatened if _flag("multi_map_starts") else true
 	if seen.holds.size() < 2: return false
+	return _holds_defended(seen)
+
+func _holds_defended(seen: Dictionary) -> bool:
 	for hold: Dictionary in seen.holds:
 		if seen.own.sites.any(func(s): return s.id == hold.id+":0" and s.state != "built"): return false
 		var req: float = _hold_need(hold,seen) if (_flag("relaxed_gates") or _flag("strategy_boosts")) else POST_HP
 		if _hold_strength(hold,seen,true) < minf(POST_HP,req): return false
 	return true
+
+# Recover a home point without treating the missing point as an unmet garrison requirement.
+func _recovery_target(seen: Dictionary) -> String:
+	if difficulty != "hard" or seen.get("outposts",[]).is_empty() or seen.holds.size() != 1: return ""
+	for objective: Dictionary in seen.objectives:
+		if str(objective.id).begins_with("outpost:"+str(seen.side)+"_"): return str(objective.id)
+	return ""
 
 # Keep a standing force at every held outpost, larger while an attack is in sight there.
 func _post(seen: Dictionary) -> Array:
@@ -555,6 +565,7 @@ func _post(seen: Dictionary) -> Array:
 # Defend, then counter-attack: when an attack on a held outpost breaks, that lane's force strikes the enemy outpost opposite.
 func _counter(seen: Dictionary) -> Array:
 	if difficulty != "hard" or phase != "massing" or seen.objectives.is_empty(): return []
+	if _recovery_target(seen) != "": return [] # Recovery keeps the surviving post's guards instead of borrowing them for a lane counter.
 	for hold: Dictionary in _effective_holds(seen):
 		var entry: Dictionary = threats.get(hold.id,{})
 		if entry.is_empty() or float(entry.peak) < BREAK_MIN or float(seen.time)-float(entry.peak_at) > COUNTER_WINDOW: continue
@@ -616,7 +627,7 @@ func _drone_watching(seen: Dictionary, at: Vector2) -> bool:
 func _prepare(seen: Dictionary) -> Array:
 	var target_id: String = prep.get("target",_objective(seen))
 	var targets: Array = seen.objectives.filter(func(o): return o.id == target_id)
-	if targets.is_empty():
+	if targets.is_empty() or (_recovery_target(seen) != "" and target_id != _recovery_target(seen)):
 		counters.prep_aborted += 1
 		prep = {}
 		return []
@@ -855,7 +866,8 @@ func _waves(seen: Dictionary, actions: Dictionary, context: Dictionary) -> Dicti
 	if difficulty == "hard" and phase == "massing":
 		var blockers: Array = lifecycle.readiness.blockers
 		# Defend first: ordinary attacks wait for secure, quiet outposts. Counter-attacks were decided above.
-		var defending: bool = not posture.secure or posture.threatened or (not posture.quiet and not (_cc_map and _flag("multi_map_starts")))
+		var recovering: bool = _recovery_target(seen) != "" and _holds_defended(seen)
+		var defending: bool = (not posture.secure and not recovering) or posture.threatened or (not posture.quiet and not (_cc_map and _flag("multi_map_starts")))
 		if defending:
 			blockers.append("defend_first")
 			personality.attack_at = INF
@@ -992,7 +1004,7 @@ func _lifecycle(seen: Dictionary) -> Array:
 			if near >= BREAK_MIN and _hold_strength(hold,seen,true) < near*350.0 and near > worst:
 				worst = near
 				danger = hold
-		var lost_outpost: bool = not seen.get("outposts",[]).is_empty() and seen.holds.size() < 2
+		var lost_outpost: bool = not seen.get("outposts",[]).is_empty() and seen.holds.size() < 2 and _wave_target != _recovery_target(seen)
 		if not danger.is_empty() or lost_outpost:
 			var aimed: Array = seen.objectives.filter(func(o): return o.id == _wave_target)
 			var target_pos: Vector2 = aimed[0].position if not aimed.is_empty() else (seen.objectives[0].position if not seen.objectives.is_empty() else Vector2.INF)
@@ -1178,6 +1190,11 @@ func decide(seen: Dictionary, actions: Dictionary, context: Dictionary) -> Dicti
 	_stalled_plan(view)
 	if personality.get("weak_lane",false) and phase not in ["attacking","consolidating"]:
 		view.objectives.sort_custom(func(a,b): return _defenders(a.position,view) < _defenders(b.position,view))
+	var recovery := _recovery_target(view)
+	if recovery != "" and phase not in ["attacking","consolidating"]:
+		var target: Dictionary = view.objectives.filter(func(o): return o.id == recovery)[0]
+		view.objectives.erase(target)
+		view.objectives.push_front(target)
 	_development(view)
 	_update_mine(view)
 	_record_operation(view)

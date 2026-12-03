@@ -1,6 +1,6 @@
 # Fronts Hard versus Medium diagnosis
 
-2026-12-02. Free scripted matches only; gameplay sources unchanged from the pre-Main verification in `2b311e5`. This is a diagnosis, not a validated tactics fix.
+2026-12-02. Free scripted matches only. The baseline diagnosis used unchanged gameplay sources from pre-Main verification `2b311e5`; the scoped recovery fix was then implemented and verified below. Overall difficulty ordering remains unverified after the fix.
 
 ## Acceptance check
 
@@ -31,8 +31,25 @@ At 1,800 s, drone-raid Hard Red has 7,452 spare HP against a 900-HP threshold; H
 
 The initial defeat needs separate attention. In drone-raid, Medium first attacks at 120–122 s and Hard at 217–219 s. Hard reserves its opening force across posts/bunkers and recalls surplus to staging. In infantry-rush, Medium buys 11 Bradleys in each orientation while Hard buys none: Medium's development adds them, while Hard retains its strategy's original mix. With Hard Blue, Medium first attacks at 31 s versus Hard's 277 s; at 900 s, Hard has 8,100 spare HP against a 600-HP threshold but only `defend_first` blocks it. These observations do not establish that either opening policy should be removed.
 
-## Next scoped change
+## Agreed fix scope
 
 Implement a Hard-only Fronts recovery operation for a lost home outpost. Keep the surviving point's defence requirement and actual threat checks; explicitly choose the lost point, permit a ready recovery force to launch, and prevent the ownership-count rule alone from recalling that recovery force. Preserve Medium/Easy and Construction-Center map behaviour. Verify order selection, defence retention and recall behaviour with focused fixtures, then repeat these four matches before a broader three-map ordering sweep. Do not claim this alone restores overall Hard > Medium; the opening and army mix can still matter.
+
+## Scoped fix implemented and verified
+
+`difficulty_strategy.gd` now derives a recovery target when Hard has one remaining Fronts outpost and an unheld home point. It prioritizes that home point over weak-lane sorting, cancels preparation at a different enemy point, and avoids borrowing the surviving post's guards for lane counters. Ordinary recovery uses the same remaining-post defence, threat, quiet-time, strength, recon and preparation checks. An active recovery wave is exempt from recall based solely on having fewer than two holds; a critical threat at the surviving post still recalls it. All new branches are Hard/Fronts-only. No saved fields, interface/schema, workbook values or UI changed.
+
+**Checks passed:** nine focused Godot suites (`commander_improvements`, `commander_difficulty`, `commander_policy`, `commander_personalities`, `commander_replay`, `commander_lifecycle`, `fronts_commander`, `fronts_blue_commander`, `world_save`) and four full workbook-backed matches. Fixtures cover both sides, guard retention, weak defence, active/recent threats, save/restore of recovery, ordinary wave recalls, cancellation/escort recall of unrelated preparation, and unchanged Medium targeting. The new recovery fixtures failed before the fix. Final improvements-suite recheck also passed after normalizing its threat fixture to three enemy reports.
+
+The four repeated matches share identical source hashes throughout, preserve the baseline's first loss exactly, and have zero rejected orders. Each launches recovery at its lost home point. Evidence: `outputs/fronts-hvm-recovery-20261202/` (`comparison.json`, `focused-results.json`, `match-and-lifecycle-results.json`, source hashes, per-match JSON and logs); comparison script `outputs/medium-debug/analyze_fronts_recovery.py`. Temporary regression entry points were archived there and removed from `tests/`.
+
+| Strategy | Hard side | First recovery attack | Home point retaken | Hard / Medium outpost-seconds | Hard change from baseline | Result from Hard |
+| --- | --- | --- | --- | --- | --- | --- |
+| Infantry rush | Red | 854 s | South at 1204.1 s | 2910 / 4290 | +258 | Timeout |
+| Infantry rush | Blue | 849 s | South at 1193.6 s | 3068 / 4132 | +434 | Timeout (previously loss) |
+| Drone raid | Red | 1144 s | No | 2503 / 4697 | 0 | Timeout |
+| Drone raid | Blue | 1208 s | No | 2989 / 4211 | 0 | Timeout |
+
+Both drone orientations launch two recovery waves, so their unchanged scores no longer reflect the ownership-count launch deadlock. They still fail to capture. Infantry Blue now lasts the full 1800 s rather than losing at 1788.8 s; its control-time delta includes that longer survival. This fixes recovery behaviour, not the full Hard-versus-Medium ordering. **Next action:** run the 36-cell, three-map Hard/Medium mirror sweep before broader tuning or Main preparation proceeds. Full regression and that broader sweep were not run for this scoped change.
 
 Historical `planning/model-interface-v10-freeze.json` remains unchanged. A later paid collection must fingerprint its actual sources in a new collection; these diagnostics do not authorize Gemma validation or Main.

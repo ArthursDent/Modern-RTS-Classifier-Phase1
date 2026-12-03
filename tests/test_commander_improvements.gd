@@ -61,7 +61,84 @@ func _base_obs(units: Array, extra := {}) -> Dictionary:
 	obs.merge(extra,true)
 	return obs
 
+func _recovery_obs(side := "red") -> Dictionary:
+	var held := "hold:"+side+"_north"
+	var enemy := "blue" if side == "red" else "red"
+	var units := [_unit("G1","infantry",Vector2(1500,300)),_unit("G2","infantry",Vector2(1500,300))]
+	for i in range(6): units.append(_unit("I%d" % i,"infantry",Vector2(1500,300)))
+	var obs := _base_obs(units,{"side":side,"time":1000.0,"home":Vector2(1500,300),
+		"holds":[{"id":held,"position":Vector2(1500,300)}],
+		"objectives":[{"id":"outpost:"+enemy+"_north","position":Vector2(900,300),"works":[]},
+			{"id":"outpost:"+side+"_south","position":Vector2(1500,1140),"works":[]}],
+		"outposts":[{"id":"outpost:"+side+"_north","owner":side},{"id":"outpost:"+side+"_south","owner":enemy}],
+	})
+	obs.own.sites = [{"id":held+":0","position":Vector2(1500,300),"state":"built","eligible":true,"works":["bunker"]}]
+	return obs
+
+func _recovery_checks() -> void:
+	for side: String in ["red","blue"]:
+		var brain = Fronts.provider_for("infantry_rush","hard")
+		var obs := _recovery_obs(side)
+		var held: String = obs.holds[0].id
+		brain.defenders = {"G1":held+":0"}
+		brain.posts = {"G2":held}
+		var decision: Dictionary = brain.decide(obs,{"orders":[],"unavailable":[]},{"events":[]})
+		var attacks: Array = decision.orders.filter(func(o): return o.type == "attack_objective")
+		check(not attacks.is_empty() and attacks.all(func(o): return o.target == "outpost:"+side+"_south"),"Hard %s launches a ready wave at its lost home outpost" % side)
+		check(brain._hold_strength(obs.holds[0],obs,true) >= brain._hold_need(obs.holds[0],obs),"Recovery retains the surviving post's defence")
+		check(not brain.wave.has("G1") and not brain.wave.has("G2"),"Recovery does not take the existing bunker and post guards")
+		check(obs.objectives[0].id != "outpost:"+side+"_south","Recovery does not mutate the caller's observation")
+		var restored = Fronts.provider_for("infantry_rush","hard")
+		restored.restore_tactics(brain.export_tactics())
+		var recall: Array = restored._lifecycle(obs)
+		check(restored.phase == "attacking" and recall.is_empty() and restored.counters.home_recalls == 0,"Restored recovery wave is not recalled just because one outpost is lost")
+		obs.reports = []
+		for i in range(3): obs.reports.append({"id":"E%d" % i,"type":"unit","kind":"rifle","position":Vector2(1500,300),"hp_fraction":1.0,"age":0.0})
+		obs.contacts = obs.reports.map(func(r): return r.id)
+		recall = restored._lifecycle(obs)
+		check(restored.phase == "massing" and recall.any(func(o): return o.target == held),"Critical threat still recalls a recovery wave to the surviving post")
+
+	# Readiness alone cannot bypass a weak post, an active threat, or a recently broken attack.
+	for reason: String in ["weak_post","threat","not_quiet"]:
+		var brain = Fronts.provider_for("infantry_rush","hard")
+		var obs := _recovery_obs()
+		brain.defenders = {"G1":"hold:red_north:0"}
+		brain.posts = {"G2":"hold:red_north"}
+		if reason == "weak_post":
+			obs.home = Vector2(1500,500)
+			for unit: Dictionary in obs.own.units:
+				if unit.id != "G1": unit.position = obs.home
+		elif reason == "threat":
+			obs.reports = [{"id":"E1","type":"unit","kind":"rifle","position":Vector2(1500,300),"hp_fraction":1.0,"age":0.0}]
+			obs.contacts = ["E1"]
+		else:
+			brain.threats = {"hold:red_north":{"peak":3.0,"peak_at":990.0,"last_seen":990.0}}
+		var decision: Dictionary = brain.decide(obs,{"orders":[],"unavailable":[]},{"events":[]})
+		check(not decision.orders.any(func(o): return o.type == "attack_objective") and brain.lifecycle.readiness.blockers.has("defend_first"),"Recovery respects %s instead of bypassing defence through a counter-attack" % reason)
+
+	var ordinary = Fronts.provider_for("infantry_rush","hard")
+	var obs := _recovery_obs()
+	var preparing = Fronts.provider_for("infantry_rush","hard")
+	preparing.defenders = {"G1":"hold:red_north:0"}
+	preparing.posts = {"G2":"hold:red_north"}
+	preparing.phase = "massing"
+	preparing.personality.weak_lane = true
+	preparing.prep = {"target":"outpost:blue_north","escort":["I0"],"spotter":""}
+	obs.own.units[2].position = Vector2(900,300)
+	var recovery_decision: Dictionary = preparing.decide(obs,{"orders":[],"unavailable":[]},{"events":[]})
+	check(preparing.prep.is_empty() and preparing.counters.prep_aborted == 1 and preparing._wave_target == "outpost:red_south","Recovery overrides weak-lane sorting and cancels preparation at an enemy outpost")
+	check(recovery_decision.orders.any(func(o): return o.type == "withdraw" and o.units.has("I0")),"Cancelled preparation recalls its forward escort")
+	obs = _recovery_obs()
+	ordinary.phase = "attacking"
+	ordinary.wave = ["I0","I1"]
+	ordinary._wave_target = obs.objectives[0].id
+	check(not ordinary._lifecycle(obs).is_empty() and ordinary.phase == "massing","An ordinary enemy-outpost wave still recalls when a home outpost is lost")
+	var medium = Fronts.provider_for("infantry_rush","medium")
+	var decision: Dictionary = medium.decide(_recovery_obs(),{"orders":[],"unavailable":[]},{"events":[]})
+	check(decision.orders.any(func(o): return o.type == "attack_objective" and o.target == "outpost:blue_north"),"Medium retains its existing target selection")
+
 func _run() -> void:
+	_recovery_checks()
 	# 1. Ablation flags parsing, overrides, and tactics export/restore round-trip.
 	var parsed := Fronts.parse_flags("active_defense=0, tempo_economy=false, relaxed_gates=1")
 	check(parsed.get("active_defense") == false and parsed.get("tempo_economy") == false and parsed.get("relaxed_gates") == true,"parse_flags parses booleans")
