@@ -148,6 +148,50 @@ class RateLimits(unittest.TestCase):
                 self.assertEqual(send.call_count, 2)
 
 
+class ProviderUsage(unittest.TestCase):
+    def test_missing_usage_retries_and_keeps_uncertain_request_charge(self):
+        good = {"choices": [{"message": {"content": json.dumps(
+            {"orders": [], "annotation": "recovered", "notes": ""})}, "finish_reason": "stop"}],
+            "provider": "DeepInfra", "usage": {"prompt_tokens": 10, "completion_tokens": 5, "cost": 0.001}}
+        limits = {"max_cost": 1, "max_calls": 5, "max_tokens": 4096,
+                  "prices": {"prompt": "0.000001", "completion": "0.000005", "input_bound": "0.000001"}}
+        for method in ("decide", "probe"):
+            for bad_usage in ("missing", None, {}, [1]):
+                with self.subTest(method=method, usage=bad_usage):
+                    bad = dict(good)
+                    if bad_usage == "missing":
+                        del bad["usage"]
+                    else:
+                        bad["usage"] = bad_usage
+                    replies = [io.BytesIO(json.dumps(body).encode()) for body in (bad, good)]
+                    with patch.dict(os.environ, {"COMMANDER_HELPER_BACKEND": "openrouter",
+                                                "OPENROUTER_API_KEY": "fake"}, clear=True), \
+                         patch.object(helper, "TRANSIENT_BACKOFF", (0, 0)), \
+                         patch.object(helper.urllib.request, "urlopen", side_effect=replies) as send:
+                        commander = helper.Commander(limits)
+                        if method == "decide":
+                            reply = commander.decide(DroppedConnections._request(None))
+                            self.assertEqual(reply["annotation"], "recovered")
+                            self.assertEqual(reply["usage"]["input_tokens"], 10)
+                        else:
+                            self.assertTrue(commander.probe()["ok"])
+                        self.assertEqual(send.call_count, 2)
+                        self.assertEqual(commander.budget.describe()["attempts"], 2)
+                        self.assertGreater(commander.budget.describe()["charged"], 0.001)
+
+    def test_missing_usage_exhausts_bounded_retries(self):
+        body = {"choices": [{"message": {"content": "{}"}}], "provider": "DeepInfra"}
+        replies = [io.BytesIO(json.dumps(body).encode()) for _ in range(3)]
+        with patch.dict(os.environ, {"COMMANDER_HELPER_BACKEND": "openrouter",
+                                    "OPENROUTER_API_KEY": "fake"}, clear=True), \
+             patch.object(helper, "TRANSIENT_BACKOFF", (0, 0)), \
+             patch.object(helper.urllib.request, "urlopen", side_effect=replies) as send:
+            commander = helper.Commander()
+            with self.assertRaisesRegex(helper.TransientError, "usage"):
+                commander.decide(DroppedConnections._request(None))
+            self.assertEqual(send.call_count, 3)
+
+
 class DroppedConnections(unittest.TestCase):
     """A transient network/DNS/timeout error is retried with backoff, then reported as an error, never left unanswered."""
 
@@ -597,6 +641,41 @@ class PlaybookRAGTests(unittest.TestCase):
         self.assertIn("reject_rejoin_id", ids)
         self.assertIn("defense_recapture_home", ids)
         self.assertEqual(ids[0], "reject_queue_full")
+
+    def test_playbook_fire_mission_rejection_repairs(self):
+        cases = [
+            ("HE needs a known contact report", ("contact:<id>", "contacts", "reports", "smoke", "outpost:", "capture:", "waypoint:", "scout")),
+            ("Out of range", ("fire_range", "Advance closer", "stop", "lay_guns", "in-range target")),
+            ("Reloading", ("between salvos", "Do not re-issue", "every turn", "active mission")),
+            ("Packed", ("gun_deployment < 1", "Stop", "lay_guns", "wait until laid")),
+            ("Laying", ("gun_deployment < 1", "Stop", "lay_guns", "wait until laid")),
+            ("Recovering", ("gun_deployment < 1", "Stop", "lay_guns", "wait until laid")),
+            ("Friendly troops inside blast radius", ("Friendly ground units", "HE blast radius", "Retarget", "clear", 'ammo: "smoke"')),
+        ]
+        fallback = ("LEGAL ORDERS", "units", "ammo", "HE/smoke", "quantity", "1-10", "laid/in-range", "contact:<id>")
+        cases.extend((reason, fallback) for reason in (
+            "Select artillery units", "Choose each battery only once", "Select only your artillery",
+            "Ammunition is HE or smoke", "Choose 1 to 10 salvos per battery", "Unknown fire mission target",
+            "Select living artillery", "Outside the theatre",
+        ))
+        for reason, expected in cases:
+            with self.subTest(reason=reason):
+                results = [
+                    ({"type": "defend_position"}, {"status": "rejected", "reason": "No units assigned"}),
+                    ({"type": "build_unit"}, {"status": "rejected", "reason": "Queue full"}),
+                    ({"type": "fire_mission"}, {"status": "rejected", "reason": reason}),
+                ]
+                hints = helper.retrieve_playbook_hints(self._base_obs(), {}, results)
+                # Priority 10 sorts before the other priority-10 card and priority-11 repair.
+                self.assertEqual(hints[0][0], "reject_fire_mission")
+                self.assertLessEqual(len(hints), 4)
+                for fragment in expected:
+                    self.assertIn(fragment, hints[0][1])
+                repeated = helper.retrieve_playbook_hints(self._base_obs(), {}, results + [
+                    ({"type": "fire_mission"}, {"status": "rejected", "reason": "Unknown fire mission target"}),
+                    results[-1],
+                ])
+                self.assertEqual(repeated, hints)
 
     def test_hard_policy_garrison_cap_and_recon_hints(self):
         obs = self._base_obs()

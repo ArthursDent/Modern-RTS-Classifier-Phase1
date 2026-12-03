@@ -46,6 +46,21 @@
       "reasoning_supported": false,
       "verified_date": "2026-12-02"
     },
+    "google/gemma-3-27b-it": {
+      "developer": "Google",
+      "country": "US",
+      "host": "DeepInfra",
+      "endpoint_tag": "deepinfra/fp8",
+      "quantization": "fp8",
+      "context_length": 131072,
+      "max_completion_tokens": 16384,
+      "usd_per_m_in": 0.08,
+      "usd_per_m_out": 0.16,
+      "usd_per_m_cache_read": null,
+      "structured_outputs": true,
+      "reasoning_supported": false,
+      "verified_date": "2026-12-02"
+    },
     "deepseek/deepseek-v4.1-flash-1017": {
       "developer": "DeepSeek",
       "country": "China",

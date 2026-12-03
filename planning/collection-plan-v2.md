@@ -1,6 +1,6 @@
 # Four-Model, Three-Map Research Collection Plan (v2)
 
-Updated 2026-12-01. **Design locked; paid collection and new spending are NOT yet authorized.** Formal paid execution requires completing all 5 pre-pilot engineering gates (free), verifying Qwen & Scout hosts/prices, and receiving explicit user authorization for the pilot stage first, then the main stage.
+Updated 2026-12-02. **Pilot complete (32/32 recordings); Main paid execution remains unauthorized.** User authorized completing the scripted sweep, rebalancing the forecast, researching Scout replacements, and resizing EC2 on 2026-12-02, then selected Gemma 3 27B for a separate validation pilot. Paid candidate testing remains unauthorized.
 
 Supersedes [collection-plan-v1-draft.md](collection-plan-v1-draft.md) based on Gate 2 scripted stand-in runs, Gate 3 classifier validation (`tools/classifier_data/validate_classifiers.py`), and measured Fronts token/cost telemetry from GPT-OSS-20B and DeepSeek v4.1 Flash.
 
@@ -86,17 +86,41 @@ Calls per model (worst case, zero early wins):
 - Fronts main: `20 × 181 = 3,620` calls
 - **Total per model:** `7,872` calls (**31,488** calls across all 4 models before retries).
 
-Realistic forecast uses today's measured Fronts token profile (`~14k` input / `~2.5k` output tokens/call at `medium` effort). Stress uses worst-case `24k` input / `8,192` output tokens/call with zero caching and zero early wins:
+Pilot-calibrated Main forecast: scale each model's clean pilot spend by `7,624 / 248 = 30.7419` maximum Main/pilot decision slots (GPT-OSS used 237 pilot decisions, so its slot-normalized estimate is about $9.30 rather than $8.89). This assumes pilot-average cost per decision, full-length matches, unchanged medium effort and hosts. It is an extrapolation, not a worst-case token-cost bound: longer observations, retries and price changes can increase spend. No caching discount is assumed beyond the recorded cost. Pilot spend remains separate: $5.128082 clean / $5.343126 cumulative ledger, within its unchanged $15 cap.
 
-| Model | Realistic (72 runs) | Stress (72 runs) | Proposed Pilot Cap | Proposed Main Cap | Total Hard Cap |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `openai/gpt-oss-20b` | ~\$3.55 | ~\$8.70 | \$1.50 | \$10.50 | **\$12** |
-| `qwen/qwen3.6-35b-a3b` | ~\$19.30 | ~\$54.60 | \$4.50 | \$55.50 | **\$60** |
-| `meta-llama/llama-4-scout` | ~\$13–\$17 | ~\$38.25 | \$3.50 | \$41.50 | **\$45** |
-| `deepseek/deepseek-v4.1-flash-1017` | ~\$12.50 | ~\$30.70 | \$5.50 | \$57.50 | **\$63** |
-| **Combined** | **~\$48–\$52** | **~\$132** | **\$15.00** | **\$165.00** | **\$180** |
+| Model | Main forecast (64 runs) | Rebalanced draft Main cap | Headroom |
+| --- | ---: | ---: | ---: |
+| `openai/gpt-oss-20b` | $9.30 | $11.00 | $1.70 |
+| `qwen/qwen3.6-35b-a3b` | $93.87 | $96.00 | $2.13 |
+| `meta-llama/llama-4-scout` (provisional fourth slot) | $26.75 | $28.00 | $1.25 |
+| `deepseek/deepseek-v4.1-flash-1017` | $28.14 | $30.00 | $1.86 |
+| **Combined** | **$158.06** | **$165.00** | **$6.94** |
 
-The runner ledger enforces per-model, per-stage (pilot vs main), and combined cumulative caps across restarts/reruns, stopping before exceeding any cap. Re-forecast Qwen & Scout costs from measured pilot telemetry before authorizing the main stage.
+These are planning allocations only; the frozen pilot plan and existing ledgers are untouched. Main's $165 ceiling and the $180 combined authorization ceiling remain unchanged. The runner enforces per-model, per-stage and combined cumulative caps across restarts/reruns. The current lineup leaves little margin, especially for Qwen; keeping medium effort preserves the pilot configuration but does not guarantee completion within the cap.
+
+### Scout replacement shortlist (free endpoint catalog verified 2026-12-02)
+
+All three listed standard DeepInfra endpoints advertise `structured_outputs` and `response_format`; catalog snapshot: `outputs/scout-replacement-endpoints-20261202.json`. User selected **Gemma 3 27B** as the candidate. No paid candidate probes have been run. Draft `experiments/commander-comparison-v4-multimap-v10/gemma-validation-plan.json` stages the same four pilot groups, both sides, 300 seconds each (8 runs); `run.py --list` verified 8 cells. Proposed separate validation cap: **$1**, not yet authorized. The original pilot plan and ledgers remain untouched.
+
+| Candidate | Developer | Standard endpoint | USD / 1M input / output | Illustrative Main cost |
+| --- | --- | --- | ---: | ---: |
+| [Gemma 3 27B](https://openrouter.ai/google/gemma-3-27b-it) | Google (US) | `deepinfra/fp8` | $0.08 / $0.16 | $11.59 |
+| [Mistral Small 3.2 24B](https://openrouter.ai/mistralai/mistral-small-3.2-24b-instruct) | Mistral (France) | `deepinfra/fp8` | $0.075 / $0.20 | $11.82 |
+| [Llama 3.3 70B](https://openrouter.ai/meta-llama/llama-3.3-70b-instruct) | Meta (US) | `deepinfra/turbo` | $0.10 / $0.32 | $16.77 |
+
+Illustrations use 7,624 calls at 14,000 input / 2,500 output tokens each, not Scout's passive 159-output-token profile. These are unmeasured candidate estimates. Gemma is the first candidate to test if the agreed two-US/two-China developer balance matters; Mistral adds a different family but changes that design contract; Llama retains Meta while changing architecture and size. None is proven to issue active, legal game orders. A matched RAG OFF/ON candidate pilot should check nonempty-order rate, legality, truncation, latency and cost before freezing Main; paid testing requires a separate explicit authorization.
+
+For the selected Gemma candidate, the proposed Main allocation is **GPT-OSS $11 / Qwen $99 / DeepSeek $35 / Gemma $20 = $165**. Combined forecast is **$142.90** ($9.30 + $93.87 + $28.14 + $11.59), leaving **$22.10** of forecast margin. This allocation is conditional on measured Gemma behavior; Main's final lineup is not frozen and Qwen effort remains medium. The separate proposed $1 validation pilot is not included in the $165 Main cap; any authorization must account for it explicitly.
+
+### Main compute preparation
+
+On 2026-12-02, user-authorized resize of EC2 `i-09322998d21928337` in `us-east-1a` from `c7i.large` to **`c7i.2xlarge` (8 vCPU / 16 GiB, x86_64)** completed and was verified with `describe-instances`; instance remains **stopped**. Target Main concurrency is `--jobs 8`. At the pilot's ~920 MB per Fronts match, eight matches need ~7.2 GiB before helpers/OS; longer-match peak memory and eight-way throughput still need a free mock load check after startup. Keep the existing swap and disk. EC2 compute/storage costs are separate from the $165 model-API cap. Do not start paid Main until authorized.
+
+### Pre-Main helper robustness and verification (2026-12-02)
+
+OpenRouter responses with missing, null, empty or non-dictionary `usage` now raise a transient error and use the existing bounded retry path for decisions and probes. Capped failed attempts retain their conservative request reservation. Tests cover recovery, retained charges and retry exhaustion. The historical `model-interface-v10-freeze.json` is preserved: this transport/accounting fix changes a referenced source file without changing the prompt/schema; new collection manifests must fingerprint the changed helper and Playbook. Do not resume a paid output folder frozen against older sources.
+
+Verification passed: **71 Python tests** (`test_commander_helper` 44, `test_model_runner` 5, `test_classifier_comparison` 16, `test_classifier_validation` 6), **9 focused Godot suites** (commander budget/external/async/duel/replay/fire_mission and Fronts pilot/commander/blue_commander), plus **2/2 free mock smoke recordings** (Two-site Red RAG OFF and Fronts Red RAG ON, 30 simulated seconds, 4 decisions per side, zero model errors/rejections). Evidence: `outputs/regression/selected/` and `outputs/pre-main-smoke-20261202/retry/`. The first smoke attempt was invalidated by concurrent source edits; a fresh-ID rerun passed. No paid calls were made.
 
 ## 4. Mandatory Pre-Pilot Engineering Gates (All 5 Free, In Order)
 

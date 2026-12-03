@@ -100,6 +100,40 @@ def retrieve_hints(observation, actions, results=None, history=None, max_cards=M
                     11, "reject_no_units",
                     "Combat/move orders require a non-empty `units` array of live unit IDs from `LEGAL ORDERS` (or omit the order)."
                 ))
+        elif otype == "fire_mission":
+            if "reject_fire_mission" not in seen_repairs:
+                seen_repairs.add("reject_fire_mission")
+                if "he needs a known contact" in reason:
+                    text = (
+                        "HE `fire_mission` requires a `contact:<id>` target from live `contacts` or recent `reports`; "
+                        "scout a contact first, or use `ammo: \"smoke\"` on `outpost:`/`capture:`/`waypoint:` targets."
+                    )
+                elif "out of range" in reason:
+                    text = (
+                        "Target exceeds the battery's `fire_range`. Advance closer, stop and `lay_guns`, "
+                        "or pick an in-range target."
+                    )
+                elif "reloading" in reason:
+                    text = (
+                        "Battery is reloading between salvos. Do not re-issue `fire_mission` every turn "
+                        "while reloading or while an active mission is firing."
+                    )
+                elif any(tok in reason for tok in ("packed", "laying", "recovering")):
+                    text = (
+                        "Battery is not yet deployed (`gun_deployment < 1`). Stop and issue `lay_guns`, "
+                        "then wait until laid before `fire_mission`."
+                    )
+                elif "friendly troops inside blast" in reason:
+                    text = (
+                        "Friendly ground units are inside the HE blast radius. Retarget, wait for friendlies "
+                        "to clear, or use `ammo: \"smoke\"`."
+                    )
+                else:
+                    text = (
+                        "Check `LEGAL ORDERS` for `fire_mission`: live artillery `units`, `ammo` HE/smoke, "
+                        "`quantity` 1-10, a laid/in-range battery, and `contact:<id>` for HE."
+                    )
+                candidates.append((10, "reject_fire_mission", text))
         elif "gold" in reason or "afford" in reason or "cost" in reason:
             if "reject_gold" not in seen_repairs:
                 seen_repairs.add("reject_gold")
