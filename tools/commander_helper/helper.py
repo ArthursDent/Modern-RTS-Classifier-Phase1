@@ -536,6 +536,9 @@ def legal_summary(actions):
         if kind == "build_unit":
             out[kind] = {"products": {p["product"]: p["cost"]["gold"] for p in entry["products"]},
                          "constraints": entry.get("constraints", "One unit per order; shared queues have 5 slots. Count earlier purchases in this response.")}
+            out[kind]["producer_by_product"] = {p["product"]: p["building"] for p in entry["products"] if "building" in p}
+            if "queue_slots" in entry:
+                out[kind]["queue_slots"] = entry["queue_slots"]
         elif kind == "build_work":
             out[kind] = {"engineers": entry["units"], "sites": entry["sites"]}
         elif kind == "trade":
@@ -556,6 +559,8 @@ def legal_summary(actions):
             }
         elif kind == "board":
             out[kind] = {"infantry": entry["units"], "carriers": entry["carriers"]}
+            if entry.get("constraints"):
+                out[kind]["constraints"] = entry["constraints"]
         elif kind in ("return_to_base", "land", "unload", "lay_guns", "recover_guns"):
             out[kind] = {"units": entry["units"]}
         elif kind == "subsidize_birthrate":

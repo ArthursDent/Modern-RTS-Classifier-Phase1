@@ -317,6 +317,24 @@ class DroppedConnections(unittest.TestCase):
 
 
 class StandardPrompt(unittest.TestCase):
+    def test_remaining_error_constraints_survive_legal_compaction(self):
+        actions = {"orders": [
+            {"type": "build_unit", "products": [
+                {"product": "infantry", "building": "barracks", "cost": {"gold": 50}},
+                {"product": "engineer", "building": "barracks", "cost": {"gold": 100}}],
+             "queue_slots": {"barracks": 2}},
+            {"type": "board", "units": ["rifle"], "carriers": ["empty"],
+             "constraints": "trucks carrying goods cannot board infantry"},
+            {"type": "launch_uav", "units": ["operator"], "roles": ["isr"], "targets": ["contact:old", "contact:live"]},
+            {"type": "launch_uav", "units": ["operator"], "roles": ["fpv"], "targets": ["contact:live"]}], "unavailable": []}
+        summary = helper.legal_summary(actions)
+        self.assertEqual(summary["build_unit"]["producer_by_product"], {"infantry": "barracks", "engineer": "barracks"})
+        self.assertEqual(summary["build_unit"]["queue_slots"], {"barracks": 2})
+        self.assertIn("carrying goods", summary["board"]["constraints"])
+        self.assertEqual(summary["launch_uav"][1]["targets"], ["contact:live"])
+        self.assertIn("2 Infantry + 1 Engineer", helper.PRIMER)
+        self.assertIn("current FPV entry", helper.PRIMER)
+
     def test_factual_state_and_eligible_ids_survive_prompt_compaction(self):
         request = DroppedConnections._request(self)
         observation = request["observation"]

@@ -120,9 +120,10 @@ static func available(observation: Dictionary) -> Dictionary:
 		legal.append({"type":"land","units":helicopters,"targets":[],"cost":{},"constraints":"Sets a helicopter down where it is (needed to load or unload); only a factory pad repairs and rearms"})
 	var carriers: Array = observation.own.units.filter(func(u): return int(u.get("capacity",0)) > 0)
 	if not carriers.is_empty():
+		var boardable: Array = carriers.filter(func(u): return not u.get("carrying_goods",false) and float(u.get("cargo_load",0)) < int(u.capacity) and (not u.get("aircraft",false) or u.get("landed",false)))
 		var riders: Array = observation.own.units.filter(func(u): return u.kind == "rifle" and not u.get("has_drone",false)).map(func(u): return u.id)
-		if not riders.is_empty():
-			legal.append({"type":"board","units":riders,"carriers":carriers.map(func(u): return u.id),"cost":{},"constraints":"Infantry walk to the carrier and board while capacity lasts; a Chinook must be landed"})
+		if not riders.is_empty() and not boardable.is_empty():
+			legal.append({"type":"board","units":riders,"carriers":boardable.map(func(u): return u.id),"cost":{},"constraints":"Infantry walk to the carrier and board while capacity lasts; a Chinook must be landed; trucks carrying goods cannot board infantry"})
 		legal.append({"type":"unload","units":carriers.filter(func(u): return float(u.get("cargo_load",0)) > 0.0).map(func(u): return u.id),"cost":{},"constraints":"Drops every rider beside the carrier; a Chinook must be landed"})
 	var unavailable := []
 	for unit: Dictionary in observation.own.units:
@@ -152,7 +153,15 @@ static func available(observation: Dictionary) -> Dictionary:
 			else:
 				unavailable.append({"type":"build_unit","product":item.product,"reason":item.error})
 		if not products.is_empty():
-			legal.append({"type":"build_unit","products":products,"constraints":"One unit per order; paid when queued; up to 5 per building queue"})
+			var queue_slots := {}
+			for building: Dictionary in economy.get("buildings",[]):
+				if float(building.get("build_remaining",0)) > 0.0 or float(building.get("hp",0)) <= 0.0: continue
+				queue_slots[building.kind] = int(queue_slots.get(building.kind,0))+maxi(0,Data.MAX_QUEUE-building.queue.size())
+			if economy.has("production_limits"):
+				queue_slots.clear()
+				for producer: Dictionary in economy.production_limits:
+					if producer.get("operational",true): queue_slots[producer.kind] = int(queue_slots.get(producer.kind,0))+int(producer.slots)
+			legal.append({"type":"build_unit","products":products,"queue_slots":queue_slots,"constraints":"One unit per order; paid when queued; up to 5 per building queue. queue_slots is shared by all products from that building kind; subtract earlier orders in this response."})
 	# Engineer works at named sites.
 	var engineers: Array = observation.own.units.filter(func(u): return u.role in BUILDER_ROLES).map(func(u): return u.id)
 	if sites.is_empty():

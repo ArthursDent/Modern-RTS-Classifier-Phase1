@@ -39,6 +39,8 @@ func _run() -> void:
 	check(not fire.any(func(o): return o.units == [gun.id] and "contact:far" in o.targets),"A target offered to another battery is not offered to this one")
 	var fpv: Array = legal.orders.filter(func(o): return o.type == "launch_uav" and o.roles == ["fpv"])
 	check(fpv.size() == 1 and "contact:near" in fpv[0].targets and "contact:old" not in fpv[0].targets and "contact:far" not in fpv[0].targets,"FPV offers only current in-range contacts")
+	check(Orders.validate({"type":"launch_uav","units":[operator.id],"role":"fpv","size":"small","target":"contact:near"},obs) == "","Current FPV target validates")
+	check(Orders.validate({"type":"launch_uav","units":[operator.id],"role":"fpv","size":"small","target":"contact:old"},obs) == "Attack UAV needs a currently observed target","Stale FPV target is rejected even though HE can use it")
 	gun.reload_s = 5.0
 	other.gun_deployment = 0.0
 	operator.uav_launch_errors = {"isr":"ISR drone already up","fpv":"No Small FPV UAV in stock"}
@@ -65,6 +67,15 @@ func _check_world_economy_offers() -> void:
 		var diplomacy = commander.blue_diplomacy if side == "blue" else commander.red_diplomacy
 		var orders = commander.blue_orders if side == "blue" else commander.orders
 		var context := {"production":production,"economy":bank,"diplomacy":diplomacy}
+		var roster: Dictionary = game.forces._units if side == "blue" else game.forces._enemies
+		var truck: String = game.forces.add_product("cargo_truck",Vector2(250,250)) if side == "blue" else game.forces.add_enemy_product("cargo_truck",Vector2(250,250))
+		roster[truck].freight = {"steel":1}
+		var truck_seen: Dictionary = commander.observation(side)
+		check(truck_seen.own.units.any(func(u): return u.id == truck and u.carrying_goods),side+" observes truck goods")
+		check(not Orders.available(truck_seen).orders.any(func(o): return o.type == "board" and truck in o.carriers),side+" excludes goods-loaded trucks from boarding offers")
+		roster[truck].freight = {}
+		truck_seen = commander.observation(side)
+		check(Orders.available(truck_seen).orders.any(func(o): return o.type == "board" and truck in o.carriers),side+" offers an empty truck for boarding")
 		bank.gold = 10000.0
 		bank.population = 10000.0
 		bank.working_age = 10000.0
@@ -72,10 +83,18 @@ func _check_world_economy_offers() -> void:
 		for i in 5: check(production.queue(first.id,"infantry",bank),side+" fills the first Barracks")
 		var second: String = production.add_building("barracks",first.position+Vector2(30,0),true)
 		var seen: Dictionary = commander.observation(side)
+		var build_offer: Dictionary = Orders.available(seen).orders.filter(func(o): return o.type == "build_unit")[0]
+		check(build_offer.queue_slots.barracks == 5,side+" shares the second Barracks' five free slots across products")
+		check(build_offer.products.any(func(p): return p.product == "engineer" and p.building == "barracks"),side+" identifies Engineers as sharing the Barracks queue")
 		check(Orders.available(seen).orders.any(func(o): return o.type == "build_unit" and o.products.any(func(p): return p.product == "infantry")),side+" offers infantry from the second Barracks")
 		var result: Dictionary = orders.execute({"type":"build_unit","product":"infantry"},seen,game.forces,0.0,context)
 		check(result.status == "accepted" and production.buildings[second].queue.size() == 1,side+" queues infantry at the available second Barracks")
-		for i in 4: check(production.queue(second,"infantry",bank),side+" fills the second Barracks")
+		for i in 3: check(production.queue(second,"infantry",bank),side+" fills the second Barracks")
+		seen = commander.observation(side)
+		build_offer = Orders.available(seen).orders.filter(func(o): return o.type == "build_unit")[0]
+		check(build_offer.queue_slots.barracks == 1,side+" exposes one remaining shared slot")
+		result = orders.execute({"type":"build_unit","product":"engineer"},seen,game.forces,0.0,context)
+		check(result.status == "accepted",side+" can spend the last shared slot on an Engineer")
 		seen = commander.observation(side)
 		check(Orders.validate({"type":"build_unit","product":"infantry"},seen) == "Queue full",side+" still blocks infantry when both queues are full")
 		production.buildings[second].queue.clear()

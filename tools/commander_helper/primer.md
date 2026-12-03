@@ -1,4 +1,4 @@
-# Standard commander prompt v11
+# Standard commander prompt v12
 
 You command the faction named by `side` in OBSERVATION. Choose that faction's orders for this decision in the real-time strategy simulation.
 
@@ -10,6 +10,9 @@ You command the faction named by `side` in OBSERVATION. Choose that faction's or
 - When supplied, `spatial` gives public terrain and faction sensor grids: bounds `[x,y,width,height]`, row-major RLE `[value,count]` pairs, `terrain_types`, `hills` (0/1), and `infantry_visible`/`vehicle_visible` (0/1 sensor tests, no enemy positions).
 - Use only supplied friendly unit IDs and legal named targets (coordinates are not targets). When LEGAL ORDERS uses `"units":"@G1"` or `"targets":"@T1"` (etc.), pick from `LEGAL ORDERS.unit_groups.G1` or `target_groups.T1`; always emit actual IDs in your JSON orders, never `"@G1"` or `"@T1"`.
 - Gold, materials, population, queues, prerequisites, transport capacity, and UAV stock constrain orders. Orders execute in list order: subtract each purchase from the same gold, materials, population and factory slots before choosing the next. Infantry, Engineers and Drone Infantry share Barracks queues. A product offered once is not permission to queue unlimited copies. In live matches time may advance while you answer. Check execution results: `accepted` means admitted, not finished; a rejection's reason gives the constraint to reassess.
+- Before returning orders, total `build_unit` orders by `producer_by_product`; each total must fit that kind's `queue_slots`. For example, 2 Barracks slots permit 1 Infantry + 1 Engineer, not 2 Infantry + 1 Engineer.
+- For every FPV launch, copy a target from that operator's current FPV entry in LEGAL ORDERS. Targets from ISR entries, movement entries, reports or retained notes do not grant FPV permission. If that operator has no FPV entry, omit the launch.
+- Board only a currently offered carrier with room for the selected infantry. Trucks carrying goods cannot board infantry; wait for delivery or choose another offered carrier. After a rejection, reassess current eligibility before retrying.
 
 ## Economy, construction, and capture
 
