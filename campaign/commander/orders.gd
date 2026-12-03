@@ -191,7 +191,17 @@ static func available(observation: Dictionary) -> Dictionary:
 		var deals := []
 		for supplier: Dictionary in trade.suppliers:
 			if supplier.agreed:
-				deals.append({"action":"import","supplier":supplier.supplier,"cost":{"gold_per_unit":supplier.unit_price},"resource":supplier.resource})
+				if supplier.supplier == "uas":
+					var level := 0
+					for factory: Dictionary in economy.get("uav_factories",[]):
+						if factory.operational: level = maxi(level,int(factory.level))
+					for product: String in Diplomacy.UAS_IMPORT_PRICES:
+						var required := 3 if product.begins_with("uas_large_") else (2 if product.begins_with("uas_medium_") else 1)
+						if level >= required:
+							deals.append({"action":"import","supplier":"uas","product":product,"cost":{"gold_per_unit":Diplomacy.UAS_IMPORT_PRICES[product]},
+								"minimum_order":Diplomacy.MIN_ORDER,"order_multiple":Diplomacy.UAS_IMPORT_GROUP})
+				else:
+					deals.append({"action":"import","supplier":supplier.supplier,"cost":{"gold_per_unit":supplier.unit_price},"resource":supplier.resource})
 			else:
 				deals.append({"action":"negotiate","supplier":supplier.supplier,"cost":{"gold":supplier.meeting_fee},"resource":supplier.resource})
 			if supplier.get("export_prices",[]).is_empty():
@@ -215,9 +225,11 @@ static func available(observation: Dictionary) -> Dictionary:
 		if not factory.operational:
 			unavailable.append({"type":"allocate_uav","reason":"UAV Factory under construction"})
 			continue
-		legal.append({"type":"allocate_uav","factory":factory.id,"roles":Data.UAV_ROLES.duplicate(),"sizes":factory.sizes.duplicate(),
+		var sizes_by_role := {"isr":factory.sizes.duplicate(),"attack":factory.sizes.duplicate()}
+		if factory.get("small_isr_locked",false): sizes_by_role.isr.erase("small")
+		legal.append({"type":"allocate_uav","factory":factory.id,"roles":Data.UAV_ROLES.duplicate(),"sizes":factory.sizes.duplicate(),"sizes_by_role":sizes_by_role,
 			"capacity_per_minute":factory.capacity.duplicate(),"current":factory.allocation.duplicate(true),
-			"constraints":"Whole UAVs per minute for one role pool; the sum of rate/capacity over sizes is at most 1"})
+			"constraints":"Whole UAVs per minute for one role pool; use only sizes_by_role[role], set other sizes to zero; the sum of rate/capacity over sizes is at most 1. Small ISR needs the UAS Supplier agreement"})
 		if factory.upgrade_error == "":
 			legal.append({"type":"upgrade_uav_factory","factory":factory.id,"cost":{"gold":factory.upgrade_cost},"seconds":factory.upgrade_seconds,
 				"constraints":"Level %d -> %d unlocks %s UAVs" % [factory.level,factory.level+1,Data.UAV_SIZES[mini(factory.level,2)]]})
@@ -265,7 +277,7 @@ static func option_count(actions: Dictionary) -> Dictionary:
 				n = entry.targets.size()
 			"allocate_uav":
 				for role: String in entry.roles:
-					n += allocations(entry.sizes,entry.capacity_per_minute)-1
+					n += allocations(entry.get("sizes_by_role",{}).get(role,entry.sizes),entry.capacity_per_minute)-1
 		by_type[entry.type] = int(by_type.get(entry.type,0))+n
 	if by_type.has("attack_objective") or by_type.has("defend_position"):
 		# Combat parameters, counted additively (not multiplied into every target): 2 other routes, 5 other priorities,
@@ -409,6 +421,8 @@ static func validate(order: Dictionary, observation: Dictionary) -> String:
 		var allocation: Variant = order.get("allocation")
 		if not allocation is Dictionary or allocation.is_empty():
 			return "allocation is {small, medium, large} UAVs per minute"
+		if factories[0].get("small_isr_locked",false) and order.role == "isr" and float(allocation.get("small",0)) > 0.0:
+			return "Meet the UAS Supplier first"
 		return ""
 	if type == "trade":
 		var trade: Dictionary = observation.own.economy.get("trade",{})
@@ -422,6 +436,8 @@ static func validate(order: Dictionary, observation: Dictionary) -> String:
 			return "Trade action is negotiate, import, negotiate_export, export or cancel_export"
 		if order.action in ["import","export"] and int(order.get("quantity",0)) < 1:
 			return "Quantity must be at least one"
+		if order.action == "import" and order.supplier == "uas" and (not order.get("product","") is String or not Diplomacy.UAS_IMPORT_PRICES.has(order.get("product",""))):
+			return "Choose a UAS type from the offered products"
 		return ""
 	if not order.get("units",[]) is Array:
 		return "units is a list of unit ids"
@@ -871,10 +887,10 @@ func _trade(id: String, order: Dictionary, side: Dictionary, forces, time: float
 			if error == "":
 				error = diplomacy.order_export(order.supplier,int(order.quantity),side.economy,forces)
 		_:
-			error = diplomacy.order_import(order.supplier,int(order.quantity),side.economy,forces)
+			error = diplomacy.order_import(order.supplier,int(order.quantity),side.economy,forces,order.product if order.supplier == "uas" else "",side.get("production"))
 	if error != "":
 		return error
-	orders[id] = {"id":id,"type":"trade","units":[],"target":order.supplier,"action":order.action,"quantity":int(order.get("quantity",0)),
+	orders[id] = {"id":id,"type":"trade","units":[],"target":order.supplier,"action":order.action,"quantity":int(order.get("quantity",0)),"product":order.get("product",""),
 		"point":null,"status":"accepted","issued":time,"ended":-1.0,"reason":""}
 	_end(id,"completed","",time)
 	return ""

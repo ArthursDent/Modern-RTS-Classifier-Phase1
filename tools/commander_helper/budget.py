@@ -3,6 +3,19 @@ from decimal import Decimal
 import json
 from pathlib import Path
 import threading
+import time
+
+
+def replace_with_retry(source, target):
+    """Windows (OneDrive sync, antivirus) can briefly lock the target: retry before failing a paid request."""
+    for attempt in range(8):
+        try:
+            source.replace(target)
+            return
+        except PermissionError:
+            if attempt == 7:
+                raise
+            time.sleep(0.05 * 2 ** attempt)
 
 
 class BudgetLimit(Exception):
@@ -37,7 +50,7 @@ class RequestBudget:
             pending.write_text(json.dumps({"limit": str(self.limit) if self.limit is not None else None,
                 "max_calls": self.max_calls, "charged": str(self.charged),
                 "attempts": self.attempts, "stopped": self.stopped}), encoding="utf-8")
-            pending.replace(self.ledger)
+            replace_with_retry(pending, self.ledger)
 
     def reserve(self, amount):
         amount = Decimal(str(amount))

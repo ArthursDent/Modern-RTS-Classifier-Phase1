@@ -18,8 +18,13 @@ def preflight():
     if not key:
         raise RuntimeError("OPENROUTER_API_KEY is unavailable")
     account = get("key", key)["data"]
+    backup = os.environ.get("OPENROUTER_API_KEY_BACKUP")
+    backup_account = get("key", backup)["data"] if backup and backup != key else None
     catalogue = {m["id"]: m for m in get("models")["data"]}
     result = {"key_valid": True, "key_limit_remaining": account.get("limit_remaining"), "models": {}}
+    if backup_account is not None:
+        result["backup_key_valid"] = True
+        result["backup_key_limit_remaining"] = backup_account.get("limit_remaining")
     for side, model in MODELS.items():
         item = catalogue[model]
         if "structured_outputs" not in item.get("supported_parameters", []):

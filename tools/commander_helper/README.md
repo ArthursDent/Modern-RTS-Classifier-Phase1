@@ -6,9 +6,19 @@ red's observation, legal orders and the results of its last orders to this local
 server; the model replies with structured orders; Godot validates, executes and
 records them. Replays use the recorded orders and never call the model.
 
+Prompt v11 exposes typed UAS imports through the existing `product` field,
+role-specific UAV manufacturing sizes, and explicit shared-queue budgeting.
+These interface fixes change collection fingerprints; start a new collection
+rather than resuming one frozen with the v10 sources.
+
 ## Keys (environment only, never in the repository)
 
 - `OPENROUTER_API_KEY`: OpenRouter, model `anthropic/claude-haiku-5.5`. Tried first.
+- `OPENROUTER_API_KEY_BACKUP`: optional second OpenRouter key. On HTTP 402 (or a
+  403 explicitly identifying an exhausted key limit), switch to this key for the
+  same model and verified host. Both keys share the existing local budget ledger;
+  switching never resets spending or call limits. The paid preflight validates
+  both keys without inference. Keys on the same account share its account credits.
 - `ANTHROPIC_API_KEY`: Anthropic's own API, model `claude-haiku-5-5`, through the
   `anthropic` Python package (`py -m pip install anthropic`). Used when no OpenRouter
   key is set, or for the rest of the run once OpenRouter reports its credits are

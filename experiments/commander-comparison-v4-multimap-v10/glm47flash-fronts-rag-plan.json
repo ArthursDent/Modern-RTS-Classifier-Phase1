@@ -1,0 +1,126 @@
+{
+  "name": "commander-comparison-glm47flash-fronts-rag-v10",
+  "stage": "pilot",
+  "purpose": "GLM-4.7-Flash (Z.ai, Cloudflare, reasoning) as a Chinese reasoning stand-in for Gemma 3 27B: Fronts RAG OFF/ON across all four starts, Blue side, Armor/Medium, 300 s; 8 cells.",
+  "created": "2026-12-02",
+  "interface_version": "v10",
+  "authorization": "User authorized this paid run (cap $1) on 2026-12-02.",
+  "models": [
+    "z-ai/glm-4.7-flash"
+  ],
+  "providers": {
+    "z-ai/glm-4.7-flash": "Cloudflare"
+  },
+  "model_sides": [
+    "blue"
+  ],
+  "decision_interval_s": 10,
+  "time_limit_s": 300,
+  "helper_port_base": 19381,
+  "mission": "Defeat the enemy commander.",
+  "budget": {
+    "stage_max_cost_usd": {
+      "pilot": 1
+    },
+    "max_tokens": 12288,
+    "request_timeout_s": {
+      "z-ai/glm-4.7-flash": 240
+    },
+    "per_model_max_calls": 300,
+    "total_max_cost_usd": 1,
+    "effort": "medium",
+    "per_model_max_cost_usd": {
+      "z-ai/glm-4.7-flash": 1
+    }
+  },
+  "groups": [
+    {
+      "group": "glm-F-s1-rag-off",
+      "map": "fronts",
+      "partition": "pilot",
+      "playbook": false,
+      "start": "start_1",
+      "opponent": "armor",
+      "difficulty": "medium",
+      "seed": 4501,
+      "time_limit_s": 300
+    },
+    {
+      "group": "glm-F-s1-rag-on",
+      "map": "fronts",
+      "partition": "pilot",
+      "playbook": true,
+      "start": "start_1",
+      "opponent": "armor",
+      "difficulty": "medium",
+      "seed": 4501,
+      "time_limit_s": 300
+    },
+    {
+      "group": "glm-F-s2-rag-off",
+      "map": "fronts",
+      "partition": "pilot",
+      "playbook": false,
+      "start": "start_2",
+      "opponent": "armor",
+      "difficulty": "medium",
+      "seed": 4502,
+      "time_limit_s": 300
+    },
+    {
+      "group": "glm-F-s2-rag-on",
+      "map": "fronts",
+      "partition": "pilot",
+      "playbook": true,
+      "start": "start_2",
+      "opponent": "armor",
+      "difficulty": "medium",
+      "seed": 4502,
+      "time_limit_s": 300
+    },
+    {
+      "group": "glm-F-s3-rag-off",
+      "map": "fronts",
+      "partition": "pilot",
+      "playbook": false,
+      "start": "start_3",
+      "opponent": "armor",
+      "difficulty": "medium",
+      "seed": 4503,
+      "time_limit_s": 300
+    },
+    {
+      "group": "glm-F-s3-rag-on",
+      "map": "fronts",
+      "partition": "pilot",
+      "playbook": true,
+      "start": "start_3",
+      "opponent": "armor",
+      "difficulty": "medium",
+      "seed": 4503,
+      "time_limit_s": 300
+    },
+    {
+      "group": "glm-F-s4-rag-off",
+      "map": "fronts",
+      "partition": "pilot",
+      "playbook": false,
+      "start": "start_4",
+      "opponent": "armor",
+      "difficulty": "medium",
+      "seed": 4504,
+      "time_limit_s": 300
+    },
+    {
+      "group": "glm-F-s4-rag-on",
+      "map": "fronts",
+      "partition": "pilot",
+      "playbook": true,
+      "start": "start_4",
+      "opponent": "armor",
+      "difficulty": "medium",
+      "seed": 4504,
+      "time_limit_s": 300
+    }
+  ]
+}

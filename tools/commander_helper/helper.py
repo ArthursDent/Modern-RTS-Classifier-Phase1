@@ -7,6 +7,7 @@ for the scripted commander, and records everything (planning/enemy-commander.md)
 
 Backends, chosen by which key is set (keys come only from the environment):
   OPENROUTER_API_KEY  -> OpenRouter, model anthropic/claude-haiku-5.5 (tried first)
+  OPENROUTER_API_KEY_BACKUP -> same OpenRouter model and host after credit exhaustion
   ANTHROPIC_API_KEY   -> Anthropic's Python SDK, model claude-haiku-5-5
 If OpenRouter reports that its credits are used up (HTTP 402), the helper moves to
 the Anthropic key for the rest of its run, if one is set.
@@ -118,7 +119,7 @@ FIELDS_BY_TYPE = {
     "attack_objective": MOVE_FIELDS, "defend_position": MOVE_FIELDS,
     "withdraw": {"units", "target"}, "hold": {"units", "priority", "withdraw_at"},
     "build_unit": {"product"}, "build_work": {"units", "work", "site"},
-    "trade": {"action", "supplier", "quantity", "price"},
+    "trade": {"action", "supplier", "quantity", "price", "product"},
     "launch_uav": {"units", "role", "size", "target"},
     "return_to_base": {"units"}, "land": {"units"}, "unload": {"units"}, "board": {"units", "carrier"},
     "build_structure": {"units", "kind", "rejoin", "site"},
@@ -225,8 +226,16 @@ class OpenRouter:
                     data = json.loads(response.read().decode("utf-8"))
                 break
             except urllib.error.HTTPError as error:
-                detail = error.read().decode("utf-8", "replace")[:300]
-                if error.code == 402:
+                error_body = error.read().decode("utf-8", "replace")
+                detail = error_body[:300]
+                key_limit = False
+                if error.code == 403:
+                    try:
+                        metadata = json.loads(error_body).get("error", {}).get("metadata", {})
+                        key_limit = metadata.get("limit_source") == "openrouter_key_limit"
+                    except (ValueError, AttributeError):
+                        pass
+                if error.code == 402 or key_limit:
                     raise CreditsExhausted("OpenRouter credits used up: " + detail)
                 if error.code in (408, 429, 500, 502, 503, 504) and attempt + 1 < attempts:
                     time.sleep(2 ** attempt * 2)
@@ -525,7 +534,8 @@ def legal_summary(actions):
     for entry in actions["orders"]:
         kind = entry["type"]
         if kind == "build_unit":
-            out[kind] = {"products": {p["product"]: p["cost"]["gold"] for p in entry["products"]}}
+            out[kind] = {"products": {p["product"]: p["cost"]["gold"] for p in entry["products"]},
+                         "constraints": entry.get("constraints", "One unit per order; shared queues have 5 slots. Count earlier purchases in this response.")}
         elif kind == "build_work":
             out[kind] = {"engineers": entry["units"], "sites": entry["sites"]}
         elif kind == "trade":
@@ -555,6 +565,10 @@ def legal_summary(actions):
         elif kind == "allocate_uav":
             out[kind] = {"roles": entry["roles"], "sizes": entry["sizes"], "capacity_per_min": entry["capacity_per_minute"],
                          "current": entry["current"]}
+            if "sizes_by_role" in entry:
+                out[kind]["sizes_by_role"] = entry["sizes_by_role"]
+            if entry.get("constraints"):
+                out[kind]["constraints"] = entry["constraints"]
         elif kind == "upgrade_uav_factory":
             out[kind] = {"cost": entry["cost"]["gold"], "seconds": entry["seconds"], "effect": entry["constraints"]}
         else:
@@ -781,8 +795,10 @@ class Commander:
             self.backends = [Mock()]
         else:
             if mode in ("auto", "openrouter") and os.environ.get("OPENROUTER_API_KEY"):
-                self.backends.append(OpenRouter(os.environ["OPENROUTER_API_KEY"]))
-                self.backends[-1].limits = self.limits
+                keys = [os.environ["OPENROUTER_API_KEY"], os.environ.get("OPENROUTER_API_KEY_BACKUP")]
+                for key in dict.fromkeys(k for k in keys if k):
+                    self.backends.append(OpenRouter(key))
+                    self.backends[-1].limits = self.limits
             if mode in ("auto", "anthropic") and os.environ.get("ANTHROPIC_API_KEY"):
                 self.backends.append("anthropic")  # Created on first use (needs the SDK).
         self.matches = {}
@@ -828,7 +844,9 @@ class Commander:
                 self.backends.pop(0)
                 if not self.backends:
                     raise ProviderError(str(error) + "; no configured fallback available")
-                print("[helper] switching to %s" % self.backends[0], flush=True)
+                next_backend = self.backends[0]
+                print("[helper] switching to %s (same cumulative budget)" % (
+                    next_backend if isinstance(next_backend, str) else next_backend.name), flush=True)
 
     def probe(self):
         """One real, tiny request through the configured backend and budget: the model must answer in the order schema."""

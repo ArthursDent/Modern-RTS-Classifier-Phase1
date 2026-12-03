@@ -84,6 +84,9 @@ fi
 export GODOT
 echo "Godot:  $GODOT ($("$GODOT" --version))"
 
+# 2b. Fresh tree has no .godot cache; without it Terrain3D never loads and Two-site/Fronts cells time out
+"$GODOT" --headless --path "$REPO_ROOT" --import >/dev/null 2>&1 || true
+
 # 3. Optional lightweight Python venv for post-pilot classifier export/validation
 PYTHON_BIN="$(command -v python3)"
 if [ "$INSTALL_CLASSIFIER_DEPS" = "1" ]; then

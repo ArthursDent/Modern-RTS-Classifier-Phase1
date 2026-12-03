@@ -17,6 +17,80 @@ spec.loader.exec_module(helper)
 
 
 class ProviderSelection(unittest.TestCase):
+    def test_preflight_validates_both_keys_without_serializing_secrets(self):
+        spec = importlib.util.spec_from_file_location("backup_preflight", Path(helper.__file__).with_name("preflight.py"))
+        preflight = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(preflight)
+        calls = []
+        def get(path, key=None):
+            calls.append((path, key))
+            if path == "key":
+                return {"data": {"limit_remaining": 0 if key == "primary-secret" else 100}}
+            return {"data": [{"id": "test/model", "supported_parameters": ["structured_outputs"],
+                              "pricing": {}, "context_length": 10000}]}
+        with patch.dict(os.environ, {"OPENROUTER_API_KEY": "primary-secret",
+                                     "OPENROUTER_API_KEY_BACKUP": "backup-secret"}, clear=True), \
+             patch.object(preflight, "get", side_effect=get), \
+             patch.object(preflight, "MODELS", {"m": "test/model"}):
+            result = preflight.preflight()
+        self.assertEqual(calls, [("key", "primary-secret"), ("key", "backup-secret"), ("models", None)])
+        self.assertTrue(result["backup_key_valid"])
+        self.assertEqual(result["backup_key_limit_remaining"], 100)
+        self.assertNotIn("secret", json.dumps(result))
+
+    def test_backup_key_recovers_credit_failure_without_changing_model_host_or_budget(self):
+        limits = {"max_cost": 1, "max_calls": 5, "max_tokens": 4096, "provider": "Fireworks",
+                  "prices": {"prompt": "0.000001", "completion": "0.000005", "input_bound": "0.000001"}}
+        good = {"choices": [{"message": {"content": "{}"}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "cost": 0.001}}
+        for code, metadata in ((402, {}), (403, {"limit_source": "openrouter_key_limit"})):
+            with self.subTest(code=code), patch.dict(os.environ, {
+                "COMMANDER_HELPER_BACKEND": "openrouter", "OPENROUTER_API_KEY": "primary-secret",
+                "OPENROUTER_API_KEY_BACKUP": "backup-secret", "ANTHROPIC_API_KEY": "unused"}, clear=True):
+                commander = helper.Commander(limits)
+                before = commander.budget
+                error = urllib.error.HTTPError("u", code, "exhausted", {}, io.BytesIO(json.dumps(
+                    {"error": {"message": "x" * 350, "metadata": metadata}}).encode()))
+                with patch.object(helper.urllib.request, "urlopen", side_effect=[error, io.BytesIO(json.dumps(good).encode())]) as send, \
+                     patch("sys.stdout", new_callable=io.StringIO) as log:
+                    commander._ask("rules", "observation")
+                requests = [call.args[0] for call in send.call_args_list]
+                self.assertEqual([r.get_header("Authorization") for r in requests],
+                                 ["Bearer primary-secret", "Bearer backup-secret"])
+                self.assertEqual(requests[0].data, requests[1].data)
+                self.assertIs(commander.budget, before)
+                self.assertEqual(commander.budget.describe()["attempts"], 2)
+                self.assertGreater(commander.budget.describe()["charged"], 0.001)
+                self.assertNotIn("secret", log.getvalue())
+                self.assertEqual([b.name for b in commander.backends], ["openrouter"])
+
+    def test_backup_key_cannot_reset_budget_and_duplicate_key_is_not_retried(self):
+        for backup in ("primary", "backup"):
+            with self.subTest(backup=backup), patch.dict(os.environ, {
+                "COMMANDER_HELPER_BACKEND": "openrouter", "OPENROUTER_API_KEY": "primary",
+                "OPENROUTER_API_KEY_BACKUP": backup}, clear=True):
+                commander = helper.Commander({"max_cost": 1, "max_calls": 1})
+                with patch.object(helper.OpenRouter, "quote", return_value=0.1), \
+                     patch.object(helper.OpenRouter, "ask", side_effect=helper.CreditsExhausted("empty")) as send:
+                    with self.assertRaises(helper.ProviderError):
+                        commander._ask("s", "u")
+                    self.assertEqual(send.call_count, 1)
+
+    def test_other_http_errors_do_not_switch_keys(self):
+        for code in (401, 403, 429):
+            with self.subTest(code=code), patch.dict(os.environ, {
+                "COMMANDER_HELPER_BACKEND": "openrouter", "OPENROUTER_API_KEY": "primary",
+                "OPENROUTER_API_KEY_BACKUP": "backup"}, clear=True):
+                commander = helper.Commander({"max_cost": 1, "max_calls": 5})
+                error = urllib.error.HTTPError("u", code, "denied", {}, io.BytesIO(b'{}'))
+                with patch.object(helper.OpenRouter, "quote", return_value=0.1), \
+                     patch.object(helper.urllib.request, "urlopen", side_effect=error) as send, \
+                     patch.object(helper.time, "sleep"):
+                    with self.assertRaises(helper.ProviderError):
+                        commander._ask("s", "u")
+                    self.assertEqual(send.call_count, 1)
+                    self.assertEqual(commander.backend().key, "primary")
+
     def test_fallback_is_restricted_to_verified_hosts(self):
         backend = helper.OpenRouter("fake")
         backend.limits = {"provider": ["Parasail", "DeepInfra"]}
@@ -338,6 +412,28 @@ class StandardPrompt(unittest.TestCase):
 
 
 class NewerOrders(unittest.TestCase):
+    def test_uas_product_and_allocation_limits_reach_the_model_and_executor(self):
+        order = helper._order("trade", action="import", supplier="uas", quantity=10,
+                              product="uas_small_isr")
+        self.assertEqual(helper.clean_order(order)[0], {
+            "type": "trade", "action": "import", "supplier": "uas", "quantity": 10,
+            "product": "uas_small_isr"})
+        choices = [{"action": "import", "supplier": "uas", "product": "uas_small_isr",
+                    "cost": {"gold_per_unit": 20}, "minimum_order": 10, "order_multiple": 10}]
+        summary = helper.legal_summary({"orders": [
+            {"type": "trade", "actions": choices},
+            {"type": "allocate_uav", "roles": ["isr", "attack"], "sizes": ["small"],
+             "sizes_by_role": {"isr": [], "attack": ["small"]},
+             "capacity_per_minute": {"small": 10}, "current": {},
+             "constraints": "Small ISR needs the UAS Supplier agreement"},
+            {"type": "build_unit", "products": [{"product": "infantry", "cost": {"gold": 50}}],
+             "constraints": "One unit per order; up to 5 per building queue"}], "unavailable": []})
+        self.assertEqual(summary["trade"], choices)
+        self.assertEqual(summary["allocate_uav"]["sizes_by_role"], {"isr": [], "attack": ["small"]})
+        self.assertIn("Supplier", summary["allocate_uav"]["constraints"])
+        self.assertIn("5 per building queue", summary["build_unit"]["constraints"])
+        self.assertIn("subtract each purchase", helper.PRIMER)
+
     """Aircraft, transport and construction orders reach the model's schema, prompt and reply handling."""
 
     def test_gun_orders_and_deployment_reach_prompt(self):

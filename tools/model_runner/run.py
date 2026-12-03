@@ -19,6 +19,10 @@ sys.path.insert(0, str(ROOT / 'tools/fronts_pilot'))
 import run as fronts  # RULES, inspect_recording for Fronts recordings
 
 
+sys.path.insert(0, str(ROOT / 'tools/commander_helper'))
+from budget import replace_with_retry
+
+
 class BudgetLedger:
     """Thread-safe persistent cumulative spend ledger enforcing per-model, per-stage, and total caps."""
 
@@ -39,7 +43,7 @@ class BudgetLedger:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         pending = self.path.with_suffix('.tmp')
         pending.write_text(json.dumps(self.data, indent=2) + '\n', encoding='utf-8')
-        pending.replace(self.path)
+        replace_with_retry(pending, self.path)
 
     def save(self):
         with self._lock:

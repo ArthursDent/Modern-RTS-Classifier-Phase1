@@ -529,13 +529,15 @@ func _red_economy_view(side := "red") -> Dictionary:
 			"build_remaining":building.build_remaining,"queue":building.queue.map(func(q): return {"product":q.product,"remaining":q.remaining})})
 		for product: String in Data.BUILDINGS[building.kind].products:
 			if not makers.has(product):
-				makers[product] = building
+				makers[product] = []
+			makers[product].append(building)
 	var catalogue := []
 	for product: String in Data.PRODUCTS:
 		var spec: Dictionary = Data.PRODUCTS[product]
-		var maker: Dictionary = makers.get(product,{})
-		var error := "No %s" % Data.BUILDINGS.get(spec.get("building",""),{}).get("name","building") if maker.is_empty() \
-			else producer.queue_error(maker.id,product,bank.gold,bank.stockpiles,producer.available_population(bank),bank)
+		var error := "No %s" % Data.BUILDINGS.get(spec.get("building",""),{}).get("name","building")
+		for maker: Dictionary in makers.get(product,[]):
+			error = producer.queue_error(maker.id,product,bank.gold,bank.stockpiles,producer.available_population(bank),bank)
+			if error == "": break
 		var entry := {"product":product,"building":spec.get("building",""),"cost":Production.price(product,bank),
 			"seconds":float(spec.get("seconds",0.0)),"error":error}
 		var materials: Dictionary = Diplomacy.production_inputs(spec.get("building",""),product)
@@ -598,7 +600,7 @@ func _red_economy_view(side := "red") -> Dictionary:
 		factories.append({"id":building.id,"operational":producer.operational(building.id),"level":level,
 			"upgrade_remaining":float(building.get("upgrade_remaining",0.0)),"upgrade_error":producer.upgrade_error(building.id,bank.gold),
 			"upgrade_cost":Production.uav_upgrade_cost(level),"upgrade_seconds":Production.uav_upgrade_seconds(level),
-			"sizes":Data.UAV_SIZES.slice(0,level),"capacity":capacity,
+			"sizes":Data.UAV_SIZES.slice(0,level),"capacity":capacity,"small_isr_locked":producer.uav_import_locked,
 			"allocation":{"isr":producer.uav_allocation(building.id,"isr"),"attack":producer.uav_allocation(building.id,"attack")}})
 	return {"gold":bank.gold,"baseline_per_second":mining.baseline_rate(producer),"base_income_per_second":bank.income_per_minute/60.0,
 		"mining":{"miner_load_per_second":Mining.LOAD_RATE,"miner_ore_per_second":Mining.ORE_RATE,"miner_trip_capacity":Mining.CAPACITY,
