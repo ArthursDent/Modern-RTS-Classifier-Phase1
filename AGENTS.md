@@ -11,7 +11,7 @@ The main chat is the principal. Start with the current handoff at the top of [th
 
 ## Integrated theatre checklist
 
-When a feature reaches the merged world, finish its campaign rules, world UI/rendering/input, balance-workbook data where applicable, and save/load state together. Keep saves development-only: bump the version and do not migrate old saves. Add focused tests for the rules and the normal world entry point.
+When a feature reaches the merged world, finish its campaign rules, world UI/rendering/input, balance-workbook data where applicable, and save/load state together. Keep saves development-only: bump the version and do not migrate old saves. Add focused tests for the rules and the normal world entry point. Append new checks to the existing domain `tests/test_*.gd` suite (`test_commander_*`, `test_world_*`, the subsystem's rule suite) instead of adding a new test file per slice; keep each suite under about 45 s, reset shared state between sub-tests, and put any multi-minute full-match play-out in `SOAK` in `tools/run_regression.py` (run with `--soak` at milestones).
 
 ## Optional specialists
 

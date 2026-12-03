@@ -2,9 +2,11 @@
 
     python tools/run_regression.py                 # every tests/test_*.gd and tests/test_*.py
     python tools/run_regression.py --smoke         # quick set for shared-rule changes
+    python tools/run_regression.py --soak          # only the multi-minute full-match suites (milestone runs)
     python tools/run_regression.py test_world_save test_forces
 
-Logs and results.json go to outputs/regression/<full|smoke|selected>/.
+Logs and results.json go to outputs/regression/<full|smoke|soak|selected>/.
+The default run skips SOAK suites; name one explicitly to run it alone.
 Set the GODOT environment variable to use another Godot executable.
 """
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -26,9 +28,27 @@ GODOT = os.environ.get('GODOT') or str(Path(os.environ.get('LOCALAPPDATA', ''))
 SMOKE = '''
     balance_sheet commander_parity commander_replay
     defense drones economy forces fuel mining movement population trade
-    world_combat world_economy world_orders world_save world_selection
-    world_two_site_capture world_two_site_map world_two_site_unlocks
+    world_economy world_orders world_save world_selection
+    world_two_site_unlocks
 '''.split()
+
+# Multi-minute full-match play-outs (100-575 s each in the last full run). Milestone-only.
+SOAK = '''
+    commander_external commander_policy_lift commander_air commander_personalities
+    two_site_commander_review hard_fieldcraft combat_playtest
+    fronts_air fronts_strategies fronts_commander
+    world_two_site_chains world_two_site_access world_two_site_pair world_two_site_trade
+    world_two_site_center_loss world_two_site_services world_two_site_embassy
+    cargo_truck strategy_maps export_hub export_rail experiment_starts rail
+    world_two_site_map world_two_site_capture
+    embassy_standing production terrain_seed commander_economy
+    logistics_center logistics_step3 view_throttle_members world_combat
+'''.split()
+
+
+def is_soak(suite):
+    return suite.removeprefix('test_') in SOAK or suite.startswith('test_helicopter_')
+
 
 FATAL_MARKERS = (
     'SCRIPT ERROR:',
@@ -373,8 +393,9 @@ def build_parser():
     parser = argparse.ArgumentParser()
     parser.add_argument('suites', nargs='*', help='suite names, e.g. test_world_save')
     parser.add_argument('--smoke', action='store_true')
-    parser.add_argument('--workers', type=int, default=max(1, (os.cpu_count() or 2) // 2 - 1),
-        help='parallel suites (default: about physical cores minus one)')
+    parser.add_argument('--soak', action='store_true', help='run only the long full-match suites')
+    parser.add_argument('--workers', type=int, default=6,
+        help='parallel suites')
     # The slowest passing suites took about 300 s with three running at once.
     parser.add_argument('--timeout', type=int, default=900, help='seconds per suite')
     parser.add_argument('--fail-fast', action='store_true',
@@ -386,16 +407,18 @@ def build_parser():
 def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.smoke and args.suites:
-        parser.error('use --smoke or suite names, not both')
+    if args.smoke + args.soak + bool(args.suites) > 1:
+        parser.error('use only one of --smoke, --soak or suite names')
 
     available = discover_suites(ROOT)
     if args.smoke:
         wanted = ['test_' + s for s in SMOKE]
     elif args.suites:
         wanted = [s if s in available else ('test_' + s if 'test_' + s in available else s) for s in args.suites]
+    elif args.soak:
+        wanted = sorted(s for s in available if is_soak(s))
     else:
-        wanted = sorted(available)
+        wanted = sorted(s for s in available if not is_soak(s))
     missing = [s for s in wanted if s not in available]
     if missing:
         parser.error('no such suite: ' + ', '.join(missing))
@@ -404,7 +427,7 @@ def main(argv=None):
         print(f'{len(wanted)} suites, {args.workers} workers, {args.timeout}s timeout')
         return 0
 
-    out_dir = ROOT / 'outputs/regression' / ('smoke' if args.smoke else 'selected' if args.suites else 'full')
+    out_dir = ROOT / 'outputs/regression' / ('smoke' if args.smoke else 'soak' if args.soak else 'selected' if args.suites else 'full')
     out_dir.mkdir(parents=True, exist_ok=True)
     durations = _load_known_durations(out_dir, ROOT)
     # Start the slowest suites first so heavy two-site runs do not pile up at the end.

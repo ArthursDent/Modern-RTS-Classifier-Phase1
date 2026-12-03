@@ -1,5 +1,8 @@
 extends SceneTree
 
+# Merged short commander rule checks. Each sub-test builds its own Match/Orders, so no state carries over.
+# Add new small commander rule checks here as another `_check_*` call instead of a new tests/ file.
+const Orders = preload("res://campaign/commander/orders.gd")
 const Match = preload("res://campaign/commander/match.gd")
 const Scripted = preload("res://campaign/commander/scripted_commander.gd")
 const Recorder = preload("res://campaign/commander/recorder.gd")
@@ -12,6 +15,42 @@ func check(ok: bool, message: String) -> void:
 		printerr("FAIL: ",message)
 
 func _initialize() -> void:
+	_check_invalid_order_type()
+	_check_miner_resources()
+	_check_spatial_capture()
+	print("PASS: commander rules (invalid order types, miner resources, spatial capture)" if failures == 0 else "FAILED test_commander_rules")
+	quit(0 if failures == 0 else 1)
+
+func _check_invalid_order_type() -> void:
+	var orders := Orders.new()
+	for invalid: Variant in [null, 3, {}, []]:
+		var result: Dictionary = orders.execute({"type":invalid},{},null,0.0)
+		check(result.status == "rejected" and result.reason != "","malformed order type was not rejected: "+str(invalid))
+	check(orders.orders.is_empty() and orders.assigned.is_empty(),"malformed orders changed active assignments")
+
+func _check_miner_resources() -> void:
+	var match_game := Match.new({"scenario":"economy","condition":"accelerated","record":false,
+		"provider":Scripted.new(),"blue_provider":Scripted.new()})
+	for kind: String in ["iron_mine","rare_earth_mine"]:
+		var expected := "iron" if kind == "iron_mine" else "rare_earth"
+		var before := {}
+		for side: String in ["blue","red"]:
+			var roster: Dictionary = match_game.forces._units if side == "blue" else match_game.forces._enemies
+			var producer = match_game.production if side == "blue" else match_game.red_production
+			before[side] = roster.keys()
+			var builder: Dictionary = roster.values().filter(func(u): return u.get("builder",false))[0]
+			var id: String = producer.add_building(kind,builder.position)
+			producer.buildings[id].build_remaining = 0.01
+			builder.build_project = id
+			builder.destination = null
+		match_game._step_economy(0.02)
+		for side: String in ["blue","red"]:
+			var roster: Dictionary = match_game.forces._units if side == "blue" else match_game.forces._enemies
+			var miners: Array = roster.values().filter(func(u): return u.id not in before[side] and u.get("miner",false))
+			check(miners.size() == 1 and miners[0].get("resource","") == expected,
+				side+" included "+kind+" Miner keeps its resource through the normal Match economy callback: "+str(miners))
+
+func _check_spatial_capture() -> void:
 	var m := Match.new({"match_id":"test-commander-capture","provider":Scripted.new({}),"scenario":"economy","condition":"accelerated","capture_spatial":true,"fire_support_start":true})
 	check(m.forces._units.values().any(func(u): return u.has("artillery")) and m.forces._enemies.values().any(func(u): return u.has("artillery")),"Research start gives both factions artillery")
 	check(m.red_economy.stockpiles.uas_small_isr == m.blue_economy.stockpiles.uas_small_isr and m.red_economy.stockpiles.uas_small_isr >= 3,"Research start gives matched ISR stock")
@@ -39,5 +78,3 @@ func _initialize() -> void:
 		var file := FileAccess.open(path,FileAccess.WRITE)
 		file.store_string(JSON.stringify(row))
 		file.close()
-	if failures == 0: print("PASS: synchronized public terrain and faction detection capture through recorded decision")
-	quit(0 if failures == 0 else 1)
