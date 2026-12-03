@@ -1,6 +1,6 @@
 # Fronts Hard versus Medium diagnosis
 
-2026-12-02. Free scripted matches only. The baseline diagnosis used unchanged gameplay sources from pre-Main verification `2b311e5`; the scoped recovery fix was then implemented and verified below. Overall difficulty ordering remains unverified after the fix.
+2026-12-02. Free scripted matches only. The baseline diagnosis used unchanged gameplay sources from pre-Main verification `2b311e5`; the scoped recovery fix was then implemented and verified below. The broader sweep and full regression are complete; Fronts control-time ordering remains inverted.
 
 ## Acceptance check
 
@@ -50,6 +50,23 @@ The four repeated matches share identical source hashes throughout, preserve the
 | Drone raid | Red | 1144 s | No | 2503 / 4697 | 0 | Timeout |
 | Drone raid | Blue | 1208 s | No | 2989 / 4211 | 0 | Timeout |
 
-Both drone orientations launch two recovery waves, so their unchanged scores no longer reflect the ownership-count launch deadlock. They still fail to capture. Infantry Blue now lasts the full 1800 s rather than losing at 1788.8 s; its control-time delta includes that longer survival. This fixes recovery behaviour, not the full Hard-versus-Medium ordering. **Next action:** run the 36-cell, three-map Hard/Medium mirror sweep before broader tuning or Main preparation proceeds. Full regression and that broader sweep were not run for this scoped change.
+Both drone orientations launch two recovery waves, so their unchanged scores no longer reflect the ownership-count launch deadlock. They still fail to capture. Infantry Blue now lasts the full 1800 s rather than losing at 1788.8 s; its control-time delta includes that longer survival. This fixes recovery behaviour, not the full Hard-versus-Medium ordering. At this stage, the broader sweep and full regression were still pending; both were subsequently completed below.
 
-Historical `planning/model-interface-v10-freeze.json` remains unchanged. A later paid collection must fingerprint its actual sources in a new collection; these diagnostics do not authorize Gemma validation or Main.
+## Broader three-map sweep (2026-12-02)
+
+The requested post-recovery sweep completed through `tools/strategy_batch.py`: six mirrored strategies, both Hard/Medium orientations, all three maps, `start_1`, seed 1, 1,800 simulated seconds, six workers. **36/36 saved, zero errors, zero rejected orders, exit 0.** Final source hashes exactly match the starting manifest. Evidence: `outputs/strategy-batch/gate1-hvm-recovery-20261202/` (`manifest.json`, `results.json`, `summary.md`, `verification.json`, per-match JSON/logs); reproducible comparison: `outputs/analyze_hvm_recovery_sweep.py`.
+
+| Map | Hard wins | Medium wins | Timeouts | Previous Hard W/L/T | Mean Hard / Medium outpost-seconds |
+| --- | ---: | ---: | ---: | --- | --- |
+| Original | 8 | 2 | 2 | 8/2/2 | N/A |
+| Two-site | 6 | 3 | 3 | 6/3/3 | N/A |
+| Fronts | 3 | 0 | 9 | 3/1/8 | 3285 / 3619 (previously 3228 / 3673) |
+| All | 17 | 5 | 14 | 17/6/13 | Fronts only |
+
+All 24 Original/Two-site cells reproduce the previous sweep on result, time, control time, ownership changes, builds and rejections. All four focused Fronts infantry-rush/drone-raid recovery matches reproduce exactly on those fields. Across the remaining Fronts strategies, winners, finish times and ownership/control-time results are unchanged; only air Hard Red and turtle Hard Blue have small build-count differences. Infantry-rush improves by +258/+434 Hard outpost-seconds, and its Hard Blue loss becomes a timeout. Drone-raid still fails to retake its lost point in both orientations.
+
+The scoped recovery fix is validated more broadly, but **Fronts control-time ordering remains inverted** by about 334 mean outpost-seconds. **The user accepted balance as complete on 2026-12-02.** This gap is an accepted limitation; further opening/army-mix diagnosis or tuning is not queued unless requested.
+
+**Full regression passed: 256/256 suites**, `tools/run_regression.py --workers 6`, 1730.4 s, exit 0, including the free localhost mock-helper suites. Archived results/logs: `outputs/regression/hvm-recovery-20261202/`. The separate Gemma session edited helper budget, runner and lineup during verification; a final helper/model-runner recheck passed **2/2 suites (44 + 5 Python tests)** with those three source hashes unchanged across the recheck. Sweep gameplay-source hashes were checked again after regression and still match the manifest. No additional visual playtest was run for this verification-only task.
+
+Historical `planning/model-interface-v10-freeze.json` remains unchanged. A later paid collection must fingerprint its actual sources in a new collection; these diagnostics do not authorize Gemma validation or Main. The user reports Gemma testing in a separate session; this task leaves its plans, recordings and budget state to that session.
