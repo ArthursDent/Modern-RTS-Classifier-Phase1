@@ -110,9 +110,10 @@ def start_helpers(plan, folder, paid):
                 # DeepInfra's "/flex": the 2026-11-19 Nemo pilot priced its cap from that cheaper row, so the cap
                 # excluded the normal DeepInfra endpoint and every request failed with 404).
                 hosts = host if isinstance(host, list) else [host]
-                usable = [e for e in endpoints if e.get("provider_name") in hosts and "structured_outputs" in e.get("supported_parameters", [])
-                          and "/flex" not in str(e.get("tag", ""))]
-                if any(not any(e.get("provider_name") == h for e in usable) for h in hosts):
+                # A host may also be an exact endpoint tag (e.g. "primeintellect/flex"), the only way to reach an opt-in tier row.
+                usable = [e for e in endpoints if (e.get("provider_name") in hosts or e.get("tag") in hosts) and "structured_outputs" in e.get("supported_parameters", [])
+                          and ("/flex" not in str(e.get("tag", "")) or e.get("tag") in hosts)]
+                if any(not any(h in (e.get("provider_name"), e.get("tag")) for e in usable) for h in hosts):
                     raise SystemExit("%s is not served with structured outputs by %s" % (entry["id"], host))
                 pinned = max(usable, key=lambda e: float(e["pricing"]["prompt"]) + float(e["pricing"]["completion"]))
                 entry["pricing"] = dict(pinned["pricing"], overrides=[e["pricing"] for e in usable])
@@ -155,7 +156,7 @@ def launch(plan, folder, paid, pricing_file, helpers, processes):
         if paid:
             command = [sys.executable, str(HELPER), "--port", str(port), "--backend", "openrouter", "--model", model,
                        "--max-cost", str(budget["per_model_max_cost_usd"][model]), "--max-calls", str(budget["per_model_max_calls"]),
-                       "--max-tokens", str(budget.get("max_tokens_by_model", {}).get(model, budget.get("max_tokens", 4096))), "--effort", budget.get("effort", "medium"),
+                       "--max-tokens", str(budget.get("max_tokens_by_model", {}).get(model, budget.get("max_tokens", 4096))), "--effort", budget.get("effort_by_model", {}).get(model, budget.get("effort", "medium")),
                        "--pricing-file", str(pricing_file), "--ledger", str(folder / ("budget-%s.json" % short(model)))]
             host = plan.get("providers", {}).get(model)
             if host:
