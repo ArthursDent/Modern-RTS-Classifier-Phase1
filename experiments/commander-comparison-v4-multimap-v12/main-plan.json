@@ -4,7 +4,7 @@
   "purpose": "Main stage: 32 matched groups x 4 models x both sides = 256 runs (900 s Original/Two-site, 1800 s Fronts), Interface v12.",
   "created": "2026-12-03",
   "interface_version": "v12",
-  "authorization": "User authorized (2026-12-03) staged launch: wave 1 = first 64 cells (8 groups), then review per-decision cost and resume with a higher --limit. Cap $210 total; Qwen on PrimeIntellect flex at medium effort; MiniMax at LOW effort (not the validated medium).",
+  "authorization": "User authorized (2026-12-03) staged launch: wave 1 = first 64 cells (8 groups), then review per-decision cost and resume with a higher --limit. Cap $210 total; Qwen back on Darkbloom at medium effort (flex returned intermittent 404s, 2 in ~44 calls); MiniMax at LOW effort (not the validated medium).",
   "models": [
     "openai/gpt-oss-20b",
     "qwen/qwen3.6-35b-a3b",
@@ -13,7 +13,7 @@
   ],
   "providers": {
     "openai/gpt-oss-20b": "Darkbloom",
-    "qwen/qwen3.6-35b-a3b": "primeintellect/flex",
+    "qwen/qwen3.6-35b-a3b": "Darkbloom",
     "deepseek/deepseek-v4.1-flash-1017": "Pearl Research",
     "minimax/minimax-m3.1-flash": "Fireworks"
   },
