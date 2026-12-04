@@ -4,7 +4,7 @@
   "purpose": "Main stage: 32 matched groups x 4 models x both sides = 256 runs (900 s Original/Two-site, 1800 s Fronts), Interface v12.",
   "created": "2026-12-03",
   "interface_version": "v12",
-  "authorization": "User chose staged launch (2026-12-03, option 3): wave 1 = first 64 cells (8 groups), review per-decision cost, then resume with higher --limit. Cap $210.",
+  "authorization": "User authorized (2026-12-03) staged launch: wave 1 = first 64 cells (8 groups), then review per-decision cost and resume with a higher --limit. Cap $210 total; Qwen on PrimeIntellect flex at medium effort; MiniMax at LOW effort (not the validated medium).",
   "models": [
     "openai/gpt-oss-20b",
     "qwen/qwen3.6-35b-a3b",
@@ -13,7 +13,7 @@
   ],
   "providers": {
     "openai/gpt-oss-20b": "Darkbloom",
-    "qwen/qwen3.6-35b-a3b": "Darkbloom",
+    "qwen/qwen3.6-35b-a3b": "primeintellect/flex",
     "deepseek/deepseek-v4.1-flash-1017": "Pearl Research",
     "minimax/minimax-m3.1-flash": "Fireworks"
   },
@@ -31,10 +31,10 @@
       "main": 210.0
     },
     "per_model_max_cost_usd": {
-      "openai/gpt-oss-20b": 11.0,
-      "qwen/qwen3.6-35b-a3b": 97.0,
-      "deepseek/deepseek-v4.1-flash-1017": 32.0,
-      "minimax/minimax-m3.1-flash": 70.0
+      "openai/gpt-oss-20b": 12.0,
+      "qwen/qwen3.6-35b-a3b": 50.0,
+      "deepseek/deepseek-v4.1-flash-1017": 36.0,
+      "minimax/minimax-m3.1-flash": 85.0
     },
     "per_model_max_calls": 10800,
     "max_tokens": 12288,
@@ -44,6 +44,9 @@
       "qwen/qwen3.6-35b-a3b": 240,
       "deepseek/deepseek-v4.1-flash-1017": 240,
       "minimax/minimax-m3.1-flash": 180
+    },
+    "effort_by_model": {
+      "minimax/minimax-m3.1-flash": "low"
     }
   },
   "groups": [
